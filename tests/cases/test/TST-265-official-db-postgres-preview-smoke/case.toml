@@ -79,9 +79,16 @@ fn expect_migration_status_clean(conn: Connection) -> Result<Bool, String> {
 
 fn run_live_smoke(dsn: String) -> Result<Bool, String> {
   let conn = connect(dsn)?
+  // This smoke has a different v1 migration from the control-plane project.
+  // Keep both the history and the example rows local to this connection.
+  conn.execute0("SET search_path TO pg_temp")?
   expect_migration_status_readable(conn)?
   conn.run_migrations(live_migrations())?
   expect_migration_status_clean(conn)?
+  let local_tables = conn.query0("SELECT COUNT(*) AS count FROM pg_catalog.pg_class WHERE relnamespace = pg_my_temp_schema() AND relpersistence = 't' AND relname IN ('__nebula_schema_migrations', 'nebula_pg_preview_items')")?
+  if local_tables.row(0)?.get_int("count")? != 2 {
+    return Err("postgres preview tables are not session-local")
+  }
   conn.execute0("DELETE FROM nebula_pg_preview_items")?
   conn.execute("INSERT INTO nebula_pg_preview_items(name) VALUES (?)", one_string_param("alpha"))?
   let id_rows = conn.query0("SELECT last_insert_rowid() AS row_id")?
@@ -139,11 +146,13 @@ if result.returncode != 0:
     print(result.stdout, end="")
     print(result.stderr, end="")
     raise SystemExit(result.returncode)
-if "official-db-postgres-runtime-ok" not in result.stdout and "official-db-postgres-runtime-missing-ok" not in result.stdout:
+if os.environ.get("NEBULA_TEST_POSTGRES_DSN"):
     if "official-db-postgres-live-ok" not in result.stdout:
-        print(result.stdout, end="")
-        print(result.stderr, end="")
-        raise SystemExit("unexpected postgres preview smoke output")
+        raise SystemExit("the configured live PostgreSQL check did not run")
+elif not any(marker in result.stdout for marker in (
+    "official-db-postgres-runtime-ok", "official-db-postgres-runtime-missing-ok"
+)):
+    raise SystemExit("unexpected postgres preview smoke output")
 print("official-db-postgres-preview-ok")
 PY
 """

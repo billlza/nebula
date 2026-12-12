@@ -4,7 +4,6 @@ import http.client
 import json
 import os
 import shutil
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -13,21 +12,33 @@ from process_containment import LongLivedProcess
 from service_probe import (
     ServiceProbeOutput,
     fail_with_output,
-    start_process as start_captured_process,
-    terminate_process as terminate_captured_process,
     wait_for_listener_bound,
 )
+from service_probe import start_process as start_captured_process
+from service_probe import terminate_process as terminate_captured_process
+from workspace_command import (
+    fetch_workspace,
+    nebula,
+    print_completed,
+    require_success,
+    run_ctl,
+)
 
-
-def print_completed(result: subprocess.CompletedProcess[str]) -> None:
-    print(result.stdout, end="")
-    print(result.stderr, end="")
-
-
-def require_success(result: subprocess.CompletedProcess[str], context: str) -> None:
-    if result.returncode != 0:
-        print_completed(result)
-        raise SystemExit(f"{context} failed: rc={result.returncode}")
+__all__ = [
+    "build_service_binary",
+    "copy_example",
+    "fetch_workspace",
+    "http_request",
+    "json_request",
+    "nebula",
+    "print_completed",
+    "require_success",
+    "run_ctl",
+    "start_service",
+    "terminate_process",
+    "wait_until_health_ok",
+    "wait_until_ready_status",
+]
 
 
 def copy_example(repo_root: Path, dest: Path) -> None:
@@ -47,23 +58,6 @@ def copy_example(repo_root: Path, dest: Path) -> None:
     lock_path = dest / "nebula.lock"
     if lock_path.exists():
         lock_path.unlink()
-
-
-def nebula(binary: str,
-           *args: str | Path,
-           env: dict[str, str] | None = None,
-           cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [binary, *[str(arg) for arg in args]],
-        capture_output=True,
-        text=True,
-        env=env,
-        cwd=cwd,
-    )
-
-
-def fetch_workspace(binary: str, root: Path) -> None:
-    require_success(nebula(binary, "fetch", root), "workspace fetch")
 
 
 def build_service_binary(binary: str, root: Path) -> Path:
@@ -191,21 +185,3 @@ def json_request(host: str,
         body = json.dumps(payload).encode("utf-8")
     status, raw_body, _ = http_request(host, port, method, path, body=body, headers=merged_headers)
     return status, json.loads(raw_body)
-
-
-def run_ctl(binary: str,
-            root: Path,
-            *args: str,
-            env: dict[str, str] | None = None,
-            out_dir: Path | None = None,
-            no_build: bool = False) -> subprocess.CompletedProcess[str]:
-    run_env = dict(os.environ)
-    if env is not None:
-        run_env.update(env)
-    cmd: list[str | Path] = ["run", root / "apps" / "ctl", "--run-gate", "none"]
-    if out_dir is not None:
-        cmd.extend(["--out-dir", out_dir])
-    if no_build:
-        cmd.append("--no-build")
-    cmd.extend(["--", *args])
-    return nebula(binary, *cmd, env=run_env)

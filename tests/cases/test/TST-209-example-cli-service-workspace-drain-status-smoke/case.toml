@@ -5,10 +5,12 @@ suite = "test"
 kind = "shell"
 run = """
 python3 - <<'PY'
+import json
 import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 repo_root = Path(os.environ['NEBULA_REPO_ROOT'])
@@ -16,6 +18,7 @@ sys.path.insert(0, str(repo_root / 'tests' / 'lib'))
 from cli_service_workspace import (
     copy_example,
     fetch_workspace,
+    http_request,
     print_completed,
     require_success,
     run_ctl,
@@ -47,21 +50,28 @@ try:
         raise SystemExit('ctl status before drain did not render status=ok')
 
     drain_file.write_text('drain\\n', encoding='utf-8')
-    degraded = None
-    deadline = time.time() + 10
-    while time.time() < deadline:
-        degraded = run_ctl(binary, root, 'status', '--url', base_url, out_dir=ctl_out_dir, no_build=True)
-        if degraded.returncode == 1 and 'status=not-ready' in degraded.stdout and 'health=200' in degraded.stdout and 'ready=503' in degraded.stdout:
-            break
-        if proc.poll() is not None:
-            break
-        time.sleep(0.05)
-    else:
-        raise SystemExit('ctl status never observed the draining/not-ready state')
-
-    if degraded is None or degraded.returncode != 1 or 'status=not-ready' not in degraded.stdout:
-        if degraded is not None:
-            print_completed(degraded)
+    # The service exits on an idle accept interval while draining. Keep real
+    # readiness traffic flowing during CLI verification, then let it quiesce.
+    deadline = time.monotonic() + 10
+    wait_until_ready_status(proc, service_output, port, 503, 'draining')
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise SystemExit('service did not enter drain within the status deadline')
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        status_command = pool.submit(
+            run_ctl, binary, root, 'status', '--url', base_url,
+            out_dir=ctl_out_dir, no_build=True, timeout_sec=remaining,
+        )
+        while not status_command.done():
+            status, body, _ = http_request('127.0.0.1', port, 'GET', '/readyz')
+            if status != 503 or json.loads(body).get('status') != 'draining':
+                raise SystemExit('readiness changed while draining')
+            if time.monotonic() >= deadline:
+                raise SystemExit('ctl status never observed the draining/not-ready state')
+            time.sleep(0.05)
+        degraded = status_command.result()
+    if degraded.returncode != 1 or 'status=not-ready' not in degraded.stdout:
+        print_completed(degraded)
         raise SystemExit('ctl status while draining did not render status=not-ready')
     if 'health=200' not in degraded.stdout or 'ready=503' not in degraded.stdout:
         print_completed(degraded)

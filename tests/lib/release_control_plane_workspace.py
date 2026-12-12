@@ -7,32 +7,60 @@ import math
 import os
 import shutil
 import stat
-import subprocess
 import sys
 import time
 import tomllib
 from pathlib import Path
 from typing import NoReturn
 
-from process_containment import (
-    DEFAULT_MAX_CAPTURED_OUTPUT_BYTES,
-    InvocationError,
-    LongLivedProcess,
-    ProcessContainmentPolicy,
-    run_contained_command,
-)
+from process_containment import LongLivedProcess
 from service_probe import (
     ServiceProbeCleanupError,
-    ServiceProbeOutput as ServiceOutput,
     ServiceProbeSetupError,
     await_listener_bound,
     finish_process_output,
-    start_process as start_captured_process,
+)
+from service_probe import ServiceProbeOutput as ServiceOutput
+from service_probe import start_process as start_captured_process
+from workspace_command import (
+    COMMAND_TIMEOUT_SECONDS,
+    CTL_COMMAND_TIMEOUT_SECONDS,
+    WorkspaceCommandExecutionError,
+    WorkspaceCommandTimeout,
+    fetch_workspace,
+    nebula,
+    print_completed,
+    require_success,
+    run_ctl,
 )
 
+__all__ = [
+    "COMMAND_TIMEOUT_SECONDS",
+    "CTL_COMMAND_TIMEOUT_SECONDS",
+    "HttpResponseLimitError",
+    "ServiceOutput",
+    "ServiceProcess",
+    "ServiceStartupError",
+    "ServiceTerminationError",
+    "WorkspaceCommandExecutionError",
+    "WorkspaceCommandTimeout",
+    "build_ctl_binary",
+    "build_service_binary",
+    "copy_example",
+    "fetch_workspace",
+    "http_request",
+    "nebula",
+    "print_completed",
+    "require_success",
+    "run_ctl",
+    "start_prebuilt_service",
+    "start_service",
+    "terminate_process",
+    "wait_until_health_ok",
+    "write_private_text",
+]
 
-COMMAND_TIMEOUT_SECONDS = 180.0
-CTL_COMMAND_TIMEOUT_SECONDS = 120.0
+
 SERVICE_MAX_CAPTURED_OUTPUT_BYTES = 1024 * 1024
 MAX_HTTP_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_HEALTH_RESPONSE_BYTES = 64 * 1024
@@ -57,14 +85,6 @@ ARTIFACT_METADATA_FIELDS = (
 )
 
 
-class WorkspaceCommandTimeout(RuntimeError):
-    pass
-
-
-class WorkspaceCommandExecutionError(RuntimeError):
-    pass
-
-
 class ServiceTerminationError(RuntimeError):
     def __init__(self, message: str, *, stdout: str = "", stderr: str = ""):
         super().__init__(message)
@@ -81,17 +101,6 @@ class HttpResponseLimitError(RuntimeError):
 
 
 ServiceProcess = LongLivedProcess
-
-
-def print_completed(result: subprocess.CompletedProcess[str]) -> None:
-    print(result.stdout, end="")
-    print(result.stderr, end="")
-
-
-def require_success(result: subprocess.CompletedProcess[str], context: str) -> None:
-    if result.returncode != 0:
-        print_completed(result)
-        raise SystemExit(f"{context} failed: rc={result.returncode}")
 
 
 def write_private_text(path: Path, value: str) -> None:
@@ -220,51 +229,6 @@ def copy_example(repo_root: Path, dest: Path) -> None:
     lock_path = dest / "nebula.lock"
     if lock_path.exists():
         lock_path.unlink()
-
-
-def nebula(binary: str,
-           *args: str | Path,
-           env: dict[str, str] | None = None,
-           cwd: Path | None = None,
-           timeout_sec: float = COMMAND_TIMEOUT_SECONDS) -> subprocess.CompletedProcess[str]:
-    command = [binary, *[str(arg) for arg in args]]
-    try:
-        result = run_contained_command(
-            command,
-            cwd=cwd,
-            shell=False,
-            env=os.environ.copy() if env is None else env,
-            timeout_sec=timeout_sec,
-            containment_policy=(
-                ProcessContainmentPolicy.OS_ENFORCED_RECURSIVE
-                if os.name == "nt"
-                else ProcessContainmentPolicy.TRUSTED_COOPERATIVE
-            ),
-            combine_stderr=False,
-            max_captured_bytes=DEFAULT_MAX_CAPTURED_OUTPUT_BYTES,
-        )
-    except InvocationError as exc:
-        if exc.output:
-            print(exc.output, end="" if exc.output.endswith("\n") else "\n", file=sys.stderr)
-        raise WorkspaceCommandExecutionError(
-            f"Nebula workspace command infrastructure failure: {exc}"
-        ) from exc
-    if result.timed_out:
-        sys.stdout.write(result.stdout)
-        sys.stderr.write(result.stderr)
-        raise WorkspaceCommandTimeout(
-            f"Nebula workspace command timed out after {timeout_sec:g}s"
-        )
-    return subprocess.CompletedProcess(
-        command,
-        result.returncode,
-        result.stdout,
-        result.stderr,
-    )
-
-
-def fetch_workspace(binary: str, root: Path, env: dict[str, str] | None = None) -> None:
-    require_success(nebula(binary, "fetch", root, env=env), "workspace fetch")
 
 
 def _require_prebuilt_executable(executable: Path, context: str) -> Path:
@@ -626,26 +590,3 @@ def http_request(host: str,
         return resp.status, decoded_payload, resp.getheaders()
     finally:
         conn.close()
-
-
-def run_ctl(binary: str,
-            root: Path,
-            *args: str,
-            env: dict[str, str] | None = None,
-            out_dir: Path | None = None,
-            no_build: bool = False) -> subprocess.CompletedProcess[str]:
-    run_env = dict(os.environ)
-    if env is not None:
-        run_env.update(env)
-    cmd: list[str | Path] = ["run", root / "apps" / "ctl", "--run-gate", "none"]
-    if out_dir is not None:
-        cmd.extend(["--out-dir", out_dir])
-    if no_build:
-        cmd.append("--no-build")
-    cmd.extend(["--", *args])
-    return nebula(
-        binary,
-        *cmd,
-        env=run_env,
-        timeout_sec=(CTL_COMMAND_TIMEOUT_SECONDS if no_build else COMMAND_TIMEOUT_SECONDS),
-    )
