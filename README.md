@@ -317,8 +317,10 @@ Git dependency requirement:
     host-unsupported)
 - `nebula run <path> [-- <program-args...>]`: preflight, build, execute
 - `nebula test`: run `@test` harness; `--dir` accepts a raw source dir or a project/workspace root
-- `nebula bench`: run `@bench` harness with stable clock/platform/perf capability output; `--dir`
-  accepts a raw source dir or a project/workspace root
+- `nebula bench` runs the `@bench` harness with clock, platform and performance counter metadata.
+  `--dir` accepts a raw source directory or a project or workspace root. A run needs at least
+  one benchmark. The command replaces `benchmark_results/latency.csv` atomically once all runs
+  succeed with complete measurements. A nonzero exit leaves the previous report unchanged.
 - `nebula new <path> [--template basic|cli|http-service|backend-service|control-plane-workspace]`: scaffold a self-contained Nebula starter or repo-preview workspace
 - `nebula add <project> ...`: add an exact-version, path, or git dependency to `nebula.toml`
 - `nebula publish <project>`: publish a package into a deterministic local file-based registry

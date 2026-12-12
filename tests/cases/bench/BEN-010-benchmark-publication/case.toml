@@ -1,0 +1,38 @@
+id = "BEN-010-benchmark-publication"
+suite = "bench"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+mkdir work/inputs
+cp fixtures/smoke.nb work/inputs/valid.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/inputs"]
+expect_rc = 0
+must_exist = ["benchmark_results/latency.csv"]
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cp benchmark_results/latency.csv work/previous.csv
+printf 'fn broken( {\n' >work/inputs/valid.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/inputs"]
+expect_rc = 1
+
+[[steps]]
+kind = "shell"
+run = "cmp work/previous.csv benchmark_results/latency.csv"
+expect_rc = 0

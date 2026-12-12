@@ -56,19 +56,14 @@
 #include "cli_shared.hpp"
 #include "artifact_digest.hpp"
 #include "artifact_metadata.hpp"
+#include "atomic_file.hpp"
+#include "benchmark_report.hpp"
 #include "host_process.hpp"
 #include "hosted_object_workspace.hpp"
 #include "hosted_tool_batch.hpp"
 #include "project.hpp"
 #include "tool_lookup.hpp"
 #include "termination_signal.hpp"
-
-static bool parse_bench_output(const std::string &s, int &warmup_iterations,
-                               int &measure_iterations, int &samples, double &p50_ms,
-                               double &p90_ms, double &p99_ms, double &mean_ms, double &stddev_ms,
-                               double &throughput_ops_s, std::string &clock_source,
-                               std::string &platform, std::string &perf_capability,
-                               std::string &perf_counters, std::string &perf_reason);
 
 static int run_bound_command(const fs::path &executable, const std::vector<std::string> &args,
                              std::uint32_t timeout_milliseconds = 0U) {
@@ -586,21 +581,61 @@ static bool analyze_loaded_project(const LoadedCompileInput &loaded, const CliOp
   return run_command({out_bin.string()}) == 0 ? 0 : 1;
 }
 
-[[maybe_unused]] static int cmd_bench_project_target(const CliOptions &opt,
-                                                     const LoadedCompileInput &loaded) {
-  fs::create_directories("benchmark_results");
-  const fs::path csv_path = fs::path("benchmark_results") / "latency.csv";
-  std::ofstream csv(csv_path);
-  csv << "file,warmup_iterations,measure_iterations,samples,p50_ms,p90_ms,p99_ms,mean_ms,stddev_ms,"
-         "throughput_ops_s,clock,platform,perf_capability,perf_counters,perf_reason\n";
+static int publish_bench_report(const CliOptions &opt, const nebula::cli::BenchmarkReport &report) {
+  if (report.empty()) {
+    auto d = make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-BENCH-EMPTY",
+                           "no @bench functions found in: " + opt.dir.string(),
+                           nebula::frontend::DiagnosticStage::Build,
+                           nebula::frontend::DiagnosticRisk::High,
+                           "no benchmarks were measured", "latency CSV is unchanged");
+    emit_diagnostics({d}, opt, std::cerr);
+    return 1;
+  }
+  const fs::path path = fs::path("benchmark_results") / "latency.csv";
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  std::string detail;
+  if (ec || nebula::cli::update_file_atomically(path, report.csv(), detail) ==
+              nebula::cli::FileUpdate::Failed) {
+    auto d = make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-IO002",
+                           "cannot publish benchmark report: " + path.string(),
+                           nebula::frontend::DiagnosticStage::Build,
+                           nebula::frontend::DiagnosticRisk::High,
+                           ec ? ec.message() : detail, "latency CSV was not published");
+    emit_diagnostics({d}, opt, std::cerr);
+    return 1;
+  }
+  std::cerr << "wrote: " << path.string() << "\n";
+  return 0;
+}
 
+static bool record_bench_result(const CliOptions &opt, const fs::path &binary,
+                                const std::string &name, nebula::cli::BenchmarkReport &report) {
+  int rc = 0;
+  const std::string output = run_capture({binary.string()}, &rc);
+  std::cerr << output;
+  if (rc != 0)
+    return false;
+  std::string detail;
+  if (!report.add(name, output, detail)) {
+    auto d = make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-BENCH-PARSE",
+                           "failed to parse benchmark output for: " + name,
+                           nebula::frontend::DiagnosticStage::Build,
+                           nebula::frontend::DiagnosticRisk::High, detail,
+                           "latency CSV row cannot be generated");
+    emit_diagnostics({d}, opt, std::cerr);
+    return false;
+  }
+  return true;
+}
+
+static int cmd_bench_project_target(const CliOptions &opt, const LoadedCompileInput &loaded) {
+  nebula::cli::BenchmarkReport report;
   CompilePipelineResult analysis;
   if (!analyze_loaded_project(loaded, opt, analysis))
     return 1;
-  if (!nir_has_fn_with_ann(*analysis.nir_prog, "bench")) {
-    std::cerr << "wrote: " << csv_path.string() << "\n";
-    return 0;
-  }
+  if (!nir_has_fn_with_ann(*analysis.nir_prog, "bench"))
+    return publish_bench_report(opt, report);
   const std::optional<nebula::cli::ResolvedHostedToolchain> toolchain =
     resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable,
                                      nebula::frontend::DiagnosticStage::Build);
@@ -635,123 +670,9 @@ static bool analyze_loaded_project(const LoadedCompileInput &loaded, const CliOp
     return 1;
   }
 
-  int rc = 0;
-  const std::string out_text = run_capture({out_bin.string()}, &rc);
-  if (rc != 0) {
-    std::cerr << out_text;
+  if (!record_bench_result(opt, out_bin, loaded.project_name, report))
     return 1;
-  }
-
-  int warmup = 0, measure = 0, samples = 0;
-  double p50 = 0, p90 = 0, p99 = 0, mean = 0, stddev = 0, thr = 0;
-  std::string clock_source;
-  std::string platform;
-  std::string perf_capability;
-  std::string perf_counters;
-  std::string perf_reason;
-  if (!parse_bench_output(out_text, warmup, measure, samples, p50, p90, p99, mean, stddev, thr,
-                          clock_source, platform, perf_capability, perf_counters, perf_reason)) {
-    auto d = make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-BENCH-PARSE",
-                           "failed to parse benchmark output for project: " + loaded.project_name,
-                           nebula::frontend::DiagnosticStage::Build,
-                           nebula::frontend::DiagnosticRisk::High,
-                           "benchmark runner output does not match expected format",
-                           "latency CSV row cannot be generated");
-    emit_diagnostics({d}, opt, std::cerr);
-    std::cerr << out_text;
-    return 1;
-  }
-
-  csv << loaded.project_name << "," << warmup << "," << measure << "," << samples << "," << p50
-      << "," << p90 << "," << p99 << "," << mean << "," << stddev << "," << thr << ","
-      << clock_source << "," << platform << "," << perf_capability << "," << perf_counters << ","
-      << perf_reason << "\n";
-  std::cerr << out_text;
-  std::cerr << "wrote: " << csv_path.string() << "\n";
-  return 0;
-}
-
-static bool parse_bench_output(const std::string &s, int &warmup_iterations,
-                               int &measure_iterations, int &samples, double &p50_ms,
-                               double &p90_ms, double &p99_ms, double &mean_ms, double &stddev_ms,
-                               double &throughput_ops_s, std::string &clock_source,
-                               std::string &platform, std::string &perf_capability,
-                               std::string &perf_counters, std::string &perf_reason) {
-  warmup_iterations = 0;
-  measure_iterations = 0;
-  samples = 0;
-  p50_ms = p90_ms = p99_ms = mean_ms = stddev_ms = throughput_ops_s = 0.0;
-  clock_source.clear();
-  platform.clear();
-  perf_capability.clear();
-  perf_counters.clear();
-  perf_reason.clear();
-  std::size_t pos = s.find("NEBULA_BENCH");
-  if (pos == std::string::npos)
-    return false;
-  std::size_t end = s.find('\n', pos);
-  std::string line = (end == std::string::npos) ? s.substr(pos) : s.substr(pos, end - pos);
-
-  auto take = [&](const std::string &key, double &out) -> bool {
-    std::size_t k = line.find(key + "=");
-    if (k == std::string::npos)
-      return false;
-    k += key.size() + 1;
-    std::size_t j = k;
-    while (j < line.size() &&
-           (std::isdigit((unsigned char)line[j]) || line[j] == '.' || line[j] == 'e' ||
-            line[j] == 'E' || line[j] == '+' || line[j] == '-')) {
-      j++;
-    }
-    try {
-      out = std::stod(line.substr(k, j - k));
-      return true;
-    } catch (...) {
-      out = 0.0;
-      return false;
-    }
-  };
-
-  auto take_int = [&](const std::string &key, int &out) -> bool {
-    std::size_t k = line.find(key + "=");
-    if (k == std::string::npos)
-      return false;
-    k += key.size() + 1;
-    std::size_t j = k;
-    while (j < line.size() &&
-           (std::isdigit(static_cast<unsigned char>(line[j])) || line[j] == '-')) {
-      j++;
-    }
-    try {
-      out = std::stoi(line.substr(k, j - k));
-      return true;
-    } catch (...) {
-      out = 0;
-      return false;
-    }
-  };
-
-  auto take_string = [&](const std::string &key, std::string &out) -> bool {
-    std::size_t k = line.find(key + "=");
-    if (k == std::string::npos)
-      return false;
-    k += key.size() + 1;
-    std::size_t j = k;
-    while (j < line.size() && !std::isspace(static_cast<unsigned char>(line[j])))
-      j++;
-    out = line.substr(k, j - k);
-    return !out.empty();
-  };
-
-  const bool ok =
-    take_int("warmup_iterations", warmup_iterations) &&
-    take_int("measure_iterations", measure_iterations) && take_int("samples", samples) &&
-    take("p50_ms", p50_ms) && take("p90_ms", p90_ms) && take("p99_ms", p99_ms) &&
-    take("mean_ms", mean_ms) && take("stddev_ms", stddev_ms) &&
-    take("throughput_ops_s", throughput_ops_s) && take_string("clock", clock_source) &&
-    take_string("platform", platform) && take_string("perf_capability", perf_capability) &&
-    take_string("perf_counters", perf_counters) && take_string("perf_reason", perf_reason);
-  return ok;
+  return publish_bench_report(opt, report);
 }
 
 static const char *rep_name(nebula::passes::RepKind r) {
@@ -5009,12 +4930,7 @@ int cmd_bench(const CliOptions &opt) {
     return 1;
   }
 
-  fs::create_directories("benchmark_results");
-  const fs::path csv_path = fs::path("benchmark_results") / "latency.csv";
-  std::ofstream csv(csv_path);
-  csv << "file,warmup_iterations,measure_iterations,samples,p50_ms,p90_ms,p99_ms,mean_ms,stddev_ms,"
-         "throughput_ops_s,clock,platform,perf_capability,perf_counters,perf_reason\n";
-
+  nebula::cli::BenchmarkReport report;
   int failed = 0;
   const AnalysisProfile requested =
     opt.profile_explicit ? opt.analysis_profile : AnalysisProfile::Fast;
@@ -5093,42 +5009,9 @@ int cmd_bench(const CliOptions &opt) {
       continue;
     }
 
-    int rc = 0;
-    const std::string out_text = run_capture({out_bin.string()}, &rc);
-    if (rc != 0) {
-      std::cerr << out_text;
+    if (!record_bench_result(opt, out_bin, file.filename().string(), report))
       failed = 1;
-      continue;
-    }
-
-    int warmup = 0, measure = 0, samples = 0;
-    double p50 = 0, p90 = 0, p99 = 0, mean = 0, stddev = 0, thr = 0;
-    std::string clock_source;
-    std::string platform;
-    std::string perf_capability;
-    std::string perf_counters;
-    std::string perf_reason;
-    if (!parse_bench_output(out_text, warmup, measure, samples, p50, p90, p99, mean, stddev, thr,
-                            clock_source, platform, perf_capability, perf_counters, perf_reason)) {
-      auto d = make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-BENCH-PARSE",
-                             "failed to parse benchmark output for: " + file.string(),
-                             nebula::frontend::DiagnosticStage::Build,
-                             nebula::frontend::DiagnosticRisk::High,
-                             "benchmark runner output does not match expected format",
-                             "latency CSV row cannot be generated");
-      emit_diagnostics({d}, opt, std::cerr);
-      std::cerr << out_text;
-      failed = 1;
-      continue;
-    }
-
-    csv << file.filename().string() << "," << warmup << "," << measure << "," << samples << ","
-        << p50 << "," << p90 << "," << p99 << "," << mean << "," << stddev << "," << thr << ","
-        << clock_source << "," << platform << "," << perf_capability << "," << perf_counters << ","
-        << perf_reason << "\n";
-    std::cerr << out_text;
   }
 
-  std::cerr << "wrote: " << csv_path.string() << "\n";
-  return failed ? 1 : 0;
+  return failed ? 1 : publish_bench_report(opt, report);
 }

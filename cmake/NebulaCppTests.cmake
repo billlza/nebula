@@ -334,3 +334,9 @@ add_executable(nebula-project-inputs-tests
 target_include_directories(nebula-project-inputs-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
 nebula_enable_project_warnings(nebula-project-inputs-tests)
 add_test(NAME nebula-project-inputs-tests COMMAND nebula-project-inputs-tests)
+
+add_executable(nebula-benchmark-report-tests tests/cpp/benchmark_report_test.cpp)
+target_include_directories(nebula-benchmark-report-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+target_link_libraries(nebula-benchmark-report-tests PRIVATE nebula-cli-support)
+nebula_enable_project_warnings(nebula-benchmark-report-tests)
+add_test(NAME nebula-benchmark-report-tests COMMAND nebula-benchmark-report-tests)

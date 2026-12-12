@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
@@ -7,13 +6,36 @@ import json
 import math
 import os
 import platform
-import selectors
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+if __package__:
+    from .benchmark_metrics import (
+        InvalidMeasurement,
+        normalize_memory_metrics,
+        parse_bench_output,
+        toolchain_record,
+    )
+else:
+    from benchmark_metrics import (
+        InvalidMeasurement,
+        normalize_memory_metrics,
+        parse_bench_output,
+        toolchain_record,
+    )
+
+
+# Use the repository's bounded, cross-platform service monitor. It drains
+# both pipes, handles fragmented JSON events and owns child cleanup.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests" / "lib"))
+try:
+    import service_probe
+finally:
+    sys.path.pop(0)
 
 
 EXPECTED_WORKLOAD_IDS = [
@@ -36,19 +58,6 @@ EXPECTED_REFERENCE_STACKS = ["cpp", "rust", "swift"]
 EXPECTED_COMPARISON_LAYERS = ["nebula_owned", "host_owned", "ops_owned"]
 EXPECTED_NEBULA_RUNNERS = ["bench", "resident_memory"]
 EXPECTED_REFERENCE_RUNNERS = ["cpp_bench"]
-COMMON_TEXT_FIELDS = {
-    "clock",
-    "platform",
-    "perf_capability",
-    "perf_counters",
-    "perf_reason",
-}
-LATENCY_INT_FIELDS = {"warmup_iterations", "measure_iterations", "samples"}
-LATENCY_FLOAT_FIELDS = {"p50_ms", "p90_ms", "p99_ms", "mean_ms", "stddev_ms", "throughput_ops_s"}
-LATENCY_REQUIRED_METRIC_FIELDS = LATENCY_INT_FIELDS | LATENCY_FLOAT_FIELDS | COMMON_TEXT_FIELDS
-MEMORY_INT_FIELDS = {"samples"}
-MEMORY_FLOAT_FIELDS = {"p50_rss_mib", "p90_rss_mib", "p99_rss_mib", "mean_rss_mib", "max_rss_mib", "steady_state_seconds"}
-MEMORY_REQUIRED_METRIC_FIELDS = MEMORY_INT_FIELDS | MEMORY_FLOAT_FIELDS | COMMON_TEXT_FIELDS | {"metric_kind", "unit"}
 
 
 def repo_root() -> Path:
@@ -104,21 +113,6 @@ def machine_info() -> dict[str, Any]:
     }
 
 
-def capture_version(path: str) -> str:
-    try:
-        result = subprocess.run(
-            [path, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except Exception:
-        return ""
-    text = (result.stdout or result.stderr).strip()
-    return text.splitlines()[0] if text else ""
-
-
 def detect_toolchains(nebula_binary: str | None = None) -> dict[str, dict[str, Any]]:
     tools = {
         "nebula": str(Path(nebula_binary).resolve()) if nebula_binary else (shutil.which("nebula") or ""),
@@ -128,14 +122,7 @@ def detect_toolchains(nebula_binary: str | None = None) -> dict[str, dict[str, A
         "cmake": shutil.which("cmake") or "",
         "python3": shutil.which("python3") or "",
     }
-    return {
-        name: {
-            "available": bool(path),
-            "path": path,
-            "version": capture_version(path) if path else "",
-        }
-        for name, path in tools.items()
-    }
+    return {name: toolchain_record(path) for name, path in tools.items()}
 
 
 def run_command(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -161,170 +148,25 @@ def benchmark_build_root() -> Path:
     return root
 
 
-def normalize_latency_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key in LATENCY_REQUIRED_METRIC_FIELDS:
-        if key not in metrics:
-            raise SystemExit(f"missing benchmark metric field: {key}")
-        value = metrics[key]
-        if key in LATENCY_INT_FIELDS:
-            out[key] = int(value)
-        elif key in LATENCY_FLOAT_FIELDS:
-            out[key] = float(value)
-        else:
-            out[key] = str(value)
-    return out
-
-
-def normalize_memory_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key in MEMORY_REQUIRED_METRIC_FIELDS:
-        if key not in metrics:
-            raise SystemExit(f"missing resident-memory metric field: {key}")
-        value = metrics[key]
-        if key in MEMORY_INT_FIELDS:
-            out[key] = int(value)
-        elif key in MEMORY_FLOAT_FIELDS:
-            out[key] = float(value)
-        else:
-            out[key] = str(value)
-    return out
-
-
-def parse_bench_kv_line(line: str) -> dict[str, Any]:
-    payload: dict[str, Any] = {}
-    parts = line.split()[1:]
-    for token in parts:
-        if "=" not in token:
-            continue
-        key, value = token.split("=", 1)
-        payload[key] = value
-    return normalize_latency_metrics(payload)
-
-
-def parse_bench_output(text: str) -> dict[str, Any]:
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if line.startswith("NEBULA_BENCH "):
-            return parse_bench_kv_line(line)
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            payload = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict):
-            try:
-                return normalize_latency_metrics(payload)
-            except Exception:
-                continue
-    raise SystemExit("failed to parse benchmark metrics from output")
-
-
-def collect_observe_events(text: str) -> list[dict[str, Any]]:
-    events: list[dict[str, Any]] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        json_start = line.find("{")
-        if json_start < 0:
-            continue
-        try:
-            payload = json.loads(line[json_start:])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict):
-            events.append(payload)
-    return events
-
-
-def finish_process_output(proc: subprocess.Popen[str], stderr_chunks: list[str]) -> tuple[str, str]:
-    if proc.poll() is None:
-        proc.terminate()
-        try:
-            stdout, stderr = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout, stderr = proc.communicate(timeout=5)
-    else:
-        stdout, stderr = proc.communicate(timeout=5)
-    stderr_chunks.append(stderr)
-    return stdout, "".join(stderr_chunks)
-
-
-def fail_with_output(proc: subprocess.Popen[str], stderr_chunks: list[str], message: str) -> None:
-    stdout, stderr = finish_process_output(proc, stderr_chunks)
-    print(stdout, end="")
-    print(stderr, end="")
-    raise SystemExit(message)
-
-
-def wait_for_observe_event(proc: subprocess.Popen[str],
-                           stderr_chunks: list[str],
-                           event_name: str,
-                           timeout: float) -> dict[str, Any]:
-    if proc.stderr is None:
-        raise SystemExit("resident-memory runner requires stderr=PIPE")
-    selector = selectors.DefaultSelector()
-    selector.register(proc.stderr, selectors.EVENT_READ)
-    deadline = time.time() + timeout
-    try:
-        while time.time() < deadline:
-            if proc.poll() is not None:
-                fail_with_output(proc, stderr_chunks, f"service exited early while waiting for {event_name}: rc={proc.returncode}")
-            for key, _ in selector.select(timeout=0.05):
-                line = key.fileobj.readline()
-                if not line:
-                    continue
-                stderr_chunks.append(line)
-                for payload in collect_observe_events(line):
-                    if payload.get("event") == event_name:
-                        return payload
-    finally:
-        selector.close()
-    fail_with_output(proc, stderr_chunks, f"timed out waiting for {event_name}")
-
-
-def wait_for_listener_bound(proc: subprocess.Popen[str],
-                            stderr_chunks: list[str],
-                            timeout: float = 10.0) -> tuple[dict[str, Any], int]:
-    payload = wait_for_observe_event(proc, stderr_chunks, "listener_bound", timeout)
-    port = payload.get("port")
-    if not isinstance(port, int) or port <= 0:
-        fail_with_output(proc, stderr_chunks, f"invalid listener_bound port payload: {payload!r}")
-    return payload, port
-
-
-def http_request(host: str, port: int, path: str) -> tuple[int, str]:
-    conn = http.client.HTTPConnection(host, port, timeout=3)
-    try:
-        conn.request("GET", path, body=None, headers={})
-        response = conn.getresponse()
-        return response.status, response.read().decode("utf-8", errors="replace")
-    finally:
-        conn.close()
-
-
-def wait_for_http_status(proc: subprocess.Popen[str],
-                         stderr_chunks: list[str],
-                         host: str,
-                         port: int,
-                         path: str,
-                         expected_status: int,
-                         timeout: float) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+def wait_for_http_status(proc: service_probe.PollableProcess, port: int, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
+    last_result = "no response"
+    while (remaining := deadline - time.monotonic()) > 0:
         if proc.poll() is not None:
-            fail_with_output(proc, stderr_chunks, f"service exited before {path} became ready: rc={proc.returncode}")
+            raise InvalidMeasurement(f"service exited before /healthz became ready: rc={proc.returncode}")
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=min(remaining, 3.0))
         try:
-            status, _ = http_request(host, port, path)
-            if status == expected_status:
-                return
-        except Exception:
-            pass
-        time.sleep(0.1)
-    fail_with_output(proc, stderr_chunks, f"timed out waiting for {path}={expected_status}")
+            conn.request("GET", "/healthz")
+            with conn.getresponse() as response:
+                if response.status == 200:
+                    return
+                last_result = f"HTTP {response.status}"
+        except (ConnectionRefusedError, ConnectionResetError, TimeoutError) as exc:
+            last_result = str(exc)
+        finally:
+            conn.close()
+        time.sleep(max(0.0, min(0.1, deadline - time.monotonic())))
+    raise InvalidMeasurement(f"timed out waiting for /healthz=200: {last_result}")
 
 
 def percentile(sorted_samples: list[float], fraction: float) -> float:
@@ -332,15 +174,55 @@ def percentile(sorted_samples: list[float], fraction: float) -> float:
         raise SystemExit("cannot compute percentile of an empty sample set")
     if len(sorted_samples) == 1:
         return sorted_samples[0]
-    index = int(round((len(sorted_samples) - 1) * fraction))
-    if index < 0:
-        index = 0
-    if index >= len(sorted_samples):
-        index = len(sorted_samples) - 1
-    return sorted_samples[index]
+    index = round((len(sorted_samples) - 1) * fraction)
+    return sorted_samples[min(max(index, 0), len(sorted_samples) - 1)]
+
+
+def windows_working_set_kib(pid: int) -> int:
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.K32GetProcessMemoryInfo.argtypes = (
+        wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCounters), wintypes.DWORD
+    )
+    kernel.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.restype = wintypes.BOOL
+    query_limited_information = 0x1000
+    handle = kernel.OpenProcess(query_limited_information, False, pid)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        counters = ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        if not kernel.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return counters.WorkingSetSize // 1024
+    finally:
+        if not kernel.CloseHandle(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
 
 
 def rss_kib(pid: int) -> int:
+    if os.name == "nt":
+        return windows_working_set_kib(pid)
     if platform.system().lower() not in {"darwin", "linux"}:
         raise SystemExit(f"resident-memory runner is unsupported on host: {platform.system()}")
     result = subprocess.run(
@@ -353,12 +235,14 @@ def rss_kib(pid: int) -> int:
     if result.returncode != 0:
         raise SystemExit(f"ps rss sample failed for pid={pid}: {result.stderr.strip()}")
     text = result.stdout.strip()
-    if not text:
-        raise SystemExit(f"ps rss sample returned empty output for pid={pid}")
+    if not text.isascii() or not text.isdecimal():
+        raise InvalidMeasurement(f"invalid ps rss sample for pid={pid}")
     return int(text)
 
 
 def resident_memory_metrics(samples_kib: list[int], steady_state_seconds: float) -> dict[str, Any]:
+    if not samples_kib:
+        raise InvalidMeasurement("no resident-memory samples collected")
     samples_mib = [sample / 1024.0 for sample in samples_kib]
     ordered = sorted(samples_mib)
     mean = sum(samples_mib) / len(samples_mib)
@@ -584,7 +468,7 @@ def run_nebula_workload(binary: Path, workload: dict[str, Any], build_root: Path
         }
     try:
         metrics = parse_bench_output(bench.stdout + "\n" + bench.stderr)
-    except SystemExit as exc:
+    except InvalidMeasurement as exc:
         return {
             "workload": workload["id"],
             "status": "parse_failed",
@@ -612,7 +496,12 @@ def run_nebula_resident_memory_workload(binary: Path, workload: dict[str, Any], 
 
     out_dir = workload_root / "resident_out"
     out_dir.mkdir(parents=True, exist_ok=True)
-    build = run_command([str(binary), "build", str(project_dir), "--mode", "release", "--out-dir", str(out_dir)], workload_root)
+    binary_name = "main.exe" if os.name == "nt" else "main.out"
+    service_binary = out_dir / binary_name
+    build = run_command([
+        str(binary), "build", str(project_dir), "--mode", "release",
+        "--out-dir", str(out_dir), "-o", str(service_binary),
+    ], workload_root)
     if build.returncode != 0:
         return {
             "workload": workload["id"],
@@ -624,8 +513,6 @@ def run_nebula_resident_memory_workload(binary: Path, workload: dict[str, Any], 
             "stderr": build.stderr,
         }
 
-    binary_name = "main.exe" if platform.system().lower() == "windows" else "main.out"
-    service_binary = out_dir / binary_name
     if not service_binary.exists():
         return {
             "workload": workload["id"],
@@ -641,43 +528,41 @@ def run_nebula_resident_memory_workload(binary: Path, workload: dict[str, Any], 
     env["NEBULA_BIND_HOST"] = "127.0.0.1"
     env["NEBULA_PORT"] = "0"
     env["APP_STATE_DIR"] = str((workload_root / "state").resolve())
-    proc = subprocess.Popen(
-        [str(service_binary)],
-        cwd=workload_root,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-    )
-    stderr_chunks: list[str] = []
+    failure = None
+    output = None
+    stdout = stderr = ""
     try:
-        _, port = wait_for_listener_bound(proc, stderr_chunks, timeout=20.0)
-        wait_for_http_status(proc, stderr_chunks, "127.0.0.1", port, "/healthz", 200, timeout=20.0)
+        proc, output = service_probe.start_process(
+            [str(service_binary)], "listener_bound", cwd=workload_root, env=env
+        )
+        _, port = service_probe.await_listener_bound(proc, output, timeout=20.0, timeout_mode="exact")
+        wait_for_http_status(proc, port, timeout=20.0)
         time.sleep(0.25)
         steady_state_seconds = 1.0
         sample_interval_seconds = 0.2
-        sample_count = int(round(steady_state_seconds / sample_interval_seconds))
-        if sample_count < 3:
-            sample_count = 3
+        sample_count = max(round(steady_state_seconds / sample_interval_seconds), 3)
         samples_kib: list[int] = []
         for _ in range(sample_count):
             if proc.poll() is not None:
-                fail_with_output(proc, stderr_chunks, f"service exited during resident-memory sampling: rc={proc.returncode}")
+                raise InvalidMeasurement(f"service exited during resident-memory sampling: rc={proc.returncode}")
             samples_kib.append(rss_kib(proc.pid))
             time.sleep(sample_interval_seconds)
+        if proc.poll() is not None:
+            raise InvalidMeasurement(f"service exited before sampling completed: rc={proc.returncode}")
         metrics = resident_memory_metrics(samples_kib, steady_state_seconds)
-        stdout, stderr = finish_process_output(proc, stderr_chunks)
-        return {
-            "workload": workload["id"],
-            "status": "ok",
-            "project_dir": str(project_dir),
-            "returncode": 0,
-            "metrics": metrics,
-            "stdout": build.stdout + stdout,
-            "stderr": build.stderr + stderr,
-        }
-    except SystemExit as exc:
-        stdout, stderr = finish_process_output(proc, stderr_chunks)
+    except (
+        SystemExit, InvalidMeasurement, OSError, http.client.HTTPException,
+        subprocess.TimeoutExpired, service_probe.ServiceProbeError,
+    ) as exc:
+        failure = str(exc)
+    finally:
+        if output is not None:
+            try:
+                stdout, stderr = output.finish()
+            except service_probe.ServiceProbeCleanupError as exc:
+                stdout, stderr = exc.stdout, exc.stderr
+                failure = f"{failure}; cleanup: {exc}" if failure is not None else str(exc)
+    if failure is not None:
         return {
             "workload": workload["id"],
             "status": "resident_memory_failed",
@@ -685,8 +570,17 @@ def run_nebula_resident_memory_workload(binary: Path, workload: dict[str, Any], 
             "returncode": 1,
             "metrics": {},
             "stdout": build.stdout + stdout,
-            "stderr": build.stderr + stderr + f"\n{exc}",
+            "stderr": build.stderr + stderr + f"\n{failure}",
         }
+    return {
+        "workload": workload["id"],
+        "status": "ok",
+        "project_dir": str(project_dir),
+        "returncode": 0,
+        "metrics": metrics,
+        "stdout": build.stdout + stdout,
+        "stderr": build.stderr + stderr,
+    }
 
 
 def run_nebula_payload(binary: str, selected: list[str]) -> dict[str, Any]:
@@ -777,7 +671,7 @@ def run_cpp_reference_workload(workload: dict[str, Any], build_root: Path) -> di
         }
     try:
         metrics = parse_bench_output(run.stdout + "\n" + run.stderr)
-    except SystemExit as exc:
+    except InvalidMeasurement as exc:
         return {
             "workload": workload["id"],
             "status": "parse_failed",

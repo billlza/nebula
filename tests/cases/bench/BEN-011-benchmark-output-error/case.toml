@@ -1,0 +1,18 @@
+id = "BEN-011-benchmark-output-error"
+suite = "bench"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+mkdir -p work/input benchmark_results/latency.csv
+cp fixtures/smoke.nb work/input/time.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/input", "--diag-format", "json"]
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-IO002", "latency.csv"]

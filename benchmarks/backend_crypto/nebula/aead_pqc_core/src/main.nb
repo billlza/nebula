@@ -24,17 +24,17 @@ fn bench_aead_pqc_core() -> Void {
               }
             }
             Err(msg) => {
-              print(msg)
+              panic(msg)
             }
           }
         }
         Err(msg) => {
-          print(msg)
+          panic(msg)
         }
       }
     }
     Err(msg) => {
-      print(msg)
+      panic(msg)
     }
   }
   match ml_kem_768_keypair() {
@@ -49,17 +49,17 @@ fn bench_aead_pqc_core() -> Void {
               }
             }
             Err(msg) => {
-              print(msg)
+              panic(msg)
             }
           }
         }
         Err(msg) => {
-          print(msg)
+          panic(msg)
         }
       }
     }
     Err(msg) => {
-      print(msg)
+      panic(msg)
     }
   }
 }

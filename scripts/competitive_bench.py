@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
@@ -10,20 +9,24 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .benchmark_metrics import (
+        InvalidMeasurement,
+        parse_bench_output,
+        toolchain_record,
+    )
+else:
+    from benchmark_metrics import (
+        InvalidMeasurement,
+        parse_bench_output,
+        toolchain_record,
+    )
 
-INT_FIELDS = {"warmup_iterations", "measure_iterations", "samples"}
-FLOAT_FIELDS = {"p50_ms", "p90_ms", "p99_ms", "mean_ms", "stddev_ms", "throughput_ops_s"}
-REQUIRED_METRIC_FIELDS = INT_FIELDS | FLOAT_FIELDS | {
-    "clock",
-    "platform",
-    "perf_capability",
-    "perf_counters",
-    "perf_reason",
-}
+
 ALLOWED_REFERENCE_SUPPORT = {"crypto_ref_support"}
 DEFAULT_LANGUAGES = ["nebula", "cpp", "rust", "swift"]
 
@@ -87,48 +90,14 @@ def machine_info() -> dict[str, Any]:
     }
 
 
-def _capture_version(path: str) -> str:
-    try:
-        result = subprocess.run(
-            [path, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except Exception:
-        return ""
-    text = (result.stdout or result.stderr).strip()
-    return text.splitlines()[0] if text else ""
-
-
 def detect_toolchains(nebula_binary: str | None = None) -> dict[str, dict[str, Any]]:
-    resolved_nebula = str(Path(nebula_binary).resolve()) if nebula_binary else (shutil.which("nebula") or "")
-    clangxx = shutil.which("clang++") or ""
-    rustc = shutil.which("rustc") or ""
-    swiftc = shutil.which("swiftc") or ""
-    return {
-        "nebula": {
-            "available": bool(resolved_nebula),
-            "path": resolved_nebula,
-            "version": _capture_version(resolved_nebula) if resolved_nebula else "",
-        },
-        "clang++": {
-            "available": bool(clangxx),
-            "path": clangxx,
-            "version": _capture_version(clangxx) if clangxx else "",
-        },
-        "rustc": {
-            "available": bool(rustc),
-            "path": rustc,
-            "version": _capture_version(rustc) if rustc else "",
-        },
-        "swiftc": {
-            "available": bool(swiftc),
-            "path": swiftc,
-            "version": _capture_version(swiftc) if swiftc else "",
-        },
+    tools = {
+        "nebula": str(Path(nebula_binary).resolve()) if nebula_binary else (shutil.which("nebula") or ""),
+        "clang++": shutil.which("clang++") or "",
+        "rustc": shutil.which("rustc") or "",
+        "swiftc": shutil.which("swiftc") or "",
     }
+    return {name: toolchain_record(path) for name, path in tools.items()}
 
 
 def verify_matrix(data: dict[str, Any]) -> None:
@@ -174,7 +143,7 @@ def verify_matrix(data: dict[str, Any]) -> None:
         support = workload.get("reference_support", [])
         if not isinstance(support, list):
             raise SystemExit(f"workload {workload_id} reference_support must be a list")
-        unknown_support = sorted(set(str(item) for item in support) - ALLOWED_REFERENCE_SUPPORT)
+        unknown_support = sorted({str(item) for item in support} - ALLOWED_REFERENCE_SUPPORT)
         if unknown_support:
             raise SystemExit(f"workload {workload_id} has unknown reference_support: {', '.join(unknown_support)}")
 
@@ -195,53 +164,6 @@ def verify_matrix(data: dict[str, Any]) -> None:
     missing = sorted(required_keys - set(thresholds.keys()))
     if missing:
         raise SystemExit(f"benchmark matrix missing threshold keys: {', '.join(missing)}")
-
-
-def normalize_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key in REQUIRED_METRIC_FIELDS:
-        if key not in metrics:
-            raise SystemExit(f"missing benchmark metric field: {key}")
-        value = metrics[key]
-        if key in INT_FIELDS:
-            out[key] = int(value)
-        elif key in FLOAT_FIELDS:
-            out[key] = float(value)
-        else:
-            out[key] = str(value)
-    return out
-
-
-def parse_bench_kv_line(line: str) -> dict[str, Any]:
-    payload: dict[str, Any] = {}
-    parts = line.split()[1:]
-    for token in parts:
-        if "=" not in token:
-            continue
-        key, value = token.split("=", 1)
-        payload[key] = value
-    return normalize_metrics(payload)
-
-
-def parse_bench_output(text: str) -> dict[str, Any]:
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if line.startswith("NEBULA_BENCH ") or line.startswith("BACKEND_CRYPTO_BENCH "):
-            return parse_bench_kv_line(line)
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            payload = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict):
-            try:
-                return normalize_metrics(payload)
-            except Exception:
-                continue
-    raise SystemExit("failed to parse benchmark metrics from output")
 
 
 def select_workloads(data: dict[str, Any], selected: list[str]) -> list[dict[str, Any]]:
@@ -501,7 +423,7 @@ def run_reference(workload: dict[str, Any],
         }
     try:
         metrics = parse_bench_output(executed.stdout + "\n" + executed.stderr)
-    except SystemExit as exc:
+    except InvalidMeasurement as exc:
         return {
             "language": language,
             "status": "parse_failed",
@@ -555,7 +477,7 @@ def run_nebula_workload(binary: Path, workload: dict[str, Any], build_root: Path
         }
     try:
         metrics = parse_bench_output(bench.stdout + "\n" + bench.stderr)
-    except SystemExit as exc:
+    except InvalidMeasurement as exc:
         return {
             "language": "nebula",
             "status": "parse_failed",
@@ -665,7 +587,7 @@ def command_plan(args: argparse.Namespace) -> int:
     data = load_matrix()
     verify_matrix(data)
     out = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "repo_version": repo_version(),
         "matrix": data,
         "machine": machine_info(),
@@ -704,7 +626,7 @@ def command_run_nebula(args: argparse.Namespace) -> int:
     out = {
         "schema_version": 1,
         "kind": "backend_crypto_nebula_results",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "matrix": data["name"],
         "machine": machine_info(),
         "toolchains": detect_toolchains(str(binary)),
@@ -732,7 +654,7 @@ def command_run_reference(args: argparse.Namespace) -> int:
     out = {
         "schema_version": 1,
         "kind": "backend_crypto_reference_results",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "repo_version": repo_version(),
         "matrix": data["name"],
         "machine": machine_info(),
@@ -816,7 +738,7 @@ def command_run_matrix(args: argparse.Namespace) -> int:
     out = {
         "schema_version": 1,
         "kind": "backend_crypto_competitive_results",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "repo_version": repo_version(),
         "matrix": data["name"],
         "machine": machine_info(),

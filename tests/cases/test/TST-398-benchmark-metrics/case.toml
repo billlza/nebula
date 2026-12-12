@@ -1,0 +1,70 @@
+id = "TST-398-benchmark-metrics"
+suite = "test"
+description = "Require one complete, finite and internally consistent benchmark measurement"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(os.environ["NEBULA_REPO_ROOT"]) / "scripts"))
+import app_platform_bench
+import competitive_bench
+from benchmark_metrics import InvalidMeasurement, toolchain_record
+
+record = dict(
+    warmup_iterations=50, measure_iterations=1000, samples=1000,
+    p50_ms=0.0, p90_ms=0.002, p99_ms=0.003, mean_ms=0.001, stddev_ms=0.0002,
+    throughput_ops_s=1e6, clock="steady_clock", platform="linux-x86_64",
+    perf_capability="unsupported", perf_counters="unsupported", perf_reason="not_implemented",
+)
+line = "NEBULA_BENCH " + " ".join(f"{key}={value}" for key, value in record.items())
+for parser in (app_platform_bench.parse_bench_output, competitive_bench.parse_bench_output):
+    for data in (line, json.dumps(record)):
+        if parser("compiler log\n" + data + "\nresult written") != record:
+            raise SystemExit("valid metrics changed")
+    bad = [
+        line + " samples=1000", line + "\n" + line, line + " malformed",
+        line.replace("mean_ms=0.001", "mean_ms=0.001ms"),
+        line.replace("samples=1000", "samples=1.5"),
+        json.dumps(record).replace('"samples":', '"samples": 1, "samples":'),
+    ]
+    for key, value in (
+        ("mean_ms", "nan"), ("mean_ms", 0.0), ("stddev_ms", -0.1),
+        ("throughput_ops_s", "Infinity"), ("throughput_ops_s", -2),
+        ("samples", 999), ("samples", True), ("warmup_iterations", -1),
+        ("measure_iterations", 0), ("p99_ms", 0.001), ("clock", None),
+    ):
+        bad.append(json.dumps(dict(record, **{key: value})))
+    for data in bad:
+        try:
+            parser(data)
+        except InvalidMeasurement as exc:
+            if not str(exc):
+                raise SystemExit("missing diagnostic")
+        else:
+            raise SystemExit(f"{parser.__module__} accepted invalid measurements: {data[:160]}")
+if not toolchain_record(sys.executable).get("version"):
+    raise SystemExit("the Python version was not recorded")
+if "version_error" not in toolchain_record("work/missing-tool"):
+    raise SystemExit("could not distinguish a failed tool probe")
+rss = app_platform_bench.rss_kib(os.getpid())
+if rss <= 0 or app_platform_bench.resident_memory_metrics([rss], 0.5)["mean_rss_mib"] != rss / 1024:
+    raise SystemExit("unexpected resident memory units")
+for samples in ([], [0], [-1]):
+    try:
+        app_platform_bench.resident_memory_metrics(samples, 0.5)
+    except InvalidMeasurement as exc:
+        if not str(exc):
+            raise SystemExit("missing resident-memory diagnostic")
+    else:
+        raise SystemExit(f"accepted invalid resident memory samples: {samples!r}")
+print("benchmark-validation-ok")
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["benchmark-validation-ok"]

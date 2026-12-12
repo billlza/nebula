@@ -1,0 +1,38 @@
+id = "BEN-012-benchmark-empty"
+suite = "bench"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+mkdir -p work/project/src
+printf 'module main\nfn main() -> Int { return 0 }\n' >work/project/src/main.nb
+cat >work/project/nebula.toml <<'EOF'
+schema_version = 1
+[package]
+name = "empty-bench"
+version = "0.1.0"
+entry = "src/main.nb"
+src_dir = "src"
+EOF
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/project/src"]
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-BENCH-EMPTY", "@bench"]
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/project"]
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-BENCH-EMPTY", "@bench"]
+
+[[steps]]
+kind = "shell"
+run = "test ! -e benchmark_results/latency.csv"
+expect_rc = 0

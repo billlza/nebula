@@ -3,6 +3,55 @@ suite = "test"
 
 [[steps]]
 kind = "shell"
-run = "python3 - <<'PY'\nimport json\nimport os\nimport subprocess\nfrom pathlib import Path\n\nrepo_root = Path(os.environ['NEBULA_REPO_ROOT'])\nout_path = Path('work/app_platform_nebula_resident_memory.json')\nout_path.parent.mkdir(parents=True, exist_ok=True)\nresult = subprocess.run([\n    'python3',\n    str(repo_root / 'scripts' / 'app_platform_bench.py'),\n    'run-nebula',\n    '--binary',\n    os.environ['NEBULA_BINARY'],\n    '--workload',\n    'resident_memory',\n    '--json-out',\n    str(out_path),\n], capture_output=True, text=True, check=False)\nprint(result.stdout, end='')\nprint(result.stderr, end='')\nif result.returncode != 0:\n    raise SystemExit(result.returncode)\npayload = json.loads(out_path.read_text(encoding='utf-8'))\nif payload.get('kind') != 'app_platform_nebula_results':\n    raise SystemExit(f'unexpected payload kind: {payload!r}')\nresults = {item['workload']: item for item in payload.get('results', [])}\nitem = results.get('resident_memory')\nif item is None:\n    raise SystemExit(f'missing resident_memory result: {payload!r}')\nif item.get('status') != 'ok':\n    raise SystemExit(f'resident_memory did not run successfully: {item!r}')\nmetrics = item.get('metrics', {})\nrequired = ['metric_kind', 'unit', 'mean_rss_mib', 'p50_rss_mib', 'max_rss_mib', 'steady_state_seconds']\nfor key in required:\n    if key not in metrics:\n        raise SystemExit(f'missing resident memory metric field {key}: {item!r}')\nif metrics.get('metric_kind') != 'resident_memory' or metrics.get('unit') != 'MiB':\n    raise SystemExit(f'unexpected resident memory metric shape: {item!r}')\nif float(metrics['mean_rss_mib']) <= 0 or float(metrics['max_rss_mib']) <= 0:\n    raise SystemExit(f'invalid resident memory sample: {item!r}')\nprint('app-platform-nebula-resident-memory-ok')\nPY"
+run = '''
+python3 - <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+repo_root = Path(os.environ['NEBULA_REPO_ROOT'])
+sys.path.insert(0, str(repo_root / 'tests' / 'lib'))
+from process_containment import cooperative_posix_spawn_pass_fds
+
+out_path = Path('work/app_platform_nebula_resident_memory.json')
+out_path.parent.mkdir(parents=True, exist_ok=True)
+result = subprocess.run([
+    'python3',
+    str(repo_root / 'scripts' / 'app_platform_bench.py'),
+    'run-nebula',
+    '--binary',
+    os.environ['NEBULA_BINARY'],
+    '--workload',
+    'resident_memory',
+    '--json-out',
+    str(out_path),
+], capture_output=True, text=True, check=False, pass_fds=cooperative_posix_spawn_pass_fds())
+print(result.stdout, end='')
+print(result.stderr, end='')
+if result.returncode != 0:
+    raise SystemExit(result.returncode)
+payload = json.loads(out_path.read_text(encoding='utf-8'))
+if payload.get('kind') != 'app_platform_nebula_results':
+    raise SystemExit(f'unexpected payload kind: {payload!r}')
+results = {item['workload']: item for item in payload.get('results', [])}
+item = results.get('resident_memory')
+if item is None:
+    raise SystemExit(f'missing resident_memory result: {payload!r}')
+if item.get('status') != 'ok':
+    raise SystemExit(f'resident_memory did not run successfully: {item!r}')
+metrics = item.get('metrics', {})
+required = ['metric_kind', 'unit', 'mean_rss_mib', 'p50_rss_mib', 'max_rss_mib', 'steady_state_seconds']
+for key in required:
+    if key not in metrics:
+        raise SystemExit(f'missing resident memory metric field {key}: {item!r}')
+if metrics.get('metric_kind') != 'resident_memory' or metrics.get('unit') != 'MiB':
+    raise SystemExit(f'unexpected resident memory metric shape: {item!r}')
+if float(metrics['mean_rss_mib']) <= 0 or float(metrics['max_rss_mib']) <= 0:
+    raise SystemExit(f'invalid resident memory sample: {item!r}')
+print('app-platform-nebula-resident-memory-ok')
+PY
+'''
 expect_rc = 0
 expect_stdout_contains = ["app-platform-nebula-resident-memory-ok"]

@@ -181,6 +181,7 @@ add_library(nebula-cli-support STATIC
   $<TARGET_OBJECTS:nebula-digests>
   cli/artifact_metadata.cpp
   cli/atomic_file.cpp
+  cli/benchmark_report.cpp
   cli/compiler_process.cpp
   cli/host_process.cpp
   cli/hosted_artifact_transaction.cpp

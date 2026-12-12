@@ -98,7 +98,7 @@
     },
     {
       "path": "cli/main.cpp",
-      "maximum_logical_lines": 4814
+      "maximum_logical_lines": 4707
     },
     {
       "path": "cli/parse.cpp",
@@ -318,11 +318,11 @@
     },
     {
       "path": "scripts/app_platform_bench.py",
-      "maximum_logical_lines": 909
+      "maximum_logical_lines": 817
     },
     {
       "path": "scripts/competitive_bench.py",
-      "maximum_logical_lines": 761
+      "maximum_logical_lines": 691
     },
     {
       "path": "scripts/perf_baseline_diff.py",

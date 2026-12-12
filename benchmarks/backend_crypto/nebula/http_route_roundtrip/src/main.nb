@@ -27,7 +27,7 @@ fn bench_http_route_roundtrip() -> Void {
       }
     }
     Err(msg) => {
-      print(msg)
+      panic(msg)
     }
   }
 }
