@@ -1,0 +1,18 @@
+module main
+
+fn replacement() -> String { return "new" }
+
+fn main() -> Int {
+  let label = "old"
+  label = replacement()
+  if label != "new" { return 1 }
+  let empty = ""
+  empty = label
+  if empty != "new" { return 2 }
+  let escaped = "line\n\"quoted\"\\end"
+  if escaped != "line\n\"quoted\"\\end" { return 3 }
+  let unicode_text = "星云"
+  if unicode_text != "星云" { return 4 }
+  print("string-value-ok")
+  return 0
+}

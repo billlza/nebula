@@ -1,0 +1,6 @@
+id = "RUN-100-string-literal-value"
+suite = "run"
+command = "run"
+source = "fixtures/string_literal_value.nb"
+expect_rc = 0
+expect_stdout_contains = ["string-value-ok"]

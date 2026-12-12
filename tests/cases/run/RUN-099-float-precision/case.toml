@@ -1,0 +1,6 @@
+id = "RUN-099-float-precision"
+suite = "run"
+command = "run"
+source = "fixtures/float_precision.nb"
+expect_rc = 0
+expect_stdout_contains = ["float-precision-ok"]

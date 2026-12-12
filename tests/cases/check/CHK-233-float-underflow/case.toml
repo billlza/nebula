@@ -1,0 +1,7 @@
+id = "CHK-233-float-underflow"
+suite = "check"
+command = "check"
+source = "fixtures/float_underflow.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+expect_stdout_contains = ["floating-point literal out of range"]

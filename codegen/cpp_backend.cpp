@@ -1,5 +1,6 @@
 #include "codegen/cpp_backend.hpp"
 
+#include "codegen/cpp_literals.hpp"
 #include "codegen/local_uses.hpp"
 #include "codegen/symbol_names.hpp"
 
@@ -51,21 +52,7 @@ struct Cpp {
   void blank() { text.push_back('\n'); }
 };
 
-static std::string escape_string(const std::string& s) {
-  std::string out;
-  out.reserve(s.size() + 2);
-  for (char c : s) {
-    switch (c) {
-    case '\\': out += "\\\\"; break;
-    case '"': out += "\\\""; break;
-    case '\n': out += "\\n"; break;
-    case '\r': out += "\\r"; break;
-    case '\t': out += "\\t"; break;
-    default: out.push_back(c); break;
-    }
-  }
-  return out;
-}
+using detail::escape_string;
 
 static const char* runtime_profile_name(RuntimeProfile profile) {
   switch (profile) {
@@ -552,6 +539,13 @@ struct EmitCtx {
 
 static std::string emit_expr(const EmitCtx& ctx, const Expr& e);
 static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e);
+
+static std::string comparison_operand(const EmitCtx& ctx, const Expr& expr) {
+  if (const auto* text = std::get_if<Expr::StringLit>(&expr.node)) {
+    return detail::string_literal(text->value, detail::StringForm::View);
+  }
+  return emit_expr(ctx, expr);
+}
 
 static bool is_synthetic_try_name(std::string_view name) {
   return name.starts_with("__nebula_try_");
@@ -1040,11 +1034,9 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
         } else if constexpr (std::is_same_v<N, Expr::BoolLit>) {
           return n.value ? "true" : "false";
         } else if constexpr (std::is_same_v<N, Expr::FloatLit>) {
-          std::ostringstream os;
-          os << n.value;
-          return os.str();
+          return detail::float_literal(n.value);
         } else if constexpr (std::is_same_v<N, Expr::StringLit>) {
-          return std::string("\"") + escape_string(n.value) + "\"";
+          return detail::string_literal(n.value);
         } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
           if (n.var == 0) {
             const std::string target = nebula::nir::varref_target_identity(n);
@@ -1074,16 +1066,18 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             if (const Expr* bytes_expr = bytes_to_string_inner_expr(*n.lhs)) {
               return std::string(n.op == nebula::nir::BinOp::Ne ? "(!" : "") +
                      "nebula::rt::bytes_equal_string(" + emit_expr(ctx, *bytes_expr) + ", " +
-                     emit_expr(ctx, *n.rhs) + ")" + (n.op == nebula::nir::BinOp::Ne ? ")" : "");
+                     comparison_operand(ctx, *n.rhs) + ")" + (n.op == nebula::nir::BinOp::Ne ? ")" : "");
             }
             if (const Expr* bytes_expr = bytes_to_string_inner_expr(*n.rhs)) {
               return std::string(n.op == nebula::nir::BinOp::Ne ? "(!" : "") +
                      "nebula::rt::bytes_equal_string(" + emit_expr(ctx, *bytes_expr) + ", " +
-                     emit_expr(ctx, *n.lhs) + ")" + (n.op == nebula::nir::BinOp::Ne ? ")" : "");
+                     comparison_operand(ctx, *n.lhs) + ")" + (n.op == nebula::nir::BinOp::Ne ? ")" : "");
             }
+            return "(" + comparison_operand(ctx, *n.lhs) + " " + op_to_cpp(n.op) + " " +
+                   comparison_operand(ctx, *n.rhs) + ")";
           }
-          return "(" + emit_expr(ctx, *n.lhs) + " " + op_to_cpp(n.op) + " " + emit_expr(ctx, *n.rhs) +
-                 ")";
+          return "(" + emit_expr(ctx, *n.lhs) + " " + op_to_cpp(n.op) + " " +
+                 emit_expr(ctx, *n.rhs) + ")";
         } else if constexpr (std::is_same_v<N, Expr::Unary>) {
           return "(!" + emit_expr(ctx, *n.inner) + ")";
         } else if constexpr (std::is_same_v<N, Expr::Call>) {

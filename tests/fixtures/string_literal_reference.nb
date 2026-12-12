@@ -1,0 +1,16 @@
+module main
+
+fn update(ref text: String) -> Void { text = "changed" }
+
+fn identity<T>(input: T) -> T { return input }
+
+fn main() -> Int {
+  let literal = "seed"
+  update(literal)
+  if literal != "changed" { return 1 }
+  let generic = identity("seed")
+  update(generic)
+  if generic != "changed" { return 2 }
+  print("string-reference-ok")
+  return 0
+}

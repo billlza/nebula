@@ -2,9 +2,11 @@
 
 #include "frontend/errors.hpp"
 
+#include <cerrno>
+#include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <limits>
 #include <utility>
 
 namespace nebula::frontend {
@@ -117,40 +119,34 @@ ExprPtr make_inclusive_range_end(ExprPtr end_expr) {
   return out;
 }
 
-int digit_value(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
-  if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
-  return -1;
-}
-
 std::int64_t parse_int_literal(const Token& t) {
   std::string_view s = t.lexeme;
   int base = 10;
-  std::size_t i = 0;
-  if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-    base = 16;
-    i = 2;
-  } else if (s.size() > 2 && s[0] == '0' && (s[1] == 'b' || s[1] == 'B')) {
-    base = 2;
-    i = 2;
-  } else if (s.size() > 2 && s[0] == '0' && (s[1] == 'o' || s[1] == 'O')) {
-    base = 8;
-    i = 2;
-  }
-  if (i >= s.size()) {
-    throw ParseError("expected digit in numeric literal", t.span);
-  }
+  if (s.starts_with("0x") || s.starts_with("0X")) base = 16;
+  if (s.starts_with("0b") || s.starts_with("0B")) base = 2;
+  if (s.starts_with("0o") || s.starts_with("0O")) base = 8;
+  if (base != 10) s.remove_prefix(2);
+  if (s.empty()) throw ParseError("expected digit in numeric literal", t.span);
   std::int64_t value = 0;
-  for (; i < s.size(); ++i) {
-    const int d = digit_value(s[i]);
-    if (d < 0 || d >= base) {
-      throw ParseError("invalid digit in numeric literal", t.span);
-    }
-    if (value > (std::numeric_limits<std::int64_t>::max() - d) / base) {
-      throw ParseError("integer literal out of range", t.span);
-    }
-    value = value * base + d;
+  const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value, base);
+  if (error == std::errc::result_out_of_range) throw ParseError("integer literal out of range", t.span);
+  if (error != std::errc{} || end != s.data() + s.size()) {
+    throw ParseError("invalid digit in numeric literal", t.span);
+  }
+  return value;
+}
+
+double parse_float_literal(const Token& t) {
+  // The lexer has removed digit separators. Some supported libc++ targets
+  // lack floating-point from_chars. ERANGE alone also covers valid subnormals.
+  char* end = nullptr;
+  errno = 0;
+  const double value = std::strtod(t.lexeme.c_str(), &end);
+  if (!std::isfinite(value) || (value == 0.0 && errno == ERANGE)) {
+    throw ParseError("floating-point literal out of range", t.span);
+  }
+  if (end == t.lexeme.c_str() || end != t.lexeme.c_str() + t.lexeme.size()) {
+    throw ParseError("invalid floating-point literal", t.span);
   }
   return value;
 }
@@ -1087,7 +1083,7 @@ ExprPtr Parser::parse_primary() {
   } else if (match(TokenKind::FloatLit)) {
     auto e = std::make_unique<Expr>();
     Expr::FloatLit n;
-    n.value = std::strtod(t.lexeme.c_str(), nullptr);
+    n.value = parse_float_literal(t);
     e->span = t.span;
     e->node = n;
     base = std::move(e);

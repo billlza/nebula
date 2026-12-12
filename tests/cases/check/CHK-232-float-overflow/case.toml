@@ -1,0 +1,7 @@
+id = "CHK-232-float-overflow"
+suite = "check"
+command = "check"
+source = "fixtures/float_overflow.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+expect_stdout_contains = ["floating-point literal out of range"]

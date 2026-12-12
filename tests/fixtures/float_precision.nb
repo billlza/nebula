@@ -1,0 +1,14 @@
+module main
+
+fn main() -> Int {
+  let next = 1.0000000000000002
+  if next <= 1.0 { print("precision lost") return 1 }
+  if 7.0 / 2.0 != 3.5 { print("integer division") return 2 }
+  let value = 1e0
+  value = 1.25
+  if value != 1.25 { print("fraction lost") return 3 }
+  if 5e-324 <= 0.0 { print("subnormal lost") return 4 }
+  if 1_2.5_0e+1 != 125.0 { return 5 }
+  print("float-precision-ok")
+  return 0
+}

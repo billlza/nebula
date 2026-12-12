@@ -1,0 +1,7 @@
+id = "CHK-234-integer-overflow"
+suite = "check"
+command = "check"
+source = "fixtures/integer_overflow.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+expect_stdout_contains = ["integer literal out of range"]

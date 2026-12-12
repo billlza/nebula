@@ -1,0 +1,6 @@
+id = "RUN-101-string-literal-reference"
+suite = "run"
+command = "run"
+source = "fixtures/string_literal_reference.nb"
+expect_rc = 0
+expect_stdout_contains = ["string-reference-ok"]
