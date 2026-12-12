@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run paired, fresh-process Nebula checks on identical inputs and reject diagnostic drift."""
 from __future__ import annotations
 

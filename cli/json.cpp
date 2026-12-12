@@ -295,7 +295,7 @@ class Parser {
     skip_ws();
     if (pos_ < text_.size() && text_[pos_] == ']') {
       pos_ += 1;
-      return Value(std::move(out));
+      return std::optional<Value>(std::in_place, std::move(out));
     }
     while (true) {
       auto value = parse_value();
@@ -308,7 +308,7 @@ class Parser {
       }
       if (text_[pos_] == ']') {
         pos_ += 1;
-        return Value(std::move(out));
+        return std::optional<Value>(std::in_place, std::move(out));
       }
       if (text_[pos_] != ',') {
         fail("expected ',' or ']'");
@@ -324,7 +324,7 @@ class Parser {
     skip_ws();
     if (pos_ < text_.size() && text_[pos_] == '}') {
       pos_ += 1;
-      return Value(std::move(out));
+      return std::optional<Value>(std::in_place, std::move(out));
     }
     while (true) {
       auto key = parse_string();
@@ -340,7 +340,7 @@ class Parser {
       }
       if (text_[pos_] == '}') {
         pos_ += 1;
-        return Value(std::move(out));
+        return std::optional<Value>(std::in_place, std::move(out));
       }
       if (text_[pos_] != ',') {
         fail("expected ',' or '}'");

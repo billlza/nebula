@@ -4,7 +4,6 @@ import re
 import unittest
 from pathlib import Path
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -108,6 +107,28 @@ class WorkflowQualityGateTests(unittest.TestCase):
             '              "tests/run.py",',
             self.contract,
         )
+
+    def test_release_and_contract_matrices_use_strict_optimized_binaries(self) -> None:
+        for text, job in ((self.contract, "contract-tests"), (self.release, "build-assets")):
+            commands = [
+                line for line in job_body(text, job).splitlines()
+                if "run: cmake -S . -B build " in line
+            ]
+            self.assertEqual(len(commands), 2)
+            for command in commands:
+                for flag in ("NEBULA_STRICT=ON", "NEBULA_WERROR=ON", "CMAKE_BUILD_TYPE=Release"):
+                    self.assertIn("-D" + flag, command.split())
+        asan = job_body(self.contract, "asan-ubsan-test-harness")
+        self.assertNotIn("continue-on-error", asan)
+        self.assertIn("-DCMAKE_BUILD_TYPE=Debug", asan)
+        self.assertIn("bash scripts/test_sanitized_compiler.sh build-sanitize", asan)
+
+    def test_checkouts_do_not_retain_git_credentials(self) -> None:
+        for workflow in (self.release, self.contract):
+            checkouts = workflow.split("uses: actions/checkout@")[1:]
+            self.assertTrue(checkouts)
+            for step in checkouts:
+                self.assertIn("persist-credentials: false", step.split("\n      - ", 1)[0])
 
     def test_release_runs_native_tests_before_contract_and_packaging(self) -> None:
         body = job_body(self.release, "build-assets")

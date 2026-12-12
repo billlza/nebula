@@ -1,4 +1,5 @@
 #include "termination_signal.hpp"
+#include "emergency_diagnostic.hpp"
 
 #if defined(NEBULA_FREESTANDING_TOOLCHAIN_TESTING)
 #include "freestanding_toolchain_test_hooks.hpp"
@@ -67,19 +68,7 @@ void append_detail(std::string &detail, std::string_view additional) {
 void write_emergency_failure() noexcept {
   constexpr char message[] =
     "[cmd] fatal: compiler termination-signal scope could not be restored\n";
-  const char *cursor = message;
-  std::size_t remaining = sizeof(message) - 1U;
-  while (remaining > 0U) {
-    const ssize_t written = ::write(STDERR_FILENO, cursor, remaining);
-    if (written > 0) {
-      cursor += written;
-      remaining -= static_cast<std::size_t>(written);
-      continue;
-    }
-    if (written < 0 && errno == EINTR)
-      continue;
-    break;
-  }
+  nebula::cli::write_emergency_diagnostic(message, sizeof(message) - 1U);
 }
 
 } // namespace
@@ -96,7 +85,7 @@ CompilerTerminationSignalScope::~CompilerTerminationSignalScope() noexcept {
     if (!emergency_redelivery_enabled_) {
       constexpr char message[] =
         "[cmd] compiler termination signal was suppressed after containment failure\n";
-      (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
+      nebula::cli::write_emergency_diagnostic(message, sizeof(message) - 1U);
     } else if (::kill(::getpid(), intercepted_signal) != 0) {
       write_emergency_failure();
       ::_exit(125);
@@ -284,8 +273,7 @@ bool CompilerTerminationSignalScope::restore_after_setup_failure(std::string &de
   } else if (intercepted_signal != 0 && ::kill(::getpid(), intercepted_signal) != 0) {
     constexpr char message[] =
       "[cmd] fatal: compiler setup signal could not be redelivered after rollback\n";
-    (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-    ::_exit(125);
+    nebula::cli::fatal_cleanup(message);
   }
   return false;
 }

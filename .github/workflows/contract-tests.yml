@@ -33,8 +33,8 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -95,8 +95,8 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
 
       - name: Setup Python
         if: matrix.shell_kind == 'unix'
@@ -131,7 +131,7 @@ jobs:
 
       - name: Configure
         if: matrix.shell_kind == 'unix'
-        run: cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON
+        run: cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         if: matrix.shell_kind == 'unix'
@@ -159,7 +159,7 @@ jobs:
       - name: Configure (MSYS2)
         if: matrix.shell_kind == 'msys2'
         shell: msys2 {0}
-        run: cmake -S . -B build -G Ninja -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON
+        run: cmake -S . -B build -G Ninja -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Build (MSYS2)
         if: matrix.shell_kind == 'msys2'
@@ -289,8 +289,8 @@ jobs:
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:abort_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -306,33 +306,8 @@ jobs:
             -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
 
-      - name: Build Instrumented Compiler and Lifecycle Tests
-        run: |
-          cmake --build build-sanitize --parallel --target \
-            nebula \
-            nebula-freestanding-toolchain-signal-tests \
-            nebula-freestanding-transaction-tests \
-            nebula-host-process-tests \
-            nebula-compiler-process-containment-tests \
-            nebula-termination-signal-tests \
-            nebula-verified-executable-lease-tests \
-            nebula-uos-input-hosted-test-binaries
-
-      - name: Run Sanitized Test Harness Smoke
-        run: |
-          set -euo pipefail
-          smoke_root="$(mktemp -d "${RUNNER_TEMP:-/tmp}/nebula-sanitizer-smoke.XXXXXX")"
-          trap 'rm -rf "$smoke_root"' EXIT
-          cp tests/fixtures/smoke.nb "$smoke_root/smoke.nb"
-          ./build-sanitize/nebula test --dir "$smoke_root"
-
-      - name: Run Sanitized Freestanding Lifecycle Tests
-        run: |
-          ctest --test-dir build-sanitize --output-on-failure \
-            -R '^(nebula-freestanding-toolchain-signal-tests|nebula-freestanding-transaction-tests|nebula-host-process-tests|nebula-compiler-process-containment-tests|nebula-termination-signal-tests|nebula-verified-executable-lease-tests)$'
-
-      - name: Run Sanitized UniverseOS Input Model Tests
-        run: ctest --test-dir build-sanitize --output-on-failure -L hosted-input
+      - name: Test sanitized compiler, analyses and process lifecycle
+        run: bash scripts/test_sanitized_compiler.sh build-sanitize
 
   compiler-crash-diagnostic:
     # The CI crashes (rc=-11/245) are the `nebula` COMPILER segfaulting while
@@ -344,8 +319,8 @@ jobs:
     timeout-minutes: 30
     continue-on-error: true
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -397,8 +372,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -409,7 +384,7 @@ jobs:
         run: python3 scripts/sync_tls_root_bundle.py --check
 
       - name: Configure
-        run: cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON
+        run: cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build -j
@@ -458,8 +433,8 @@ jobs:
     timeout-minutes: 45
     continue-on-error: true
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

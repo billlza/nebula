@@ -1,4 +1,5 @@
 #include "compiler_process.hpp"
+#include "emergency_diagnostic.hpp"
 
 #if !defined(_WIN32)
 
@@ -380,8 +381,7 @@ void emergency_process_group_cleanup(pid_t pid) noexcept {
   if (pid <= 0) {
     constexpr char message[] =
       "[cmd] fatal: exception cleanup received an invalid process identifier\n";
-    (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-    ::_exit(125);
+    nebula::cli::fatal_cleanup(message);
   }
   siginfo_t info{};
   while (::waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
@@ -390,13 +390,11 @@ void emergency_process_group_cleanup(pid_t pid) noexcept {
     if (errno == ECHILD) {
       constexpr char message[] =
         "[cmd] fatal: process containment was unconfirmed after child ownership was lost\n";
-      (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-      ::_exit(125);
+      nebula::cli::fatal_cleanup(message);
     }
     constexpr char message[] =
       "[cmd] fatal: could not verify process ownership during exception cleanup\n";
-    (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-    ::_exit(125);
+    nebula::cli::fatal_cleanup(message);
   }
 
   bool group_cleanup_failed = false;
@@ -406,8 +404,7 @@ void emergency_process_group_cleanup(pid_t pid) noexcept {
     if (::kill(pid, SIGKILL) != 0 && errno != ESRCH) {
       constexpr char message[] =
         "[cmd] fatal: could not terminate process during exception cleanup\n";
-      (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-      ::_exit(125);
+      nebula::cli::fatal_cleanup(message);
     }
   }
   if (!group_cleanup_failed) {
@@ -417,14 +414,12 @@ void emergency_process_group_cleanup(pid_t pid) noexcept {
             pid, pid, std::chrono::steady_clock::now() + kFinalOperationTimeout, audit_detail)) {
         constexpr char message[] =
           "[cmd] fatal: process group did not quiesce during exception cleanup\n";
-        (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-        ::_exit(125);
+        nebula::cli::fatal_cleanup(message);
       }
     } catch (...) {
       constexpr char message[] =
         "[cmd] fatal: process group audit failed during exception cleanup\n";
-      (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-      ::_exit(125);
+      nebula::cli::fatal_cleanup(message);
     }
   }
   int status = 0;
@@ -434,18 +429,15 @@ void emergency_process_group_cleanup(pid_t pid) noexcept {
     if (errno == ECHILD) {
       constexpr char message[] =
         "[cmd] fatal: child ownership was lost before exception cleanup could reap it\n";
-      (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-      ::_exit(125);
+      nebula::cli::fatal_cleanup(message);
     }
     constexpr char message[] = "[cmd] fatal: could not reap process during exception cleanup\n";
-    (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-    ::_exit(125);
+    nebula::cli::fatal_cleanup(message);
   }
   if (group_cleanup_failed) {
     constexpr char message[] =
       "[cmd] fatal: process group cleanup was incomplete during exception cleanup\n";
-    (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-    ::_exit(125);
+    nebula::cli::fatal_cleanup(message);
   }
 }
 

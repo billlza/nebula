@@ -1,8 +1,12 @@
+#include "cli/emergency_diagnostic.hpp"
 #include "cli/termination_signal.hpp"
 
+#include <cerrno>
 #include <csignal>
 #include <iostream>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 
@@ -44,6 +48,50 @@ bool block_signal(int signal_number) {
   sigset_t signal_set{};
   return sigemptyset(&signal_set) == 0 && sigaddset(&signal_set, signal_number) == 0 &&
          ::sigprocmask(SIG_BLOCK, &signal_set, nullptr) == 0;
+}
+
+bool test_emergency_diagnostic(bool closed_stderr) {
+  int pipe_fds[2];
+  if (::pipe(pipe_fds) != 0)
+    return expect(false, "could not create diagnostic pipe");
+  const pid_t pid = ::fork();
+  if (pid == 0) {
+    ::close(pipe_fds[0]);
+    if (::dup2(pipe_fds[1], STDERR_FILENO) < 0)
+      ::_exit(1);
+    if (pipe_fds[1] != STDERR_FILENO)
+      ::close(pipe_fds[1]);
+    if (closed_stderr && ::close(STDERR_FILENO) != 0)
+      ::_exit(2);
+    errno = ERANGE;
+    nebula::cli::write_emergency_diagnostic("first\n", 6);
+    if (errno != ERANGE)
+      ::_exit(3);
+    nebula::cli::fatal_cleanup("last\n");
+  }
+  ::close(pipe_fds[1]);
+  if (pid < 0) {
+    ::close(pipe_fds[0]);
+    return expect(false, "could not fork diagnostic process");
+  }
+  std::string actual;
+  char buffer[64];
+  ssize_t count;
+  do {
+    count = ::read(pipe_fds[0], buffer, sizeof(buffer));
+    if (count > 0)
+      actual.append(buffer, static_cast<std::size_t>(count));
+  } while (count > 0 || (count < 0 && errno == EINTR));
+  ::close(pipe_fds[0]);
+  int status = 0;
+  pid_t reaped;
+  do {
+    reaped = ::waitpid(pid, &status, 0);
+  } while (reaped < 0 && errno == EINTR);
+  return expect(reaped == pid && WIFEXITED(status) && WEXITSTATUS(status) == 125,
+                "emergency cleanup did not report failure with exit 125") &&
+         expect(count == 0 && actual == (closed_stderr ? "" : "first\nlast\n"),
+                "emergency diagnostic was lost or corrupted");
 }
 
 bool test_suppressed_pending_signal_is_consumed() {
@@ -172,6 +220,8 @@ bool test_post_freeze_signal_is_handed_to_caller() {
 
 int main() {
   bool ok = true;
+  ok &= test_emergency_diagnostic(false);
+  ok &= test_emergency_diagnostic(true);
   ok &= test_suppressed_pending_signal_is_consumed();
   ok &= test_caller_blocked_pending_signal_is_preserved();
   ok &= test_emergency_restore_consumes_suppressed_pending_signal();

@@ -1,4 +1,5 @@
 #include "verified_executable_lease.hpp"
+#include "emergency_diagnostic.hpp"
 #include "path_security.hpp"
 #if defined(NEBULA_VERIFIED_EXECUTABLE_LEASE_TESTING)
 #include "verified_executable_lease_test_hooks.hpp"
@@ -263,17 +264,7 @@ struct AcquisitionRollbackResult {
   (void)::TerminateProcess(::GetCurrentProcess(), 125U);
   ::ExitProcess(125U);
 #else
-  const char *cursor = message;
-  std::size_t remaining = message_size;
-  while (remaining != 0U) {
-    const ssize_t written = ::write(STDERR_FILENO, cursor, remaining);
-    if (written < 0 && errno == EINTR)
-      continue;
-    if (written <= 0)
-      break;
-    cursor += written;
-    remaining -= static_cast<std::size_t>(written);
-  }
+  write_emergency_diagnostic(message, message_size);
   ::_exit(125);
 #endif
 }

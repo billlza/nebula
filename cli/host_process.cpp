@@ -3,6 +3,7 @@
 #endif
 
 #include "host_process.hpp"
+#include "emergency_diagnostic.hpp"
 #include "cli/host_process_capabilities.hpp"
 #include "termination_signal.hpp"
 
@@ -1482,15 +1483,13 @@ PosixLeaderCleanupOutcome cleanup_posix_leader_noexcept(pid_t pid) noexcept {
 [[noreturn]] void fatal_posix_leader_cleanup() noexcept {
   constexpr char message[] =
     "[cmd] fatal: POSIX child cleanup was unconfirmed during exception cleanup\n";
-  (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-  ::_exit(125);
+  nebula::cli::fatal_cleanup(message);
 }
 
 [[noreturn]] void fatal_posix_child_lifecycle_invariant() noexcept {
   constexpr char message[] =
     "[cmd] fatal: POSIX child ownership guard reached normal destruction while active\n";
-  (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-  ::_exit(125);
+  nebula::cli::fatal_cleanup(message);
 }
 
 class PosixChildOwnershipGuard final {

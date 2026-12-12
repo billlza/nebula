@@ -22,7 +22,7 @@
   "legacy_files": [
     {
       "path": ".github/workflows/release.yml",
-      "maximum_logical_lines": 769
+      "maximum_logical_lines": 764
     },
     {
       "path": "benchmarks/app_platform/nebula/service_json_db_crud/src/main.nb",
@@ -58,7 +58,7 @@
     },
     {
       "path": "cli/compiler_process.cpp",
-      "maximum_logical_lines": 544
+      "maximum_logical_lines": 536
     },
     {
       "path": "cli/elf_object.cpp",
@@ -66,7 +66,7 @@
     },
     {
       "path": "cli/freestanding_object.cpp",
-      "maximum_logical_lines": 1530
+      "maximum_logical_lines": 1526
     },
     {
       "path": "cli/freestanding_toolchain.cpp",
@@ -74,7 +74,7 @@
     },
     {
       "path": "cli/host_process.cpp",
-      "maximum_logical_lines": 2155
+      "maximum_logical_lines": 2154
     },
     {
       "path": "cli/hosted_artifact_transaction.cpp",
@@ -114,7 +114,7 @@
     },
     {
       "path": "cli/verified_executable_lease.cpp",
-      "maximum_logical_lines": 1700
+      "maximum_logical_lines": 1691
     },
     {
       "path": "codegen/cpp_backend.cpp",

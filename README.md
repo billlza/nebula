@@ -104,7 +104,7 @@ See:
 From `nebula/`:
 
 ```bash
-cmake -S . -B build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON
 cmake --build build -j
 ```
 

@@ -1,4 +1,5 @@
 #include "freestanding_object.hpp"
+#include "emergency_diagnostic.hpp"
 
 #include "artifact_metadata.hpp"
 #include "boot/protocol_abi_contract.hpp"
@@ -224,8 +225,7 @@ public:
       return;
     constexpr char message[] =
       "[NBL-CLI-FS-CLEANUP] output lock cleanup failed during exception cleanup\n";
-    (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-    ::_exit(125);
+    nebula::cli::fatal_cleanup(message);
   }
 
   OutputLockReleaseResult release() noexcept {
@@ -347,14 +347,12 @@ public:
       if (error) {
         constexpr char message[] =
           "[NBL-CLI-FS-CLEANUP] staging cleanup failed during exception cleanup\n";
-        (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-        ::_exit(125);
+        nebula::cli::fatal_cleanup(message);
       }
     } catch (...) {
       constexpr char message[] =
         "[NBL-CLI-FS-CLEANUP] staging cleanup threw during exception cleanup\n";
-      (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-      ::_exit(125);
+      nebula::cli::fatal_cleanup(message);
     }
   }
 
@@ -458,8 +456,7 @@ public:
     constexpr char message[] =
       "[NBL-CLI-FS-CLEANUP] identity-bound staging allocation rollback failed during exception "
       "cleanup\n";
-    (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-    ::_exit(125);
+    nebula::cli::fatal_cleanup(message);
   }
 
   StagingRollbackResult rollback() noexcept {
@@ -810,8 +807,7 @@ public:
     if (cleanup_failed) {
       constexpr char message[] =
         "[NBL-CLI-FS-CLEANUP] publication rollback was incomplete during exception cleanup\n";
-      (void)::write(STDERR_FILENO, message, sizeof(message) - 1U);
-      ::_exit(125);
+      nebula::cli::fatal_cleanup(message);
     }
   }
 
