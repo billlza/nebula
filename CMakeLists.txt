@@ -108,13 +108,14 @@ add_executable(nebula
   ${NEBULA_CLI_SOURCES}
 )
 
+include(cmake/StableBuildInput.cmake)
 set(NEBULA_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
 set(NEBULA_GENERATED_STD_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/std")
 file(MAKE_DIRECTORY "${NEBULA_GENERATED_INCLUDE_DIR}")
 file(MAKE_DIRECTORY "${NEBULA_GENERATED_STD_DIR}")
 file(MAKE_DIRECTORY "${NEBULA_GENERATED_INCLUDE_DIR}/boot")
 file(MAKE_DIRECTORY "${NEBULA_GENERATED_INCLUDE_DIR}/cli")
-configure_file(
+nebula_configure_header(
   "${CMAKE_CURRENT_SOURCE_DIR}/cli/host_process_capabilities.hpp.in"
   "${NEBULA_GENERATED_INCLUDE_DIR}/cli/host_process_capabilities.hpp"
 )
@@ -135,7 +136,7 @@ nebula_prepare_protocol_asset_snapshot(
   INSTALL_VERIFY_TEMPLATE
     "${CMAKE_CURRENT_SOURCE_DIR}/boot/protocol_asset_install_verify.cmake.in"
 )
-configure_file(
+nebula_configure_header(
   "${CMAKE_CURRENT_SOURCE_DIR}/boot/protocol_abi_identity.hpp.in"
   "${NEBULA_GENERATED_INCLUDE_DIR}/boot/protocol_abi_identity.hpp"
 )
@@ -156,7 +157,7 @@ foreach(header IN LISTS NEBULA_HEADER_FILES)
   # Build-tree runtime/tool headers must be the exact bytes consumed by hosted
   # compilation. Absolute-path forwarding wrappers hide changes in the source
   # header from artifact provenance and make the build tree non-relocatable.
-  configure_file("${header}" "${dst}" COPYONLY)
+  nebula_copy_build_input("${header}" "${dst}")
 endforeach()
 
 add_custom_target(nebula-std-assets ALL

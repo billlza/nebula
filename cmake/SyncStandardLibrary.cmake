@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
+include("${CMAKE_CURRENT_LIST_DIR}/StableBuildInput.cmake")
 
 # Called in the build directory. A compiler can be reading these files while
 # an incremental build runs, so keep identical modules and their identities.
@@ -21,19 +22,7 @@ foreach(entry IN LISTS staged)
 endforeach()
 
 foreach(module IN LISTS modules)
-  if(IS_DIRECTORY "${destination}/${module}")
-    message(FATAL_ERROR "Expected a file at generated standard library module ${module}")
-  endif()
-  # configure_file can reset permissions even when its byte comparison
-  # succeeds, changing ctime. Leave equal files completely untouched.
-  if(EXISTS "${destination}/${module}")
-    file(SHA256 "${source}/${module}" input_hash)
-    file(SHA256 "${destination}/${module}" staged_hash)
-    if(input_hash STREQUAL staged_hash)
-      continue()
-    endif()
-  endif()
-  configure_file("${source}/${module}" "${destination}/${module}" COPYONLY)
+  nebula_copy_build_input("${source}/${module}" "${destination}/${module}")
 endforeach()
 
 # Only remove retired modules after all current inputs have been copied.

@@ -22,6 +22,8 @@ class StandardLibraryAssetsTests(unittest.TestCase):
         self.script = self.root / "cmake" / SYNC.name
         self.script.parent.mkdir()
         shutil.copyfile(SYNC, self.script)
+        helper = SYNC.with_name("StableBuildInput.cmake")
+        shutil.copyfile(helper, self.script.with_name(helper.name))
         self.source.mkdir()
         (self.source / "stable.nb").write_bytes(b"one\n")
         (self.source / "retire.nb").write_bytes(b"retired\n")
@@ -84,3 +86,47 @@ class StandardLibraryAssetsTests(unittest.TestCase):
             link.symlink_to(sentinel)
             self.expect_sync_error("Unexpected link")
             self.assertEqual(b"keep", sentinel.read_bytes())
+
+    def test_header_reconfigure_preserves_identity_and_tracks_input_changes(
+        self,
+    ) -> None:
+        build = self.root / "build"
+        header = self.root / "source.hpp"
+        template = self.root / "version.hpp.in"
+        header.write_bytes(b"one\n")
+        template.write_bytes(b"version=@VERSION@\n")
+        (self.root / "CMakeLists.txt").write_text(
+            """cmake_minimum_required(VERSION 3.20)
+project(StableInputs NONE)
+include(cmake/StableBuildInput.cmake)
+nebula_copy_build_input("${CMAKE_CURRENT_SOURCE_DIR}/source.hpp" "${CMAKE_CURRENT_BINARY_DIR}/source.hpp")
+nebula_configure_header("${CMAKE_CURRENT_SOURCE_DIR}/version.hpp.in" "${CMAKE_CURRENT_BINARY_DIR}/version.hpp")
+add_custom_target(consumer ALL COMMAND "${CMAKE_COMMAND}" -E echo "configured" VERBATIM)
+""",
+            encoding="utf-8",
+        )
+
+        def configure(version: int) -> None:
+            subprocess.run(
+                ["cmake", "-S", self.root, "-B", build, f"-DVERSION={version}"],
+                check=True,
+                timeout=30,
+            )
+
+        configure(1)
+        staged = build / "source.hpp"
+        rendered = build / "version.hpp"
+        original = [path.stat().st_ctime_ns for path in (staged, rendered)]
+        configure(1)
+        self.assertEqual(
+            original, [path.stat().st_ctime_ns for path in (staged, rendered)]
+        )
+        self.assertEqual(b"version=1", rendered.read_bytes().strip())
+        header.write_bytes(b"two\n")
+        subprocess.run(["cmake", "--build", build], check=True, timeout=30)
+        self.assertEqual(b"two\n", staged.read_bytes())
+        configure(2)
+        self.assertEqual(b"version=2", rendered.read_bytes().strip())
+        staged.unlink()
+        subprocess.run(["cmake", "--build", build], check=True, timeout=30)
+        self.assertEqual(header.read_bytes(), staged.read_bytes())
