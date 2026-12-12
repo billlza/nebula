@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
@@ -11,7 +10,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-from release_lib import release_doc_install_relpaths
+from release_lib import RUNTIME_HEADER_PATHS, release_doc_install_relpaths
 
 
 def repo_root() -> Path:
@@ -40,7 +39,7 @@ def host_target() -> str:
         return "darwin-x86_64"
     if system == "Linux" and machine == "x86_64":
         return "linux-x86_64"
-    if system == "Windows" or system.startswith("MSYS") or system.startswith("MINGW"):
+    if system == "Windows" or system.startswith(("MSYS", "MINGW")):
         return "windows-x86_64"
     fail(f"unsupported host for toolchain profile verification: {system}/{machine}")
 
@@ -119,8 +118,7 @@ def assert_archive_contract(archive: Path) -> None:
     members = zip_members(archive) if archive.suffix == ".zip" else tar_members(archive)
     required_suffixes = [
         "bin/nebula.exe" if archive.suffix == ".zip" else "bin/nebula",
-        "include/runtime/nebula_runtime.hpp",
-        "include/runtime/region_allocator.hpp",
+        *RUNTIME_HEADER_PATHS,
         "share/nebula/std/fs.nb",
         "share/nebula/std/json.nb",
         "share/nebula/registry/client.py",

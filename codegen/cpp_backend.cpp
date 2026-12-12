@@ -1,5 +1,6 @@
 #include "codegen/cpp_backend.hpp"
 
+#include "codegen/cpp_bytes.hpp"
 #include "codegen/cpp_literals.hpp"
 #include "codegen/local_uses.hpp"
 #include "codegen/symbol_names.hpp"
@@ -637,44 +638,17 @@ static const Expr* bytes_to_string_inner_expr(const Expr& expr) {
   return call.args[0].get();
 }
 
-static std::string emit_http_route_param1_fast(const EmitCtx& ctx,
-                                               const HttpSingleParamLiteralRoute& route,
-                                               const Expr& request_expr) {
-  return "nebula::rt::http_route_param1_single_param(\"" + escape_string(route.prefix) + "\", \"" +
-         escape_string(route.suffix) + "\", (" + emit_expr(ctx, request_expr) + ").path)";
+static std::string emit_http_single_param(std::string_view function,
+                                          const HttpSingleParamLiteralRoute& route,
+                                          const std::string& path) {
+  return "nebula::rt::" + std::string(function) + "(" +
+         detail::string_literal(route.prefix, detail::StringForm::View) + ", " +
+         detail::string_literal(route.suffix, detail::StringForm::View) + ", " + path + ")";
 }
 
-static std::string emit_http_route_param1_fast_path(const EmitCtx& ctx,
-                                                    const HttpSingleParamLiteralRoute& route,
-                                                    const Expr& path_expr) {
-  return "nebula::rt::http_route_param1_single_param(\"" + escape_string(route.prefix) + "\", \"" +
-         escape_string(route.suffix) + "\", " + emit_expr(ctx, path_expr) + ")";
-}
-
-static std::string emit_http_path_matches_fast(const EmitCtx& ctx,
-                                               const HttpSingleParamLiteralRoute& route,
-                                               const Expr& request_expr) {
-  return "nebula::rt::http_path_matches_single_param(\"" + escape_string(route.prefix) + "\", \"" +
-         escape_string(route.suffix) + "\", (" + emit_expr(ctx, request_expr) + ").path)";
-}
-
-static std::string emit_http_path_matches_fast_path(const EmitCtx& ctx,
-                                                    const HttpSingleParamLiteralRoute& route,
-                                                    const Expr& path_expr) {
-  return "nebula::rt::http_path_matches_single_param(\"" + escape_string(route.prefix) + "\", \"" +
-         escape_string(route.suffix) + "\", " + emit_expr(ctx, path_expr) + ")";
-}
-
-static std::string emit_http_path_matches_exact(const EmitCtx& ctx,
-                                                const std::string& path,
-                                                const Expr& request_expr) {
-  return "((" + emit_expr(ctx, request_expr) + ").path == \"" + escape_string(path) + "\")";
-}
-
-static std::string emit_http_path_matches_exact_path(const EmitCtx& ctx,
-                                                     const std::string& path,
-                                                     const Expr& path_expr) {
-  return "(" + emit_expr(ctx, path_expr) + " == \"" + escape_string(path) + "\")";
+static std::string emit_http_path_matches_exact(const std::string& path,
+                                                const std::string& pattern) {
+  return "(" + path + " == " + detail::string_literal(pattern, detail::StringForm::View) + ")";
 }
 
 static std::string match_variant_cpp_type(const Ty& subject_ty, const std::string& variant_name) {
@@ -738,41 +712,6 @@ static std::string emit_match_enum_payload(const EmitCtx& ctx, const std::string
           : value_access;
   return "nebula::rt::project_value_ref(" + subject_name +
          ", [&](auto&& __nebula_enum) -> decltype(auto) { return (" + payload + "); })";
-}
-
-static void collect_bytes_concat_terms(const Expr& expr, std::vector<const Expr*>& out) {
-  if (std::holds_alternative<Expr::Call>(expr.node)) {
-    const auto& call = std::get<Expr::Call>(expr.node);
-    if (is_direct_std_call(call, "bytes", "concat") && call.args.size() == 2) {
-      collect_bytes_concat_terms(*call.args[0], out);
-      collect_bytes_concat_terms(*call.args[1], out);
-      return;
-    }
-  }
-  out.push_back(&expr);
-}
-
-static std::string emit_bytes_concat_chain(const EmitCtx& ctx, const Expr::Call& call) {
-  std::vector<const Expr*> parts;
-  parts.reserve(call.args.size());
-  for (const auto& arg : call.args) collect_bytes_concat_terms(*arg, parts);
-
-  std::ostringstream os;
-  os << "([&]() { ";
-  std::vector<std::string> names;
-  names.reserve(parts.size());
-  for (const Expr* part : parts) {
-    std::string name = "__nebula_bytes_part_" + std::to_string(ctx.temp_counter++);
-    os << "auto " << name << " = " << emit_expr(ctx, *part) << "; ";
-    names.push_back(std::move(name));
-  }
-  os << "return nebula::rt::bytes_concat_all(";
-  for (std::size_t i = 0; i < names.size(); ++i) {
-    if (i) os << ", ";
-    os << names[i];
-  }
-  os << "); })()";
-  return os.str();
 }
 
 static std::string cpp_storage_type(const Ty& base, RepKind rep, OwnerKind owner,
@@ -1110,7 +1049,8 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             return "nebula::rt::bytes_to_string(" + emit_expr(ctx, *n.args[0]) + ")";
           }
           if (is_direct_std_call(n, "bytes", "concat") && n.args.size() == 2) {
-            return emit_bytes_concat_chain(ctx, n);
+            return detail::emit_bytes_concat_chain(n, ctx.uses, ctx.temp_counter,
+              [&](const Expr& part) { return emit_expr(ctx, part); });
           }
           if (is_direct_std_call(n, "http", "response") && n.args.size() == 3) {
             return "nebula::rt::HttpResponse(" + emit_expr(ctx, *n.args[0]) + ", " +
@@ -1168,31 +1108,35 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           if (is_direct_std_call(n, "http", "__nebula_rt_http_route_param1") &&
               n.args.size() == 2) {
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
-              return emit_http_route_param1_fast_path(ctx, *route, *n.args[1]);
+              return emit_http_single_param("http_route_param1_single_param", *route,
+                                            emit_expr(ctx, *n.args[1]));
             }
           }
           if (is_direct_std_call(n, "http", "__nebula_rt_http_path_matches") &&
               n.args.size() == 2) {
             if (auto path = exact_route_literal(*n.args[0]); path.has_value()) {
-              return emit_http_path_matches_exact_path(ctx, *path, *n.args[1]);
+              return emit_http_path_matches_exact(emit_expr(ctx, *n.args[1]), *path);
             }
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
-              return emit_http_path_matches_fast_path(ctx, *route, *n.args[1]);
+              return emit_http_single_param("http_path_matches_single_param", *route,
+                                            emit_expr(ctx, *n.args[1]));
             }
           }
           if (is_direct_std_call(n, "http", "route_param1") && n.args.size() == 2) {
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
-              return emit_http_route_param1_fast(ctx, *route, *n.args[1]);
+              return emit_http_single_param("http_route_param1_single_param", *route,
+                                            "(" + emit_expr(ctx, *n.args[1]) + ").path");
             }
             return "nebula::rt::http_route_param1(" + emit_expr(ctx, *n.args[0]) + ", (" +
                    emit_expr(ctx, *n.args[1]) + ").path)";
           }
           if (is_direct_std_call(n, "http", "path_matches") && n.args.size() == 2) {
             if (auto path = exact_route_literal(*n.args[0]); path.has_value()) {
-              return emit_http_path_matches_exact(ctx, *path, *n.args[1]);
+              return emit_http_path_matches_exact("(" + emit_expr(ctx, *n.args[1]) + ").path", *path);
             }
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
-              return emit_http_path_matches_fast(ctx, *route, *n.args[1]);
+              return emit_http_single_param("http_path_matches_single_param", *route,
+                                            "(" + emit_expr(ctx, *n.args[1]) + ").path");
             }
             return "nebula::rt::http_path_matches(" + emit_expr(ctx, *n.args[0]) + ", (" +
                    emit_expr(ctx, *n.args[1]) + ").path)";

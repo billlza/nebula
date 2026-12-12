@@ -1,0 +1,32 @@
+module main
+import std::bytes
+
+fn take(ref data: Bytes) -> Bytes {
+  let old = data
+  data = concat(data, from_string("!"))
+  return old
+}
+
+fn part(s: String) -> Bytes {
+  print(s)
+  return from_string(s)
+}
+
+fn main() -> Int {
+  let stable = from_string("0123456789abcdef0123456789abcdef")
+  let text = concat(stable, concat(from_string("a"), concat(from_string("b"), stable)))
+  if len(text) != 66 { return 1 }
+  if to_string(text) != "0123456789abcdef0123456789abcdefab0123456789abcdef0123456789abcdef" { return 2 }
+  let v = from_string("s")
+  if true {
+    let chain = concat(v, take(v))
+    if to_string(chain) != "ss" { return 3 }
+  }
+  if to_string(v) != "s!" { return 4 }
+  let literal = concat(from_string("x"), concat(from_string(""), from_string("yz")))
+  if to_string(literal) != "xyz" { return 5 }
+  let ordered = concat(part("left"), concat(part("middle"), part("right")))
+  if to_string(ordered) != "leftmiddleright" { return 6 }
+  print("bytes-values-ok")
+  return 0
+}

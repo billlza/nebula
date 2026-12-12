@@ -5,10 +5,10 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterable
 
 
 @dataclass(frozen=True)
@@ -32,6 +32,13 @@ class ReleaseTarget:
     @property
     def archive_extension(self) -> str:
         return ".zip" if self.archive_kind == "zip" else ".tar.gz"
+
+
+RUNTIME_HEADER_PATHS = (
+    "include/runtime/bytes.hpp",
+    "include/runtime/nebula_runtime.hpp",
+    "include/runtime/region_allocator.hpp",
+)
 
 
 SUPPORTED_TARGETS = {
@@ -101,7 +108,7 @@ def sha256_file(path: Path) -> str:
 
 
 def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def staging_dir_name(version: str, target: ReleaseTarget) -> str:

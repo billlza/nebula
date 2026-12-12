@@ -13,6 +13,7 @@ cases=(
   nebula-verified-executable-lease-tests
   nebula-nir-analysis-tests
   nebula-cpp-backend-tests
+  nebula-runtime-bytes-tests
   nebula-benchmark-report-tests
   nebula-project-inputs-tests
   nebula-artifact-metadata-tests

@@ -1,0 +1,6 @@
+id = "RUN-103-bytes-value-order"
+suite = "run"
+command = "run"
+source = "fixtures/bytes_value_order.nb"
+expect_rc = 0
+expect_stdout_contains = ["left\nmiddle\nright\nbytes-values-ok"]

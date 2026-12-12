@@ -9,6 +9,7 @@
 #include <ws2tcpip.h>
 #endif
 
+#include "runtime/bytes.hpp"
 #include "runtime/region_allocator.hpp"
 
 #include <algorithm>
@@ -357,13 +358,6 @@ template <typename E>
 inline typename Result<void, E>::Err result_err_variant_move(Result<void, E>& result) {
   return std::get<typename Result<void, E>::Err>(std::move(result.data));
 }
-
-struct Bytes {
-  std::string data;
-
-  Bytes() = default;
-  explicit Bytes(std::string value) : data(std::move(value)) {}
-};
 
 #if defined(_WIN32)
 using NativeSocket = SOCKET;
@@ -2562,47 +2556,6 @@ inline Result<std::string, std::string> socket_addr_host(SocketAddr addr) {
 
 inline Result<std::int64_t, std::string> socket_addr_port_value(SocketAddr addr) {
   return socket_addr_port(std::move(addr));
-}
-
-inline Bytes bytes_from_string(std::string s) {
-  return Bytes{std::move(s)};
-}
-
-inline std::string bytes_to_string(const Bytes& b) {
-  return b.data;
-}
-
-inline bool bytes_equal_string(const Bytes& b, std::string_view text) {
-  return b.data == text;
-}
-
-inline std::int64_t bytes_len(const Bytes& b) {
-  return static_cast<std::int64_t>(b.data.size());
-}
-
-inline bool bytes_is_empty(const Bytes& b) {
-  return b.data.empty();
-}
-
-inline Bytes bytes_concat(Bytes lhs, Bytes rhs) {
-  if (lhs.data.empty()) return rhs;
-  if (rhs.data.empty()) return lhs;
-  lhs.data.reserve(lhs.data.size() + rhs.data.size());
-  lhs.data += rhs.data;
-  return lhs;
-}
-
-template <typename... Parts>
-inline Bytes bytes_concat_all(const Parts&... parts) {
-  Bytes out;
-  const std::size_t total = (static_cast<std::size_t>(parts.data.size()) + ... + std::size_t{0});
-  out.data.reserve(total);
-  (out.data.append(parts.data), ...);
-  return out;
-}
-
-inline bool bytes_equal(const Bytes& lhs, const Bytes& rhs) {
-  return lhs.data == rhs.data;
 }
 
 // Contiguous, growable vector backing std::vec::Vec<T>. The Nebula-level type

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
@@ -12,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from release_lib import (
+    RUNTIME_HEADER_PATHS,
     SUPPORTED_TARGETS,
     archive_name,
     backend_sdk_archive_name,
@@ -72,7 +72,7 @@ def _collect_git_state(repo_root: Path) -> dict[str, Any]:
         branch = _run_git(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
         dirty = bool(_run_git(repo_root, "status", "--short"))
         return {"available": True, "head": head, "branch": branch, "dirty": dirty}
-    except Exception as exc:  # pragma: no cover - defensive
+    except (OSError, subprocess.CalledProcessError, UnicodeError) as exc:
         return {"available": False, "error": str(exc)}
 
 
@@ -129,7 +129,7 @@ def _verify_archive_layout(artifact_dir: Path, version: str, repo_root: Path) ->
             continue
         try:
             members = _archive_members(archive_path)
-        except Exception as exc:
+        except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile, UnicodeError) as exc:
             results.append(CheckResult(f"archive-layout:{target_name}", False, str(exc)))
             continue
         offenders = [name for name in members if "official" in PurePosixPath(name).parts]
@@ -144,8 +144,7 @@ def _verify_archive_layout(artifact_dir: Path, version: str, repo_root: Path) ->
             continue
         required = [
             f"{root}/bin/{target.binary_name}",
-            f"{root}/include/runtime/nebula_runtime.hpp",
-            f"{root}/include/runtime/region_allocator.hpp",
+            *(f"{root}/{header}" for header in RUNTIME_HEADER_PATHS),
             f"{root}/share/nebula/std/task.nb",
             f"{root}/share/nebula/std/fs.nb",
             f"{root}/share/nebula/registry/client.py",
@@ -175,7 +174,7 @@ def _verify_archive_layout(artifact_dir: Path, version: str, repo_root: Path) ->
         return results
     try:
         members = _archive_members(backend_archive)
-    except Exception as exc:
+    except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile, UnicodeError) as exc:
         results.append(CheckResult("archive-layout:backend-sdk", False, str(exc)))
         return results
     required_backend = [
@@ -236,7 +235,7 @@ def _verify_manifest(artifact_dir: Path, version: str, repository: str) -> list[
         return [CheckResult("release-manifest", False, "release-manifest.json missing")]
     try:
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except Exception as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         return [CheckResult("release-manifest", False, f"invalid JSON: {exc}")]
 
     results: list[CheckResult] = []
@@ -345,8 +344,8 @@ def _verify_attestations(artifact_dir: Path, version: str, repository: str) -> l
         cmd = [gh, "attestation", "verify", str(subject), "--repo", repository, "--signer-workflow", signer, "--bundle", str(bundle)]
         if predicate_type:
             cmd.extend(["--predicate-type", predicate_type])
-        proc = subprocess.run(cmd, capture_output=True, text=True)
-        detail = proc.stdout.strip() or proc.stderr.strip() or "ok"
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        detail = proc.stdout.strip() or proc.stderr.strip() or ("ok" if not proc.returncode else f"exit {proc.returncode}")
         checks.append(CheckResult(label, proc.returncode == 0, detail))
 
     for target_name, target in SUPPORTED_TARGETS.items():

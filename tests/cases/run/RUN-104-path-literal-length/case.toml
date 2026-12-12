@@ -1,0 +1,49 @@
+id = "RUN-104-path-literal-length"
+suite = "run"
+description = "Literal and dynamic paths must preserve the same bytes, including embedded zeros"
+source = "work/paths.nb"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 - <<'ENDSOURCE'
+from pathlib import Path
+Path("work/paths.nb").write_bytes(b"""module main
+import std::bytes
+import std::http
+
+fn get_method() -> Method { return Get }
+
+fn main() -> Int {
+  let raw = concat(from_string("x\x00"), from_string("7"))
+  if len(raw) != 3 || to_string(raw) != "x\x007" { return 1 }
+  let full = "/story\x007"
+  let sample = Request(get_method(), full, raw)
+  if !path_matches(full, sample) { return 6 }
+  if !path_matches("/story\x007", sample) { print("full literal mismatch") return 2 }
+  let item = Request(get_method(), "/book/42/chapter\x007", raw)
+  if !path_matches("/book/:id/chapter\x007", item) { print("suffix literal mismatch") return 3 }
+  match route_param1("/book/:id/chapter\x007", item) {
+    Ok(id) => { if id != "42" { return 4 } }
+    Err(msg) => { print(msg) return 5 }
+  }
+  let alt = Request(get_method(), "/book\x007/42", raw)
+  if !path_matches("/book\x007/:id", alt) { return 7 }
+  match route_param1("/book\x007/:id", alt) {
+    Ok(id) => { if id != "42" { return 8 } }
+    Err(msg) => { print(msg) return 9 }
+  }
+  print("literal-values-ok")
+  return 0
+}
+""")
+ENDSOURCE
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+expect_rc = 0
+expect_stdout_contains = ["literal-values-ok"]

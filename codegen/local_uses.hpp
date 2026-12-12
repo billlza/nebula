@@ -78,6 +78,11 @@ public:
     return it != uses_.end() && it->second.assigned;
   }
 
+  bool immutable_local(nir::VarId id) const {
+    const auto it = uses_.find(id);
+    return it != uses_.end() && it->second.declared_in && !it->second.assigned;
+  }
+
   bool parse_only(nir::VarId id) const {
     const auto it = uses_.find(id);
     return it != uses_.end() && it->second.last_read && !it->second.assigned &&
