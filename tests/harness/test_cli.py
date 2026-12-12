@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_ROOT = REPO_ROOT / "tests"
@@ -95,7 +94,10 @@ class FailOnSkipCliTests(unittest.TestCase):
                 "--filter",
                 "BLD-017-*",
                 "--binary",
-                sys.executable,
+                # Preparation validates and copies this input before checking
+                # the missing root. Hosted Python may be group/world writable.
+                # Use the same system shell the POSIX fixture requires.
+                "/bin/sh",
                 "--report",
                 "json",
                 "--text-out",
@@ -121,7 +123,9 @@ class FailOnSkipCliTests(unittest.TestCase):
             self.assertEqual("infrastructure_error", payload[0]["status"])
             self.assertIn("missing-toolchain", payload[0]["infrastructure_error"])
             for name in ("report.txt", "report.json", "report.xml"):
-                self.assertTrue((report_root / name).is_file(), name)
+                report = report_root / name
+                self.assertTrue(report.is_file(), name)
+                self.assertIn("missing-toolchain", report.read_text(encoding="utf-8"), name)
 
 
 if __name__ == "__main__":
