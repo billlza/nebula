@@ -30,6 +30,7 @@ typedef enum {
 
 void *OQS_MEM_aligned_alloc(size_t alignment, size_t size);
 void OQS_MEM_aligned_free(void *ptr);
+void OQS_MEM_aligned_secure_free(void *ptr, size_t length);
 void OQS_randombytes(uint8_t *random_array, size_t bytes_to_read);
 
 #if defined(__cplusplus)

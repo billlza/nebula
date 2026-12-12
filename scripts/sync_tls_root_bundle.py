@@ -10,7 +10,7 @@ from pathlib import Path
 SOURCE_ASSET_RE = re.compile(r"(^\s*- pinned source asset: `)([^`]+)(`)$", re.MULTILINE)
 PINNED_SHA_RE = re.compile(r"(^\s*- pinned SHA256: `)([0-9a-f]{64})(`)$", re.MULTILINE)
 MOZILLA_UPDATED_RE = re.compile(
-    r"^## Certificate data from Mozilla last updated on: (.+)$", re.MULTILINE
+    r"^## Certificate data from Mozilla as of: (.+)$", re.MULTILINE
 )
 
 

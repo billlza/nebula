@@ -28,7 +28,7 @@ The strongest Nebula-owned assets today are:
 - an experimental primitive-only, clang-backed `x86_64-unknown-none` object path with a fail-closed
   NIR allowlist, ELF audit, content digest, explicit immutable toolchain snapshot, and transactional
   publication
-- a strict Limine v12.3.2 protocol/ABI candidate with content-addressed vendored protocol bytes and
+- a strict Limine v12.11.3 protocol/ABI candidate with content-addressed vendored protocol bytes and
   separate image `_start` / versioned payload entry ownership; full toolchain/link/boot closure is
   still missing
 - project/workspace/package tooling, formatter, explain, LSP, and contract tests

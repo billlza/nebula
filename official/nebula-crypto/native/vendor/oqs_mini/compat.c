@@ -1,3 +1,7 @@
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <oqs/common.h>
 
 #include <errno.h>
@@ -21,6 +25,15 @@ void *OQS_MEM_aligned_alloc(size_t alignment, size_t size) {
 
 void OQS_MEM_aligned_free(void *ptr) {
   free(ptr);
+}
+
+// liboqs common.c uses a volatile function pointer for its portable
+// cleanse implementation to keep this write observable before free.
+void OQS_MEM_aligned_secure_free(void *ptr, size_t length) {
+  if (ptr == NULL) return;
+  static void *(*volatile cleanse)(void *, int, size_t) = memset;
+  cleanse(ptr, 0, length);
+  OQS_MEM_aligned_free(ptr);
 }
 
 void OQS_randombytes(uint8_t *random_array, size_t bytes_to_read) {

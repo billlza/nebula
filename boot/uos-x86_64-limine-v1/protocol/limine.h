@@ -63,7 +63,7 @@ struct limine_file {
     LIMINE_PTR(char *) string;
     uint32_t media_type;
     uint32_t unused;
-    uint32_t tftp_ip;
+    uint8_t tftp_ipv4[4];
     uint32_t tftp_port;
     uint32_t partition_index;
     uint32_t mbr_disk_id;
@@ -159,6 +159,11 @@ struct limine_hhdm_request {
 
 #define LIMINE_FRAMEBUFFER_RGB 1
 
+#define LIMINE_FRAMEBUFFER_ROTATE_0 0
+#define LIMINE_FRAMEBUFFER_ROTATE_90 1
+#define LIMINE_FRAMEBUFFER_ROTATE_180 2
+#define LIMINE_FRAMEBUFFER_ROTATE_270 3
+
 struct limine_video_mode {
     uint64_t pitch;
     uint64_t width;
@@ -192,6 +197,8 @@ struct limine_framebuffer {
     /* Response revision 1 */
     uint64_t mode_count;
     LIMINE_PTR(struct limine_video_mode **) modes;
+    /* Response revision 2 */
+    uint64_t upright_rotation;
 };
 
 struct limine_framebuffer_response {
@@ -292,7 +299,7 @@ struct limine_mp_info;
 
 typedef void (*limine_goto_address)(struct limine_mp_info *);
 
-#if defined (__x86_64__) || defined (__i386__)
+#if defined (__x86_64__) || defined (__i386__) || defined(_M_X64) || defined(_M_AMD64) || defined(_M_IX86)
 
 #define LIMINE_MP_RESPONSE_X86_64_X2APIC (1 << 0)
 
@@ -312,7 +319,7 @@ struct limine_mp_response {
     LIMINE_PTR(struct limine_mp_info **) cpus;
 };
 
-#elif defined (__aarch64__)
+#elif defined (__aarch64__) || defined(_M_ARM64)
 
 struct limine_mp_info {
     uint32_t processor_id;
@@ -660,6 +667,23 @@ struct limine_tsc_frequency_request {
     uint64_t id[4];
     uint64_t revision;
     LIMINE_PTR(struct limine_tsc_frequency_response *) response;
+};
+
+/* Entropy */
+
+#define LIMINE_ENTROPY_REQUEST_ID { LIMINE_COMMON_MAGIC, 0x65ea80255d5682c5, 0x9117240723f493eb }
+
+struct limine_entropy_response {
+    uint64_t revision;
+    uint64_t value_count;
+    LIMINE_PTR(uint64_t *) values;
+};
+
+struct limine_entropy_request {
+    uint64_t id[4];
+    uint64_t revision;
+    LIMINE_PTR(struct limine_entropy_response *) response;
+    uint64_t value_count;
 };
 
 #ifdef __cplusplus

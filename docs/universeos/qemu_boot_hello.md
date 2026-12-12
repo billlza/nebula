@@ -22,14 +22,18 @@ Limine protocol, tool, or image failure must remain an explicit failure.
 all compiler, linker, bootloader, and image-tool inputs. The repository-owned protocol/ABI candidate
 at `boot/uos-x86_64-limine-v1/contract.manifest` now fixes:
 
-- Limine release tag `v12.3.2`, tag object
-  `5e6ef2a0ae7afcd863639b78aee1dbb6cacf1b45`, and peeled commit
-  `8c8a688776735b2b2d12683a032e442583d361db`
+- Limine release tag `v12.11.3`, tag object
+  `723d655ddfca03dcdf613962d290c636fd4babcd`, and peeled commit
+  `7166c8600f2aba95b4ea171f4cf4131515f8ea1e`
 - the release bootstrap-pinned `limine-protocol` commit
-  `5b9d13e557590d8eab93fa7449bdd1d7ed72ba8c`
+  `877c2d4c50e170575f8b8e7fbf7b8fa89b1dc157`
 - exact vendored `limine.h` and license byte counts, SHA-256 digests, and 0BSD license identity
 - base revision 6, start/end request markers, explicit support check, image `_start`, versioned
   payload entry, high-half floor, 64 KiB minimum stack, and restricted x86-64 System V ABI
+
+The v12.11.3 header names the TFTP IPv4 field `tftp_ipv4` and adds framebuffer
+rotation and entropy declarations. No request for these extensions is enabled
+by this pin. Base revision 6, the entry ABI and the planned gate status are unchanged.
 
 The candidate is strict but intentionally insufficient to promote the gate: exact supported
 `clang`/`ld.lld`, Limine binary, QEMU, and image-assembly identities and their cross-compatibility

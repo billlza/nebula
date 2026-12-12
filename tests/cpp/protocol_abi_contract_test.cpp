@@ -197,14 +197,14 @@ bool test_canonical_contract(std::string_view manifest) {
 
   ok &=
     expect(contract.limine.release_repository == "https://github.com/Limine-Bootloader/Limine" &&
-             contract.limine.release_tag == "v12.3.2" &&
-             contract.limine.release_tag_object == "5e6ef2a0ae7afcd863639b78aee1dbb6cacf1b45" &&
-             contract.limine.release_commit == "8c8a688776735b2b2d12683a032e442583d361db",
+             contract.limine.release_tag == "v12.11.3" &&
+             contract.limine.release_tag_object == "723d655ddfca03dcdf613962d290c636fd4babcd" &&
+             contract.limine.release_commit == "7166c8600f2aba95b4ea171f4cf4131515f8ea1e",
            "Limine release identity changed");
   ok &= expect(contract.limine.protocol_repository ==
                    "https://github.com/Limine-Bootloader/limine-protocol" &&
-                 contract.limine.protocol_commit == "5b9d13e557590d8eab93fa7449bdd1d7ed72ba8c",
-               "manifest is not using the v12.3.2 bootstrap-pinned protocol commit");
+                 contract.limine.protocol_commit == "877c2d4c50e170575f8b8e7fbf7b8fa89b1dc157",
+               "manifest is not using the v12.11.3 bootstrap-pinned protocol commit");
   ok &= expect(contract.limine.base_revision == UINT64_C(6) &&
                  contract.limine.base_revision_support_check ==
                    nebula::boot::LimineBaseRevisionSupportCheck::Qword2EqualsZero &&
@@ -396,41 +396,41 @@ bool test_value_and_path_validation(std::string_view canonical) {
   ok &= expect_parse_error(
     replace_once(
       std::string(canonical),
-      "limine_header_sha256=276db60a383509287d65f14e3f73b28f2258eda923f0d29a8848512db883fc5b",
-      "limine_header_sha256=276DB60A383509287D65F14E3F73B28F2258EDA923F0D29A8848512DB883FC5B"),
+      "limine_header_sha256=bd2fa78d45353725952d7f9bd1fec17e3e19e4721af95f961d4d6b9285a1ffeb",
+      "limine_header_sha256=BD2FA78D45353725952D7F9BD1FEC17E3E19E4721AF95F961D4D6B9285A1FFEB"),
     ProtocolAbiContractErrorCode::InvalidDigest, "uppercase digest", 49U, "limine_header_sha256");
   ok &= expect_parse_error(
     replace_once(
       std::string(canonical),
-      "limine_header_sha256=276db60a383509287d65f14e3f73b28f2258eda923f0d29a8848512db883fc5b",
-      "limine_header_sha256=276db60a383509287d65f14e3f73b28f2258eda923f0d29a8848512db883fc5"),
+      "limine_header_sha256=bd2fa78d45353725952d7f9bd1fec17e3e19e4721af95f961d4d6b9285a1ffeb",
+      "limine_header_sha256=bd2fa78d45353725952d7f9bd1fec17e3e19e4721af95f961d4d6b9285a1ffe"),
     ProtocolAbiContractErrorCode::InvalidDigest, "short digest", 49U, "limine_header_sha256");
   ok &= expect_parse_error(
     replace_once(
       std::string(canonical),
-      "limine_header_sha256=276db60a383509287d65f14e3f73b28f2258eda923f0d29a8848512db883fc5b",
+      "limine_header_sha256=bd2fa78d45353725952d7f9bd1fec17e3e19e4721af95f961d4d6b9285a1ffeb",
       "limine_header_sha256=0000000000000000000000000000000000000000000000000000000000000000"),
     ProtocolAbiContractErrorCode::InvalidValue, "wrong canonical digest", 49U,
     "limine_header_sha256");
   ok &= expect_parse_error(
     replace_once(std::string(canonical),
-                 "limine_protocol_commit=5b9d13e557590d8eab93fa7449bdd1d7ed72ba8c",
-                 "limine_protocol_commit=5B9D13E557590D8EAB93FA7449BDD1D7ED72BA8C"),
+                 "limine_protocol_commit=877c2d4c50e170575f8b8e7fbf7b8fa89b1dc157",
+                 "limine_protocol_commit=877C2D4C50E170575F8B8E7FBF7B8FA89B1DC157"),
     ProtocolAbiContractErrorCode::InvalidGitObjectId, "uppercase Git object ID", 30U,
     "limine_protocol_commit");
   ok &= expect_parse_error(
     replace_once(std::string(canonical),
-                 "limine_protocol_commit=5b9d13e557590d8eab93fa7449bdd1d7ed72ba8c",
-                 "limine_protocol_commit=5b9d13e557590d8eab93fa7449bdd1d7ed72ba8"),
+                 "limine_protocol_commit=877c2d4c50e170575f8b8e7fbf7b8fa89b1dc157",
+                 "limine_protocol_commit=877c2d4c50e170575f8b8e7fbf7b8fa89b1dc15"),
     ProtocolAbiContractErrorCode::InvalidGitObjectId, "short Git object ID", 30U,
     "limine_protocol_commit");
   ok &= expect_parse_error(
     replace_once(std::string(canonical),
-                 "limine_protocol_commit=5b9d13e557590d8eab93fa7449bdd1d7ed72ba8c",
+                 "limine_protocol_commit=877c2d4c50e170575f8b8e7fbf7b8fa89b1dc157",
                  "limine_protocol_commit=0000000000000000000000000000000000000000"),
     ProtocolAbiContractErrorCode::InvalidValue, "wrong canonical Git object ID", 30U,
     "limine_protocol_commit");
-  ok &= expect_parse_error(replace_once(std::string(canonical), "limine_header_size=17225",
+  ok &= expect_parse_error(replace_once(std::string(canonical), "limine_header_size=17928",
                                         "limine_header_size=18446744073709551616"),
                            ProtocolAbiContractErrorCode::NonCanonicalNumber,
                            "overflowing decimal size", 48U, "limine_header_size");
@@ -459,8 +459,8 @@ bool test_value_and_path_validation(std::string_view canonical) {
                                         "minimum_boot_stack_bytes=65537"),
                            ProtocolAbiContractErrorCode::InvalidValue, "wrong canonical stack size",
                            18U, "minimum_boot_stack_bytes");
-  ok &= expect_parse_error(replace_once(std::string(canonical), "limine_release_tag=v12.3.2",
-                                        "limine_release_tag=v12.3.3"),
+  ok &= expect_parse_error(replace_once(std::string(canonical), "limine_release_tag=v12.11.3",
+                                        "limine_release_tag=v12.11.2"),
                            ProtocolAbiContractErrorCode::InvalidValue,
                            "wrong but syntactically valid release tag", 26U, "limine_release_tag");
   ok &= expect_parse_error(

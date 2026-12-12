@@ -133,7 +133,7 @@ proof of a complete freestanding codegen/runtime surface.
 Freestanding support must not be promoted until all of these gates exist:
 
 - object-file generation gate for `x86_64-unknown-none` (experimental prerequisite exists)
-- pinned boot protocol/ABI/toolchain contract (a strict Limine v12.3.2 protocol/ABI candidate now
+- pinned boot protocol/ABI/toolchain contract (a strict Limine v12.11.3 protocol/ABI candidate now
   exists under `boot/uos-x86_64-limine-v1`; exact linker/image-tool closure remains incomplete)
 - linked-kernel ELF smoke that proves segment/section placement, entry, protocol markers, W^X, and
   provenance

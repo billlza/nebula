@@ -4,8 +4,7 @@
 #include "runtime/nebula_runtime.hpp"
 
 #include "blake3.h"
-#include "mbedtls_private_prefix.h"
-#include "mbedtls/chachapoly.h"
+#include "mbedtls_private_chachapoly.h"
 
 #include <array>
 #include <cstdint>
@@ -435,25 +434,19 @@ RtResult<RtBytes> chacha20_poly1305_seal_result(const RtBytes& key_bytes,
   try {
     std::string out;
     out.assign(plaintext.data.size() + NEBULA_CRYPTO_CHACHA20_POLY1305_TAG_BYTES, '\0');
-    mbedtls_chachapoly_context ctx;
-    mbedtls_chachapoly_init(&ctx);
-    const int setkey_rc = mbedtls_chachapoly_setkey(
-        &ctx, reinterpret_cast<const unsigned char*>(key_owner.data()));
-    if (setkey_rc != 0) {
-      mbedtls_chachapoly_free(&ctx);
+    const auto seal_rc = nebula_crypto_chachapoly_seal(
+        reinterpret_cast<const std::uint8_t*>(key_owner.data()),
+        reinterpret_cast<const std::uint8_t*>(nonce_bytes.data.data()),
+        reinterpret_cast<const std::uint8_t*>(aad.data.data()),
+        aad.data.size(),
+        reinterpret_cast<const std::uint8_t*>(plaintext.data.data()),
+        plaintext.data.size(),
+        reinterpret_cast<std::uint8_t*>(out.data()));
+    if (seal_rc == NEBULA_CHACHAPOLY_KEY_ERROR) {
+      secure_zeroize(out.data(), out.size());
       return make_err<RtBytes>("chacha20_poly1305 setkey failed");
     }
-    const int seal_rc = mbedtls_chachapoly_encrypt_and_tag(
-        &ctx,
-        plaintext.data.size(),
-        reinterpret_cast<const unsigned char*>(nonce_bytes.data.data()),
-        reinterpret_cast<const unsigned char*>(aad.data.data()),
-        aad.data.size(),
-        reinterpret_cast<const unsigned char*>(plaintext.data.data()),
-        reinterpret_cast<unsigned char*>(out.data()),
-        reinterpret_cast<unsigned char*>(out.data() + plaintext.data.size()));
-    mbedtls_chachapoly_free(&ctx);
-    if (seal_rc != 0) {
+    if (seal_rc != NEBULA_CHACHAPOLY_OK) {
       secure_zeroize(out.data(), out.size());
       return make_err<RtBytes>("chacha20_poly1305 seal failed");
     }
@@ -482,29 +475,23 @@ RtResult<RtBytes> chacha20_poly1305_open_result(const RtBytes& key_bytes,
   try {
     std::string out;
     out.assign(body_len, '\0');
-    mbedtls_chachapoly_context ctx;
-    mbedtls_chachapoly_init(&ctx);
-    const int setkey_rc = mbedtls_chachapoly_setkey(
-        &ctx, reinterpret_cast<const unsigned char*>(key_owner.data()));
-    if (setkey_rc != 0) {
-      mbedtls_chachapoly_free(&ctx);
+    const auto open_rc = nebula_crypto_chachapoly_open(
+        reinterpret_cast<const std::uint8_t*>(key_owner.data()),
+        reinterpret_cast<const std::uint8_t*>(nonce_bytes.data.data()),
+        reinterpret_cast<const std::uint8_t*>(aad.data.data()),
+        aad.data.size(),
+        reinterpret_cast<const std::uint8_t*>(ciphertext.data.data()),
+        body_len,
+        reinterpret_cast<std::uint8_t*>(out.data()));
+    if (open_rc == NEBULA_CHACHAPOLY_KEY_ERROR) {
+      secure_zeroize(out.data(), out.size());
       return make_err<RtBytes>("chacha20_poly1305 setkey failed");
     }
-    const int open_rc = mbedtls_chachapoly_auth_decrypt(
-        &ctx,
-        body_len,
-        reinterpret_cast<const unsigned char*>(nonce_bytes.data.data()),
-        reinterpret_cast<const unsigned char*>(aad.data.data()),
-        aad.data.size(),
-        reinterpret_cast<const unsigned char*>(ciphertext.data.data() + body_len),
-        reinterpret_cast<const unsigned char*>(ciphertext.data.data()),
-        reinterpret_cast<unsigned char*>(out.data()));
-    mbedtls_chachapoly_free(&ctx);
-    if (open_rc == MBEDTLS_ERR_CHACHAPOLY_AUTH_FAILED) {
+    if (open_rc == NEBULA_CHACHAPOLY_AUTH_FAILED) {
       secure_zeroize(out.data(), out.size());
       return make_err<RtBytes>("chacha20_poly1305 authentication failed");
     }
-    if (open_rc != 0) {
+    if (open_rc != NEBULA_CHACHAPOLY_OK) {
       secure_zeroize(out.data(), out.size());
       return make_err<RtBytes>("chacha20_poly1305 open failed");
     }

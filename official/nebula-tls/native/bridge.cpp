@@ -3,16 +3,14 @@
 
 #include "runtime/nebula_runtime.hpp"
 
-#include <mbedtls/ctr_drbg.h>
 #include <mbedtls/debug.h>
-#include <mbedtls/entropy.h>
 #include <mbedtls/error.h>
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/pk.h>
-#include <mbedtls/sha256.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509.h>
 #include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -88,19 +86,6 @@ struct TlsClientConfigState {
   std::shared_ptr<TlsClientIdentityState> client_identity;
   std::shared_ptr<TlsVersionPolicyState> version_policy;
   std::shared_ptr<TlsAlpnPolicyState> alpn_policy;
-  mbedtls_entropy_context entropy;
-  mbedtls_ctr_drbg_context ctr_drbg;
-  std::string personal;
-
-  TlsClientConfigState() {
-    mbedtls_entropy_init(&entropy);
-    mbedtls_ctr_drbg_init(&ctr_drbg);
-  }
-
-  ~TlsClientConfigState() {
-    mbedtls_ctr_drbg_free(&ctr_drbg);
-    mbedtls_entropy_free(&entropy);
-  }
 };
 
 struct TlsTransportInfo {
@@ -202,19 +187,6 @@ struct TlsServerConfigState {
   std::shared_ptr<TlsVersionPolicyState> version_policy;
   std::shared_ptr<TlsAlpnPolicyState> alpn_policy;
   TlsServerClientAuthMode client_auth_mode = TlsServerClientAuthMode::Disabled;
-  mbedtls_entropy_context entropy;
-  mbedtls_ctr_drbg_context ctr_drbg;
-  std::string personal;
-
-  TlsServerConfigState() {
-    mbedtls_entropy_init(&entropy);
-    mbedtls_ctr_drbg_init(&ctr_drbg);
-  }
-
-  ~TlsServerConfigState() {
-    mbedtls_ctr_drbg_free(&ctr_drbg);
-    mbedtls_entropy_free(&entropy);
-  }
 };
 
 struct TlsServerListenerState {
@@ -321,23 +293,15 @@ std::string mbedtls_error_string(int rc) {
   return std::string(buffer);
 }
 
-Result<void, std::string> seed_rng(mbedtls_entropy_context& entropy,
-                                   mbedtls_ctr_drbg_context& ctr_drbg,
-                                   std::string_view personal) {
-  const int rc = mbedtls_ctr_drbg_seed(&ctr_drbg,
-                                       mbedtls_entropy_func,
-                                       &entropy,
-                                       reinterpret_cast<const unsigned char*>(personal.data()),
-                                       personal.size());
-  if (rc != 0) {
-    return nebula::rt::err_void_result("mbedtls_ctr_drbg_seed failed: " + mbedtls_error_string(rc));
-  }
-  return nebula::rt::ok_void_result();
-}
-
 Result<void, std::string> parse_certificate_chain(mbedtls_x509_crt& chain,
                                                   std::string_view pem_text,
                                                   std::string_view source_name) {
+  // All trust stores and identities enter here before parsing any keys. PSA owns
+  // the process-wide RNG and key slots, so no individual stream tears them down.
+  const psa_status_t status = psa_crypto_init();
+  if (status != PSA_SUCCESS) {
+    return nebula::rt::err_void_result("psa_crypto_init failed: " + mbedtls_error_string(status));
+  }
   std::string pem(pem_text);
   pem.push_back('\0');
   const int rc = mbedtls_x509_crt_parse(&chain,
@@ -356,7 +320,6 @@ Result<void, std::string> parse_certificate_chain(mbedtls_x509_crt& chain,
 }
 
 Result<void, std::string> parse_private_key(mbedtls_pk_context& private_key,
-                                            mbedtls_ctr_drbg_context& ctr_drbg,
                                             std::string_view pem_text,
                                             std::string_view source_name) {
   std::string pem(pem_text);
@@ -365,9 +328,7 @@ Result<void, std::string> parse_private_key(mbedtls_pk_context& private_key,
                                       reinterpret_cast<const unsigned char*>(pem.data()),
                                       pem.size(),
                                       nullptr,
-                                      0,
-                                      mbedtls_ctr_drbg_random,
-                                      &ctr_drbg);
+                                      0);
   if (rc != 0) {
     return nebula::rt::err_void_result("mbedtls_pk_parse_key failed for " +
                                        std::string(source_name) + ": " + mbedtls_error_string(rc));
@@ -400,76 +361,32 @@ Result<TlsTrustStore, std::string> make_trust_store_from_pem(std::string_view pe
 Result<TlsClientIdentity, std::string> make_client_identity_from_pem(std::string_view certificate_pem,
                                                                      std::string_view private_key_pem) {
   auto state = std::make_shared<TlsClientIdentityState>();
-  mbedtls_entropy_context entropy;
-  mbedtls_ctr_drbg_context ctr_drbg;
-  mbedtls_entropy_init(&entropy);
-  mbedtls_ctr_drbg_init(&ctr_drbg);
-  auto cleanup = [&]() {
-    mbedtls_ctr_drbg_free(&ctr_drbg);
-    mbedtls_entropy_free(&entropy);
-  };
-  auto seeded = seed_rng(entropy, ctr_drbg, "nebula-tls-client-identity");
-  if (result_is_err(seeded)) {
-    const auto message =
-        result_err_move(seeded);
-    cleanup();
-    return err_result<TlsClientIdentity>(message);
-  }
   auto parsed_cert =
       parse_certificate_chain(state->certificate_chain, certificate_pem, "provided client certificate");
   if (result_is_err(parsed_cert)) {
-    const auto message =
-        result_err_move(parsed_cert);
-    cleanup();
-    return err_result<TlsClientIdentity>(message);
+    return err_result<TlsClientIdentity>(result_err_move(parsed_cert));
   }
   auto parsed_key =
-      parse_private_key(state->private_key, ctr_drbg, private_key_pem, "provided client private key");
+      parse_private_key(state->private_key, private_key_pem, "provided client private key");
   if (result_is_err(parsed_key)) {
-    const auto message =
-        result_err_move(parsed_key);
-    cleanup();
-    return err_result<TlsClientIdentity>(message);
+    return err_result<TlsClientIdentity>(result_err_move(parsed_key));
   }
-  cleanup();
   return nebula::rt::ok_result(TlsClientIdentity{std::move(state)});
 }
 
 Result<TlsServerIdentity, std::string> make_server_identity_from_pem(std::string_view certificate_pem,
                                                                      std::string_view private_key_pem) {
   auto state = std::make_shared<TlsServerIdentityState>();
-  mbedtls_entropy_context entropy;
-  mbedtls_ctr_drbg_context ctr_drbg;
-  mbedtls_entropy_init(&entropy);
-  mbedtls_ctr_drbg_init(&ctr_drbg);
-  auto cleanup = [&]() {
-    mbedtls_ctr_drbg_free(&ctr_drbg);
-    mbedtls_entropy_free(&entropy);
-  };
-  auto seeded = seed_rng(entropy, ctr_drbg, "nebula-tls-server-identity");
-  if (result_is_err(seeded)) {
-    const auto message =
-        result_err_move(seeded);
-    cleanup();
-    return err_result<TlsServerIdentity>(message);
-  }
   auto parsed_cert =
       parse_certificate_chain(state->certificate_chain, certificate_pem, "provided server certificate");
   if (result_is_err(parsed_cert)) {
-    const auto message =
-        result_err_move(parsed_cert);
-    cleanup();
-    return err_result<TlsServerIdentity>(message);
+    return err_result<TlsServerIdentity>(result_err_move(parsed_cert));
   }
   auto parsed_key =
-      parse_private_key(state->private_key, ctr_drbg, private_key_pem, "provided server private key");
+      parse_private_key(state->private_key, private_key_pem, "provided server private key");
   if (result_is_err(parsed_key)) {
-    const auto message =
-        result_err_move(parsed_key);
-    cleanup();
-    return err_result<TlsServerIdentity>(message);
+    return err_result<TlsServerIdentity>(result_err_move(parsed_key));
   }
-  cleanup();
   return nebula::rt::ok_result(TlsServerIdentity{std::move(state)});
 }
 
@@ -494,12 +411,6 @@ Result<std::shared_ptr<TlsClientConfigState>, std::string> make_client_config_st
   state->trust_store = trust_store;
   state->version_policy = default_version_policy_state();
   state->alpn_policy = default_alpn_policy_state();
-  state->personal = "nebula-tls-client";
-  auto seeded = seed_rng(state->entropy, state->ctr_drbg, state->personal);
-  if (result_is_err(seeded)) {
-    return err_result<std::shared_ptr<TlsClientConfigState>>(
-        result_err_move(seeded));
-  }
   return nebula::rt::ok_result(std::move(state));
 }
 
@@ -529,12 +440,6 @@ Result<std::shared_ptr<TlsServerConfigState>, std::string> make_server_config_st
   state->server_identity = identity;
   state->version_policy = default_version_policy_state();
   state->alpn_policy = default_alpn_policy_state();
-  state->personal = "nebula-tls-server";
-  auto seeded = seed_rng(state->entropy, state->ctr_drbg, state->personal);
-  if (result_is_err(seeded)) {
-    return err_result<std::shared_ptr<TlsServerConfigState>>(
-        result_err_move(seeded));
-  }
   return nebula::rt::ok_result(std::move(state));
 }
 
@@ -644,11 +549,21 @@ std::string hex_encode_lower(const unsigned char* bytes, std::size_t size) {
   return out;
 }
 
-std::string peer_fingerprint_sha256_text(const mbedtls_x509_crt* peer_cert) {
-  if (peer_cert == nullptr || peer_cert->raw.p == nullptr || peer_cert->raw.len == 0) return "";
-  unsigned char digest[32];
-  if (mbedtls_sha256(peer_cert->raw.p, peer_cert->raw.len, digest, 0) != 0) return "";
-  return hex_encode_lower(digest, sizeof(digest));
+Result<std::string, std::string> peer_fingerprint_sha256_text(const mbedtls_x509_crt& cert) {
+  if (cert.raw.p == nullptr || cert.raw.len == 0) {
+    return err_result<std::string>("tls peer certificate has no DER data");
+  }
+  unsigned char digest[PSA_HASH_LENGTH(PSA_ALG_SHA_256)];
+  std::size_t length = 0;
+  const psa_status_t status =
+      psa_hash_compute(PSA_ALG_SHA_256, cert.raw.p, cert.raw.len, digest, sizeof(digest), &length);
+  if (status != PSA_SUCCESS) {
+    return err_result<std::string>("tls peer fingerprint failed: " + mbedtls_error_string(status));
+  }
+  if (length != sizeof(digest)) {
+    return err_result<std::string>("tls peer fingerprint has an invalid SHA-256 length");
+  }
+  return nebula::rt::ok_result(hex_encode_lower(digest, length));
 }
 
 std::string peer_ip_san_text(const mbedtls_x509_subject_alternative_name& san) {
@@ -784,10 +699,17 @@ nebula::rt::JsonValue peer_san_claims_json(const mbedtls_x509_crt* peer_cert) {
                                   nebula::rt::json_array_build(std::move(uris)));
 }
 
-nebula::rt::JsonValue peer_cert_chain_debug_json(const mbedtls_x509_crt* peer_cert) {
+Result<nebula::rt::JsonValue, std::string> peer_cert_chain_debug_json(
+    const mbedtls_x509_crt* peer_cert, std::string& leaf_fingerprint) {
   auto builder = nebula::rt::json_array_builder();
   std::int64_t index = 0;
   for (const auto* current = peer_cert; current != nullptr; current = current->next) {
+    auto digest = peer_fingerprint_sha256_text(*current);
+    if (result_is_err(digest)) {
+      return err_result<nebula::rt::JsonValue>(result_err_move(digest));
+    }
+    auto fingerprint = result_ok_move(digest);
+    if (current == peer_cert) leaf_fingerprint = fingerprint;
     builder = nebula::rt::json_array_push(
         std::move(builder),
         nebula::rt::json_object7("index",
@@ -801,28 +723,28 @@ nebula::rt::JsonValue peer_cert_chain_debug_json(const mbedtls_x509_crt* peer_ce
                                  "validity",
                                  peer_cert_validity_json(current),
                                  "fingerprint_sha256",
-                                 nebula::rt::json_string_value(peer_fingerprint_sha256_text(current)),
+                                 nebula::rt::json_string_value(std::move(fingerprint)),
                                  "san_claims",
                                  peer_san_claims_json(current)));
     ++index;
   }
-  return nebula::rt::json_array_build(std::move(builder));
+  return nebula::rt::ok_result(nebula::rt::json_array_build(std::move(builder)));
 }
 
-nebula::rt::JsonValue peer_identity_debug_json(const mbedtls_x509_crt* peer_cert, bool peer_verified) {
-  if (peer_cert == nullptr) return nebula::rt::json_null_value();
+nebula::rt::JsonValue peer_identity_debug_json(const TlsTransportInfo& info,
+                                               nebula::rt::JsonValue chain) {
   return nebula::rt::json_object6("present",
                                   nebula::rt::json_bool_value(true),
                                   "verified",
-                                  nebula::rt::json_bool_value(peer_verified),
+                                  nebula::rt::json_bool_value(info.peer_verified),
                                   "subject",
-                                  nebula::rt::json_string_value(peer_subject_text(peer_cert)),
+                                  nebula::rt::json_string_value(info.peer_subject),
                                   "fingerprint_sha256",
-                                  nebula::rt::json_string_value(peer_fingerprint_sha256_text(peer_cert)),
+                                  nebula::rt::json_string_value(info.peer_fingerprint_sha256),
                                   "san_claims",
-                                  peer_san_claims_json(peer_cert),
+                                  info.peer_san_claims,
                                   "chain",
-                                  peer_cert_chain_debug_json(peer_cert));
+                                  std::move(chain));
 }
 
 std::string tls_version_text(const mbedtls_ssl_context& ssl) {
@@ -837,18 +759,24 @@ std::string alpn_protocol_text(const mbedtls_ssl_context& ssl) {
   return std::string(value);
 }
 
-void fill_transport_info(TlsTransportInfo& out,
-                         const mbedtls_ssl_context& ssl,
-                         bool peer_verified,
-                         const mbedtls_x509_crt* peer_cert) {
+Result<void, std::string> fill_transport_info(TlsTransportInfo& out,
+                                              const mbedtls_ssl_context& ssl,
+                                              bool peer_verified,
+                                              const mbedtls_x509_crt* peer_cert) {
   out.peer_certificate_present = peer_cert != nullptr;
   out.peer_verified = peer_verified;
   out.peer_subject = peer_subject_text(peer_cert);
-  out.peer_fingerprint_sha256 = peer_fingerprint_sha256_text(peer_cert);
   out.peer_san_claims = peer_san_claims_json(peer_cert);
-  out.peer_identity_debug = peer_identity_debug_json(peer_cert, peer_verified);
+  if (peer_cert != nullptr) {
+    auto chain = peer_cert_chain_debug_json(peer_cert, out.peer_fingerprint_sha256);
+    if (result_is_err(chain)) {
+      return nebula::rt::err_void_result(result_err_move(chain));
+    }
+    out.peer_identity_debug = peer_identity_debug_json(out, result_ok_move(chain));
+  }
   out.tls_version = tls_version_text(ssl);
   out.alpn_protocol = alpn_protocol_text(ssl);
+  return nebula::rt::ok_void_result();
 }
 
 template <typename StreamState>
@@ -1157,9 +1085,6 @@ Future<Result<TlsClientStream, std::string>> tls_handshake_client_async(TcpStrea
 
   mbedtls_ssl_conf_authmode(&state->ssl_config, MBEDTLS_SSL_VERIFY_REQUIRED);
   mbedtls_ssl_conf_ca_chain(&state->ssl_config, &state->config->trust_store->ca_chain, nullptr);
-  mbedtls_ssl_conf_rng(&state->ssl_config,
-                       mbedtls_ctr_drbg_random,
-                       &state->config->ctr_drbg);
   maybe_enable_tls_debug(state->ssl_config);
   if (state->config->client_identity != nullptr) {
     rc = mbedtls_ssl_conf_own_cert(&state->ssl_config,
@@ -1211,7 +1136,13 @@ Future<Result<TlsClientStream, std::string>> tls_handshake_client_async(TcpStrea
     co_return err_result<TlsClientStream>("tls peer verification failed: " + std::string(buffer));
   }
 
-  fill_transport_info(state->transport, state->ssl, true, peer_cert);
+  if (peer_cert == nullptr) {
+    co_return err_result<TlsClientStream>("tls server certificate is missing");
+  }
+  auto info = fill_transport_info(state->transport, state->ssl, true, peer_cert);
+  if (result_is_err(info)) {
+    co_return err_result<TlsClientStream>(result_err_move(info));
+  }
   co_return nebula::rt::ok_result(TlsClientStream{std::move(state)});
 }
 
@@ -1284,16 +1215,11 @@ Future<TlsServerHandshakeOutcome> tls_handshake_server_async(
   const std::uint32_t verify_flags = mbedtls_ssl_get_verify_result(&state->ssl);
   bool peer_verified = false;
   const auto client_auth_mode = state->listener->config->client_auth_mode;
-  if (client_auth_mode == TlsServerClientAuthMode::Disabled) {
-    fill_transport_info(state->transport, state->ssl, false, peer_cert);
+  if (client_auth_mode == TlsServerClientAuthMode::Required && peer_cert == nullptr) {
     co_return TlsServerHandshakeOutcome{
-        TlsServerHandshakeOutcomeKind::Established,
-        TlsServerStream{std::move(state)},
-        "",
-    };
+        TlsServerHandshakeOutcomeKind::Fatal, {}, "tls client certificate is missing"};
   }
-
-  if (verify_flags != 0) {
+  if (client_auth_mode != TlsServerClientAuthMode::Disabled && verify_flags != 0) {
     const bool missing_client_is_allowed =
         peer_cert == nullptr &&
         (verify_flags == MBEDTLS_X509_BADCERT_MISSING ||
@@ -1309,11 +1235,15 @@ Future<TlsServerHandshakeOutcome> tls_handshake_server_async(
           "tls peer verification failed: " + std::string(buffer),
       };
     }
-  } else if (peer_cert != nullptr) {
+  } else if (client_auth_mode != TlsServerClientAuthMode::Disabled && peer_cert != nullptr) {
     peer_verified = true;
   }
 
-  fill_transport_info(state->transport, state->ssl, peer_verified, peer_cert);
+  auto info = fill_transport_info(state->transport, state->ssl, peer_verified, peer_cert);
+  if (result_is_err(info)) {
+    co_return TlsServerHandshakeOutcome{
+        TlsServerHandshakeOutcomeKind::Fatal, {}, result_err_move(info)};
+  }
   co_return TlsServerHandshakeOutcome{
       TlsServerHandshakeOutcomeKind::Established,
       TlsServerStream{std::move(state)},
@@ -3858,9 +3788,6 @@ Future<Result<TlsServerListener, std::string>> __nebula_tls_bind(SocketAddr addr
         result_err_move(alpn));
   }
 
-  mbedtls_ssl_conf_rng(&state->ssl_config,
-                       mbedtls_ctr_drbg_random,
-                       &state->config->ctr_drbg);
   maybe_enable_tls_debug(state->ssl_config);
 
   switch (state->config->client_auth_mode) {

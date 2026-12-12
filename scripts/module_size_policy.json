@@ -254,7 +254,7 @@
     },
     {
       "path": "official/nebula-crypto/native/bridge.cpp",
-      "maximum_logical_lines": 812
+      "maximum_logical_lines": 799
     },
     {
       "path": "official/nebula-db-postgres/native/bridge.cpp",
@@ -290,7 +290,7 @@
     },
     {
       "path": "official/nebula-tls/native/bridge.cpp",
-      "maximum_logical_lines": 3766
+      "maximum_logical_lines": 3697
     },
     {
       "path": "official/nebula-ui/src/headless.nb",

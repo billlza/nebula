@@ -1,10 +1,10 @@
 # Third-Party Components
 
-## BLAKE3
+## BLAKE3 1.8.9
 
 - Upstream: https://github.com/BLAKE3-team/BLAKE3
-- Commit: `2e3727d292dcffa9ecf8058b4d9f01a18df517bf`
-- License: dual `Apache-2.0` / `CC0-1.0`
+- Commit: `3d2992d47ca48a023da9f20dd458d1dadc3ab895`
+- License: `Apache-2.0`, `Apache-2.0 WITH LLVM-exception` or `CC0-1.0`
 - Vendored files:
   - `native/vendor/blake3/blake3.c`
   - `native/vendor/blake3/blake3_dispatch.c`
@@ -16,50 +16,49 @@
   - `blake3.c`: `b118ddf7cf9e6e5ef3fded72dcb1acf9dfdc4ea923cbe4605900ad6ee9afe1af`
   - `blake3_dispatch.c`: `134f21550138c0af6312925c988aeee35df287e4119e8ad1d206fccdb2238fe3`
   - `blake3_portable.c`: `2bc25b0dad67b4329d0b49cfa075ab2b0d04e424addbddc4e9c389c52a192524`
-  - `blake3_neon.c`: `67e88d017a82df1b76d5f841e7b7215135a007486ac14c5be1407e1bca5201b0`
-  - `blake3.h`: `49302a787f386be9c4b7816cd953105c7800e6109cd62ebcfa4f8b821b0b458c`
-  - `blake3_impl.h`: `d388dca3574602c8849805ea3c8c0a12d082ac0e428756f305e111942f099af4`
+  - `blake3_neon.c`: `6d0a45272f1c04c9f19a8934dc6d21dbf4bda37a219381e836b90a0bc14e7f08`
+  - `blake3.h`: `46d19744aa113945880479fbbb7405e60f0be6ab6a64cc9a7f516206a97bbeea`
+  - `blake3_impl.h`: `712f9bcdf926572751e4ce869e4c57c560cf9fcf4192989a04a2dda853f47c1a`
+
+The hashes above cover the checked-in files. Four trailing spaces were removed
+from `blake3_impl.h` and `blake3_neon.c` in total. The copy of `LICENSE_A2LLVM`
+omits one final blank line.
 
 The package uses a single-source shim (`native/blake3_all.c`) that keeps x86 on the portable path and enables NEON only on ARM64 hosts. That preserves correctness across Nebula's current `[native]` contract without pretending we already support asm/per-source SIMD tuning.
 
-## OQS Mini / PQC Slice
+## liboqs portable subset
 
-- Upstream aggregation reference: https://github.com/open-quantum-safe/liboqs
-- Upstream snapshot used for the curated subset: liboqs `0.13.0`
-- This package intentionally vendors only the portable pieces needed for:
-  - SHA3 / SHAKE support
-  - ML-KEM-768 reference implementation
-  - ML-DSA-65 reference implementation
-- Vendored roots:
-  - `native/vendor/oqs_mini/include/oqs/**`
-  - `native/vendor/oqs_mini/pqclean_shims/**`
-  - `native/vendor/oqs_mini/sha3/**`
-  - `native/vendor/oqs_mini/mlkem-native_ml-kem-768_ref/**`
-  - `native/vendor/oqs_mini/mldsa65_ref/**`
-- License notes:
-  - liboqs-derived SHA3 / shim / header subset: `MIT`
-  - mlkem-native ML-KEM reference subset: dual `Apache-2.0` / `CC0-1.0`
-  - ML-DSA reference subset: dual `Apache-2.0` / `CC0-1.0`
-  - XKCP low-level Keccak plain64 files are public-domain / `CC0-1.0`
+- [liboqs 0.17.0](https://github.com/open-quantum-safe/liboqs/releases/tag/0.17.0)
+  at commit `53cad902c0e2b9104de2497c0cf2c86d1f6a2b83`
+- liboqs uses MIT. The license is in `native/vendor/oqs_mini/LICENSE.txt`.
+- The portable ML-KEM-768 and ML-DSA-65 implementations and their integration
+  layers use `Apache-2.0 OR ISC OR MIT` as indicated in the upstream files.
+- The plain 64-bit and serial four-way XKCP code retains its public-domain notices.
 
-This is a curated primitive-only vendor slice. It intentionally does not claim TLS, PKI, or a full secure transport stack, and it keeps to portable reference code instead of auto-enabling architecture-specific asm/SIMD paths.
+Under `native/vendor/oqs_mini`, the two algorithm trees come from
+`src/kem/ml_kem/mlkem-native_ml-kem-768_ref` and
+`src/sig/ml_dsa/mldsa-native_ml-dsa-65_ref`. SHA-3, SHAKE, their four-way
+counterparts and the FIPS 202 shims come from `src/common`. Nebula supplies the
+host interface in `compat.c` and the local common, random, umbrella and
+configuration headers under `include/oqs`. The package selects the parameter
+sets in `native/include/mlkem_native_config.h` and
+`native/include/mldsa_native_config.h`. Compile-time checks keep the public
+key, secret key, shared secret, ciphertext and signature sizes in sync.
 
-## mbedTLS ChaCha20-Poly1305 Subset
+The `notices/` directory preserves the notices for the previous liboqs 0.13.0
+algorithm sources. The current providers carry their own SPDX declarations.
 
-- Upstream project: https://github.com/Mbed-TLS/mbedtls
-- Upstream version baseline: `3.6.4`
-- License: `Apache-2.0 OR GPL-2.0-or-later`
-- Vendored root:
-  - `native/vendor/mbedtls/**`
-- Usage in this package:
-  - minimal `ChaCha20`
-  - minimal `Poly1305`
-  - `ChaCha20-Poly1305` AEAD
-  - platform zeroize / constant-time helpers needed by that slice
+## ChaCha20-Poly1305
 
-This is a narrow communication-focused AEAD subset copied into `nebula-crypto` so the preview
-package stays self-contained and does not depend on `nebula-tls` being present beside it.
+This package uses the built-in TF-PSA-Crypto 1.3.0 driver from
+[Mbed TLS 4.3.0](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.3.0)
+at commit `eafb4a72592addfd5ba1326caad2f3e9adef49ad`. The release archive
+`mbedtls-4.3.0.tar.bz2` has SHA-256
+`1c87cba094cb40f097ebe0eba440a74939b71dab4e1d0d566bc90749ff381d18`.
+The license is `Apache-2.0 OR GPL-2.0-or-later` in `native/vendor/mbedtls/LICENSE`.
 
-The package builds this subset with `native/include/mbedtls/mbedtls_config.h`, a package-local
-minimal config shadow that only enables the ChaCha20 / Poly1305 / ChaCha20-Poly1305 modules needed
-by the preview AEAD surface.
+The subset contains ChaCha20, Poly1305, their authenticated-encryption driver
+and required platform and constant-time helpers. The private prefixed symbols
+are confined to `native/mbedtls_private_chachapoly.c`. The C++ bridge uses
+`native/mbedtls_private_chachapoly.h`. This keeps the package independent of
+`nebula-tls` and allows both packages to link into one executable.

@@ -395,11 +395,11 @@ ProtocolAbiContract canonical_contract() {
 
   contract.limine.protocol = BootProtocol::Limine;
   contract.limine.release_repository = "https://github.com/Limine-Bootloader/Limine";
-  contract.limine.release_tag = "v12.3.2";
-  contract.limine.release_tag_object = "5e6ef2a0ae7afcd863639b78aee1dbb6cacf1b45";
-  contract.limine.release_commit = "8c8a688776735b2b2d12683a032e442583d361db";
+  contract.limine.release_tag = "v12.11.3";
+  contract.limine.release_tag_object = "723d655ddfca03dcdf613962d290c636fd4babcd";
+  contract.limine.release_commit = "7166c8600f2aba95b4ea171f4cf4131515f8ea1e";
   contract.limine.protocol_repository = "https://github.com/Limine-Bootloader/limine-protocol";
-  contract.limine.protocol_commit = "5b9d13e557590d8eab93fa7449bdd1d7ed72ba8c";
+  contract.limine.protocol_commit = "877c2d4c50e170575f8b8e7fbf7b8fa89b1dc157";
   contract.limine.base_revision = UINT64_C(6);
   contract.limine.base_revision_support_check = LimineBaseRevisionSupportCheck::Qword2EqualsZero;
   contract.limine.marker_alignment_bytes = UINT64_C(8);
@@ -425,7 +425,7 @@ ProtocolAbiContract canonical_contract() {
   };
   contract.limine.header = VendoredProtocolAsset{
     "include/limine.h",       "boot/uos-x86_64-limine-v1/protocol/limine.h",
-    UINT64_C(17225),          "276db60a383509287d65f14e3f73b28f2258eda923f0d29a8848512db883fc5b",
+    UINT64_C(17928),          "bd2fa78d45353725952d7f9bd1fec17e3e19e4721af95f961d4d6b9285a1ffeb",
     ProtocolLicense::ZeroBsd,
   };
   contract.limine.license_file = VendoredProtocolAsset{

@@ -108,6 +108,5 @@ Design notes for this wave:
 - `spawn`/async/runtime semantics stay in the compiler/runtime; this package only owns the TLS bridge and package surface.
 - This wave is intentionally honest and narrow: a real client TLS slice, not a full HTTPS, PKI,
   or edge-termination platform.
-- `EVOLUTION_CONTRACT.md` records the current negative-tested boundary and the rules future TLS 1.3
-  or mTLS work should follow so the package can grow without hiding contract changes in
-  implementation details.
+- `EVOLUTION_CONTRACT.md` records the current negative-tested boundary for certificate validity,
+  version selection, ALPN and client identities.

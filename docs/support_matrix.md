@@ -129,7 +129,7 @@ documentation and contract-test evidence only; they do not create a supported OS
 | `UOS-CORE-002` | `planned` | future-only, not supported; no freestanding core library, startup, panic, allocation-hook, or target runtime |
 | `UOS-BE-001` | `experimental` | contract evidence only; C++23 backend boundary, not backend independence |
 | `UOS-BE-002` | `planned` | future-only, not supported; no direct production backend or reproducible independent compiler bootstrap |
-| `UOS-BOOT-001` | `planned` | future-only, not supported; a strict Limine v12.3.2 protocol/ABI candidate is pinned, but complete clang/ld.lld/boot/image-tool provenance and compatibility evidence are still missing |
+| `UOS-BOOT-001` | `planned` | future-only, not supported; a strict Limine v12.11.3 protocol/ABI candidate is pinned, but complete clang/ld.lld/boot/image-tool provenance and compatibility evidence are still missing |
 | `UOS-BOOT-002` | `experimental` | contract evidence only; macOS/Linux-host primitive `Int/Bool/Void` ELF object slice; clang-backed, not a direct backend, runtime, boot, or support promise |
 | `UOS-BOOT-003` | `planned` | future-only, not supported; no deterministic linked-kernel ELF claim |
 | `UOS-BOOT-004` | `planned` | future-only, not supported; no version-pinned boot-media assembly claim |

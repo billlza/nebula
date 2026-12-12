@@ -301,7 +301,7 @@ Depends on: `UOS-ABI-002`.
 Implemented candidate subset (not gate completion):
 
 - `boot/uos-x86_64-limine-v1/contract.manifest` is a strict canonical protocol/ABI manifest for
-  Limine v12.3.2 and its bootstrap-pinned protocol commit
+  Limine v12.11.3 and its bootstrap-pinned protocol commit
 - vendored protocol header/license bytes are content-addressed and protected from checkout newline
   conversion
 - typed parsing/serialization rejects unknown, reordered, duplicated, missing, non-ASCII,
