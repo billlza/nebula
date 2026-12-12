@@ -329,10 +329,6 @@
       "maximum_logical_lines": 746
     },
     {
-      "path": "scripts/release_signoff.py",
-      "maximum_logical_lines": 421
-    },
-    {
       "path": "scripts/verify_release_control_plane_standard.py",
       "maximum_logical_lines": 482
     },

@@ -86,7 +86,7 @@ python3 scripts/release_signoff.py \
   --markdown-out work/release-signoff.md
 ```
 
-This verifies:
+The helper checks the following conditions.
 
 - all required release files are present
 - archives do not contain `official/*`
@@ -94,9 +94,17 @@ This verifies:
   UniverseOS/spec/RFC release docs, and hosted-registry helper payload under `share/nebula/registry`
 - the Linux backend SDK archive contains the expected backend GA packages plus installed-preview
   payloads, docs, and examples
-- `release-manifest.json` digests and sizes are self-consistent
-- `nebula.rb` references the expected assets and SHA256 values
+- `release-manifest.json` lists each expected file once, with matching sizes, hashes, targets,
+  and SBOM subjects
+- `SHA256SUMS.txt` contains exactly the sorted digests for the archives, SDK, SBOMs, formula,
+  and release notes
+- each archive URL in `nebula.rb` is paired with that archive's SHA-256 digest
 - bundled attestations verify with `gh attestation verify`
+
+The generator writes UTF-8 with LF line endings. It stages both files, replaces the checksums
+first, and restores the previous checksums if the manifest rename fails. The two renames are
+separate operations. Run sign-off on a completed bundle before publishing. A self-consistent
+manifest alone cannot establish who produced the bundle.
 
 ## 5. Required Mainline A Sign-Off Gate
 

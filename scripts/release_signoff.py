@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import tarfile
 import zipfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -24,13 +25,8 @@ from release_lib import (
     sha256_file,
     staging_dir_name,
 )
-
-
-@dataclass
-class CheckResult:
-    name: str
-    ok: bool
-    detail: str
+from release_manifest import CheckResult
+from release_manifest import verify_manifest as _verify_manifest
 
 
 def parse_args() -> argparse.Namespace:
@@ -42,22 +38,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--json-out", default="", help="optional JSON summary output path")
     parser.add_argument("--markdown-out", default="", help="optional Markdown summary output path")
     return parser.parse_args()
-
-
-def _render_manifest(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, indent=2, ensure_ascii=True) + "\n"
-
-
-def _canonical_manifest_sha(payload: dict[str, Any]) -> str:
-    clone = json.loads(json.dumps(payload))
-    clone.setdefault("metadata", {}).setdefault("manifest", {})["sha256"] = ""
-    return sha256_text(_render_manifest(clone))
-
-
-def sha256_text(text: str) -> str:
-    import hashlib
-
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _run_git(repo_root: Path, *args: str) -> str:
@@ -208,7 +188,15 @@ def _verify_formula(artifact_dir: Path, version: str) -> list[CheckResult]:
     formula = artifact_dir / "nebula.rb"
     if not formula.is_file():
         return [CheckResult("homebrew-formula", False, "nebula.rb missing")]
-    text = formula.read_text(encoding="utf-8")
+    try:
+        text = formula.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return [CheckResult("homebrew-formula", False, str(exc))]
+    pairs = re.findall(
+        r'^[ \t]*url[ \t]+"([^"\n]+)"[ \t]*\n[ \t]*sha256[ \t]+"([0-9a-f]{64})"[ \t]*$',
+        text,
+        flags=re.MULTILINE,
+    )
     checks: list[CheckResult] = []
     if f'version "{version}"' in text:
         checks.append(CheckResult("homebrew-formula:version", True, version))
@@ -217,8 +205,12 @@ def _verify_formula(artifact_dir: Path, version: str) -> list[CheckResult]:
     for target_name in ["darwin-x86_64", "darwin-arm64", "linux-x86_64"]:
         target = SUPPORTED_TARGETS[target_name]
         archive = archive_name(version, target)
-        digest = sha256_file(artifact_dir / archive)
-        ok = archive in text and digest in text
+        try:
+            digest = sha256_file(artifact_dir / archive)
+        except OSError as exc:
+            checks.append(CheckResult(f"homebrew-formula:{target_name}", False, str(exc)))
+            continue
+        ok = [value for url, value in pairs if url.rsplit("/", 1)[-1] == archive] == [digest]
         checks.append(
             CheckResult(
                 f"homebrew-formula:{target_name}",
@@ -227,110 +219,6 @@ def _verify_formula(artifact_dir: Path, version: str) -> list[CheckResult]:
             )
         )
     return checks
-
-
-def _verify_manifest(artifact_dir: Path, version: str, repository: str) -> list[CheckResult]:
-    manifest_path = artifact_dir / "release-manifest.json"
-    if not manifest_path.is_file():
-        return [CheckResult("release-manifest", False, "release-manifest.json missing")]
-    try:
-        payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        return [CheckResult("release-manifest", False, f"invalid JSON: {exc}")]
-
-    results: list[CheckResult] = []
-    results.append(CheckResult("manifest:version", payload.get("version") == version, str(payload.get("version"))))
-    results.append(
-        CheckResult("manifest:repository", payload.get("repository") == repository, str(payload.get("repository")))
-    )
-
-    expected_archives = {
-        archive_name(version, target) for target in SUPPORTED_TARGETS.values()
-    }
-    actual_archives = {item.get("name", "") for item in payload.get("artifacts", [])}
-    results.append(
-        CheckResult(
-            "manifest:artifacts",
-            actual_archives == expected_archives,
-            ", ".join(sorted(actual_archives)),
-        )
-    )
-
-    expected_backend_sdks = {backend_sdk_archive_name(version)}
-    actual_backend_sdks = {item.get("name", "") for item in payload.get("backend_sdks", [])}
-    results.append(
-        CheckResult(
-            "manifest:backend-sdks",
-            actual_backend_sdks == expected_backend_sdks,
-            ", ".join(sorted(actual_backend_sdks)),
-        )
-    )
-
-    expected_sboms = {f"nebula-v{version}-{name}.spdx.json" for name in SUPPORTED_TARGETS}
-    expected_sboms.add(backend_sdk_archive_name(version).replace(".tar.gz", ".spdx.json"))
-    actual_sboms = {item.get("name", "") for item in payload.get("sboms", [])}
-    results.append(CheckResult("manifest:sboms", actual_sboms == expected_sboms, ", ".join(sorted(actual_sboms))))
-
-    expected_attestations = {"SHA256SUMS.txt.intoto.jsonl"}
-    for name in SUPPORTED_TARGETS:
-        expected_attestations.add(f"nebula-v{version}-{name}.provenance.intoto.jsonl")
-        expected_attestations.add(f"nebula-v{version}-{name}.sbom.intoto.jsonl")
-    expected_attestations.add(
-        backend_sdk_archive_name(version).replace(".tar.gz", ".provenance.intoto.jsonl")
-    )
-    expected_attestations.add(
-        backend_sdk_archive_name(version).replace(".tar.gz", ".sbom.intoto.jsonl")
-    )
-    actual_attestations = {item.get("name", "") for item in payload.get("attestations", [])}
-    results.append(
-        CheckResult(
-            "manifest:attestations",
-            actual_attestations == expected_attestations,
-            ", ".join(sorted(actual_attestations)),
-        )
-    )
-
-    for section_name in ["artifacts", "backend_sdks", "sboms", "attestations"]:
-        for item in payload.get(section_name, []):
-            name = item.get("name", "")
-            path = artifact_dir / name
-            if not path.is_file():
-                results.append(CheckResult(f"manifest:file:{name}", False, "referenced file is missing"))
-                continue
-            size_ok = item.get("size") == path.stat().st_size
-            sha_ok = item.get("sha256") == sha256_file(path)
-            results.append(CheckResult(f"manifest:size:{name}", size_ok, str(item.get("size"))))
-            results.append(CheckResult(f"manifest:sha256:{name}", sha_ok, str(item.get("sha256"))))
-
-    metadata = payload.get("metadata", {})
-    checksums_meta = metadata.get("checksums", {})
-    manifest_meta = metadata.get("manifest", {})
-    checksums_path = artifact_dir / "SHA256SUMS.txt"
-    results.append(
-        CheckResult(
-            "manifest:checksums-meta",
-            checksums_meta.get("size") == checksums_path.stat().st_size
-            and checksums_meta.get("sha256") == sha256_file(checksums_path),
-            checksums_path.name,
-        )
-    )
-    actual_manifest_size = manifest_path.stat().st_size
-    actual_manifest_sha = _canonical_manifest_sha(payload)
-    results.append(
-        CheckResult(
-            "manifest:self-size",
-            manifest_meta.get("size") == actual_manifest_size,
-            str(manifest_meta.get("size")),
-        )
-    )
-    results.append(
-        CheckResult(
-            "manifest:self-sha",
-            manifest_meta.get("sha256") == actual_manifest_sha,
-            str(manifest_meta.get("sha256")),
-        )
-    )
-    return results
 
 
 def _verify_attestations(artifact_dir: Path, version: str, repository: str) -> list[CheckResult]:
