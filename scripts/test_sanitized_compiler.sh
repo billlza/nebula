@@ -21,9 +21,7 @@ smoke_root="$(mktemp -d "${RUNNER_TEMP:-/tmp}/nebula-sanitizer-smoke.XXXXXX")"
 trap 'rm -rf "$smoke_root"' EXIT
 cp tests/fixtures/smoke.nb "$smoke_root/smoke.nb"
 "$build/nebula" test --dir "$smoke_root"
-for fixture in result_try_run std_json_arrays_nested smoke; do
-  "$build/nebula" build "tests/fixtures/$fixture.nb" --emit-cpp --out-dir "$smoke_root/$fixture"
-done
+bash scripts/test_compiler_crash_inputs.sh "$build/nebula" "$smoke_root/regressions"
 for name in "${cases[@]}"; do
   ctest --test-dir "$build" --no-tests=error --output-on-failure -R "^$name$"
 done

@@ -127,6 +127,35 @@ class WorkflowQualityGateTests(unittest.TestCase):
         self.assertIn("-DCMAKE_BUILD_TYPE=Debug", asan)
         self.assertIn("bash scripts/test_sanitized_compiler.sh build-sanitize", asan)
 
+    def test_postgres_contracts_require_a_live_private_cluster(self) -> None:
+        body = job_body(self.contract, "postgres-contracts")
+        self.assertNotIn("continue-on-error", body)
+        self.assertNotIn("secrets.", body)
+        self.assertIn("-DNEBULA_STRICT=ON -DNEBULA_WERROR=ON -DCMAKE_BUILD_TYPE=Release", body)
+        self.assertIn("python3 -W error scripts/test_postgres_contracts.py", body)
+        self.assertIn('--pg-bin "$(pg_config --bindir)"', body)
+        script = (REPO_ROOT / "scripts/test_postgres_contracts.py").read_text(encoding="utf-8")
+        self.assertIn('"--fail-on-skip"', script)
+        self.assertIn('"--auth-host=reject"', script)
+        self.assertIn('"--auth-local=peer"', script)
+        self.assertIn("listen_addresses=''", script)
+
+    def test_compiler_and_service_regressions_propagate_failures(self) -> None:
+        for name in ("compiler-crash-diagnostic", "contract-failure-diagnostic"):
+            body = job_body(self.contract, name)
+            self.assertNotIn("continue-on-error", body)
+            self.assertIn("-DNEBULA_STRICT=ON -DNEBULA_WERROR=ON", body)
+        scripts = REPO_ROOT / "scripts"
+        check = "bash scripts/test_compiler_crash_inputs.sh"
+        self.assertIn(check, job_body(self.contract, "compiler-crash-diagnostic"))
+        self.assertIn(check, (scripts / "test_sanitized_compiler.sh").read_text(encoding="utf-8"))
+        cases = (scripts / "contract_failure_diagnostic.sh").read_text(encoding="utf-8")
+        self.assertIn("python3 -W error tests/run.py", cases)
+        self.assertIn("--fail-on-skip", cases)
+        self.assertIn("--json-out", cases)
+        self.assertNotIn("--keep-temp", cases)
+        self.assertNotIn("--run-gate none", cases)
+
     def test_checkouts_do_not_retain_git_credentials(self) -> None:
         for workflow in (self.release, self.contract):
             checkouts = workflow.split("uses: actions/checkout@")[1:]

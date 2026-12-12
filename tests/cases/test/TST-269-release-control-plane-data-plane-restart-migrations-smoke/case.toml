@@ -20,7 +20,8 @@ sys.path.insert(0, str(repo_root / "tests" / "lib"))
 from release_control_plane_workspace import (
     copy_example,
     fetch_workspace,
-    start_service,
+    build_service_binary,
+    start_prebuilt_service,
     terminate_process,
     wait_until_health_ok,
     write_private_text,
@@ -32,14 +33,15 @@ state_dir = root / "state"
 
 copy_example(repo_root, root)
 fetch_workspace(binary, root)
+service = build_service_binary(binary, root)
 
 def assert_restart_ok(name, env):
-    first, first_output, first_port = start_service(binary, root, env)
+    first, first_output, first_port = start_prebuilt_service(service, env)
     try:
         wait_until_health_ok(first, first_output, first_port)
     finally:
         terminate_process(first, first_output)
-    second, second_output, second_port = start_service(binary, root, env)
+    second, second_output, second_port = start_prebuilt_service(service, env)
     try:
         wait_until_health_ok(second, second_output, second_port)
     finally:

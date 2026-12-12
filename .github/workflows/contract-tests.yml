@@ -61,6 +61,25 @@ jobs:
       - name: Enforce Module Size Policy
         run: python3 -W error scripts/check_module_size.py
 
+  postgres-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Build the strict release compiler
+        run: |
+          cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target nebula --parallel 4
+      - name: Verify live PostgreSQL migrations, reuse and lease concurrency
+        run: |
+          python3 -W error scripts/test_postgres_contracts.py --binary build/nebula --pg-bin "$(pg_config --bindir)"
+
   contract-tests:
     needs: universe-os-gap-analysis
     # Backstop so a hung case can never run the job to the platform's 24h ceiling
@@ -310,14 +329,10 @@ jobs:
         run: bash scripts/test_sanitized_compiler.sh build-sanitize
 
   compiler-crash-diagnostic:
-    # The CI crashes (rc=-11/245) are the `nebula` COMPILER segfaulting while
-    # building certain inputs (result `?`, nested JSON) — not the generated
-    # programs. It reproduces only with the CI toolchain (GCC on ubuntu), not
-    # locally (clang, incl. ASan). Build the compiler with ASan+UBSan and also
-    # run it under gdb on the crashing inputs to locate the fault. Non-blocking.
+    # The sanitizer job checks these inputs separately. Keep the native debug
+    # path blocking and capture a backtrace only when a regression occurs.
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -327,39 +342,28 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install gdb
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq gdb
-
-      - name: Build compiler with ASan+UBSan
+      - name: Check compiler regressions with debug symbols
+        id: regressions
         run: |
-          cmake -S . -B build-asan -DNEBULA_STRICT=OFF \
-            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"
-          cmake --build build-asan -j
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON
+          cmake --build build --target nebula --parallel 4
+          bash scripts/test_compiler_crash_inputs.sh build/nebula diag
 
-      - name: Run sanitized compiler on crashing inputs
+      - name: Capture compiler backtraces after a regression
+        if: failure() && steps.regressions.outcome == 'failure'
         run: |
-          set +e
-          mkdir -p diag
+          set -euo pipefail
+          test -x build/nebula
+          sudo apt-get update -qq && sudo apt-get install -y -qq gdb
+          failed=0
           for fx in result_try_run std_json_arrays_nested smoke; do
-            echo "::group::asan $fx"
-            ASAN_OPTIONS=detect_leaks=0:abort_on_error=0 UBSAN_OPTIONS=print_stacktrace=1 \
-              ./build-asan/nebula build "tests/fixtures/$fx.nb" --emit-cpp --out-dir diag \
-              2>&1 | tee "diag/$fx.asan.log"
-            echo "[$fx] exit=${PIPESTATUS[0]}"
-            echo "::endgroup::"
+            if ! timeout 120 gdb -batch -ex 'run' -ex 'bt full' -ex 'info registers' \
+              --args ./build/nebula build "tests/fixtures/$fx.nb" --emit-cpp --out-dir "diag/gdb-$fx" \
+              2>&1 | tee "diag/$fx.gdb.log"; then
+              failed=1
+            fi
           done
-
-      - name: Build plain compiler and capture gdb backtrace of the crash
-        run: |
-          set +e
-          cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON && cmake --build build -j
-          for fx in result_try_run std_json_arrays_nested; do
-            echo "::group::gdb $fx"
-            gdb -batch -ex 'run' -ex 'bt full' -ex 'info registers' \
-              --args ./build/nebula build "tests/fixtures/$fx.nb" --emit-cpp --out-dir diag \
-              2>&1 | tee "diag/$fx.gdb.log"
-            echo "::endgroup::"
-          done
+          exit "$failed"
 
       - name: Upload diagnostics
         if: always()
@@ -422,16 +426,10 @@ jobs:
         run: bash scripts/verify_linux_backend_ga_hardening.sh --binary build/nebula --dist-dir dist
 
   contract-failure-diagnostic:
-    # Several vendored official/* smokes (crypto, pqc, qcomm) and the heavy
-    # release-control-plane workspace smokes fail only on the CI toolchain
-    # (ubuntu/gcc) while passing locally (macOS/clang). The contract harness only
-    # reports "step N: expected rc=0, got rc=1"; this non-blocking job re-runs
-    # those cases with --keep-temp and re-executes the underlying nebula
-    # build/run with FULL output so the real compiler/runtime error surfaces in
-    # the log and the emitted C++ is uploaded. Non-blocking.
+    # Keep the per-case JSON and JUnit evidence. Never start a service again
+    # outside its owning test to reproduce a completed run.
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -442,12 +440,12 @@ jobs:
           python-version: "3.11"
 
       - name: Configure
-        run: cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON
+        run: cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build -j
+        run: cmake --build build --target nebula --parallel 4
 
-      - name: Diagnose contract failures with full output
+      - name: Run bounded contract regressions
         run: bash scripts/contract_failure_diagnostic.sh build/nebula
 
       - name: Upload diagnostics
@@ -455,4 +453,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: contract-failure-diagnostic
-          path: diag/**
+          path: diag/contracts.*/
+          if-no-files-found: error

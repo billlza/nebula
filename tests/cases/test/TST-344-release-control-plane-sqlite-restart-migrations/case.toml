@@ -16,7 +16,8 @@ sys.path.insert(0, str(repo_root / "tests" / "lib"))
 from release_control_plane_workspace import (
     copy_example,
     fetch_workspace,
-    start_service,
+    build_service_binary,
+    start_prebuilt_service,
     terminate_process,
     wait_until_health_ok,
 )
@@ -26,9 +27,10 @@ root = Path("work/release_control_plane_sqlite_restart_migrations")
 
 copy_example(repo_root, root)
 fetch_workspace(binary, root)
+service = build_service_binary(binary, root)
 
 for attempt in ("first", "second"):
-    proc, output, port = start_service(binary, root, {
+    proc, output, port = start_prebuilt_service(service, {
         "APP_STATE_DIR": str(root / "state" / "sqlite"),
     })
     try:
