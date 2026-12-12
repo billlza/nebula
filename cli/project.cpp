@@ -3075,41 +3075,36 @@ bool load_project_input(const fs::path& input,
     return false;
   }
 
-  std::vector<fs::path> hosted_input_roots;
-  hosted_input_roots.reserve(out.host_cxx_sources.size() + out.native_inputs.sources.size() * 2U);
-  const auto package_root_containing = [&](const fs::path &source) -> std::optional<fs::path> {
-    std::optional<fs::path> best;
-    for (const std::string &package_name : ordered_loaded_packages) {
-      const auto package = package_by_name.find(package_name);
-      if (package == package_by_name.end() || !path_is_within(source, package->second.root)) {
-        continue;
-      }
-      const fs::path candidate = absolute_normalized(package->second.root);
-      if (!best.has_value() || candidate.generic_string().size() > best->generic_string().size()) {
-        best = candidate;
-      }
-    }
-    return best;
-  };
+  std::set<fs::path> package_roots;
+  for (const auto &name : ordered_loaded_packages) {
+    const auto package = package_by_name.find(name);
+    if (package != package_by_name.end())
+      package_roots.insert(absolute_normalized(package->second.root));
+  }
+  // The same package include list is attached to every native translation
+  // unit. Deduplicate spellings before canonicalizing and comparing trees.
+  std::set<fs::path> root_candidates;
   const auto append_translation_unit_local_root = [&](const fs::path &source) {
     const fs::path parent = absolute_normalized(source.parent_path());
-    const std::optional<fs::path> package_root = package_root_containing(source);
     // Recursively treating the package root as an implicit include tree also
     // captures Nebula's own output/cache directories. That makes a build
     // invalidate or conflict with itself. Root-level translation units remain
     // exact file inputs; their complete compiler-discovered dependency closure
     // requires depfile or immutable-input support rather than a broad scan.
-    if (package_root.has_value() && parent == *package_root)
+    if (package_roots.contains(parent) && path_is_within(source, parent))
       return;
-    hosted_input_roots.push_back(parent);
+    root_candidates.insert(parent);
   };
   for (const fs::path &source : out.host_cxx_sources)
     append_translation_unit_local_root(source);
   for (const NativeSourceInput &source : out.native_inputs.sources) {
     append_translation_unit_local_root(source.path);
-    for (const fs::path &include_dir : source.include_dirs)
-      hosted_input_roots.push_back(absolute_normalized(include_dir));
+    root_candidates.insert(source.include_dirs.begin(), source.include_dirs.end());
   }
+  std::vector<fs::path> hosted_input_roots;
+  hosted_input_roots.reserve(root_candidates.size());
+  for (const auto &root : root_candidates)
+    hosted_input_roots.push_back(absolute_normalized(root));
   std::sort(hosted_input_roots.begin(), hosted_input_roots.end(),
             [](const fs::path &left, const fs::path &right) {
               const auto left_depth =

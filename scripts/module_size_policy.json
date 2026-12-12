@@ -46,7 +46,7 @@
     },
     {
       "path": "cli/artifact_digest.cpp",
-      "maximum_logical_lines": 890
+      "maximum_logical_lines": 751
     },
     {
       "path": "cli/artifact_metadata.cpp",
@@ -106,7 +106,7 @@
     },
     {
       "path": "cli/project.cpp",
-      "maximum_logical_lines": 3252
+      "maximum_logical_lines": 3245
     },
     {
       "path": "cli/tooling.cpp",
@@ -306,7 +306,7 @@
     },
     {
       "path": "passes/escape_analysis.cpp",
-      "maximum_logical_lines": 734
+      "maximum_logical_lines": 705
     },
     {
       "path": "passes/rep_owner_infer.cpp",

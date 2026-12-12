@@ -1,5 +1,9 @@
 #pragma once
 
+#if defined(__APPLE__)
+#include <CommonCrypto/CommonDigest.h>
+#endif
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +22,7 @@ inline constexpr std::uintmax_t kMaxReusableArtifactBytes = 8ULL * 1024ULL * 102
 
 class Sha256Digest final {
 public:
-  Sha256Digest() = default;
+  Sha256Digest();
 
   Sha256Digest(const Sha256Digest &) = delete;
   Sha256Digest &operator=(const Sha256Digest &) = delete;
@@ -29,6 +33,9 @@ public:
   [[nodiscard]] std::string finish_hex();
 
 private:
+#if defined(__APPLE__)
+  CC_SHA256_CTX context_{};
+#else
   void process_block(const std::uint8_t *block);
 
   std::array<std::uint32_t, 8> state_ = {
@@ -37,6 +44,7 @@ private:
   };
   std::array<std::uint8_t, 64> block_{};
   std::size_t block_size_ = 0U;
+#endif
   std::uint64_t total_bytes_ = 0U;
   bool finished_ = false;
 };

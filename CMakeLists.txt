@@ -25,11 +25,11 @@ option(NEBULA_WERROR "Treat warnings as errors (for strict CI/release gates)" OF
 # equivalent configuration.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU" AND NOT MSVC)
   if(CMAKE_CONFIGURATION_TYPES)
-    set_source_files_properties(cli/artifact_digest.cpp PROPERTIES
+    set_source_files_properties(cli/artifact_digest.cpp cli/sha256_digest.cpp PROPERTIES
       COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>"
     )
   elseif(CMAKE_BUILD_TYPE STREQUAL "" OR CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set_source_files_properties(cli/artifact_digest.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+    set_source_files_properties(cli/artifact_digest.cpp cli/sha256_digest.cpp PROPERTIES COMPILE_OPTIONS "-O2")
   endif()
 endif()
 
@@ -95,15 +95,11 @@ set(NEBULA_CLI_SOURCES
   frontend/parser.cpp
   frontend/typecheck.cpp
   nir/lower.cpp
-  nir/cfg.cpp
   nir/cfg_ir.cpp
   passes/async_explain.cpp
-  passes/call_target_resolver.cpp
-  passes/escape_analysis.cpp
   passes/borrow_xstmt.cpp
   passes/rep_owner_infer.cpp
   passes/epistemic_lint.cpp
-  passes/dead_code_elim.cpp
 )
 
 add_executable(nebula
@@ -182,8 +178,14 @@ target_include_directories(nebula PRIVATE
   ${NEBULA_GENERATED_INCLUDE_DIR}
 )
 
-add_library(nebula-cli-support STATIC
+add_library(nebula-digests OBJECT
   cli/artifact_digest.cpp
+  cli/sha256_digest.cpp
+)
+target_include_directories(nebula-digests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+
+add_library(nebula-cli-support STATIC
+  $<TARGET_OBJECTS:nebula-digests>
   cli/artifact_metadata.cpp
   cli/compiler_process.cpp
   cli/host_process.cpp
@@ -244,7 +246,16 @@ target_link_libraries(nebula-freestanding-transaction PUBLIC
   nebula-freestanding-support
 )
 
+add_library(nebula-nir-analysis STATIC
+  nir/cfg.cpp
+  passes/call_target_resolver.cpp
+  passes/escape_analysis.cpp
+  passes/dead_code_elim.cpp
+)
+target_include_directories(nebula-nir-analysis PUBLIC ${NEBULA_GENERATED_INCLUDE_DIR})
+
 target_link_libraries(nebula PRIVATE
+  nebula-nir-analysis
   nebula-freestanding-transaction
 )
 
@@ -264,6 +275,8 @@ endif()
 endfunction()
 
 nebula_enable_project_warnings(nebula)
+nebula_enable_project_warnings(nebula-nir-analysis)
+nebula_enable_project_warnings(nebula-digests)
 nebula_enable_project_warnings(nebula-cli-support)
 nebula_enable_project_warnings(nebula-freestanding-support)
 nebula_enable_project_warnings(nebula-freestanding-transaction)

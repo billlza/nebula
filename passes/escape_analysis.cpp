@@ -1,12 +1,11 @@
 #include "passes/escape_analysis.hpp"
 
 #include "frontend/external_contract.hpp"
-#include "nir/cfg.hpp"
+#include "passes/forward_dataflow.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <optional>
 #include <queue>
@@ -237,88 +236,58 @@ static InternalFuncSummary analyze_function(
   out.return_depends_on_param.assign(nparams, 0);
   out.param_escape.assign(nparams, EscapeState::KnownNoEscape);
 
-  auto cfg = nebula::nir::build_cfg(f);
-  std::vector<Env> in(cfg.nodes.size());
-  std::vector<char> inited(cfg.nodes.size(), 0);
+  // This summary contains only per-parameter information. Call graph and
+  // recursive-component construction are independent of this transfer pass.
+  if (nparams == 0) return out;
 
   Env entry_env;
   entry_env.reserve(nparams);
   for (std::size_t i = 0; i < nparams; ++i) {
     entry_env.insert({f.params[i].var, dep_from_param(nparams, i)});
   }
-  in[cfg.entry] = std::move(entry_env);
-  inited[cfg.entry] = 1;
-
-  std::deque<nebula::nir::NodeId> work;
-  work.push_back(cfg.entry);
-
   DepSet return_deps(nparams);
   std::vector<EscapeState> escaped_states(nparams, EscapeState::KnownNoEscape);
 
-  while (!work.empty()) {
-    const nebula::nir::NodeId id = work.front();
-    work.pop_front();
-
-    const Env& env_in = in[id];
-    Env env_out = env_in;
-
-    const auto& node = cfg.nodes[id];
-    if (node.kind == nebula::nir::NodeKind::Stmt && node.stmt != nullptr) {
-      const Stmt& s = *node.stmt;
-      std::visit(
-          [&](auto&& st) {
-            using S = std::decay_t<decltype(st)>;
-            if constexpr (std::is_same_v<S, Stmt::Declare>) {
-              env_out.insert_or_assign(st.var, DepSet(nparams));
-            } else if constexpr (std::is_same_v<S, Stmt::Let>) {
-              DepSet d =
-                  eval_expr(*st.value, env_in, summaries, call_resolution, escaped_states, nparams);
-              env_out.insert_or_assign(st.var, d);
-            } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
-              DepSet d =
-                  eval_expr(*st.value, env_in, summaries, call_resolution, escaped_states, nparams);
-              env_out.insert_or_assign(st.var, d);
-            } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-              DepSet d =
-                  eval_expr(*st.value, env_in, summaries, call_resolution, escaped_states, nparams);
-              mark_state_from_dep(d, escaped_states, EscapeState::Unknown);
-            } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
-              (void)eval_expr(*st.expr, env_in, summaries, call_resolution, escaped_states, nparams);
-            } else if constexpr (std::is_same_v<S, Stmt::Return>) {
-              DepSet d =
-                  eval_expr(*st.value, env_in, summaries, call_resolution, escaped_states, nparams);
-              return_deps.join(d);
-              mark_state_from_dep(d, escaped_states, EscapeState::KnownMayEscape);
-            } else if constexpr (std::is_same_v<S, Stmt::If>) {
-              (void)eval_expr(*st.cond, env_in, summaries, call_resolution, escaped_states, nparams);
-            } else if constexpr (std::is_same_v<S, Stmt::For>) {
-              (void)eval_expr(*st.start, env_in, summaries, call_resolution, escaped_states, nparams);
-              (void)eval_expr(*st.end, env_in, summaries, call_resolution, escaped_states, nparams);
-            } else if constexpr (std::is_same_v<S, Stmt::While>) {
-              (void)eval_expr(*st.cond, env_in, summaries, call_resolution, escaped_states, nparams);
-            } else if constexpr (std::is_same_v<S, Stmt::Break> ||
-                                 std::is_same_v<S, Stmt::Continue>) {
-              // no-op
-            } else if constexpr (std::is_same_v<S, Stmt::Region> ||
-                                 std::is_same_v<S, Stmt::Unsafe>) {
-              // No explicit node in CFG for wrapper blocks.
-            }
-          },
-          s.node);
-    }
-
-    for (nebula::nir::NodeId succ : node.succ) {
-      if (!inited[succ]) {
-        in[succ] = env_out;
-        inited[succ] = 1;
-        work.push_back(succ);
-        continue;
-      }
-      if (join_env(in[succ], env_out)) {
-        work.push_back(succ);
-      }
-    }
-  }
+  auto transfer = [&](const Stmt& s, Env& env) {
+    std::visit(
+        [&](auto&& st) {
+          using S = std::decay_t<decltype(st)>;
+          if constexpr (std::is_same_v<S, Stmt::Declare>) {
+            env.erase(st.var);
+          } else if constexpr (std::is_same_v<S, Stmt::Let> ||
+                               std::is_same_v<S, Stmt::AssignVar>) {
+            // Evaluate before overwriting the old binding, including x = f(x).
+            auto dep = eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
+            env.insert_or_assign(st.var, std::move(dep));
+          } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
+            DepSet d =
+                eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
+            mark_state_from_dep(d, escaped_states, EscapeState::Unknown);
+          } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
+            (void)eval_expr(*st.expr, env, summaries, call_resolution, escaped_states, nparams);
+          } else if constexpr (std::is_same_v<S, Stmt::Return>) {
+            DepSet d =
+                eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
+            return_deps.join(d);
+            mark_state_from_dep(d, escaped_states, EscapeState::KnownMayEscape);
+          } else if constexpr (std::is_same_v<S, Stmt::If>) {
+            (void)eval_expr(*st.cond, env, summaries, call_resolution, escaped_states, nparams);
+          } else if constexpr (std::is_same_v<S, Stmt::For>) {
+            (void)eval_expr(*st.start, env, summaries, call_resolution, escaped_states, nparams);
+            (void)eval_expr(*st.end, env, summaries, call_resolution, escaped_states, nparams);
+          } else if constexpr (std::is_same_v<S, Stmt::While>) {
+            (void)eval_expr(*st.cond, env, summaries, call_resolution, escaped_states, nparams);
+          } else if constexpr (std::is_same_v<S, Stmt::Break> ||
+                               std::is_same_v<S, Stmt::Continue>) {
+            // no-op
+          } else if constexpr (std::is_same_v<S, Stmt::Region> ||
+                               std::is_same_v<S, Stmt::Unsafe>) {
+            // No explicit node in CFG for wrapper blocks.
+          }
+        },
+        s.node);
+  };
+  detail::solve_forward(nir::build_cfg(f), std::move(entry_env), transfer, join_env);
 
   for (std::size_t i = 0; i < nparams; ++i) {
     out.return_depends_on_param[i] = return_deps.bits[i] != 0;

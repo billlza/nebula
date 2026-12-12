@@ -17,17 +17,19 @@ std::filesystem::path absolute_normalized(const std::filesystem::path &path) {
 }
 
 bool path_is_within(const std::filesystem::path &path, const std::filesystem::path &root) {
-  const std::filesystem::path normalized_path = absolute_normalized(path);
-  const std::filesystem::path normalized_root = absolute_normalized(root);
+  // relative() already weakly canonicalizes both operands. Resolve relative
+  // spellings against the working directory first, including missing leaves.
   std::error_code error;
-  const std::filesystem::path relative =
-    std::filesystem::relative(normalized_path, normalized_root, error);
-  if (error) {
+  const auto absolute_path = std::filesystem::absolute(path, error);
+  if (error)
     return false;
-  }
-  if (relative.empty()) {
-    return true;
-  }
+  const auto absolute_root = std::filesystem::absolute(root, error);
+  if (error)
+    return false;
+  const auto relative = std::filesystem::relative(absolute_path, absolute_root, error);
+  // Equal paths produce ".". Empty means there is no relative representation.
+  if (error || relative.empty())
+    return false;
   for (const std::filesystem::path &component : relative) {
     if (component == "..") {
       return false;

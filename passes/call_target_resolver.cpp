@@ -1,8 +1,7 @@
 #include "passes/call_target_resolver.hpp"
 
-#include "nir/cfg.hpp"
+#include "passes/forward_dataflow.hpp"
 
-#include <deque>
 #include <type_traits>
 #include <unordered_set>
 #include <utility>
@@ -18,13 +17,8 @@ using nebula::nir::Function;
 using nebula::nir::Stmt;
 using nebula::nir::VarId;
 
-using Env = std::unordered_map<VarId, ResolvedTargetState>;
-
-static bool same_state(const ResolvedTargetState& lhs, const ResolvedTargetState& rhs) {
-  if (lhs.kind != rhs.kind) return false;
-  if (lhs.kind == ResolvedTargetState::Kind::Known) return lhs.callee == rhs.callee;
-  return true;
-}
+// Missing entries are unknown. Only a proven callable identity needs storage.
+using Env = std::unordered_map<VarId, std::string>;
 
 static ResolvedTargetState join_state(const ResolvedTargetState& lhs,
                                       const ResolvedTargetState& rhs) {
@@ -37,7 +31,7 @@ static ResolvedTargetState env_get(const Env& env, VarId var) {
   if (var == 0) return ResolvedTargetState::unknown();
   auto it = env.find(var);
   if (it == env.end()) return ResolvedTargetState::unknown();
-  return it->second;
+  return ResolvedTargetState::known(it->second);
 }
 
 static void record_call_resolution(FunctionCallTargetResolution& out,
@@ -53,20 +47,10 @@ static void record_call_resolution(FunctionCallTargetResolution& out,
 }
 
 static bool join_env(Env& dst, const Env& src) {
-  bool changed = false;
-  std::unordered_set<VarId> keys;
-  keys.reserve(dst.size() + src.size());
-  for (const auto& [var, _] : dst) keys.insert(var);
-  for (const auto& [var, _] : src) keys.insert(var);
-
-  for (VarId var : keys) {
-    const ResolvedTargetState old_state = env_get(dst, var);
-    const ResolvedTargetState merged = join_state(old_state, env_get(src, var));
-    if (same_state(old_state, merged)) continue;
-    dst.insert_or_assign(var, merged);
-    changed = true;
-  }
-  return changed;
+  return std::erase_if(dst, [&](const auto& item) {
+    auto it = src.find(item.first);
+    return it == src.end() || it->second != item.second;
+  }) != 0;
 }
 
 static void analyze_expr(const Expr& e,
@@ -151,18 +135,21 @@ static void transfer_stmt(const Stmt& s,
       [&](auto&& st) {
         using S = std::decay_t<decltype(st)>;
         if constexpr (std::is_same_v<S, Stmt::Declare>) {
-          env.insert_or_assign(st.var, ResolvedTargetState::unknown());
+          env.erase(st.var);
         } else if constexpr (std::is_same_v<S, Stmt::Let>) {
           analyze_expr(*st.value, env, known_functions, out);
           if (st.ty.kind == Ty::Kind::Callable) {
-            env.insert_or_assign(st.var, callable_state_from_expr(*st.value, env, known_functions));
-          } else {
-            env.insert_or_assign(st.var, ResolvedTargetState::unknown());
+            auto target = callable_state_from_expr(*st.value, env, known_functions);
+            if (target.is_known()) {
+              env.insert_or_assign(st.var, std::move(target.callee));
+              return;
+            }
           }
+          env.erase(st.var);
         } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
           analyze_expr(*st.value, env, known_functions, out);
           if (st.ty.kind == Ty::Kind::Callable) {
-            env.insert_or_assign(st.var, ResolvedTargetState::unknown());
+            env.erase(st.var);
           }
         } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
           analyze_expr(*st.value, env, known_functions, out);
@@ -190,47 +177,9 @@ static void transfer_stmt(const Stmt& s,
 static FunctionCallTargetResolution resolve_function(
     const Function& fn, const std::unordered_set<std::string>& known_functions) {
   FunctionCallTargetResolution out;
-  auto cfg = nebula::nir::build_cfg(fn);
-  if (cfg.nodes.empty()) return out;
-
-  std::vector<Env> in(cfg.nodes.size());
-  std::vector<char> inited(cfg.nodes.size(), 0);
-
-  Env entry_env;
-  for (const auto& param : fn.params) {
-    if (param.ty.kind == Ty::Kind::Callable) {
-      entry_env.insert({param.var, ResolvedTargetState::unknown()});
-    }
-  }
-  in[cfg.entry] = std::move(entry_env);
-  inited[cfg.entry] = 1;
-
-  std::deque<nebula::nir::NodeId> work;
-  work.push_back(cfg.entry);
-
-  while (!work.empty()) {
-    const nebula::nir::NodeId id = work.front();
-    work.pop_front();
-
-    Env env_out = in[id];
-    const auto& node = cfg.nodes[id];
-    if (node.kind == nebula::nir::NodeKind::Stmt && node.stmt != nullptr) {
-      transfer_stmt(*node.stmt, env_out, known_functions, out);
-    }
-
-    for (nebula::nir::NodeId succ : node.succ) {
-      if (!inited[succ]) {
-        in[succ] = env_out;
-        inited[succ] = 1;
-        work.push_back(succ);
-        continue;
-      }
-      if (join_env(in[succ], env_out)) {
-        work.push_back(succ);
-      }
-    }
-  }
-
+  detail::solve_forward(nir::build_cfg(fn), Env{}, [&](const Stmt& stmt, Env& env) {
+    transfer_stmt(stmt, env, known_functions, out);
+  }, join_env);
   return out;
 }
 

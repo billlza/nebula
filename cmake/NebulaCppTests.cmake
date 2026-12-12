@@ -68,7 +68,7 @@ add_test(
 
 add_executable(nebula-local-registry-transaction-tests
   tests/cpp/local_registry_transaction_test.cpp
-  cli/artifact_digest.cpp
+  $<TARGET_OBJECTS:nebula-digests>
   cli/local_registry_file_io.cpp
   cli/local_registry_filesystem.cpp
   cli/local_registry_lock.cpp
@@ -97,7 +97,7 @@ add_test(
 
 add_executable(nebula-local-registry-file-copy-tests
   tests/cpp/local_registry_file_copy_test.cpp
-  cli/artifact_digest.cpp
+  $<TARGET_OBJECTS:nebula-digests>
   cli/local_registry_file_io.cpp
   cli/local_registry_filesystem.cpp
   cli/local_registry_source_copy.cpp
@@ -119,7 +119,7 @@ add_test(
 
 add_executable(nebula-hosted-artifact-transaction-tests
   tests/cpp/hosted_artifact_transaction_test.cpp
-  cli/artifact_digest.cpp
+  $<TARGET_OBJECTS:nebula-digests>
   cli/artifact_metadata.cpp
   cli/hosted_artifact_transaction.cpp
   cli/path_security.cpp
@@ -273,7 +273,7 @@ if(UNIX)
 
   add_executable(nebula-freestanding-toolchain-signal-tests
     tests/cpp/freestanding_toolchain_signal_test.cpp
-    cli/artifact_digest.cpp
+    $<TARGET_OBJECTS:nebula-digests>
     cli/artifact_metadata.cpp
     cli/compiler_process.cpp
     cli/elf_object.cpp
@@ -312,3 +312,17 @@ if(UNIX)
     COMMAND nebula-termination-signal-tests
   )
 endif()
+
+add_executable(nebula-nir-analysis-tests tests/cpp/nir_analysis_test.cpp)
+target_link_libraries(nebula-nir-analysis-tests PRIVATE nebula-nir-analysis)
+nebula_enable_project_warnings(nebula-nir-analysis-tests)
+add_test(NAME nebula-nir-analysis-tests COMMAND nebula-nir-analysis-tests)
+
+add_executable(nebula-project-inputs-tests
+  tests/cpp/project_inputs_test.cpp
+  cli/project_path_identity.cpp
+  $<TARGET_OBJECTS:nebula-digests>
+)
+target_include_directories(nebula-project-inputs-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+nebula_enable_project_warnings(nebula-project-inputs-tests)
+add_test(NAME nebula-project-inputs-tests COMMAND nebula-project-inputs-tests)
