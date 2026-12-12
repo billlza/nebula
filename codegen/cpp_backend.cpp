@@ -1909,16 +1909,10 @@ static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
 }
 
 static void emit_struct_def(Cpp& out, const StructDef& s) {
-  if (is_nebula_crypto_bytes_backed_struct_name(s.qualified_name)) {
-    return;
-  }
-  if (is_nebula_tls_handle_struct_name(s.qualified_name)) {
-    return;
-  }
-  if (is_nebula_db_sqlite_handle_struct_name(s.qualified_name)) {
-    return;
-  }
-  if (is_nebula_db_postgres_handle_struct_name(s.qualified_name)) {
+  if (is_nebula_crypto_bytes_backed_struct_name(s.qualified_name) ||
+      is_nebula_tls_handle_struct_name(s.qualified_name) ||
+      is_nebula_db_sqlite_handle_struct_name(s.qualified_name) ||
+      is_nebula_db_postgres_handle_struct_name(s.qualified_name)) {
     return;
   }
   if (s.qualified_name.package_name == "std" &&
@@ -2587,6 +2581,11 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
 
   for (const std::string_view include : hosted_cpp_translation_unit_includes())
     out.line(std::string(include));
+  // Nebula identifiers may use the CRT stream names, including field accesses.
+  out.line("#if defined(_WIN32)");
+  for (const char* name : {"stdin", "stdout", "stderr"})
+    out.line(std::string("#undef ") + name);
+  out.line("#endif");
   out.blank();
 
   out.line("// nebula-codegen-profile runtime_profile=" +

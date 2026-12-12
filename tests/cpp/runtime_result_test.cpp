@@ -1,10 +1,17 @@
 #include "runtime/nebula_runtime.hpp"
 
+#include <cstdio>
 #include <iostream>
+#include <type_traits>
 #include <string>
 #include <variant>
 
 namespace {
+
+// Host translation units that include the runtime must keep their CRT streams.
+static_assert(std::is_convertible_v<decltype(stdin), std::FILE *>);
+static_assert(std::is_convertible_v<decltype(stdout), std::FILE *>);
+static_assert(std::is_convertible_v<decltype(stderr), std::FILE *>);
 
 using VoidResult = nebula::rt::Result<void, std::string>;
 

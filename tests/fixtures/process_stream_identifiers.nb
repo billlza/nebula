@@ -1,0 +1,18 @@
+module main
+import std::bytes
+import std::process
+
+fn echo_fields(stdin: Bytes, stderr: Bytes) -> ProcessOutput {
+  let request = command("unexecuted", empty_args(), "", empty_env(), false, stdin, 1000, 64, 64)
+  return ProcessOutput(0, 0, false, request.stdin, stderr)
+}
+
+fn main() -> Int {
+  let stdout = from_string("message")
+  let result = echo_fields(stdout, from_string("diagnostic"))
+  if to_string(result.stdout) != "message" || to_string(result.stderr) != "diagnostic" {
+    return 1
+  }
+  print("process-stream-fields-ok")
+  return 0
+}

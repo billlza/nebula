@@ -1,0 +1,6 @@
+id = "RUN-092-process-stream-identifiers"
+suite = "run"
+command = "run"
+source = "fixtures/process_stream_identifiers.nb"
+expect_rc = 0
+expect_stdout_contains = ["process-stream-fields-ok"]

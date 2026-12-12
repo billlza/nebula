@@ -1,3 +1,10 @@
+// MinGW can default to an SDK surface without FileIdInfo. Request the API
+// needed for the full 128-bit identity before this translation unit includes
+// Windows headers. Keep any explicit target selected by the toolchain.
+#if defined(_WIN32) && !defined(_WIN32_WINNT)
+#define _WIN32_WINNT 0x0602
+#endif
+
 #include "windows_object_identity.hpp"
 
 #if !defined(_WIN32)

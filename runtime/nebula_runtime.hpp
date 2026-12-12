@@ -1,5 +1,14 @@
 #pragma once
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <windows.h>
+#include <ws2tcpip.h>
+#endif
+
 #include "runtime/region_allocator.hpp"
 
 #include <algorithm>
@@ -33,14 +42,7 @@
 #include <variant>
 #include <vector>
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
+#if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -55,9 +57,7 @@
 #else
 #include <sys/epoll.h>
 #endif
-#endif
 
-#if !defined(_WIN32)
 extern char** environ;
 #endif
 
@@ -869,6 +869,16 @@ struct JsonArrayBuilder {
   std::vector<JsonValue> items;
 };
 
+// The Windows CRT uses macros for the three stream names in std::process.
+// Confine their removal to the two declarations so host code keeps its CRT API.
+#if defined(_WIN32)
+#pragma push_macro("stdin")
+#pragma push_macro("stdout")
+#pragma push_macro("stderr")
+#undef stdin
+#undef stdout
+#undef stderr
+#endif
 struct ProcessCommand {
   std::string program;
   JsonValue args;
@@ -881,24 +891,12 @@ struct ProcessCommand {
   std::int64_t max_stderr_bytes = 0;
 
   ProcessCommand() = default;
-  ProcessCommand(std::string program_value,
-                 JsonValue args_value,
-                 std::string cwd_value,
-                 JsonValue env_value,
-                 bool inherit_env_value,
-                 Bytes stdin_value,
-                 std::int64_t timeout_ms_value,
-                 std::int64_t max_stdout_bytes_value,
-                 std::int64_t max_stderr_bytes_value)
-      : program(std::move(program_value)),
-        args(std::move(args_value)),
-        cwd(std::move(cwd_value)),
-        env(std::move(env_value)),
-        inherit_env(inherit_env_value),
-        stdin(std::move(stdin_value)),
-        timeout_ms(timeout_ms_value),
-        max_stdout_bytes(max_stdout_bytes_value),
-        max_stderr_bytes(max_stderr_bytes_value) {}
+  ProcessCommand(std::string executable, JsonValue arguments, std::string directory,
+                 JsonValue environment, bool inherit, Bytes input, std::int64_t timeout,
+                 std::int64_t stdout_limit, std::int64_t stderr_limit)
+      : program(std::move(executable)), args(std::move(arguments)), cwd(std::move(directory)),
+        env(std::move(environment)), inherit_env(inherit), stdin(std::move(input)),
+        timeout_ms(timeout), max_stdout_bytes(stdout_limit), max_stderr_bytes(stderr_limit) {}
 };
 
 struct ProcessOutput {
@@ -909,17 +907,16 @@ struct ProcessOutput {
   Bytes stderr;
 
   ProcessOutput() = default;
-  ProcessOutput(std::int64_t exit_code_value,
-                std::int64_t signal_value,
-                bool timed_out_value,
-                Bytes stdout_value,
-                Bytes stderr_value)
-      : exit_code(exit_code_value),
-        signal(signal_value),
-        timed_out(timed_out_value),
-        stdout(std::move(stdout_value)),
-        stderr(std::move(stderr_value)) {}
+  ProcessOutput(std::int64_t status, std::int64_t signum, bool timeout,
+                Bytes output, Bytes error)
+      : exit_code(status), signal(signum), timed_out(timeout),
+        stdout(std::move(output)), stderr(std::move(error)) {}
 };
+#if defined(_WIN32)
+#pragma pop_macro("stderr")
+#pragma pop_macro("stdout")
+#pragma pop_macro("stdin")
+#endif
 
 inline Result<SocketAddr, std::string> make_socketaddr_ipv4(const std::string& host,
                                                             std::int64_t port) {
