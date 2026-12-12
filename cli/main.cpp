@@ -4415,8 +4415,7 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
       execute_resolved_tool(toolchain.archiver()->executable, archive_cmd, "archive creation"));
   }
 
-  std::vector<std::string> cmd;
-  cmd.push_back(toolchain.compiler_argv0());
+  auto cmd = toolchain.cxx_link_command();
   if (artifact_kind == BuildArtifactKind::SharedLib) {
     cmd.push_back(shared_library_link_flag());
 #if defined(__APPLE__)

@@ -662,17 +662,12 @@ bool revalidate_tool(const ResolvedToolIdentity &expected, std::string_view role
 }
 
 HostedToolchainResolutionResult resolution_failure(std::string detail) {
-  HostedToolchainResolutionResult result;
-  result.detail = std::move(detail);
-  return result;
+  return {std::nullopt, std::move(detail)};
 }
 
 HostedToolPathResolutionResult path_resolution_failure(HostedToolPathFailureKind failure,
                                                        std::string detail) {
-  HostedToolPathResolutionResult result;
-  result.failure = failure;
-  result.detail = std::move(detail);
-  return result;
+  return {std::nullopt, failure, std::move(detail)};
 }
 
 bool same_hosted_tool_paths(const ResolvedHostedToolPaths &lhs,
@@ -715,6 +710,12 @@ ResolvedHostedToolchain::ResolvedHostedToolchain(
       execution_environment_(std::move(execution_environment)),
       environment_sha256_(std::move(environment_sha256)),
       termination_signals_(termination_signals) {}
+
+std::vector<std::string> ResolvedHostedToolchain::cxx_link_command() const {
+  if (ascii_lower(compiler_.version).find("clang") != std::string::npos)
+    return {compiler_argv0_, "--driver-mode=g++"};
+  return {compiler_argv0_};
+}
 
 HostProcessResult ResolvedHostedToolchain::execute(const std::filesystem::path &execution_path,
                                                    const std::vector<std::string> &arguments,
@@ -1006,9 +1007,7 @@ resolve_hosted_toolchain_from_paths(const HostedToolchainRequest &request,
   if (!resolved.revalidate(revalidation_detail)) {
     return resolution_failure("hosted toolchain changed during resolution: " + revalidation_detail);
   }
-  HostedToolchainResolutionResult result;
-  result.value = std::move(resolved);
-  return result;
+  return {std::move(resolved), {}};
 }
 
 } // namespace

@@ -69,6 +69,9 @@ public:
 
   [[nodiscard]] const ResolvedToolIdentity &compiler() const noexcept { return compiler_; }
   [[nodiscard]] const std::string &compiler_argv0() const noexcept { return compiler_argv0_; }
+  // Some hosts start the canonical clang driver without preserving the clang++
+  // alias. Object-only links must still select the C++ runtime on those hosts.
+  [[nodiscard]] std::vector<std::string> cxx_link_command() const;
   [[nodiscard]] const std::optional<ResolvedToolIdentity> &archiver() const noexcept {
     return archiver_;
   }

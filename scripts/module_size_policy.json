@@ -90,7 +90,7 @@
     },
     {
       "path": "cli/hosted_toolchain.cpp",
-      "maximum_logical_lines": 972
+      "maximum_logical_lines": 970
     },
     {
       "path": "cli/json.cpp",
@@ -98,7 +98,7 @@
     },
     {
       "path": "cli/main.cpp",
-      "maximum_logical_lines": 4815
+      "maximum_logical_lines": 4814
     },
     {
       "path": "cli/parse.cpp",

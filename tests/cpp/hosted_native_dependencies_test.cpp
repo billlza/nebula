@@ -71,9 +71,12 @@ void discovery_contract(const fs::path &self) {
   const fs::path source = root / "host.cpp";
   const fs::path header = root / "answer with space.hpp";
   const fs::path fragment = root / "answer_fragment";
-  write_file(source, "#include <cstdint>\n"
+  write_file(source, "#include <cstdint>\n#include <cstdio>\n#include <string>\n"
                      "#include \"answer with space.hpp\"\n"
-                     "std::int64_t answer() { return NEBULA_DEPENDENCY_ANSWER; }\n");
+                     "std::int64_t answer() { return NEBULA_DEPENDENCY_ANSWER; }\n"
+                     "int main(int argc, char **argv) {\n"
+                     "  return std::puts(std::string(argv[argc - 1]).c_str()) < 0;\n"
+                     "}\n");
   write_file(header, "#pragma once\n#include \"answer_fragment\"\n");
   write_file(fragment, "#define NEBULA_DEPENDENCY_ANSWER 41\n");
 
@@ -137,6 +140,15 @@ void discovery_contract(const fs::path &self) {
          "compiled dependency collection failed: " + compiled_dependencies.detail);
   expect(*compiled_dependencies.snapshot == *discovered.snapshot,
          "actual compilation dependencies differ from the stable pre-scan");
+  const fs::path executable = root / "linked.exe";
+  auto link_command = resolved.value->cxx_link_command();
+  link_command.insert(link_command.end(), {compiled_object.string(), "-o", executable.string()});
+  const auto linked =
+    resolved.value->execute(resolved.value->compiler().executable, link_command, 30'000U);
+  std::string link_error;
+  const int link_exit = nebula::cli::host_process_compatible_exit_code(linked, link_error);
+  expect(link_exit == 0 && link_error.empty() && fs::is_regular_file(executable),
+         "hosted C++ object link failed: " + link_error + linked.stderr_data);
   fs::remove(compiled_object, cleanup_error);
   expect(!cleanup_error, "could not remove dependency-test object file");
 
