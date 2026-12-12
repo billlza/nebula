@@ -121,6 +121,7 @@ add_executable(nebula-hosted-artifact-transaction-tests
   tests/cpp/hosted_artifact_transaction_test.cpp
   $<TARGET_OBJECTS:nebula-digests>
   cli/artifact_metadata.cpp
+  cli/atomic_file.cpp
   cli/hosted_artifact_transaction.cpp
   cli/path_security.cpp
 )
@@ -275,6 +276,7 @@ if(UNIX)
     tests/cpp/freestanding_toolchain_signal_test.cpp
     $<TARGET_OBJECTS:nebula-digests>
     cli/artifact_metadata.cpp
+    cli/atomic_file.cpp
     cli/compiler_process.cpp
     cli/elf_object.cpp
     cli/freestanding_object.cpp

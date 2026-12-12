@@ -128,7 +128,8 @@ add_custom_target(nebula-contract-tests
   COMMAND ${CMAKE_CTEST_COMMAND}
           --output-on-failure
           --no-tests=error
-          -L ^${_nebula_contract_test_label}$
+          -L "^${_nebula_contract_test_label}$"
+  VERBATIM
   DEPENDS nebula
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
 )

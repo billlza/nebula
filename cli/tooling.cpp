@@ -6392,9 +6392,12 @@ int cmd_add(const std::vector<std::string>& args, const CliOptions& /*opt*/) {
   return 0;
 }
 
-int cmd_fetch(const std::vector<std::string>& args, const CliOptions& opt) {
+namespace {
+int sync_project_lock(const std::vector<std::string>& args, const CliOptions& opt,
+                      bool refresh_git_sources) {
   if (args.size() < 3) {
-    std::cerr << "error: usage: nebula fetch <project-or-manifest> [--registry-url URL] [--registry-token TOKEN] [--registry-timeout-seconds N] [--registry-root PATH]\n";
+    std::cerr << "error: usage: nebula " << (refresh_git_sources ? "update" : "fetch")
+              << " <project-or-manifest> [--registry-url URL] [--registry-token TOKEN] [--registry-timeout-seconds N] [--registry-root PATH]\n";
     return 2;
   }
 
@@ -6422,7 +6425,7 @@ int cmd_fetch(const std::vector<std::string>& args, const CliOptions& opt) {
                             diags,
                             nebula::frontend::DiagnosticStage::Build,
                             opt.backend_sdk_root,
-                            false)) {
+                            refresh_git_sources)) {
     for (const auto& d : diags) nebula::frontend::print_diagnostic(std::cerr, d);
     return 1;
   }
@@ -6434,62 +6437,24 @@ int cmd_fetch(const std::vector<std::string>& args, const CliOptions& opt) {
     return 1;
   }
   const fs::path lock_path = lockfile_path_for_manifest(root_it->manifest_path);
-  if (!write_project_lock(lock_path, lock, diags, nebula::frontend::DiagnosticStage::Build)) {
+  const auto result = write_project_lock(lock_path, lock, diags, nebula::frontend::DiagnosticStage::Build);
+  if (result == nebula::cli::FileUpdate::Failed) {
     for (const auto& d : diags) nebula::frontend::print_diagnostic(std::cerr, d);
     return 1;
   }
-  std::cout << "wrote: " << lock_path.string() << "\n";
+  const char* action = result == nebula::cli::FileUpdate::Unchanged ? "unchanged lock: "
+                       : refresh_git_sources ? "updated lock: " : "wrote: ";
+  std::cout << action << lock_path.string() << "\n";
   return 0;
+}
+} // namespace
+
+int cmd_fetch(const std::vector<std::string>& args, const CliOptions& opt) {
+  return sync_project_lock(args, opt, false);
 }
 
 int cmd_update(const std::vector<std::string>& args, const CliOptions& opt) {
-  if (args.size() < 3) {
-    std::cerr << "error: usage: nebula update <project-or-manifest> [--registry-url URL] [--registry-token TOKEN] [--registry-timeout-seconds N] [--registry-root PATH]\n";
-    return 2;
-  }
-
-  HostedRegistryPreviewOptions registry;
-  bool force = false;
-  std::string parse_error;
-  if (!parse_hosted_registry_options(args, 3, registry, true, force, parse_error)) {
-    std::cerr << "error: " << parse_error << "\n";
-    return 2;
-  }
-  if (force) {
-    std::cerr << "error: unknown option: --force\n";
-    return 2;
-  }
-  const fs::path input = fs::absolute(args[2]);
-  if (hosted_registry_enabled(registry)) {
-    const int mirror_rc = run_hosted_registry_fetch_preview(opt, registry, input);
-    if (mirror_rc != 0) return mirror_rc;
-  }
-
-  std::vector<Diagnostic> diags;
-  ProjectLock lock;
-  if (!resolve_project_lock(input,
-                            lock,
-                            diags,
-                            nebula::frontend::DiagnosticStage::Build,
-                            opt.backend_sdk_root,
-                            true)) {
-    for (const auto& d : diags) nebula::frontend::print_diagnostic(std::cerr, d);
-    return 1;
-  }
-
-  const auto root_it = std::find_if(lock.packages.begin(), lock.packages.end(),
-                                    [](const LockedPackage& pkg) { return pkg.is_root; });
-  if (root_it == lock.packages.end()) {
-    std::cerr << "error: resolved dependency graph has no root package\n";
-    return 1;
-  }
-  const fs::path lock_path = lockfile_path_for_manifest(root_it->manifest_path);
-  if (!write_project_lock(lock_path, lock, diags, nebula::frontend::DiagnosticStage::Build)) {
-    for (const auto& d : diags) nebula::frontend::print_diagnostic(std::cerr, d);
-    return 1;
-  }
-  std::cout << "updated lock: " << lock_path.string() << "\n";
-  return 0;
+  return sync_project_lock(args, opt, true);
 }
 
 int cmd_publish(const std::vector<std::string>& args, const CliOptions& opt) {

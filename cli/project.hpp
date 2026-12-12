@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atomic_file.hpp"
 #include "cli_shared.hpp"
 
 #include <cstdint>
@@ -131,10 +132,11 @@ bool read_project_lock(const fs::path& path,
                        ProjectLock& out,
                        std::vector<nebula::frontend::Diagnostic>& diags,
                        nebula::frontend::DiagnosticStage stage);
-bool write_project_lock(const fs::path& path,
-                        const ProjectLock& lock,
-                        std::vector<nebula::frontend::Diagnostic>& diags,
-                        nebula::frontend::DiagnosticStage stage);
+nebula::cli::FileUpdate write_project_lock(
+    const fs::path& path,
+    const ProjectLock& lock,
+    std::vector<nebula::frontend::Diagnostic>& diags,
+    nebula::frontend::DiagnosticStage stage);
 bool resolve_project_lock(const fs::path& input,
                           ProjectLock& out,
                           std::vector<nebula::frontend::Diagnostic>& diags,

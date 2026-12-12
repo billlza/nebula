@@ -1939,10 +1939,11 @@ bool read_project_lock(const fs::path& path,
   return true;
 }
 
-bool write_project_lock(const fs::path& path,
-                        const ProjectLock& lock,
-                        std::vector<Diagnostic>& diags,
-                        DiagnosticStage stage) {
+nebula::cli::FileUpdate write_project_lock(
+    const fs::path& path,
+    const ProjectLock& lock,
+    std::vector<Diagnostic>& diags,
+    DiagnosticStage stage) {
   std::ostringstream out;
   out << "schema_version = " << lock.schema_version << "\n";
   out << "root_package = " << quote_toml(lock.root_package) << "\n";
@@ -1971,22 +1972,14 @@ bool write_project_lock(const fs::path& path,
     out << "source_fingerprint = " << quote_toml(pkg.source_fingerprint) << "\n";
     out << "integrity_fingerprint = " << quote_toml(pkg.integrity_fingerprint) << "\n";
     out << "is_root = " << (pkg.is_root ? 1 : 0) << "\n";
-    if (!pkg.host_cxx_sources.empty()) {
-      out << "host_cxx = " << render_toml_string_list(sorted_generic_paths(pkg.host_cxx_sources))
-          << "\n";
-    }
-    if (!pkg.native.c_sources.empty()) {
-      out << "native_c_sources = "
-          << render_toml_string_list(sorted_generic_paths(pkg.native.c_sources)) << "\n";
-    }
-    if (!pkg.native.cxx_sources.empty()) {
-      out << "native_cxx_sources = "
-          << render_toml_string_list(sorted_generic_paths(pkg.native.cxx_sources)) << "\n";
-    }
-    if (!pkg.native.include_dirs.empty()) {
-      out << "native_include_dirs = "
-          << render_toml_string_list(sorted_generic_paths(pkg.native.include_dirs)) << "\n";
-    }
+    const auto write_paths = [&](std::string_view key, const std::vector<fs::path>& paths) {
+      if (!paths.empty())
+        out << key << " = " << render_toml_string_list(sorted_generic_paths(paths)) << "\n";
+    };
+    write_paths("host_cxx", pkg.host_cxx_sources);
+    write_paths("native_c_sources", pkg.native.c_sources);
+    write_paths("native_cxx_sources", pkg.native.cxx_sources);
+    write_paths("native_include_dirs", pkg.native.include_dirs);
     if (!pkg.native.defines.empty()) {
       std::vector<std::string> defines = pkg.native.defines;
       std::sort(defines.begin(), defines.end());
@@ -2000,14 +1993,17 @@ bool write_project_lock(const fs::path& path,
     out << "]\n";
   }
 
-  if (!write_text_file(path, out.str())) {
+  std::string detail;
+  auto result = nebula::cli::FileUpdate::Failed;
+  if (out) result = nebula::cli::update_file_atomically(path, out.view(), detail);
+  else detail = "failed to serialize the complete lockfile";
+  if (result == nebula::cli::FileUpdate::Failed) {
     diags.push_back(make_cli_diag(
         Severity::Error, "NBL-CLI-LOCK-WRITE",
-        "failed to write lockfile: " + path.string(), stage, DiagnosticRisk::High,
-        "lockfile path is not writable", "dependency resolution state could not be persisted"));
-    return false;
+        "failed to write lockfile: " + path.string() + ": " + detail, stage, DiagnosticRisk::High,
+        "lockfile publication failed", "dependency resolution state could not be persisted"));
   }
-  return true;
+  return result;
 }
 
 bool resolve_project_lock(const fs::path& input,

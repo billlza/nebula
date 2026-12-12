@@ -171,6 +171,7 @@ file(APPEND "${NEBULA_SYNC_STD_SCRIPT}" "file(COPY \"${CMAKE_CURRENT_SOURCE_DIR}
 add_custom_target(nebula-std-assets ALL
   COMMAND ${CMAKE_COMMAND} -P "${NEBULA_SYNC_STD_SCRIPT}"
   COMMENT "Sync bundled std sources into the build tree"
+  VERBATIM
 )
 
 add_dependencies(nebula nebula-std-assets)
@@ -188,6 +189,7 @@ target_include_directories(nebula-digests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR
 add_library(nebula-cli-support STATIC
   $<TARGET_OBJECTS:nebula-digests>
   cli/artifact_metadata.cpp
+  cli/atomic_file.cpp
   cli/compiler_process.cpp
   cli/host_process.cpp
   cli/hosted_artifact_transaction.cpp

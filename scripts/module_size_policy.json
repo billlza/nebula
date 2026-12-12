@@ -50,7 +50,7 @@
     },
     {
       "path": "cli/artifact_metadata.cpp",
-      "maximum_logical_lines": 836
+      "maximum_logical_lines": 707
     },
     {
       "path": "cli/build_run.cpp",
@@ -106,11 +106,11 @@
     },
     {
       "path": "cli/project.cpp",
-      "maximum_logical_lines": 3163
+      "maximum_logical_lines": 3159
     },
     {
       "path": "cli/tooling.cpp",
-      "maximum_logical_lines": 7019
+      "maximum_logical_lines": 6986
     },
     {
       "path": "cli/verified_executable_lease.cpp",

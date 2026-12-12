@@ -75,6 +75,10 @@ class WorkflowQualityGateTests(unittest.TestCase):
         self.assertIn("LABELS ${_nebula_contract_test_label}", self.cmake_tests)
         self.assertIn("RESOURCE_LOCK nebula-contract-suite", self.cmake_tests)
         self.assertIn("TIMEOUT 3000", self.cmake_tests)
+        target = self.cmake_tests.split("add_custom_target(nebula-contract-tests", 1)[1]
+        command = target.split("\n)", 1)[0]
+        self.assertIn('-L "^${_nebula_contract_test_label}$"', command)
+        self.assertIn("VERBATIM", command)
         self.assertIn("--no-tests=error", self.cmake_tests)
         self.assertNotIn("NAME nebula-contract-tests\n", self.cmake_tests)
 
