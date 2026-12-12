@@ -97,6 +97,7 @@ class WorkflowQualityGateTests(unittest.TestCase):
             contract_job.count("--shard ${{ matrix.shard }}/4"),
         )
         self.assertEqual(2, contract_job.count("--timeout 600"))
+        self.assertEqual(2, contract_job.count("--balance-shards"))
 
     def test_python_runner_and_unittest_entries_reject_warnings(self) -> None:
         self.assertEqual(
@@ -192,6 +193,15 @@ class WorkflowQualityGateTests(unittest.TestCase):
         self.assertLess(unix_verify, unix_smoke)
         self.assertLess(windows_verify, windows_smoke)
         self.assertEqual(body.count("scripts/verify_release_reproducibility.py"), 2)
+
+    def test_sqlite_is_scoped_to_the_windows_contract_steps(self) -> None:
+        for workflow in (self.release, self.contract):
+            with self.subTest(release=workflow == self.release):
+                prepare = "python3 -W error scripts/with_windows_sqlite.py"
+                self.assertEqual(workflow.count(prepare), 1)
+                step = workflow.split("- name: Run Contract Tests (MSYS2)", 1)[1].split("- name:", 1)[0]
+                self.assertIn("if: matrix.shell_kind == 'msys2'", step)
+                self.assertLess(step.index(prepare), step.index("tests/run.py"))
 
     def test_release_contract_results_are_preserved_per_platform(self) -> None:
         body = job_body(self.release, "build-assets")

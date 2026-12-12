@@ -79,6 +79,11 @@ def parse_args() -> argparse.Namespace:
         help="run a deterministic subset: 'INDEX/TOTAL' (1-based), e.g. '2/4'",
     )
     p.add_argument(
+        "--balance-shards",
+        action="store_true",
+        help="use the CI cost estimates and account for CTest on shard one",
+    )
+    p.add_argument(
         "--report",
         choices=["text", "json", "junit"],
         default="text",
@@ -119,6 +124,9 @@ def main() -> int:
         return 2
 
     shard: tuple[int, int] | None = None
+    if args.balance_shards and not args.shard:
+        sys.stderr.write("error: --balance-shards requires --shard\n")
+        return 2
     if args.shard:
         try:
             index_str, total_str = args.shard.split("/", 1)
@@ -151,6 +159,7 @@ def main() -> int:
             filter_glob=args.filter,
             exclude_tags=exclude_tags,
             shard=shard,
+            balance_shards=args.balance_shards,
         )
     except CaseLoadError as exc:
         sys.stderr.write(f"error: failed to load cases: {exc}\n")

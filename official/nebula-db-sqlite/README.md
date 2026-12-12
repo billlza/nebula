@@ -76,6 +76,9 @@ Current guarantees for this package revision:
   - `synchronous=NORMAL`
   - busy timeout
 - dynamic SQLite loading so the package does not require link-time sqlite setup in Nebula apps
+  - Windows x64 programs need an x64 `sqlite3.dll` at runtime. Place the official
+    [SQLite DLL](https://www.sqlite.org/download.html) beside the application.
+    CI verifies the archive digest and stages the DLL only for its contract tests.
 
 Current non-goals for this package revision:
 

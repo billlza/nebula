@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import tempfile
 import textwrap
 import unittest
+from pathlib import Path
 
 from tests.lib.case_loader import CaseLoadError, load_cases
-
+from tests.lib.ci_shards import ci_shard, estimated_seconds
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_ROOT = REPO_ROOT / "tests"
@@ -70,6 +70,33 @@ class CaseSchemaTests(unittest.TestCase):
             - min(len(shard) for shard in shard_ids),
             1,
         )
+
+    def test_ci_shards_cover_each_case_once_and_keep_order(self) -> None:
+        cases = load_cases(CASES_ROOT)
+        ids = [case["id"] for case in cases]
+        shards = [
+            load_cases(CASES_ROOT, shard=(index, 4), balance_shards=True)
+            for index in range(1, 5)
+        ]
+        self.assertEqual(ids, sorted(case["id"] for shard in shards for case in shard))
+        self.assertLessEqual(max(map(len, shards)) - min(map(len, shards)), 1)
+        for index, shard in enumerate(shards, start=1):
+            actual = [case["id"] for case in shard]
+            self.assertEqual(actual, sorted(actual))
+            repeated = ci_shard(cases, index, 4)
+            self.assertEqual(actual, [case["id"] for case in repeated])
+        costs = [sum(map(estimated_seconds, shard)) for shard in shards]
+        costs[0] += 100
+        self.assertLessEqual(max(costs) - min(costs), max(map(estimated_seconds, cases)))
+
+    def test_balanced_sharding_preserves_filtered_and_partial_batches(self) -> None:
+        cases = load_cases(CASES_ROOT, suite="bench", filter_glob="BEN-00[1-5]-*")
+        ids = [case["id"] for case in cases]
+        self.assertEqual(len(ids), 5)
+        for count in (1, 3, 4, 7):
+            shards = [ci_shard(cases, i, count) for i in range(1, count + 1)]
+            self.assertEqual(ids, sorted(case["id"] for shard in shards for case in shard))
+            self.assertLessEqual(max(map(len, shards)) - min(map(len, shards)), 1)
 
     def test_chk_121_uses_real_structured_diagnostic_assertion(self) -> None:
         cases = load_cases(CASES_ROOT, suite="check", filter_glob="CHK-121-*")

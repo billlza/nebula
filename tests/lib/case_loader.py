@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .case_schema import CaseSchemaError, validate_case_manifest
+from .ci_shards import ci_shard
 
 try:
     import tomllib  # type: ignore[attr-defined]
@@ -179,6 +180,7 @@ def load_cases(
     filter_glob: str = "*",
     exclude_tags: frozenset[str] | set[str] | None = None,
     shard: tuple[int, int] | None = None,
+    balance_shards: bool = False,
 ) -> list[dict[str, Any]]:
     if not cases_root.exists():
         raise CaseLoadError(f"cases root does not exist: {cases_root}")
@@ -201,10 +203,9 @@ def load_cases(
 
     out.sort(key=lambda x: x["id"])
 
-    # Deterministic round-robin sharding over the sorted, stable case order so
-    # cost is spread across shards (adjacent cases tend to be similar weight).
     if shard is not None:
         index, total = shard
-        out = [case for i, case in enumerate(out) if i % total == (index - 1)]
-
+        if balance_shards:
+            return ci_shard(out, index, total)
+        return out[index - 1 :: total]
     return out

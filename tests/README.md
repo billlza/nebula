@@ -398,6 +398,17 @@ python3 tests/run.py --suite all --report text \
   --perf-json-out contract-tests.perf.json
 ```
 
+The hosted matrix uses `--shard INDEX/4 --balance-shards` to split expensive cases
+across the same four workers. Plain `--shard INDEX/TOTAL` retains round-robin assignment.
+Both modes apply suite, name and tag filters before sharding and preserve case order.
+Use the same options and revision to reproduce a CI shard locally.
+
+`lib/ci_shards.py` tracks estimates for cases taking at least 20 seconds. For each case,
+take the median of successful runs on each reference host, then the median across hosts.
+Use the rounded mean of the other cases in each suite for new and shorter cases.
+The first worker reserves 100 seconds for its additional CTest run. These are scheduling
+estimates only. Every case retains its original timeout, assertions and prerequisites.
+
 Recommended artifact uploads:
 - text summary report
 - JUnit XML report
