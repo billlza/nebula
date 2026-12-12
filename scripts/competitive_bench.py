@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -293,16 +294,12 @@ def static_archiver_path() -> str:
 def crypto_support_inputs() -> tuple[list[Path], list[Path]]:
     package_root = repo_root() / "official" / "nebula-crypto"
     with package_root.joinpath("nebula.toml").open("rb") as handle:
-        manifest = tomllib.load(handle)
-    native = manifest.get("native", {})
-    c_sources = native.get("c_sources", [])
-    include_dirs = native.get("include_dirs", [])
-    sources = [repo_root() / "benchmarks" / "backend_crypto" / "ref_support" / "crypto_ref_support.c"]
-    for rel in c_sources:
-        sources.append(package_root / str(rel))
-    includes = [repo_root() / "benchmarks" / "backend_crypto" / "ref_support"]
-    for rel in include_dirs:
-        includes.append(package_root / str(rel))
+        native = tomllib.load(handle)["native"]
+    reference = repo_root() / "benchmarks" / "backend_crypto" / "ref_support"
+    sources = [reference / "crypto_ref_support.c"]
+    sources.extend(package_root / path for path in native["c_sources"])
+    includes = [reference, package_root / "native"]
+    includes.extend(package_root / path for path in native["include_dirs"])
     return sources, includes
 
 
@@ -353,9 +350,13 @@ def ensure_crypto_support_library(build_root: Path) -> tuple[Path, Path]:
             )
         objects.append(obj)
 
-    result = run_command([archiver, "rcs", str(lib_path), *[str(obj) for obj in objects]], repo_root())
-    if result.returncode != 0:
-        raise SystemExit("failed to archive crypto_ref_support library:\n" + result.stdout + result.stderr)
+    # ar updates an existing archive in place and retains removed vendor objects.
+    with tempfile.TemporaryDirectory(dir=support_root) as staging:
+        archive = Path(staging) / lib_path.name
+        result = run_command([archiver, "rcs", str(archive), *map(str, objects)], repo_root())
+        if result.returncode != 0:
+            raise SystemExit("failed to archive crypto_ref_support library:\n" + result.stdout + result.stderr)
+        archive.replace(lib_path)
 
     modulemap = module_root / "module.modulemap"
     header_path = (repo_root() / "benchmarks" / "backend_crypto" / "ref_support" / "crypto_ref_support.h").resolve()

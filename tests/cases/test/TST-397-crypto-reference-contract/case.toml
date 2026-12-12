@@ -1,0 +1,37 @@
+id = "TST-397-crypto-reference-contract"
+suite = "test"
+description = "check the benchmark C adapter against the same known answer as the Nebula AEAD client"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 - <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+sys.path.insert(0, str(repo / "scripts"))
+from competitive_bench import c_compiler_path, crypto_support_inputs
+
+compiler = c_compiler_path()
+if not compiler:
+    raise SystemExit("a C compiler is required for the reference contract")
+sources, includes = crypto_support_inputs()
+reference = repo / "benchmarks/backend_crypto/ref_support/crypto_ref_support.c"
+driver = repo / "official/nebula-crypto/native/mbedtls_private_chachapoly.c"
+if reference not in sources or driver not in sources:
+    raise SystemExit("benchmark source list is missing a required AEAD implementation")
+verify = Path(os.environ["NEBULA_TESTS_ROOT"]) / "cases/test/TST-397-crypto-reference-contract/verify.c"
+exe = Path("work/verify-reference.exe").resolve()
+subprocess.run([
+    compiler, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+    *(f"-I{directory}" for directory in includes),
+    str(verify), str(reference), str(driver), "-o", str(exe),
+], check=True, timeout=60)
+subprocess.run([str(exe)], check=True, timeout=10)
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["crypto-reference-contract-ok"]
