@@ -17,6 +17,7 @@ cases=(
   nebula-benchmark-report-tests
   nebula-project-inputs-tests
   nebula-artifact-metadata-tests
+  nebula-sha256-tests
 )
 cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}" --target \
   nebula "${cases[@]}" nebula-uos-input-hosted-test-binaries

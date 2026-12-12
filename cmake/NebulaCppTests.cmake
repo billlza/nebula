@@ -40,6 +40,12 @@ add_test(
           -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/protocol_install_snapshot_test.cmake"
 )
 
+add_executable(nebula-sha256-tests tests/cpp/sha256_test.cpp)
+target_include_directories(nebula-sha256-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+nebula_enable_project_warnings(nebula-sha256-tests)
+target_link_libraries(nebula-sha256-tests PRIVATE nebula-cli-support)
+add_test(NAME nebula-sha256-tests COMMAND nebula-sha256-tests)
+
 add_executable(nebula-artifact-metadata-tests
   tests/cpp/artifact_metadata_test.cpp
 )

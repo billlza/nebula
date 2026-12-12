@@ -1,4 +1,5 @@
 #include "cli/artifact_digest.hpp"
+#include "cli/sha256_blocks.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -148,10 +149,16 @@ void Sha256Digest::update(std::span<const std::uint8_t> bytes) {
     block_size_ = 0U;
   }
 
-  while (remaining >= block_.size()) {
-    process_block(cursor);
-    cursor += block_.size();
-    remaining -= block_.size();
+  // Only dispatch complete blocks. Buffered fragments and padding always
+  // follow the same scalar path, independent of CPU capabilities.
+  const auto blocks = remaining / block_.size();
+  if (blocks != 0U) {
+    if (!detail::sha256_accelerated_blocks(state_, cursor, blocks, kRoundConstants)) {
+      for (std::size_t i = 0; i < blocks; ++i)
+        process_block(cursor + i * block_.size());
+    }
+    cursor += blocks * block_.size();
+    remaining -= blocks * block_.size();
   }
 
   if (remaining != 0U) {
