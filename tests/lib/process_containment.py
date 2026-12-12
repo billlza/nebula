@@ -66,6 +66,10 @@ class _DescendantOwnershipError(InvocationError):
     """A descendant group is unsafe to signal; the unreaped leader remains owned."""
 
 
+class _PosixAuditDeadline(InvocationError):
+    """A process audit ran out of time without proving the domain empty."""
+
+
 class _DarwinProcessInfoError(InvocationError):
     def __init__(self, pid: int, error_number: int):
         self.pid = pid
@@ -1823,7 +1827,7 @@ def _darwin_process_has_pipe_anchor(
             f"Darwin process {pid} exceeded the containment fd audit bound"
         )
     if time.monotonic() >= deadline:
-        raise InvocationError("Darwin containment pipe scan exceeded its deadline")
+        raise _PosixAuditDeadline("Darwin containment pipe scan exceeded its deadline")
 
     ctypes.set_errno(0)
     listed_bytes = libproc.proc_pidinfo(
@@ -1863,7 +1867,7 @@ def _darwin_process_has_pipe_anchor(
     matched = False
     for index in range(count):
         if index % 64 == 0 and time.monotonic() >= deadline:
-            raise InvocationError("Darwin containment pipe scan exceeded its deadline")
+            raise _PosixAuditDeadline("Darwin containment pipe scan exceeded its deadline")
         descriptor = fd_buffer[index]
         if descriptor.fd_type != _DARWIN_PROX_FDTYPE_PIPE:
             continue
@@ -2430,18 +2434,16 @@ def _converge_posix_descendant_signal(
                 sig,
                 signaled_members,
             )
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            if not records:
-                raise InvocationError(
-                    "POSIX descendant cleanup deadline expired before the "
-                    "empty containment domain was independently confirmed"
-                )
-            return records
-        if records:
-            time.sleep(min(POSIX_DESCENDANT_SIGNAL_POLL_SECONDS, remaining))
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(POSIX_DESCENDANT_SIGNAL_POLL_SECONDS, remaining))
         if time.monotonic() >= deadline:
-            return records
+            if records:
+                return records
+            raise _PosixAuditDeadline(
+                "POSIX descendant cleanup deadline expired before the "
+                "empty containment domain was independently confirmed"
+            )
         records = _refresh_posix_descendant_domain(
             domain,
             discover_token_members=True,
@@ -2455,23 +2457,12 @@ def _kill_posix_descendant_domain(
     domain: _PosixDescendantDomain,
     initial_records: tuple[_PosixProcessRecord, ...] | None = None,
 ) -> None:
-    records = (
-        _refresh_posix_descendant_domain(
-            domain,
-            discover_token_members=True,
-            audit_deadline=(
-                time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS
-            ),
+    deadline = time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS
+    if initial_records is None:
+        initial_records = _refresh_posix_descendant_domain(
+            domain, discover_token_members=True, audit_deadline=deadline,
         )
-        if initial_records is None
-        else initial_records
-    )
-    records = _converge_posix_descendant_signal(
-        domain,
-        records,
-        signal.SIGKILL,
-        time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS,
-    )
+    records = _converge_posix_descendant_signal(domain, initial_records, signal.SIGKILL, deadline)
     if records:
         live_pids = ", ".join(str(record.identity.pid) for record in records)
         raise InvocationError(
@@ -2483,12 +2474,15 @@ def _terminate_posix_descendant_domain(
     domain: _PosixDescendantDomain,
     initial_records: tuple[_PosixProcessRecord, ...],
 ) -> None:
-    records = _converge_posix_descendant_signal(
-        domain,
-        initial_records,
-        signal.SIGTERM,
-        time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS,
-    )
+    deadline = time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS
+    try:
+        records = _converge_posix_descendant_signal(domain, initial_records, signal.SIGTERM, deadline)
+    except _PosixAuditDeadline:
+        # The last grace-period snapshot may outlast SIGTERM's budget. Discard
+        # that partial observation. Start a full audit within the existing
+        # SIGKILL budget, with no retry if confirmation or ownership fails.
+        _kill_posix_descendant_domain(domain)
+        return
     if records:
         _kill_posix_descendant_domain(domain, records)
 

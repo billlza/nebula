@@ -239,10 +239,23 @@ def _wait_for_child_ready_fd(
         )
 
 
+def _spawn_immediate_child(prefix: str, ready_fd: int, mode: str) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), mode, prefix, str(ready_fd), str(os.getsid(0))],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        pass_fds=(*_cooperative_spawn_pass_fds(), ready_fd),
+    )
+
+
 def _immediate_detached_child(
     prefix: str,
     ready_fd: int,
     parent_session: int,
+    *,
+    late_spawn: bool,
 ) -> NoReturn:
     pid = os.getpid()
     process_group = os.getpgrp()
@@ -268,6 +281,8 @@ def _immediate_detached_child(
     heartbeat.write_text("0", encoding="utf-8")
     os.write(ready_fd, b"R")
     os.close(ready_fd)
+    if late_spawn:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
     counter = 1
     while True:
         heartbeat.write_text(str(counter), encoding="utf-8")
@@ -283,21 +298,7 @@ def _start_immediate_detached_exit(prefix: str, return_code: int) -> int:
     child: subprocess.Popen[bytes] | None = None
     handed_to_containment = False
     try:
-        child = subprocess.Popen(
-            [
-                sys.executable,
-                str(Path(__file__).resolve()),
-                "immediate-detached-child",
-                prefix,
-                str(ready_write_fd),
-                str(os.getsid(0)),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            pass_fds=(*_cooperative_spawn_pass_fds(), ready_write_fd),
-        )
+        child = _spawn_immediate_child(prefix, ready_write_fd, "immediate-detached-child")
         os.close(ready_write_fd)
         ready_write_fd = -1
         _wait_for_child_ready_fd(ready_read_fd, child, prefix)
@@ -660,24 +661,18 @@ def _run_sigterm_late_spawn_target(prefix: str) -> NoReturn:
         child: subprocess.Popen[bytes] | None = None
         handed_to_containment = False
         try:
-            child = subprocess.Popen(
-                [
-                    sys.executable,
-                    str(Path(__file__).resolve()),
-                    "immediate-detached-child",
-                    prefix,
-                    str(ready_write_fd),
-                    str(os.getsid(0)),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-                pass_fds=(*_cooperative_spawn_pass_fds(), ready_write_fd),
-            )
+            # The runner can find the new session before Python has finished
+            # starting. Keep a pending TERM until the fixture has published
+            # the real child identity and heartbeat, then deliver it normally.
+            previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+            try:
+                child = _spawn_immediate_child(prefix, ready_write_fd, "late-detached-child")
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous)
             os.close(ready_write_fd)
             ready_write_fd = -1
             _wait_for_child_ready_fd(ready_read_fd, child, prefix)
+            print("sigterm-late-spawn-proof-ready", flush=True)
             handed_to_containment = True
         finally:
             for descriptor in (ready_read_fd, ready_write_fd):
@@ -727,6 +722,7 @@ def _run_sigterm_late_spawn_oracle() -> int:
         result.returncode != 124
         or not result.timed_out
         or "sigterm-late-spawn-handler-ready" not in result.stdout
+        or "sigterm-late-spawn-proof-ready" not in result.stdout
     ):
         raise RuntimeError(f"SIGTERM late-spawn result drifted: {result!r}")
     _assert_immediate_probe_stopped(prefix)
@@ -1854,12 +1850,13 @@ if __name__ == "__main__":
         raise SystemExit(_contained_heartbeat_child(sys.argv[2]))
     if len(sys.argv) == 3 and sys.argv[1] == "nested-session-parent":
         raise SystemExit(_nested_session_parent(sys.argv[2]))
-    if len(sys.argv) == 5 and sys.argv[1] == "immediate-detached-child":
+    if len(sys.argv) == 5 and sys.argv[1] in ("immediate-detached-child", "late-detached-child"):
         raise SystemExit(
             _immediate_detached_child(
                 sys.argv[2],
                 int(sys.argv[3]),
                 int(sys.argv[4]),
+                late_spawn=sys.argv[1] == "late-detached-child",
             )
         )
     if len(sys.argv) == 4 and sys.argv[1] == "immediate-detached-exit":

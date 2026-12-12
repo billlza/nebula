@@ -1,0 +1,16 @@
+id = "TST-400-darwin-cleanup-deadline"
+suite = "test"
+description = "Require fresh cleanup confirmation after a Darwin audit overlaps the grace deadline"
+
+[preconditions]
+platforms = ["macos"]
+reason = "Exercises the Darwin-specific pipe audit against live child processes"
+
+[[steps]]
+kind = "shell"
+timeout = 45
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-400-darwin-cleanup-deadline/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["fresh-audit-reaped-child", "force-deadline-remained-an-error"]

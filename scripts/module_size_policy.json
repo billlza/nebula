@@ -398,7 +398,7 @@
     },
     {
       "path": "tests/fixtures/runner_process_tree_probe.py",
-      "maximum_logical_lines": 1710
+      "maximum_logical_lines": 1702
     },
     {
       "path": "tests/fixtures/service_probe_file_probe.py",
@@ -410,7 +410,7 @@
     },
     {
       "path": "tests/lib/process_containment.py",
-      "maximum_logical_lines": 3280
+      "maximum_logical_lines": 3269
     },
     {
       "path": "tests/lib/release_control_plane_workspace.py",
