@@ -1,0 +1,47 @@
+module main
+import std::json
+import std::result
+
+fn decode(text: String) -> Result<Json, String> {
+  if text == "11" { return Ok(int_value(42)) }
+  return Err("expected serialized 11")
+}
+
+fn encode(value: Json) -> String {
+  if stringify(value) == "11" { return "43" }
+  return "0"
+}
+
+fn check_parse() -> Result<Bool, String> {
+  let parse = decode
+  let text = stringify(int_value(11))
+  let decoded = parse(text)?
+  if as_int(decoded)? != 42 { return Err("parse callback was bypassed") }
+  let direct = parse(stringify(int_value(11)))?
+  return Ok(as_int(direct)? == 42)
+}
+
+fn check_stringify() -> Result<Bool, String> {
+  let stringify = encode
+  let text = stringify(int_value(11))
+  let decoded = parse(text)?
+  if as_int(decoded)? != 43 { return Err("stringify callback was bypassed") }
+  let direct = parse(stringify(int_value(11)))?
+  return Ok(as_int(direct)? == 43)
+}
+
+fn check() -> Result<Bool, String> {
+  let first = check_parse()?
+  let second = check_stringify()?
+  return Ok(first && second)
+}
+
+fn main() -> Int {
+  match check() {
+    Ok(ok) => {
+      if ok { print("json-callbacks-ok") return 0 }
+      return 1
+    }
+    Err(msg) => { print(msg) return 2 }
+  }
+}

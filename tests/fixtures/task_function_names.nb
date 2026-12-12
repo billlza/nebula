@@ -1,0 +1,13 @@
+module main
+
+fn spawn(id: Int) -> Int { return id + 1 }
+fn join(id: Int) -> Int { return id + 2 }
+fn timeout(id: Int) -> Int { return id + 3 }
+fn block_on(id: Int) -> Int { return id + 4 }
+
+fn main() -> Int {
+  let value = block_on(timeout(join(spawn(1))))
+  if value != 11 { return 1 }
+  print("task-functions-ok")
+  return 0
+}

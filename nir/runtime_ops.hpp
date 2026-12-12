@@ -10,31 +10,25 @@ namespace nebula::nir {
 
 enum class RuntimeAsyncCallKind : std::uint8_t { None, Spawn, Join, BlockOn, Timeout };
 
-inline RuntimeAsyncCallKind classify_runtime_async_call(
-    const std::optional<nebula::frontend::QualifiedName>& qualified,
-    std::string_view fallback_callee = {}) {
-  if (qualified.has_value() && qualified->package_name == "std") {
-    if (qualified->module_name == "task") {
-      if (qualified->local_name == "spawn") return RuntimeAsyncCallKind::Spawn;
-      if (qualified->local_name == "join") return RuntimeAsyncCallKind::Join;
-      if (qualified->local_name == "block_on") return RuntimeAsyncCallKind::BlockOn;
-    }
-    if (qualified->module_name == "time" && qualified->local_name == "timeout") {
-      return RuntimeAsyncCallKind::Timeout;
-    }
-  }
+inline bool is_direct_std_call(const Expr::Call& call, std::string_view module_name,
+                               std::string_view local_name) {
+  return call.kind == nebula::nir::CallKind::Direct && call.resolved_callee.has_value() &&
+         call.resolved_callee->package_name == "std" &&
+         call.resolved_callee->module_name == module_name &&
+         call.resolved_callee->local_name == local_name;
+}
 
-  if (fallback_callee == "spawn") return RuntimeAsyncCallKind::Spawn;
-  if (fallback_callee == "join") return RuntimeAsyncCallKind::Join;
-  if (fallback_callee == "block_on") return RuntimeAsyncCallKind::BlockOn;
-  if (fallback_callee == "timeout") return RuntimeAsyncCallKind::Timeout;
+inline RuntimeAsyncCallKind classify_runtime_async_call(const Expr::Call& call) {
+  if (is_direct_std_call(call, "task", "spawn")) return RuntimeAsyncCallKind::Spawn;
+  if (is_direct_std_call(call, "task", "join")) return RuntimeAsyncCallKind::Join;
+  if (is_direct_std_call(call, "task", "block_on")) return RuntimeAsyncCallKind::BlockOn;
+  if (is_direct_std_call(call, "time", "timeout")) return RuntimeAsyncCallKind::Timeout;
   return RuntimeAsyncCallKind::None;
 }
 
-inline std::optional<std::string> runtime_std_call_name(
-    const std::optional<nebula::frontend::QualifiedName>& qualified,
-    std::string_view fallback_callee = {}) {
-  if (qualified.has_value() && qualified->package_name == "std") {
+inline std::optional<std::string> runtime_std_call_name(const Expr::Call& call) {
+  const auto& qualified = call.resolved_callee;
+  if (call.kind == CallKind::Direct && qualified && qualified->package_name == "std") {
     if (qualified->module_name == "bench") {
       if (qualified->local_name == "black_box") return "nebula::rt::black_box";
     }
@@ -109,7 +103,7 @@ inline std::optional<std::string> runtime_std_call_name(
     }
   }
 
-  switch (classify_runtime_async_call(qualified, fallback_callee)) {
+  switch (classify_runtime_async_call(call)) {
   case RuntimeAsyncCallKind::Spawn: return "nebula::rt::spawn";
   case RuntimeAsyncCallKind::Join: return "nebula::rt::join";
   case RuntimeAsyncCallKind::BlockOn: return "nebula::rt::block_on";

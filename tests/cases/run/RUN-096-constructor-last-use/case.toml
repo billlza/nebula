@@ -1,0 +1,6 @@
+id = "RUN-096-constructor-last-use"
+suite = "run"
+command = "run"
+source = "fixtures/constructor_last_use.nb"
+expect_rc = 0
+expect_stdout_contains = ["constructor-last-use-ok"]

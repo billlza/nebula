@@ -1,0 +1,53 @@
+module main
+import std::json
+import std::result
+
+struct Record {
+  text: String
+}
+
+struct Pair {
+  left: Record
+  right: Record
+}
+
+fn text_value() -> String {
+  return "old"
+}
+
+fn present(record: Record) -> Bool {
+  return record.text == "123"
+}
+
+fn check_reads() -> Result<Bool, String> {
+  let data = text_value()
+  data = "123"
+  let packet = Record(data)
+  if !present(packet) { return Err("missing record") }
+  let parsed = as_int(parse(data)?)?
+  if parsed != 123 { return Err("missing text after construction") }
+
+  let twin = text_value()
+  twin = "123"
+  let both = Pair(Record(twin), Record(twin))
+  if !present(both.left) || !present(both.right) { return Err("sibling reads changed") }
+
+  let label = text_value()
+  label = "123"
+  let i = 0
+  while i < 3 && present(Record(label)) {
+    i = i + 1
+  }
+  return Ok(i == 3)
+}
+
+fn main() -> Int {
+  match check_reads() {
+    Ok(valid) => {
+      if valid { print("constructor-last-use-ok") return 0 }
+      print("loop read was consumed")
+      return 1
+    }
+    Err(msg) => { print(msg) return 2 }
+  }
+}

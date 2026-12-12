@@ -1,5 +1,6 @@
 #include "codegen/cpp_backend.hpp"
 
+#include "codegen/local_uses.hpp"
 #include "codegen/symbol_names.hpp"
 
 #include "frontend/types.hpp"
@@ -368,8 +369,6 @@ static std::string cpp_decl(const Ty& t, const std::string& name, bool is_ref = 
   return os.str();
 }
 
-static bool block_reassigns_var(const Block& b, VarId target);
-
 static bool should_pass_param_by_const_ref(const Ty& t) {
   switch (t.kind) {
   case Ty::Kind::String:
@@ -379,9 +378,9 @@ static bool should_pass_param_by_const_ref(const Ty& t) {
   }
 }
 
-static std::string cpp_param_decl(const Function& fn, const Param& p) {
+static std::string cpp_param_decl(const Function& fn, const Param& p, const detail::LocalUses& uses) {
   if (p.is_ref) return cpp_decl(p.ty, p.name, true);
-  if (fn.body.has_value() && block_reassigns_var(*fn.body, p.var)) {
+  if (uses.assigned(p.var)) {
     return cpp_decl(p.ty, p.name, false);
   }
   if (!fn.is_async && should_pass_param_by_const_ref(p.ty)) {
@@ -536,17 +535,14 @@ struct EmitCtx {
   std::vector<std::string> region_stack;
   std::unordered_map<VarId, std::string> stringify_source_vars;
   std::vector<std::vector<VarId>> stringify_scope_stack;
-  std::unordered_set<VarId> local_value_vars;
-  std::unordered_map<VarId, const Block*> local_value_decl_block;
+  const detail::LocalUses* uses = nullptr;
   const Block* current_block = nullptr;
-  std::size_t current_stmt_index = 0;
+  const Stmt* current_stmt = nullptr;
   mutable std::uint64_t temp_counter = 0;
 };
 
 static std::string emit_expr(const EmitCtx& ctx, const Expr& e);
-static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e,
-                                           const std::vector<nebula::nir::ExprPtr>& sibling_args,
-                                           std::size_t sibling_index);
+static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e);
 
 static bool is_synthetic_try_name(std::string_view name) {
   return name.starts_with("__nebula_try_");
@@ -601,44 +597,6 @@ static std::string emit_value_field_chain(std::string base, std::string_view fie
   return base;
 }
 
-static bool is_direct_std_call(const Expr::Call& call, std::string_view module_name,
-                               std::string_view local_name) {
-  return call.kind == nebula::nir::CallKind::Direct && call.resolved_callee.has_value() &&
-         call.resolved_callee->package_name == "std" &&
-         call.resolved_callee->module_name == module_name &&
-         call.resolved_callee->local_name == local_name;
-}
-
-static bool is_std_json_call(const Expr::Call& call, std::string_view local_name) {
-  const std::string target = nebula::nir::call_target_identity(call);
-  return is_direct_std_call(call, "json", local_name) ||
-         target == ("std::json::" + std::string(local_name)) || target == local_name;
-}
-
-static bool is_resolved_std_json_call(const Expr::Call& call, std::string_view local_name) {
-  const std::string target = nebula::nir::call_target_identity(call);
-  return is_direct_std_call(call, "json", local_name) ||
-         target == ("std::json::" + std::string(local_name));
-}
-
-static bool is_std_http_json_call(const Expr::Call& call, std::string_view local_name) {
-  const std::string target = nebula::nir::call_target_identity(call);
-  return is_direct_std_call(call, "http_json", local_name) ||
-         target == ("std::http_json::" + std::string(local_name));
-}
-
-static bool is_std_http_call(const Expr::Call& call, std::string_view local_name) {
-  const std::string target = nebula::nir::call_target_identity(call);
-  return is_direct_std_call(call, "http", local_name) ||
-         target == ("std::http::" + std::string(local_name)) || target == local_name;
-}
-
-static bool is_std_bytes_call(const Expr::Call& call, std::string_view local_name) {
-  const std::string target = nebula::nir::call_target_identity(call);
-  return is_direct_std_call(call, "bytes", local_name) ||
-         target == ("std::bytes::" + std::string(local_name));
-}
-
 static const std::string* string_lit_value(const Expr& expr) {
   if (!std::holds_alternative<Expr::StringLit>(expr.node)) return nullptr;
   return &std::get<Expr::StringLit>(expr.node).value;
@@ -672,7 +630,7 @@ static std::optional<std::string> exact_route_literal(const Expr& expr) {
 static const Expr* bytes_to_string_inner_expr(const Expr& expr) {
   if (!std::holds_alternative<Expr::Call>(expr.node)) return nullptr;
   const auto& call = std::get<Expr::Call>(expr.node);
-  if (!is_std_bytes_call(call, "to_string") || call.args.size() != 1) return nullptr;
+  if (!is_direct_std_call(call, "bytes", "to_string") || call.args.size() != 1) return nullptr;
   return call.args[0].get();
 }
 
@@ -927,22 +885,20 @@ static bool expr_is_const_json_expr(const Expr& e) {
       [&](auto&& n) -> bool {
         using N = std::decay_t<decltype(n)>;
         if constexpr (std::is_same_v<N, Expr::Call>) {
-          if (n.kind != nebula::nir::CallKind::Direct) return false;
-          const std::string target = nebula::nir::call_target_identity(n);
-          if (target == "std::json::string_value" || target == "string_value") {
+          if (is_direct_std_call(n, "json", "string_value")) {
             return n.args.size() == 1 && std::holds_alternative<Expr::StringLit>(n.args[0]->node);
           }
-          if (target == "std::json::int_value" || target == "int_value") {
+          if (is_direct_std_call(n, "json", "int_value")) {
             return n.args.size() == 1 && std::holds_alternative<Expr::IntLit>(n.args[0]->node);
           }
-          if (target == "std::json::bool_value" || target == "bool_value") {
+          if (is_direct_std_call(n, "json", "bool_value")) {
             return n.args.size() == 1 && std::holds_alternative<Expr::BoolLit>(n.args[0]->node);
           }
-          if (target == "std::json::null_value" || target == "null_value") {
+          if (is_direct_std_call(n, "json", "null_value")) {
             return n.args.empty();
           }
-          if ((target.rfind("std::json::object", 0) == 0 || target.rfind("object", 0) == 0) &&
-              !n.args.empty() && n.args.size() % 2 == 0) {
+          if (!n.args.empty() && n.args.size() <= 18 && n.args.size() % 2 == 0 &&
+              is_direct_std_call(n, "json", "object" + std::to_string(n.args.size() / 2))) {
             for (std::size_t i = 0; i < n.args.size(); i += 2) {
               if (!std::holds_alternative<Expr::StringLit>(n.args[i]->node)) return false;
               if (!expr_is_const_json_expr(*n.args[i + 1])) return false;
@@ -975,7 +931,7 @@ static std::string emit_construct_call(const EmitCtx& ctx, const std::string& ty
   os << type_name << "(";
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (i) os << ", ";
-    os << emit_construct_arg_expr(ctx, *args[i], args, i);
+    os << emit_construct_arg_expr(ctx, *args[i]);
   }
   os << ")";
   return os.str();
@@ -994,7 +950,7 @@ static std::string emit_heap_make(PrefixKind k, const EmitCtx& ctx, const std::s
   os << maker << "<" << type_name << ">(";
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (i) os << ", ";
-    os << emit_construct_arg_expr(ctx, *args[i], args, i);
+    os << emit_construct_arg_expr(ctx, *args[i]);
   }
   os << ")";
   return os.str();
@@ -1005,7 +961,7 @@ static std::string emit_heap_make(PrefixKind k, const EmitCtx& ctx, const std::s
 // type is complete, so make_shared is valid here.
 static std::string emit_variant_payload_arg(const EmitCtx& ctx, const Ty& constructed_ty,
                                             const Expr::Construct& construct, std::size_t i) {
-  std::string arg = emit_construct_arg_expr(ctx, *construct.args[i], construct.args, i);
+  std::string arg = emit_construct_arg_expr(ctx, *construct.args[i]);
   if (construct.variant_name.has_value() &&
       is_boxed_variant_payload(nebula::nir::type_identity(constructed_ty), *construct.variant_name)) {
     arg = "std::make_shared<" + cpp_type(construct.args[i]->ty) + ">(" + arg + ")";
@@ -1128,8 +1084,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
         } else if constexpr (std::is_same_v<N, Expr::Unary>) {
           return "(!" + emit_expr(ctx, *n.inner) + ")";
         } else if constexpr (std::is_same_v<N, Expr::Call>) {
-          const std::string target = nebula::nir::call_target_identity(n);
-          if ((target == "std::json::parse" || target == "parse") && n.args.size() == 1 &&
+          if (is_direct_std_call(n, "json", "parse") && n.args.size() == 1 &&
               std::holds_alternative<Expr::VarRef>(n.args[0]->node)) {
             const auto& var = std::get<Expr::VarRef>(n.args[0]->node);
             auto it = ctx.stringify_source_vars.find(var.var);
@@ -1137,89 +1092,89 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
               return "nebula::rt::ok_result(" + it->second + ")";
             }
           }
-          if ((target == "std::json::parse" || target == "parse") && n.args.size() == 1 &&
+          if (is_direct_std_call(n, "json", "parse") && n.args.size() == 1 &&
               std::holds_alternative<Expr::Call>(n.args[0]->node)) {
             const auto& inner = std::get<Expr::Call>(n.args[0]->node);
-            if (is_std_json_call(inner, "stringify") && inner.args.size() == 1) {
+            if (is_direct_std_call(inner, "json", "stringify") && inner.args.size() == 1) {
               return "nebula::rt::ok_result(" + emit_expr(ctx, *inner.args[0]) + ")";
             }
           }
-          if (is_std_http_json_call(n, "parse_json_body") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "http_json", "parse_json_body") && n.args.size() == 1) {
             return "nebula::rt::json_parse_bytes(" + emit_expr(ctx, *n.args[0]) + ")";
           }
-          if (is_std_bytes_call(n, "from_string") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "bytes", "from_string") && n.args.size() == 1) {
             if (const std::string* literal = string_lit_value(*n.args[0]); literal != nullptr &&
                 literal->empty()) {
               return "nebula::rt::Bytes{}";
             }
             return "nebula::rt::bytes_from_string(" + emit_expr(ctx, *n.args[0]) + ")";
           }
-          if (is_std_bytes_call(n, "to_string") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "bytes", "to_string") && n.args.size() == 1) {
             return "nebula::rt::bytes_to_string(" + emit_expr(ctx, *n.args[0]) + ")";
           }
-          if (is_std_bytes_call(n, "concat") && n.args.size() == 2) {
+          if (is_direct_std_call(n, "bytes", "concat") && n.args.size() == 2) {
             return emit_bytes_concat_chain(ctx, n);
           }
-          if (is_std_http_call(n, "response") && n.args.size() == 3) {
+          if (is_direct_std_call(n, "http", "response") && n.args.size() == 3) {
             return "nebula::rt::HttpResponse(" + emit_expr(ctx, *n.args[0]) + ", " +
                    emit_expr(ctx, *n.args[1]) + ", " + emit_expr(ctx, *n.args[2]) + ")";
           }
-          if (is_std_http_call(n, "text_response") && n.args.size() == 2) {
+          if (is_direct_std_call(n, "http", "text_response") && n.args.size() == 2) {
             return "nebula::rt::HttpResponse(" + emit_expr(ctx, *n.args[0]) +
                    ", \"text/plain; charset=utf-8\", nebula::rt::bytes_from_string(" +
                    emit_expr(ctx, *n.args[1]) + "))";
           }
-          if (is_std_http_call(n, "ok_text") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "http", "ok_text") && n.args.size() == 1) {
             return "nebula::rt::HttpResponse(200, \"text/plain; charset=utf-8\", "
                    "nebula::rt::bytes_from_string(" +
                    emit_expr(ctx, *n.args[0]) + "))";
           }
-          if (is_std_http_call(n, "bad_request_text") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "http", "bad_request_text") && n.args.size() == 1) {
             return "nebula::rt::HttpResponse(400, \"text/plain; charset=utf-8\", "
                    "nebula::rt::bytes_from_string(" +
                    emit_expr(ctx, *n.args[0]) + "))";
           }
-          if (is_std_http_call(n, "method_not_allowed_text") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "http", "method_not_allowed_text") && n.args.size() == 1) {
             return "nebula::rt::HttpResponse(405, \"text/plain; charset=utf-8\", "
                    "nebula::rt::bytes_from_string(" +
                    emit_expr(ctx, *n.args[0]) + "))";
           }
-          if (is_std_http_call(n, "not_found_text") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "http", "not_found_text") && n.args.size() == 1) {
             return "nebula::rt::HttpResponse(404, \"text/plain; charset=utf-8\", "
                    "nebula::rt::bytes_from_string(" +
                    emit_expr(ctx, *n.args[0]) + "))";
           }
-          if (is_std_http_call(n, "internal_error_text") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "http", "internal_error_text") && n.args.size() == 1) {
             return "nebula::rt::HttpResponse(500, \"text/plain; charset=utf-8\", "
                    "nebula::rt::bytes_from_string(" +
                    emit_expr(ctx, *n.args[0]) + "))";
           }
-          if (is_std_http_call(n, "header_value") && n.args.size() == 2) {
+          if (is_direct_std_call(n, "http", "header_value") && n.args.size() == 2) {
             return "nebula::rt::http_header(" + emit_expr(ctx, *n.args[0]) + ", " +
                    emit_expr(ctx, *n.args[1]) + ")";
           }
-          if (is_std_http_call(n, "header_value_unique") && n.args.size() == 2) {
+          if (is_direct_std_call(n, "http", "header_value_unique") && n.args.size() == 2) {
             return "nebula::rt::http_unique_header(" + emit_expr(ctx, *n.args[0]) + ", " +
                    emit_expr(ctx, *n.args[1]) + ")";
           }
-          if (is_std_http_call(n, "content_type") && n.args.size() == 1) {
+          if (is_direct_std_call(n, "http", "content_type") && n.args.size() == 1) {
             return "nebula::rt::http_content_type(" + emit_expr(ctx, *n.args[0]) + ")";
           }
-          if (is_std_http_call(n, "response_header") && n.args.size() == 2) {
+          if (is_direct_std_call(n, "http", "response_header") && n.args.size() == 2) {
             return "nebula::rt::http_response_header(" + emit_expr(ctx, *n.args[0]) + ", " +
                    emit_expr(ctx, *n.args[1]) + ")";
           }
-          if ((target == "Request_close_connection" || target == "std::http::Request_close_connection") &&
+          if (is_direct_std_call(n, "http", "Request_close_connection") &&
               n.args.size() == 1) {
             return "nebula::rt::http_request_close_connection(" + emit_expr(ctx, *n.args[0]) + ")";
           }
-          if ((target == "__nebula_rt_http_route_param1" || n.callee == "__nebula_rt_http_route_param1") &&
+          if (is_direct_std_call(n, "http", "__nebula_rt_http_route_param1") &&
               n.args.size() == 2) {
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
               return emit_http_route_param1_fast_path(ctx, *route, *n.args[1]);
             }
           }
-          if ((target == "__nebula_rt_http_path_matches" || n.callee == "__nebula_rt_http_path_matches") &&
+          if (is_direct_std_call(n, "http", "__nebula_rt_http_path_matches") &&
               n.args.size() == 2) {
             if (auto path = exact_route_literal(*n.args[0]); path.has_value()) {
               return emit_http_path_matches_exact_path(ctx, *path, *n.args[1]);
@@ -1228,14 +1183,14 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
               return emit_http_path_matches_fast_path(ctx, *route, *n.args[1]);
             }
           }
-          if (is_std_http_call(n, "route_param1") && n.args.size() == 2) {
+          if (is_direct_std_call(n, "http", "route_param1") && n.args.size() == 2) {
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
               return emit_http_route_param1_fast(ctx, *route, *n.args[1]);
             }
             return "nebula::rt::http_route_param1(" + emit_expr(ctx, *n.args[0]) + ", (" +
                    emit_expr(ctx, *n.args[1]) + ").path)";
           }
-          if (is_std_http_call(n, "path_matches") && n.args.size() == 2) {
+          if (is_direct_std_call(n, "http", "path_matches") && n.args.size() == 2) {
             if (auto path = exact_route_literal(*n.args[0]); path.has_value()) {
               return emit_http_path_matches_exact(ctx, *path, *n.args[1]);
             }
@@ -1246,19 +1201,22 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
                    emit_expr(ctx, *n.args[1]) + ").path)";
           }
           if (ctx.opt != nullptr && ctx.opt->runtime_profile == RuntimeProfile::System &&
-              n.kind == nebula::nir::CallKind::Direct && target == "panic" && n.args.size() == 1) {
+              n.kind == nebula::nir::CallKind::Direct && n.args.size() == 1 &&
+              nebula::nir::call_target_identity(n) == "panic") {
             return "__nebula_panic_policy(" + emit_expr(ctx, *n.args[0]) + ")";
           }
           std::ostringstream os;
           if (n.kind == nebula::nir::CallKind::Indirect) {
             os << n.callee << "(";
           } else {
-            if (auto runtime_name = nebula::nir::runtime_std_call_name(n.resolved_callee, n.callee);
+            if (auto runtime_name = nebula::nir::runtime_std_call_name(n);
                 runtime_name.has_value()) {
               os << *runtime_name << "(";
             } else {
               if (ctx.function_symbols != nullptr) {
-                os << emitted_cpp_name_for_identity(*ctx.function_symbols, target, n.callee) << "(";
+                os << emitted_cpp_name_for_identity(*ctx.function_symbols,
+                                                    nebula::nir::call_target_identity(n), n.callee)
+                   << "(";
               } else {
                 os << n.callee << "(";
               }
@@ -1285,7 +1243,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
                 os << "{";
                 for (std::size_t i = 0; i < n.args.size(); ++i) {
                   if (i) os << ", ";
-                  os << emit_construct_arg_expr(ctx, *n.args[i], n.args, i);
+                  os << emit_construct_arg_expr(ctx, *n.args[i]);
                 }
                 os << "}";
               }
@@ -1294,7 +1252,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
               // as values (a nested construct must not be region-allocated into a
               // pointer here).
               for (std::size_t i = 0; i < n.args.size(); ++i) {
-                os << ", " << emit_construct_arg_expr(ctx, *n.args[i], n.args, i);
+                os << ", " << emit_construct_arg_expr(ctx, *n.args[i]);
               }
             }
             os << ")";
@@ -1418,210 +1376,18 @@ static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s);
 static void emit_block(Cpp& out, EmitCtx& ctx, const Block& b) {
   ctx.stringify_scope_stack.push_back({});
   const Block* previous_block = ctx.current_block;
-  const std::size_t previous_index = ctx.current_stmt_index;
+  const Stmt* previous_stmt = ctx.current_stmt;
   ctx.current_block = &b;
-  for (std::size_t i = 0; i < b.stmts.size(); ++i) {
-    ctx.current_stmt_index = i;
-    emit_stmt(out, ctx, b.stmts[i]);
+  for (const auto& stmt : b.stmts) {
+    ctx.current_stmt = &stmt;
+    emit_stmt(out, ctx, stmt);
   }
   ctx.current_block = previous_block;
-  ctx.current_stmt_index = previous_index;
+  ctx.current_stmt = previous_stmt;
   for (VarId var : ctx.stringify_scope_stack.back()) {
     ctx.stringify_source_vars.erase(var);
   }
   ctx.stringify_scope_stack.pop_back();
-}
-
-static bool stmt_reassigns_var(const Stmt& s, VarId target);
-
-static bool block_reassigns_var(const Block& b, VarId target) {
-  for (const auto& st : b.stmts) {
-    if (stmt_reassigns_var(st, target)) return true;
-  }
-  return false;
-}
-
-static bool stmt_reassigns_var(const Stmt& s, VarId target) {
-  return std::visit(
-      [&](auto&& st) -> bool {
-        using S = std::decay_t<decltype(st)>;
-        if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
-          return st.var == target;
-        } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-          return st.base_var == target;
-        } else if constexpr (std::is_same_v<S, Stmt::If>) {
-          return block_reassigns_var(st.then_body, target) ||
-                 (st.else_body.has_value() && block_reassigns_var(*st.else_body, target));
-        } else if constexpr (std::is_same_v<S, Stmt::For>) {
-          return block_reassigns_var(st.body, target);
-        } else if constexpr (std::is_same_v<S, Stmt::While>) {
-          return block_reassigns_var(st.body, target);
-        } else if constexpr (std::is_same_v<S, Stmt::Region>) {
-          return block_reassigns_var(st.body, target);
-        } else if constexpr (std::is_same_v<S, Stmt::Unsafe>) {
-          return block_reassigns_var(st.body, target);
-        } else {
-          return false;
-        }
-      },
-      s.node);
-}
-
-static bool current_function_reassigns_var(const EmitCtx& ctx, VarId target) {
-  return ctx.current_function != nullptr && ctx.current_function->body.has_value() &&
-         block_reassigns_var(*ctx.current_function->body, target);
-}
-
-static bool expr_uses_var(const Expr& e, VarId target);
-
-static bool call_uses_var(const Expr::Call& call, VarId target) {
-  for (const auto& arg : call.args) {
-    if (expr_uses_var(*arg, target)) return true;
-  }
-  return call.kind == nebula::nir::CallKind::Indirect && call.callee_var == target;
-}
-
-static bool expr_uses_var(const Expr& e, VarId target) {
-  return std::visit(
-      [&](auto&& n) -> bool {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::VarRef>) {
-          return n.var == target;
-        } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
-          return n.base_var == target;
-        } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-          return expr_uses_var(*n.base, target);
-        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant> ||
-                             std::is_same_v<N, Expr::EnumPayload>) {
-          return expr_uses_var(*n.subject, target);
-        } else if constexpr (std::is_same_v<N, Expr::Unary> ||
-                             std::is_same_v<N, Expr::Prefix> ||
-                             std::is_same_v<N, Expr::Await>) {
-          return expr_uses_var(*n.inner, target);
-        } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-          return expr_uses_var(*n.lhs, target) || expr_uses_var(*n.rhs, target);
-        } else if constexpr (std::is_same_v<N, Expr::Call>) {
-          return call_uses_var(n, target);
-        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          for (const auto& arg : n.args) {
-            if (expr_uses_var(*arg, target)) return true;
-          }
-          return false;
-        } else if constexpr (std::is_same_v<N, Expr::Match>) {
-          if (expr_uses_var(*n.subject, target)) return true;
-          for (const auto& arm : n.arms) {
-            if (expr_uses_var(*arm->value, target)) return true;
-          }
-          return false;
-        } else {
-          return false;
-        }
-      },
-      e.node);
-}
-
-static bool expr_uses_var_outside_parse_alias(const Expr& e, VarId target);
-
-static bool call_uses_var_outside_parse_alias(const Expr::Call& call, VarId target) {
-  if ((nebula::nir::call_target_identity(call) == "std::json::parse" || call.callee == "parse") &&
-      call.args.size() == 1 && std::holds_alternative<Expr::VarRef>(call.args[0]->node)) {
-    const auto& ref = std::get<Expr::VarRef>(call.args[0]->node);
-    if (ref.var == target) return false;
-  }
-  for (const auto& arg : call.args) {
-    if (expr_uses_var_outside_parse_alias(*arg, target)) return true;
-  }
-  return call.kind == nebula::nir::CallKind::Indirect && call.callee_var == target;
-}
-
-static bool expr_uses_var_outside_parse_alias(const Expr& e, VarId target) {
-  return std::visit(
-      [&](auto&& n) -> bool {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::VarRef>) {
-          return n.var == target;
-        } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
-          return n.base_var == target;
-        } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-          return expr_uses_var_outside_parse_alias(*n.base, target);
-        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant> ||
-                             std::is_same_v<N, Expr::EnumPayload>) {
-          return expr_uses_var_outside_parse_alias(*n.subject, target);
-        } else if constexpr (std::is_same_v<N, Expr::Unary> ||
-                             std::is_same_v<N, Expr::Prefix> ||
-                             std::is_same_v<N, Expr::Await>) {
-          return expr_uses_var_outside_parse_alias(*n.inner, target);
-        } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-          return expr_uses_var_outside_parse_alias(*n.lhs, target) ||
-                 expr_uses_var_outside_parse_alias(*n.rhs, target);
-        } else if constexpr (std::is_same_v<N, Expr::Call>) {
-          return call_uses_var_outside_parse_alias(n, target);
-        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          for (const auto& arg : n.args) {
-            if (expr_uses_var_outside_parse_alias(*arg, target)) return true;
-          }
-          return false;
-        } else if constexpr (std::is_same_v<N, Expr::Match>) {
-          if (expr_uses_var_outside_parse_alias(*n.subject, target)) return true;
-          for (const auto& arm : n.arms) {
-            if (expr_uses_var_outside_parse_alias(*arm->value, target)) return true;
-          }
-          return false;
-        } else {
-          return false;
-        }
-      },
-      e.node);
-}
-
-static bool stmt_uses_var_outside_parse_alias(const Stmt& s, VarId target);
-
-static bool block_uses_var_outside_parse_alias(const Block& b, VarId target) {
-  for (const auto& st : b.stmts) {
-    if (stmt_uses_var_outside_parse_alias(st, target)) return true;
-  }
-  return false;
-}
-
-static bool stmt_uses_var_outside_parse_alias(const Stmt& s, VarId target) {
-  return std::visit(
-      [&](auto&& st) -> bool {
-        using S = std::decay_t<decltype(st)>;
-        if constexpr (std::is_same_v<S, Stmt::Let>) {
-          return expr_uses_var_outside_parse_alias(*st.value, target);
-        } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
-          return expr_uses_var_outside_parse_alias(*st.value, target);
-        } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-          return st.base_var == target || expr_uses_var_outside_parse_alias(*st.value, target);
-        } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
-          return expr_uses_var_outside_parse_alias(*st.expr, target);
-        } else if constexpr (std::is_same_v<S, Stmt::Return>) {
-          return expr_uses_var_outside_parse_alias(*st.value, target);
-        } else if constexpr (std::is_same_v<S, Stmt::If>) {
-          return expr_uses_var_outside_parse_alias(*st.cond, target) ||
-                 block_uses_var_outside_parse_alias(st.then_body, target) ||
-                 (st.else_body.has_value() && block_uses_var_outside_parse_alias(*st.else_body, target));
-        } else if constexpr (std::is_same_v<S, Stmt::For>) {
-          return expr_uses_var_outside_parse_alias(*st.start, target) ||
-                 expr_uses_var_outside_parse_alias(*st.end, target) ||
-                 block_uses_var_outside_parse_alias(st.body, target);
-        } else if constexpr (std::is_same_v<S, Stmt::While>) {
-          return expr_uses_var_outside_parse_alias(*st.cond, target) ||
-                 block_uses_var_outside_parse_alias(st.body, target);
-        } else if constexpr (std::is_same_v<S, Stmt::Region>) {
-          return block_uses_var_outside_parse_alias(st.body, target);
-        } else if constexpr (std::is_same_v<S, Stmt::Unsafe>) {
-          return block_uses_var_outside_parse_alias(st.body, target);
-        } else {
-          return false;
-        }
-      },
-      s.node);
-}
-
-static bool current_function_uses_var_outside_parse_alias(const EmitCtx& ctx, VarId target) {
-  return ctx.current_function != nullptr && ctx.current_function->body.has_value() &&
-         block_uses_var_outside_parse_alias(*ctx.current_function->body, target);
 }
 
 static bool ty_is_movable_value(const Ty& ty) {
@@ -1631,14 +1397,6 @@ static bool ty_is_movable_value(const Ty& ty) {
   case Ty::Kind::Enum: return true;
   default: return false;
   }
-}
-
-static bool current_block_uses_var_after_current_stmt(const EmitCtx& ctx, VarId target) {
-  if (ctx.current_block == nullptr) return true;
-  for (std::size_t i = ctx.current_stmt_index + 1; i < ctx.current_block->stmts.size(); ++i) {
-    if (stmt_uses_var_outside_parse_alias(ctx.current_block->stmts[i], target)) return true;
-  }
-  return false;
 }
 
 static bool expr_is_synthetic_try_payload(const Expr& expr) {
@@ -1652,29 +1410,12 @@ static const Expr::VarRef* expr_last_use_movable_local_ref(const EmitCtx& ctx, c
   const auto* var = std::get_if<Expr::VarRef>(&expr.node);
   if (var == nullptr || var->var == 0) return nullptr;
   if (!ty_is_movable_value(expr.ty)) return nullptr;
-  if (!ctx.local_value_vars.contains(var->var)) return nullptr;
-  const auto declared_in = ctx.local_value_decl_block.find(var->var);
-  if (declared_in == ctx.local_value_decl_block.end() || declared_in->second != ctx.current_block) {
-    return nullptr;
-  }
+  if (!ctx.uses->can_move(var->var, ctx.current_block, ctx.current_stmt)) return nullptr;
   if (member_access_uses_arrow(ctx, var->var)) return nullptr;
-  if (current_block_uses_var_after_current_stmt(ctx, var->var)) return nullptr;
   return var;
 }
 
-static bool sibling_construct_args_use_var(const std::vector<nebula::nir::ExprPtr>& args,
-                                           std::size_t current_index,
-                                           VarId target) {
-  for (std::size_t i = 0; i < args.size(); ++i) {
-    if (i == current_index) continue;
-    if (expr_uses_var(*args[i], target)) return true;
-  }
-  return false;
-}
-
-static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e,
-                                           const std::vector<nebula::nir::ExprPtr>& sibling_args,
-                                           std::size_t sibling_index) {
+static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e) {
   // A nested construct passed as a constructor argument initializes a by-value
   // field, so it must be a value temporary — not a region/heap allocation.
   // emit_expr would region-allocate a bare construct inside a `region` block
@@ -1684,7 +1425,7 @@ static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e,
     return emit_construct_call(ctx, e.ty, *nested);
   }
   const Expr::VarRef* movable = expr_last_use_movable_local_ref(ctx, e);
-  if (movable != nullptr && !sibling_construct_args_use_var(sibling_args, sibling_index, movable->var)) {
+  if (movable != nullptr) {
     return "std::move(" + emit_expr(ctx, e) + ")";
   }
   return emit_expr(ctx, e);
@@ -1692,7 +1433,7 @@ static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e,
 
 static bool should_bind_let_by_const_ref(const EmitCtx& ctx, const Stmt::Let& st) {
   if (is_synthetic_try_name(st.name) || expr_is_synthetic_try_payload(*st.value)) return false;
-  if (current_function_reassigns_var(ctx, st.var)) return false;
+  if (ctx.uses->assigned(st.var)) return false;
   if (std::holds_alternative<Expr::VarRef>(st.value->node) ||
       std::holds_alternative<Expr::FieldRef>(st.value->node)) {
     return false;
@@ -1710,18 +1451,16 @@ static std::optional<std::string> emit_json_array_builder_self_push(const EmitCt
   if (!matches_std_type(st.ty, "json", "JsonArrayBuilder")) return std::nullopt;
   if (!std::holds_alternative<Expr::Call>(st.value->node)) return std::nullopt;
   const auto& call = std::get<Expr::Call>(st.value->node);
-  if (!is_resolved_std_json_call(call, "array_push") || call.args.size() != 2) return std::nullopt;
+  if (!is_direct_std_call(call, "json", "array_push") || call.args.size() != 2) return std::nullopt;
   if (!std::holds_alternative<Expr::VarRef>(call.args[0]->node)) return std::nullopt;
   const auto& builder_ref = std::get<Expr::VarRef>(call.args[0]->node);
   if (builder_ref.var != st.var) return std::nullopt;
-  if (expr_uses_var(*call.args[1], st.var)) return std::nullopt;
+  if (detail::reads_var(*call.args[1], st.var)) return std::nullopt;
   return "nebula::rt::json_array_push(std::move(" + st.name + "), " +
          emit_expr(ctx, *call.args[1]) + ")";
 }
 
 static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
-  ctx.local_value_vars.insert(st.var);
-  ctx.local_value_decl_block[st.var] = ctx.current_block;
   const StorageDecision* dec = lookup_decision(*ctx.rep_owner, ctx.fn_name, st.var);
   const RepKind rep = dec ? dec->rep : RepKind::Stack;
   const OwnerKind owner = dec ? dec->owner : OwnerKind::None;
@@ -1729,14 +1468,13 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
 
   if (std::holds_alternative<Expr::Call>(st.value->node)) {
     const auto& call = std::get<Expr::Call>(st.value->node);
-    if (is_std_json_call(call, "stringify") && call.args.size() == 1 &&
-        !current_function_reassigns_var(ctx, st.var)) {
+    if (is_direct_std_call(call, "json", "stringify") && call.args.size() == 1 &&
+        ctx.uses->parse_only(st.var)) {
       const std::string source_name =
           "__nebula_stringify_src_" + std::to_string(ctx.temp_counter++);
-      out.line("const auto& " + source_name + " = " + emit_expr(ctx, *call.args[0]) + ";");
-      if (current_function_uses_var_outside_parse_alias(ctx, st.var)) {
-        out.line("auto " + st.name + " = nebula::rt::json_stringify(" + source_name + ");");
-      }
+      // A local or field may be overwritten before parse. Capture its value
+      // now, even when the only consumers use the JSON round-trip shortcut.
+      out.line("const auto " + source_name + " = " + emit_expr(ctx, *call.args[0]) + ";");
       ctx.stringify_source_vars[st.var] = source_name;
       if (!ctx.stringify_scope_stack.empty()) ctx.stringify_scope_stack.back().push_back(st.var);
       return;
@@ -1774,7 +1512,7 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
         // By-value field initializers: emit nested constructs as values rather
         // than region-allocated pointers.
         for (std::size_t i = 0; i < c.args.size(); ++i) {
-          os << ", " << emit_construct_arg_expr(ctx, *c.args[i], c.args, i);
+          os << ", " << emit_construct_arg_expr(ctx, *c.args[i]);
         }
       }
       os << ");";
@@ -2331,7 +2069,8 @@ static void emit_function(Cpp& out,
                           const RepOwnerResult& rep_owner,
                           const EmitOptions& opt,
                           const FunctionSymbolMap& function_symbols,
-                          const Function& fn) {
+                          const Function& fn,
+                          const detail::LocalUses& uses) {
   if (!fn.type_params.empty()) {
     std::string tmpl = "template <";
     for (std::size_t i = 0; i < fn.type_params.size(); ++i) {
@@ -2359,6 +2098,7 @@ static void emit_function(Cpp& out,
   ctx.function_symbols = &function_symbols;
   ctx.fn_name = nebula::nir::function_identity(fn);
   ctx.current_function = &fn;
+  ctx.uses = &uses;
 
   std::ostringstream sig;
   const Stmt::Return* const_json_return = const_json_return_stmt(fn);
@@ -2369,7 +2109,7 @@ static void emit_function(Cpp& out,
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     if (i) sig << ", ";
     const auto& p = fn.params[i];
-    sig << cpp_param_decl(fn, p);
+    sig << cpp_param_decl(fn, p, uses);
   }
   sig << ") -> " << ret_cpp << " {";
   out.line(sig.str());
@@ -2393,7 +2133,8 @@ static void emit_function(Cpp& out,
 static void emit_function_forward_decl(Cpp& out,
                                        const RepOwnerResult& rep_owner,
                                        const EmitOptions& opt,
-                                       const Function& fn) {
+                                       const Function& fn,
+                                       const detail::LocalUses& uses) {
   if (!fn.type_params.empty()) {
     std::string tmpl = "template <";
     for (std::size_t i = 0; i < fn.type_params.size(); ++i) {
@@ -2423,7 +2164,7 @@ static void emit_function_forward_decl(Cpp& out,
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     if (i) sig << ", ";
     const auto& p = fn.params[i];
-    sig << cpp_param_decl(fn, p);
+    sig << cpp_param_decl(fn, p, uses);
   }
   sig << ") -> " << ret_cpp << ";";
   out.line(sig.str());
@@ -2635,12 +2376,14 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   for (const auto* fn : ordered) {
     function_symbols.insert({nebula::nir::function_identity(*fn), emitted_cpp_function_name(*fn)});
   }
+  std::vector<detail::LocalUses> uses;
+  uses.reserve(ordered.size());
   for (const auto* fn : ordered) {
-    emit_function_forward_decl(out, rep_owner, opt, *fn);
+    emit_function_forward_decl(out, rep_owner, opt, *fn, uses.emplace_back(*fn));
     out.blank();
   }
-  for (const auto* fn : ordered) {
-    emit_function(out, rep_owner, opt, function_symbols, *fn);
+  for (std::size_t i = 0; i < ordered.size(); ++i) {
+    emit_function(out, rep_owner, opt, function_symbols, *ordered[i], uses[i]);
     out.blank();
   }
 

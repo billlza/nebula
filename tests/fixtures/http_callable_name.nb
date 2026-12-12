@@ -1,0 +1,13 @@
+module main
+
+fn local_response(status: Int, msg: String, tag: Int) -> Int {
+  if msg == "item" { return status + tag }
+  return 0
+}
+
+fn main() -> Int {
+  let response = local_response
+  if response(3, "item", 4) != 7 { return 1 }
+  print("response-callback-ok")
+  return 0
+}

@@ -1,0 +1,6 @@
+id = "RUN-093-json-snapshot"
+suite = "run"
+command = "run"
+source = "fixtures/json_snapshot.nb"
+expect_rc = 0
+expect_stdout_contains = ["json-snapshots-ok"]

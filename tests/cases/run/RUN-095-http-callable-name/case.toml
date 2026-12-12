@@ -1,0 +1,6 @@
+id = "RUN-095-http-callable-name"
+suite = "run"
+command = "run"
+source = "fixtures/http_callable_name.nb"
+expect_rc = 0
+expect_stdout_contains = ["response-callback-ok"]

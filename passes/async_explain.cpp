@@ -114,8 +114,7 @@ void collect_expr_facts(const Expr& expr, AsyncFunctionFacts& facts) {
           if (node.kind == nebula::nir::CallKind::Indirect) {
             record_reference(facts, node.callee_var, expr.span);
           }
-          const auto async_kind =
-              nebula::nir::classify_runtime_async_call(node.resolved_callee, node.callee);
+          const auto async_kind = nebula::nir::classify_runtime_async_call(node);
           if (async_kind == RuntimeAsyncCallKind::Spawn || async_kind == RuntimeAsyncCallKind::Join ||
               async_kind == RuntimeAsyncCallKind::Timeout) {
             facts.async_calls.push_back({async_kind, expr.span});

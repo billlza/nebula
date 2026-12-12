@@ -1,0 +1,42 @@
+module main
+import std::json
+import std::result
+
+struct Box {
+  value: Json
+}
+
+fn check_snapshots() -> Result<Bool, String> {
+  let item = int_value(11)
+  let text = stringify(item)
+  item = int_value(99)
+  let after = as_int(item)?
+  if after != 99 { return Err("variable was not updated") }
+  let first = as_int(parse(text)?)?
+  if first != 11 { return Err("stringify followed a reassigned variable") }
+
+  let box = Box(int_value(12))
+  let field_text = stringify(box.value)
+  box.value = int_value(100)
+  let second = as_int(parse(field_text)?)?
+  if second != 12 || field_text != "12" { return Err("stringify followed a changed field") }
+  let loop_text = stringify(box.value)
+  let i = 0
+  while i < 3 {
+    box.value = int_value(i)
+    let stored = as_int(parse(loop_text)?)?
+    if stored != 100 { return Err("stringify changed during loop") }
+    i = i + 1
+  }
+  return Ok(i == 3)
+}
+
+fn main() -> Int {
+  match check_snapshots() {
+    Ok(valid) => {
+      if valid { print("json-snapshots-ok") return 0 }
+      return 1
+    }
+    Err(msg) => { print(msg) return 2 }
+  }
+}

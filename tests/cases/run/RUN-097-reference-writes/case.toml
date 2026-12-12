@@ -1,0 +1,6 @@
+id = "RUN-097-reference-writes"
+suite = "run"
+command = "run"
+source = "fixtures/reference_writes.nb"
+expect_rc = 0
+expect_stdout_contains = ["reference-writes-ok"]

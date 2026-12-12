@@ -1,0 +1,6 @@
+id = "RUN-098-task-function-names"
+suite = "run"
+command = "run"
+source = "fixtures/task_function_names.nb"
+expect_rc = 0
+expect_stdout_contains = ["task-functions-ok"]

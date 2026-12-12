@@ -1,0 +1,31 @@
+module main
+import std::json
+import std::result
+
+fn replace(ref text: String) -> Void {
+  text = "79"
+}
+
+fn update_copy(text: String) -> String {
+  replace(text)
+  return text
+}
+
+fn check() -> Result<Bool, String> {
+  let text = stringify(int_value(22))
+  let before = update_copy(text)
+  if before != "79" || text != "22" { return Err("copied value changed") }
+  replace(text)
+  let after = as_int(parse(text)?)?
+  return Ok(after == 79)
+}
+
+fn main() -> Int {
+  match check() {
+    Ok(valid) => {
+      if valid { print("reference-writes-ok") return 0 }
+      return 1
+    }
+    Err(msg) => { print(msg) return 2 }
+  }
+}

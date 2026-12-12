@@ -1,0 +1,6 @@
+id = "RUN-094-json-callable-names"
+suite = "run"
+command = "run"
+source = "fixtures/json_callable_names.nb"
+expect_rc = 0
+expect_stdout_contains = ["json-callbacks-ok"]
