@@ -89,9 +89,7 @@ set(NEBULA_CLI_SOURCES
   cli/project_registry_access.cpp
   cli/project.cpp
   cli/tooling.cpp
-  codegen/cpp_backend.cpp
   codegen/freestanding_cpp_emitter.cpp
-  codegen/symbol_names.cpp
   frontend/lexer.cpp
   frontend/parser.cpp
   frontend/typecheck.cpp
@@ -242,6 +240,12 @@ target_link_libraries(nebula-freestanding-transaction PUBLIC
   nebula-freestanding-support
 )
 
+add_library(nebula-cpp-backend STATIC
+  codegen/cpp_backend.cpp
+  codegen/symbol_names.cpp
+)
+target_include_directories(nebula-cpp-backend PUBLIC ${NEBULA_GENERATED_INCLUDE_DIR})
+
 add_library(nebula-nir-analysis STATIC
   nir/cfg.cpp
   passes/call_target_resolver.cpp
@@ -251,6 +255,7 @@ add_library(nebula-nir-analysis STATIC
 target_include_directories(nebula-nir-analysis PUBLIC ${NEBULA_GENERATED_INCLUDE_DIR})
 
 target_link_libraries(nebula PRIVATE
+  nebula-cpp-backend
   nebula-nir-analysis
   nebula-freestanding-transaction
 )
@@ -271,6 +276,7 @@ endif()
 endfunction()
 
 nebula_enable_project_warnings(nebula)
+nebula_enable_project_warnings(nebula-cpp-backend)
 nebula_enable_project_warnings(nebula-nir-analysis)
 nebula_enable_project_warnings(nebula-digests)
 nebula_enable_project_warnings(nebula-cli-support)

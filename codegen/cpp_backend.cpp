@@ -39,15 +39,16 @@ using nebula::passes::OwnerKind;
 using nebula::passes::RepKind;
 
 struct Cpp {
-  std::ostringstream os;
+  std::string text;
   int indent = 0;
 
-  void line(const std::string& s) {
-    for (int i = 0; i < indent; ++i) os << "  ";
-    os << s << "\n";
+  void line(std::string_view s) {
+    text.append(static_cast<std::size_t>(indent) * 2, ' ');
+    text.append(s);
+    text.push_back('\n');
   }
 
-  void blank() { os << "\n"; }
+  void blank() { text.push_back('\n'); }
 };
 
 static std::string escape_string(const std::string& s) {
@@ -123,7 +124,9 @@ static std::string emitted_cpp_type_name_for(const nebula::frontend::QualifiedNa
 static std::string cpp_type(const Ty& t);
 
 // Defined later; recursive enum variant payloads are stored boxed (shared_ptr).
-static bool is_boxed_variant_payload(const std::string& enum_id, const std::string& variant);
+using BoxedPayloads = std::unordered_set<std::string>;
+static bool is_boxed_variant_payload(const BoxedPayloads& boxed, const std::string& enum_id,
+                                     const std::string& variant);
 
 static bool matches_std_type(const Ty& t, std::string_view module_name, std::string_view local_name) {
   return t.qualified_name.has_value() && t.qualified_name->package_name == "std" &&
@@ -527,15 +530,21 @@ static std::string op_to_cpp(nebula::nir::BinOp op) {
 }
 
 struct EmitCtx {
-  const RepOwnerResult* rep_owner = nullptr;
-  const EmitOptions* opt = nullptr;
-  const FunctionSymbolMap* function_symbols = nullptr;
-  const Function* current_function = nullptr;
-  std::string fn_name;
+  EmitCtx(const RepOwnerResult& ownership, const EmitOptions& options,
+          const FunctionSymbolMap& symbols, const Function& fn, const BoxedPayloads& boxed)
+      : rep_owner(ownership), opt(options), function_symbols(symbols), current_function(fn),
+        boxed_payloads(boxed), fn_name(nebula::nir::function_identity(fn)), uses(fn) {}
+
+  const RepOwnerResult& rep_owner;
+  const EmitOptions& opt;
+  const FunctionSymbolMap& function_symbols;
+  const Function& current_function;
+  const BoxedPayloads& boxed_payloads;
+  const std::string fn_name;
+  const detail::LocalUses uses;
   std::vector<std::string> region_stack;
   std::unordered_map<VarId, std::string> stringify_source_vars;
   std::vector<std::vector<VarId>> stringify_scope_stack;
-  const detail::LocalUses* uses = nullptr;
   const Block* current_block = nullptr;
   const Stmt* current_stmt = nullptr;
   mutable std::uint64_t temp_counter = 0;
@@ -549,7 +558,7 @@ static bool is_synthetic_try_name(std::string_view name) {
 }
 
 static bool member_access_uses_arrow(const EmitCtx& ctx, VarId base_var) {
-  const StorageDecision* dec = lookup_decision(*ctx.rep_owner, ctx.fn_name, base_var);
+  const StorageDecision* dec = lookup_decision(ctx.rep_owner, ctx.fn_name, base_var);
   if (!dec) return false;
   return dec->rep != RepKind::Stack;
 }
@@ -711,7 +720,7 @@ static std::string emit_match_enum_is_variant(const std::string& subject_name,
          " != nullptr)";
 }
 
-static std::string emit_match_enum_payload(const std::string& subject_name,
+static std::string emit_match_enum_payload(const EmitCtx& ctx, const std::string& subject_name,
                                            const Ty& subject_ty,
                                            const std::string& variant_name) {
   if (is_std_result_enum(subject_ty)) {
@@ -730,7 +739,7 @@ static std::string emit_match_enum_payload(const std::string& subject_name,
   // A boxed (recursive) payload is stored as shared_ptr; dereference to recover
   // the payload value.
   const std::string payload =
-      is_boxed_variant_payload(nebula::nir::type_identity(subject_ty), variant_name)
+      is_boxed_variant_payload(ctx.boxed_payloads, nebula::nir::type_identity(subject_ty), variant_name)
           ? "*(" + value_access + ")"
           : value_access;
   return "nebula::rt::project_value_ref(" + subject_name +
@@ -821,7 +830,7 @@ static StorageDecision decision_for_return_expr(const EmitCtx& ctx, const Expr& 
 
   if (cur && std::holds_alternative<Expr::VarRef>(cur->node)) {
     const auto& v = std::get<Expr::VarRef>(cur->node);
-    if (const StorageDecision* vd = lookup_decision(*ctx.rep_owner, ctx.fn_name, v.var)) {
+    if (const StorageDecision* vd = lookup_decision(ctx.rep_owner, ctx.fn_name, v.var)) {
       return *vd;
     }
     return d;
@@ -866,14 +875,10 @@ static void scan_return_decisions(const Stmt& s, EmitCtx& ctx, StorageDecision& 
       s.node);
 }
 
-static std::string function_return_cpp_type(const Function& fn, const RepOwnerResult& rep_owner,
-                                            const EmitOptions& opt) {
+static std::string function_return_cpp_type(EmitCtx& ctx) {
+  const auto& fn = ctx.current_function;
   if (fn.is_async) return future_cpp_type(fn.ret);
   if (fn.ret.kind == Ty::Kind::Void) return "void";
-  EmitCtx ctx;
-  ctx.rep_owner = &rep_owner;
-  ctx.opt = &opt;
-  ctx.fn_name = nebula::nir::function_identity(fn);
   StorageDecision dec{RepKind::Stack, OwnerKind::None, ""};
   if (!fn.body.has_value()) return cpp_type(fn.ret);
   for (const auto& s : fn.body->stmts) scan_return_decisions(s, ctx, dec);
@@ -963,7 +968,8 @@ static std::string emit_variant_payload_arg(const EmitCtx& ctx, const Ty& constr
                                             const Expr::Construct& construct, std::size_t i) {
   std::string arg = emit_construct_arg_expr(ctx, *construct.args[i]);
   if (construct.variant_name.has_value() &&
-      is_boxed_variant_payload(nebula::nir::type_identity(constructed_ty), *construct.variant_name)) {
+      is_boxed_variant_payload(ctx.boxed_payloads, nebula::nir::type_identity(constructed_ty),
+                               *construct.variant_name)) {
     arg = "std::make_shared<" + cpp_type(construct.args[i]->ty) + ">(" + arg + ")";
   }
   return arg;
@@ -1042,10 +1048,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
         } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
           if (n.var == 0) {
             const std::string target = nebula::nir::varref_target_identity(n);
-            if (ctx.function_symbols != nullptr) {
-              return emitted_cpp_name_for_identity(*ctx.function_symbols, target, n.name);
-            }
-            return n.name;
+            return emitted_cpp_name_for_identity(ctx.function_symbols, target, n.name);
           }
           return n.name;
         } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
@@ -1061,10 +1064,10 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
                  "; })()";
         } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
           if (std::holds_alternative<Expr::VarRef>(n.subject->node)) {
-            return emit_match_enum_payload(emit_expr(ctx, *n.subject), n.subject->ty, n.variant_name);
+            return emit_match_enum_payload(ctx, emit_expr(ctx, *n.subject), n.subject->ty, n.variant_name);
           }
           return "([&]() -> decltype(auto) { const auto& __nebula_subject = " + emit_expr(ctx, *n.subject) +
-                 "; return (" + emit_match_enum_payload("__nebula_subject", n.subject->ty, n.variant_name) +
+                 "; return (" + emit_match_enum_payload(ctx, "__nebula_subject", n.subject->ty, n.variant_name) +
                  "); })()";
         } else if constexpr (std::is_same_v<N, Expr::Binary>) {
           if ((n.op == nebula::nir::BinOp::Eq || n.op == nebula::nir::BinOp::Ne)) {
@@ -1200,34 +1203,27 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             return "nebula::rt::http_path_matches(" + emit_expr(ctx, *n.args[0]) + ", (" +
                    emit_expr(ctx, *n.args[1]) + ").path)";
           }
-          if (ctx.opt != nullptr && ctx.opt->runtime_profile == RuntimeProfile::System &&
+          if (ctx.opt.runtime_profile == RuntimeProfile::System &&
               n.kind == nebula::nir::CallKind::Direct && n.args.size() == 1 &&
               nebula::nir::call_target_identity(n) == "panic") {
             return "__nebula_panic_policy(" + emit_expr(ctx, *n.args[0]) + ")";
           }
-          std::ostringstream os;
+          std::string call;
           if (n.kind == nebula::nir::CallKind::Indirect) {
-            os << n.callee << "(";
+            call = n.callee;
+          } else if (auto runtime_name = nebula::nir::runtime_std_call_name(n)) {
+            call = std::move(*runtime_name);
           } else {
-            if (auto runtime_name = nebula::nir::runtime_std_call_name(n);
-                runtime_name.has_value()) {
-              os << *runtime_name << "(";
-            } else {
-              if (ctx.function_symbols != nullptr) {
-                os << emitted_cpp_name_for_identity(*ctx.function_symbols,
-                                                    nebula::nir::call_target_identity(n), n.callee)
-                   << "(";
-              } else {
-                os << n.callee << "(";
-              }
-            }
+            call = emitted_cpp_name_for_identity(ctx.function_symbols,
+                                                 nebula::nir::call_target_identity(n), n.callee);
           }
+          call += "(";
           for (std::size_t i = 0; i < n.args.size(); ++i) {
-            if (i) os << ", ";
-            os << emit_expr(ctx, *n.args[i]);
+            if (i) call += ", ";
+            call += emit_expr(ctx, *n.args[i]);
           }
-          os << ")";
-          return os.str();
+          call += ")";
+          return call;
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           // Bare construct used as expression (stack default outside region).
           if (!ctx.region_stack.empty()) {
@@ -1283,12 +1279,12 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
               if (arm.kind == Expr::Match::Arm::Kind::EnumVariant) {
                 if (arm.payload_binding.has_value()) {
                   os << "const auto& " << arm.payload_binding->name << " = "
-                     << emit_match_enum_payload(subject_name, n.subject->ty, arm.variant_name) << "; ";
+                     << emit_match_enum_payload(ctx, subject_name, n.subject->ty, arm.variant_name) << "; ";
                 } else if (!arm.payload_struct_bindings.empty()) {
                   const std::string payload_name =
                       "__nebula_payload_" + std::to_string(ctx.temp_counter++);
                   os << "const auto& " << payload_name << " = "
-                     << emit_match_enum_payload(subject_name, n.subject->ty, arm.variant_name) << "; ";
+                     << emit_match_enum_payload(ctx, subject_name, n.subject->ty, arm.variant_name) << "; ";
                   for (const auto& field : arm.payload_struct_bindings) {
                     os << "const auto& " << field.binding.name << " = "
                        << emit_value_field_chain(payload_name, field.field_name) << "; ";
@@ -1312,8 +1308,8 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
                 // Boxed (recursive) payloads are stored as shared_ptr; deref to
                 // bind the payload value.
                 const std::string payload_value =
-                    is_boxed_variant_payload(nebula::nir::type_identity(n.subject->ty),
-                                             arm.variant_name)
+                    is_boxed_variant_payload(ctx.boxed_payloads,
+                                             nebula::nir::type_identity(n.subject->ty), arm.variant_name)
                         ? "(*" + variant_ptr + "->value)"
                         : variant_ptr + "->value";
                 if (arm.payload_binding.has_value()) {
@@ -1410,7 +1406,7 @@ static const Expr::VarRef* expr_last_use_movable_local_ref(const EmitCtx& ctx, c
   const auto* var = std::get_if<Expr::VarRef>(&expr.node);
   if (var == nullptr || var->var == 0) return nullptr;
   if (!ty_is_movable_value(expr.ty)) return nullptr;
-  if (!ctx.uses->can_move(var->var, ctx.current_block, ctx.current_stmt)) return nullptr;
+  if (!ctx.uses.can_move(var->var, ctx.current_block, ctx.current_stmt)) return nullptr;
   if (member_access_uses_arrow(ctx, var->var)) return nullptr;
   return var;
 }
@@ -1433,7 +1429,7 @@ static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e) {
 
 static bool should_bind_let_by_const_ref(const EmitCtx& ctx, const Stmt::Let& st) {
   if (is_synthetic_try_name(st.name) || expr_is_synthetic_try_payload(*st.value)) return false;
-  if (ctx.uses->assigned(st.var)) return false;
+  if (ctx.uses.assigned(st.var)) return false;
   if (std::holds_alternative<Expr::VarRef>(st.value->node) ||
       std::holds_alternative<Expr::FieldRef>(st.value->node)) {
     return false;
@@ -1461,7 +1457,7 @@ static std::optional<std::string> emit_json_array_builder_self_push(const EmitCt
 }
 
 static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
-  const StorageDecision* dec = lookup_decision(*ctx.rep_owner, ctx.fn_name, st.var);
+  const StorageDecision* dec = lookup_decision(ctx.rep_owner, ctx.fn_name, st.var);
   const RepKind rep = dec ? dec->rep : RepKind::Stack;
   const OwnerKind owner = dec ? dec->owner : OwnerKind::None;
   const std::string region = (dec ? dec->region : "");
@@ -1469,7 +1465,7 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
   if (std::holds_alternative<Expr::Call>(st.value->node)) {
     const auto& call = std::get<Expr::Call>(st.value->node);
     if (is_direct_std_call(call, "json", "stringify") && call.args.size() == 1 &&
-        ctx.uses->parse_only(st.var)) {
+        ctx.uses.parse_only(st.var)) {
       const std::string source_name =
           "__nebula_stringify_src_" + std::to_string(ctx.temp_counter++);
       // A local or field may be overwritten before parse. Capture its value
@@ -1554,13 +1550,13 @@ static bool return_is_direct_region_construct_escape(const EmitCtx& ctx, const E
 }
 
 static void emit_return(Cpp& out, EmitCtx& ctx, const Stmt::Return& st) {
-  if (ctx.current_function != nullptr && ctx.current_function->is_async) {
+  if (ctx.current_function.is_async) {
     out.line("co_return " + emit_expr(ctx, *st.value) + ";");
     return;
   }
   if (return_is_direct_region_construct_escape(ctx, *st.value)) {
-    if (ctx.opt && ctx.opt->strict_region) {
-      emit_panic_policy(out, *ctx.opt, "\"region escape in strict mode\"");
+    if (ctx.opt.strict_region) {
+      emit_panic_policy(out, ctx.opt, "\"region escape in strict mode\"");
       return;
     }
     // Default policy: auto-promote to heap unique on direct return.
@@ -1713,7 +1709,7 @@ static void emit_struct_def(Cpp& out, const StructDef& s) {
   out.line("};");
 }
 
-static void emit_enum_def(Cpp& out, const EnumDef& e) {
+static void emit_enum_def(Cpp& out, const EnumDef& e, const BoxedPayloads& boxed) {
   if (e.qualified_name.package_name == "std" && e.qualified_name.module_name == "result" &&
       e.qualified_name.local_name == "Result") {
     return;
@@ -1741,7 +1737,7 @@ static void emit_enum_def(Cpp& out, const EnumDef& e) {
     out.line("struct " + variant.name + " {");
     out.indent++;
     if (variant.payload.kind != Ty::Kind::Void) {
-      if (is_boxed_variant_payload(enum_id, variant.name)) {
+      if (is_boxed_variant_payload(boxed, enum_id, variant.name)) {
         // Recursive payload: store boxed so the enum is a finite, complete type.
         // The constructor takes the box directly; construction sites wrap the
         // value with std::make_shared where the payload type is complete.
@@ -1780,17 +1776,15 @@ static std::string boxed_variant_key(const std::string& enum_id, const std::stri
   return enum_id + "#" + variant;
 }
 
-static const std::unordered_set<std::string>* g_boxed_variant_payloads = nullptr;
-
-static bool is_boxed_variant_payload(const std::string& enum_id, const std::string& variant) {
-  return g_boxed_variant_payloads != nullptr &&
-         g_boxed_variant_payloads->count(boxed_variant_key(enum_id, variant)) != 0;
+static bool is_boxed_variant_payload(const BoxedPayloads& boxed, const std::string& enum_id,
+                                     const std::string& variant) {
+  return !boxed.empty() && boxed.contains(boxed_variant_key(enum_id, variant));
 }
 
 // A variant payload is boxed iff its type can transitively reach the enum it
 // belongs to through by-value containment — i.e. it participates in a type
 // cycle. Computed over the full (pre-boxing) containment graph.
-static std::unordered_set<std::string> compute_boxed_variant_payloads(const Program& p) {
+static BoxedPayloads compute_boxed_variant_payloads(const Program& p) {
   std::unordered_map<std::string, std::unordered_set<std::string>> adj;
   std::unordered_set<std::string> user_types;
   for (const auto& it : p.items) {
@@ -1829,7 +1823,7 @@ static std::unordered_set<std::string> compute_boxed_variant_payloads(const Prog
     return false;
   };
 
-  std::unordered_set<std::string> boxed;
+  BoxedPayloads boxed;
   for (const auto& it : p.items) {
     if (!std::holds_alternative<EnumDef>(it.node)) continue;
     const auto& e = std::get<EnumDef>(it.node);
@@ -1856,12 +1850,12 @@ static void collect_contained_type_identities(const StructDef& s,
   }
 }
 
-static void collect_contained_type_identities(const EnumDef& e,
+static void collect_contained_type_identities(const EnumDef& e, const BoxedPayloads& boxed,
                                               std::unordered_set<std::string>& out) {
   const std::string enum_id = nebula::nir::defined_type_identity(e);
   for (const auto& v : e.variants) {
     if (v.payload.kind == Ty::Kind::Void) continue;
-    if (is_boxed_variant_payload(enum_id, v.name)) continue;
+    if (is_boxed_variant_payload(boxed, enum_id, v.name)) continue;
     std::string id = nebula::nir::type_identity(v.payload);
     if (!id.empty()) out.insert(std::move(id));
   }
@@ -1878,7 +1872,8 @@ static std::string type_item_identity(const nebula::nir::Item& it) {
 // before it (C++ requires complete types for by-value members). Non-recursive
 // by-value containment is a DAG, so this resolves forward references; any
 // remaining cycle (a recursive type) is appended in source order.
-static std::vector<const nebula::nir::Item*> topo_sort_type_items(const Program& p) {
+static std::vector<const nebula::nir::Item*> topo_sort_type_items(const Program& p,
+                                                                 const BoxedPayloads& boxed) {
   std::vector<const nebula::nir::Item*> items;
   std::unordered_map<std::string, const nebula::nir::Item*> by_id;
   for (const auto& it : p.items) {
@@ -1898,7 +1893,7 @@ static std::vector<const nebula::nir::Item*> topo_sort_type_items(const Program&
     if (std::holds_alternative<StructDef>(it->node)) {
       collect_contained_type_identities(std::get<StructDef>(it->node), contained);
     } else {
-      collect_contained_type_identities(std::get<EnumDef>(it->node), contained);
+      collect_contained_type_identities(std::get<EnumDef>(it->node), boxed, contained);
     }
     for (const auto& u : contained) {
       if (u == id || by_id.count(u) == 0) continue;
@@ -2065,12 +2060,11 @@ static std::vector<const Function*> topo_sort_functions(const Program& p) {
   return ordered;
 }
 
-static void emit_function(Cpp& out,
-                          const RepOwnerResult& rep_owner,
-                          const EmitOptions& opt,
-                          const FunctionSymbolMap& function_symbols,
-                          const Function& fn,
-                          const detail::LocalUses& uses) {
+// Write declarations ahead of the definitions without retaining per-function
+// use maps or computing the parameter and return types twice.
+static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep_owner,
+                          const EmitOptions& opt, const FunctionSymbolMap& function_symbols,
+                          const Function& fn, const BoxedPayloads& boxed) {
   if (!fn.type_params.empty()) {
     std::string tmpl = "template <";
     for (std::size_t i = 0; i < fn.type_params.size(); ++i) {
@@ -2078,41 +2072,33 @@ static void emit_function(Cpp& out,
       tmpl += "typename " + fn.type_params[i];
     }
     tmpl += ">";
-    out.line(tmpl);
+    declarations.line(tmpl);
+    if (!fn.is_extern) out.line(tmpl);
   }
+
+  const std::string name = emitted_cpp_function_name(fn);
   if (fn.is_extern) {
-    std::ostringstream decl;
-    const std::string fn_name = emitted_cpp_function_name(fn);
-    decl << cpp_type(fn.ret) << " " << fn_name << "(";
+    std::string decl = cpp_type(fn.ret) + " " + name + "(";
     for (std::size_t i = 0; i < fn.params.size(); ++i) {
-      if (i) decl << ", ";
-      decl << cpp_extern_param_decl(fn, fn.params[i]);
+      if (i) decl += ", ";
+      decl += cpp_extern_param_decl(fn, fn.params[i]);
     }
-    decl << ");";
-    out.line(decl.str());
+    declarations.line(decl + ");");
     return;
   }
-  EmitCtx ctx;
-  ctx.rep_owner = &rep_owner;
-  ctx.opt = &opt;
-  ctx.function_symbols = &function_symbols;
-  ctx.fn_name = nebula::nir::function_identity(fn);
-  ctx.current_function = &fn;
-  ctx.uses = &uses;
 
-  std::ostringstream sig;
+  EmitCtx ctx(rep_owner, opt, function_symbols, fn, boxed);
   const Stmt::Return* const_json_return = const_json_return_stmt(fn);
-  const std::string ret_cpp =
-      (const_json_return != nullptr) ? ("const " + cpp_type(fn.ret) + "&")
-                                     : function_return_cpp_type(fn, rep_owner, opt);
-  sig << "auto " << emitted_cpp_function_name(fn) << "(";
+  const std::string ret_cpp = const_json_return ? "const " + cpp_type(fn.ret) + "&"
+                                               : function_return_cpp_type(ctx);
+  std::string sig = "auto " + name + "(";
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
-    if (i) sig << ", ";
-    const auto& p = fn.params[i];
-    sig << cpp_param_decl(fn, p, uses);
+    if (i) sig += ", ";
+    sig += cpp_param_decl(fn, fn.params[i], ctx.uses);
   }
-  sig << ") -> " << ret_cpp << " {";
-  out.line(sig.str());
+  sig += ") -> " + ret_cpp;
+  declarations.line(sig + ";");
+  out.line(sig + " {");
   out.indent++;
 
   if (const_json_return != nullptr) {
@@ -2128,46 +2114,6 @@ static void emit_function(Cpp& out,
 
   out.indent--;
   out.line("}");
-}
-
-static void emit_function_forward_decl(Cpp& out,
-                                       const RepOwnerResult& rep_owner,
-                                       const EmitOptions& opt,
-                                       const Function& fn,
-                                       const detail::LocalUses& uses) {
-  if (!fn.type_params.empty()) {
-    std::string tmpl = "template <";
-    for (std::size_t i = 0; i < fn.type_params.size(); ++i) {
-      if (i) tmpl += ", ";
-      tmpl += "typename " + fn.type_params[i];
-    }
-    tmpl += ">";
-    out.line(tmpl);
-  }
-  if (fn.is_extern) {
-    std::ostringstream decl;
-    const std::string fn_name = emitted_cpp_function_name(fn);
-    decl << cpp_type(fn.ret) << " " << fn_name << "(";
-    for (std::size_t i = 0; i < fn.params.size(); ++i) {
-      if (i) decl << ", ";
-      decl << cpp_extern_param_decl(fn, fn.params[i]);
-    }
-    decl << ");";
-    out.line(decl.str());
-    return;
-  }
-  std::ostringstream sig;
-  const std::string ret_cpp =
-      (const_json_return_stmt(fn) != nullptr) ? ("const " + cpp_type(fn.ret) + "&")
-                                              : function_return_cpp_type(fn, rep_owner, opt);
-  sig << "auto " << emitted_cpp_function_name(fn) << "(";
-  for (std::size_t i = 0; i < fn.params.size(); ++i) {
-    if (i) sig << ", ";
-    const auto& p = fn.params[i];
-    sig << cpp_param_decl(fn, p, uses);
-  }
-  sig << ") -> " << ret_cpp << ";";
-  out.line(sig.str());
 }
 
 static std::vector<CAbiFunction> collect_c_abi_functions_impl(
@@ -2311,14 +2257,8 @@ static void emit_boxed_payload_forward_decls(Cpp& out, const Program& p,
 std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const EmitOptions& opt) {
   Cpp out;
 
-  // Recursive enum variant payloads are stored boxed to break by-value type
-  // cycles. The set is consulted by free emit helpers via a thread-local-free
-  // pointer (codegen is single-threaded); the guard restores it on exit.
-  const std::unordered_set<std::string> boxed_payloads = compute_boxed_variant_payloads(p);
-  g_boxed_variant_payloads = &boxed_payloads;
-  struct BoxedGuard {
-    ~BoxedGuard() { g_boxed_variant_payloads = nullptr; }
-  } boxed_guard;
+  // Type layout belongs to this translation unit, including parallel calls.
+  const auto boxed_payloads = compute_boxed_variant_payloads(p);
 
   for (const std::string_view include : hosted_cpp_translation_unit_includes())
     out.line(std::string(include));
@@ -2359,12 +2299,12 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   // Forward-declare boxed (recursive) payload types, then emit definitions
   // ordered so by-value dependencies are defined before dependents.
   emit_boxed_payload_forward_decls(out, p, boxed_payloads);
-  for (const auto* it : topo_sort_type_items(p)) {
+  for (const auto* it : topo_sort_type_items(p, boxed_payloads)) {
     if (std::holds_alternative<StructDef>(it->node)) {
       emit_struct_def(out, std::get<StructDef>(it->node));
       out.blank();
     } else if (std::holds_alternative<EnumDef>(it->node)) {
-      emit_enum_def(out, std::get<EnumDef>(it->node));
+      emit_enum_def(out, std::get<EnumDef>(it->node), boxed_payloads);
       out.blank();
     }
   }
@@ -2376,15 +2316,14 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   for (const auto* fn : ordered) {
     function_symbols.insert({nebula::nir::function_identity(*fn), emitted_cpp_function_name(*fn)});
   }
-  std::vector<detail::LocalUses> uses;
-  uses.reserve(ordered.size());
-  for (const auto* fn : ordered) {
-    emit_function_forward_decl(out, rep_owner, opt, *fn, uses.emplace_back(*fn));
-    out.blank();
-  }
-  for (std::size_t i = 0; i < ordered.size(); ++i) {
-    emit_function(out, rep_owner, opt, function_symbols, *ordered[i], uses[i]);
-    out.blank();
+  {
+    Cpp definitions;
+    for (const auto* fn : ordered) {
+      emit_function(out, definitions, rep_owner, opt, function_symbols, *fn, boxed_payloads);
+      out.blank();
+      if (!fn->is_extern) definitions.blank();
+    }
+    out.text += definitions.text;
   }
 
   if (opt.emit_c_abi_wrappers) {
@@ -2626,7 +2565,7 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
     out.line("}");
   }
 
-  return out.os.str();
+  return std::move(out.text);
 }
 
 std::vector<CAbiFunction> collect_c_abi_functions(const Program& p,

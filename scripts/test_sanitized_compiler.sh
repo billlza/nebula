@@ -11,6 +11,7 @@ cases=(
   nebula-termination-signal-tests
   nebula-verified-executable-lease-tests
   nebula-nir-analysis-tests
+  nebula-cpp-backend-tests
   nebula-project-inputs-tests
   nebula-artifact-metadata-tests
 )
