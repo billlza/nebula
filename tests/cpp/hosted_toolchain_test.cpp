@@ -1,8 +1,8 @@
 #include "cli/hosted_toolchain.hpp"
 #include "cli/tool_lookup.hpp"
+#include "private_fixture_directory.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -196,15 +196,9 @@ int main(int argc, char **argv) {
     return 1;
 
   const std::filesystem::path self = std::filesystem::canonical(std::filesystem::absolute(argv[0]));
-  const std::string suffix =
-    std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-  const std::filesystem::path temporary =
-    std::filesystem::temp_directory_path() / ("nebula-hosted-toolchain-" + suffix);
+  nebula::test::PrivateFixtureDirectory fixture("hosted-toolchain");
+  const auto &temporary = fixture.path();
   std::error_code error;
-  std::filesystem::create_directory(temporary, error);
-  expect(!error, "create private toolchain test directory", failures);
-  if (error)
-    return 1;
   const std::filesystem::path fake_compiler = temporary / self.filename();
   std::filesystem::copy_file(self, fake_compiler, std::filesystem::copy_options::overwrite_existing,
                              error);
@@ -344,7 +338,7 @@ int main(int argc, char **argv) {
 
     const std::filesystem::path original_working_directory = std::filesystem::current_path();
     const std::filesystem::path alternate_working_directory = temporary / "cwd";
-    std::filesystem::create_directory(alternate_working_directory, error);
+    nebula::test::create_fixture_directories({alternate_working_directory}, error);
     expect(!error, "create alternate working directory", failures);
     std::filesystem::current_path(alternate_working_directory, error);
     expect(!error, "enter alternate working directory", failures);
@@ -465,8 +459,6 @@ int main(int argc, char **argv) {
 
   expect(set_environment("SOURCE_DATE_EPOCH", prior_epoch), "restore compiler environment marker",
          failures);
-  std::filesystem::remove_all(temporary, error);
-  expect(!error, "remove toolchain test directory", failures);
 
   if (failures != 0)
     return 1;

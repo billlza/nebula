@@ -1,5 +1,6 @@
 #include "cli/artifact_digest.hpp"
 #include "cli/artifact_metadata.hpp"
+#include "private_fixture_directory.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,7 +8,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,46 +28,6 @@ bool expect(bool condition, std::string_view message) {
   std::cerr << "artifact-metadata-test: " << message << '\n';
   return false;
 }
-
-class TemporaryDirectory {
-public:
-  TemporaryDirectory() {
-    std::error_code error;
-    const fs::path base = fs::temp_directory_path(error);
-    if (error)
-      return;
-    for (unsigned attempt = 0U; attempt < 128U; ++attempt) {
-      const auto candidate = base / ("nebula-artifact-metadata-" + std::to_string(unique_seed_) +
-                                     "-" + std::to_string(attempt));
-      if (fs::create_directory(candidate, error)) {
-        path_ = candidate;
-        ++unique_seed_;
-        return;
-      }
-      if (error && error != std::errc::file_exists)
-        return;
-      error.clear();
-    }
-  }
-
-  TemporaryDirectory(const TemporaryDirectory &) = delete;
-  TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
-
-  ~TemporaryDirectory() {
-    if (!path_.has_value())
-      return;
-    std::error_code error;
-    fs::remove_all(*path_, error);
-    if (error)
-      std::cerr << "artifact-metadata-test: cleanup failed: " << error.message() << '\n';
-  }
-
-  [[nodiscard]] const std::optional<fs::path> &path() const noexcept { return path_; }
-
-private:
-  inline static unsigned long long unique_seed_ = 1U;
-  std::optional<fs::path> path_;
-};
 
 bool write_binary(const fs::path &path, std::string_view bytes) {
   std::ofstream output(path, std::ios::binary | std::ios::trunc);
@@ -162,13 +122,10 @@ bool test_sha256_incremental() {
 }
 
 bool test_stable_file_prefix_contract() {
-  TemporaryDirectory temporary;
-  if (!expect(temporary.path().has_value(), "could not create stable-prefix temporary directory")) {
-    return false;
-  }
+  nebula::test::PrivateFixtureDirectory temporary("artifact-metadata");
 
   bool ok = true;
-  const fs::path file = *temporary.path() / "prefix.bin";
+  const fs::path file = temporary.path() / "prefix.bin";
   constexpr std::string_view payload = "nebula-prefix";
   ok &= expect(write_binary(file, payload), "could not write stable-prefix fixture");
   if (!ok)
@@ -208,7 +165,7 @@ bool test_stable_file_prefix_contract() {
                  !oversized.detail.empty(),
                "stable prefix read did not reject a file above its full-file bound");
 
-  const fs::path directory = *temporary.path() / "directory";
+  const fs::path directory = temporary.path() / "directory";
   std::error_code error;
   ok &= expect(fs::create_directory(directory, error) && !error,
                "could not create stable-prefix directory fixture");
@@ -220,7 +177,7 @@ bool test_stable_file_prefix_contract() {
                  "stable prefix read accepted a directory");
   }
 
-  const fs::path link = *temporary.path() / "prefix-link.bin";
+  const fs::path link = temporary.path() / "prefix-link.bin";
   error.clear();
   fs::create_symlink(file.filename(), link, error);
   if (!error) {
@@ -332,11 +289,9 @@ bool test_schema() {
 }
 
 bool test_file_and_reuse_contract() {
-  TemporaryDirectory temporary;
-  if (!expect(temporary.path().has_value(), "could not create temporary directory"))
-    return false;
+  nebula::test::PrivateFixtureDirectory temporary("artifact-metadata");
   bool ok = true;
-  const fs::path root = *temporary.path();
+  const fs::path root = temporary.path();
   const fs::path artifact = root / "sample.out";
   ok &= expect(write_binary(artifact, "abc"), "could not write artifact fixture");
   const ArtifactMetadata metadata = sample_metadata();
@@ -419,14 +374,10 @@ bool test_file_and_reuse_contract() {
 }
 
 bool test_directory_content_snapshot_contract() {
-  TemporaryDirectory temporary;
-  if (!expect(temporary.path().has_value(),
-              "could not create directory-snapshot temporary directory")) {
-    return false;
-  }
+  nebula::test::PrivateFixtureDirectory temporary("artifact-metadata");
   bool ok = true;
-  const fs::path first_root = *temporary.path() / "tree-a";
-  const fs::path second_root = *temporary.path() / "tree-b";
+  const fs::path first_root = temporary.path() / "tree-a";
+  const fs::path second_root = temporary.path() / "tree-b";
   std::error_code error;
   fs::create_directories(first_root / "nested", error);
   ok &= expect(!error, "could not create first directory-snapshot tree");

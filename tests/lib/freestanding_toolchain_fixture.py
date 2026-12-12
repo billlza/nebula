@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import shutil
 import sys
 import tempfile
-from typing import Any, Iterator
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 from .freestanding_toolchain_policy import (
     FreestandingToolchainFixtureError,
@@ -17,7 +18,6 @@ from .freestanding_toolchain_policy import (
     validate_open_executable,
     validate_trusted_compiler,
 )
-
 
 FREESTANDING_TOOLCHAIN_TAG = "freestanding-toolchain"
 _EXECUTABLE_LIMIT_BYTES = 512 * 1024 * 1024
@@ -216,7 +216,8 @@ def prepared_freestanding_toolchain(
             compiler = _discover_compiler()
             toolchain_root = fixture_root / "toolchain"
             bin_directory = toolchain_root / "bin"
-            bin_directory.mkdir(parents=True, mode=0o700)
+            toolchain_root.mkdir(mode=0o700)
+            bin_directory.mkdir(mode=0o700)
             # Command schema x86_64-none-clang-cxx20-v4 uses -nostdinc/-nostdinc++
             # and does not link. Its exact black-box probe below is the contract;
             # a future schema that consumes Clang resources must materialize and

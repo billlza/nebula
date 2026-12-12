@@ -1,9 +1,9 @@
 #include "cli/artifact_digest.hpp"
 #include "cli/project_path_identity_internal.hpp"
+#include "private_fixture_directory.hpp"
 
 #include <array>
 #include <filesystem>
-#include <iostream>
 #include <stdexcept>
 
 namespace {
@@ -62,20 +62,7 @@ void test_digest() {
 
 int main() {
   test_digest();
-  for (unsigned attempt = 0; attempt < 128; ++attempt) {
-    const auto root = fs::temp_directory_path() / ("nebula-inputs-" + std::to_string(attempt));
-    if (!fs::create_directory(root))
-      continue;
-    try {
-      test_containment(root);
-    } catch (const std::exception &error) {
-      std::cerr << error.what() << '\n';
-      fs::remove_all(root);
-      return 1;
-    }
-    fs::remove_all(root);
-    return 0;
-  }
-  std::cerr << "could not create a fresh project input directory\n";
-  return 1;
+  nebula::test::PrivateFixtureDirectory fixture("inputs");
+  test_containment(fixture.path());
+  return 0;
 }

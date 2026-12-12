@@ -4,6 +4,7 @@
 #include "cli/freestanding_transaction_test_hooks.hpp"
 #include "cli/verified_executable_lease_test_hooks.hpp"
 #include "boot/protocol_abi_contract.hpp"
+#include "private_fixture_directory.hpp"
 
 #include <algorithm>
 #include <array>
@@ -48,35 +49,6 @@ bool expect(bool condition, std::string_view message) {
   std::cerr << "freestanding-toolchain-signal-test: " << message << '\n';
   return false;
 }
-
-class TemporaryDirectory final {
-public:
-  TemporaryDirectory() {
-    std::string pattern = "/tmp/nebula-freestanding-signal-XXXXXX";
-    pattern.push_back('\0');
-    if (char *created = ::mkdtemp(pattern.data()); created != nullptr)
-      path_ = fs::path(created);
-  }
-
-  TemporaryDirectory(const TemporaryDirectory &) = delete;
-  TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
-
-  ~TemporaryDirectory() {
-    if (!path_.has_value())
-      return;
-    std::error_code error;
-    fs::remove_all(*path_, error);
-    if (error) {
-      std::cerr << "freestanding-toolchain-signal-test: temporary cleanup failed: "
-                << error.message() << '\n';
-    }
-  }
-
-  [[nodiscard]] const std::optional<fs::path> &path() const noexcept { return path_; }
-
-private:
-  std::optional<fs::path> path_;
-};
 
 class CallerSignalFixture final {
 public:
@@ -1337,12 +1309,10 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  TemporaryDirectory temporary;
-  if (!expect(temporary.path().has_value(), "could not create a temporary directory"))
-    return 1;
-  const fs::path toolchain_root = *temporary.path() / "toolchain";
+  nebula::test::PrivateFixtureDirectory temporary("freestanding-toolchain-signal");
+  const fs::path toolchain_root = temporary.path() / "toolchain";
   std::error_code error;
-  fs::create_directories(toolchain_root / "bin", error);
+  nebula::test::create_fixture_directories({toolchain_root, toolchain_root / "bin"}, error);
   if (!expect(!error, "could not create the fake toolchain directory") ||
       !expect(write_executable(toolchain_root / "bin" / "clang++"),
               "could not create the fake compiler")) {
@@ -1388,15 +1358,15 @@ int main(int argc, char **argv) {
   ok &= run_closing_state_retry(toolchain_root, self);
   ok &= run_incomplete_external_cleanup_signal_policy(toolchain_root, self);
   ok &= run_explicit_close_restore_failure(toolchain_root, self);
-  ok &= run_cleanup_phase_signal_barrier(*temporary.path(), toolchain_root, self);
-  ok &= run_committed_restore_failure(*temporary.path(), toolchain_root, self);
-  ok &= run_rolled_back_restore_failure(*temporary.path(), toolchain_root, self);
-  ok &= run_transient_snapshot_cleanup_failure(*temporary.path(), toolchain_root, self);
-  ok &= run_staging_acquisition_cleanup_failure(*temporary.path(), toolchain_root, self);
-  ok &= run_output_lock_acquisition_cleanup_failure(*temporary.path(), toolchain_root, self);
-  ok &= run_staging_ownership_transfer_exception(*temporary.path(), toolchain_root, self);
-  ok &= run_output_lock_disposition_failure(*temporary.path(), toolchain_root, self);
-  ok &= run_guard_disarm_failures(*temporary.path(), toolchain_root, self);
+  ok &= run_cleanup_phase_signal_barrier(temporary.path(), toolchain_root, self);
+  ok &= run_committed_restore_failure(temporary.path(), toolchain_root, self);
+  ok &= run_rolled_back_restore_failure(temporary.path(), toolchain_root, self);
+  ok &= run_transient_snapshot_cleanup_failure(temporary.path(), toolchain_root, self);
+  ok &= run_staging_acquisition_cleanup_failure(temporary.path(), toolchain_root, self);
+  ok &= run_output_lock_acquisition_cleanup_failure(temporary.path(), toolchain_root, self);
+  ok &= run_staging_ownership_transfer_exception(temporary.path(), toolchain_root, self);
+  ok &= run_output_lock_disposition_failure(temporary.path(), toolchain_root, self);
+  ok &= run_guard_disarm_failures(temporary.path(), toolchain_root, self);
 
   fixture_detail.clear();
   ok &= expect(signal_fixture.restore(fixture_detail), fixture_detail);

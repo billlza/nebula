@@ -1,5 +1,6 @@
 #include "cli/freestanding_object.hpp"
 #include "cli/termination_signal.hpp"
+#include "private_fixture_directory.hpp"
 
 #include <cerrno>
 #include <csignal>
@@ -39,36 +40,6 @@ bool expect(bool condition, std::string_view message) {
   std::cerr << "freestanding-transaction-test: " << message << '\n';
   return false;
 }
-
-class TemporaryDirectory {
-public:
-  TemporaryDirectory() {
-    std::string pattern = "/tmp/nebula-freestanding-transaction-XXXXXX";
-    pattern.push_back('\0');
-    char *created = ::mkdtemp(pattern.data());
-    if (created != nullptr)
-      path_ = fs::path(created);
-  }
-
-  TemporaryDirectory(const TemporaryDirectory &) = delete;
-  TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
-
-  ~TemporaryDirectory() {
-    if (!path_.has_value())
-      return;
-    std::error_code error;
-    fs::remove_all(*path_, error);
-    if (error) {
-      std::cerr << "freestanding-transaction-test: temporary cleanup failed: " << error.message()
-                << '\n';
-    }
-  }
-
-  [[nodiscard]] const std::optional<fs::path> &path() const noexcept { return path_; }
-
-private:
-  std::optional<fs::path> path_;
-};
 
 class SignalFixtureGuard {
 public:
@@ -445,13 +416,11 @@ bool compiler_lease_is_absent(const fs::path &toolchain_root) {
 }
 
 bool run_unconfirmed_transaction_test(const fs::path &self_executable) {
-  TemporaryDirectory temporary;
-  if (!expect(temporary.path().has_value(), "could not create a temporary directory"))
-    return false;
-  const fs::path root = *temporary.path();
+  nebula::test::PrivateFixtureDirectory temporary("freestanding-transaction");
+  const fs::path root = temporary.path();
   const fs::path toolchain_root = root / "toolchain";
   std::error_code directory_error;
-  fs::create_directories(toolchain_root / "bin", directory_error);
+  nebula::test::create_fixture_directories({toolchain_root, toolchain_root / "bin"}, directory_error);
   if (!expect(!directory_error, "could not create the fake toolchain root"))
     return false;
   const fs::path fake_clang = toolchain_root / "bin" / "clang++";

@@ -1,19 +1,18 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tests.lib import freestanding_toolchain_fixture as fixture
 from tests.lib import freestanding_toolchain_policy as policy
 from tests.lib import nebula_invoker
-
 
 TESTS_ROOT = Path(__file__).resolve().parents[1]
 
@@ -73,11 +72,13 @@ def _run_resolver(root: Path, *, probe_capabilities: bool) -> subprocess.Complet
 @unittest.skipIf(os.name == "nt", "POSIX toolchain fixture is not used on Windows")
 class FreestandingToolchainFixtureTests(unittest.TestCase):
     def test_untagged_selection_does_not_discover_or_copy_a_compiler(self) -> None:
-        with mock.patch.object(fixture, "_discover_compiler") as discover:
-            with fixture.prepared_freestanding_toolchain(
+        with (
+            mock.patch.object(fixture, "_discover_compiler") as discover,
+            fixture.prepared_freestanding_toolchain(
                 [{"tags": []}], TESTS_ROOT, Path(sys.executable)
-            ) as root:
-                self.assertIsNone(root)
+            ) as root,
+        ):
+            self.assertIsNone(root)
         discover.assert_not_called()
 
     def test_automatic_fixture_is_private_probed_and_removed(self) -> None:
@@ -88,26 +89,26 @@ class FreestandingToolchainFixtureTests(unittest.TestCase):
             _write_fake_binary(binary)
 
             prepared_root: Path | None = None
-            with mock.patch.object(
-                fixture, "_discover_compiler", return_value=source
-            ):
-                with fixture.prepared_freestanding_toolchain(
+            with (
+                mock.patch.object(fixture, "_discover_compiler", return_value=source),
+                fixture.prepared_freestanding_toolchain(
                     [_tagged_case()], TESTS_ROOT, binary
-                ) as prepared:
-                    self.assertIsNotNone(prepared)
-                    assert prepared is not None
-                    prepared_root = prepared.toolchain_root.parent
-                    private_compiler = prepared.toolchain_root / "bin" / "clang++"
-                    self.assertEqual(source.read_bytes(), private_compiler.read_bytes())
-                    self.assertEqual(binary.read_bytes(), prepared.binary.read_bytes())
-                    self.assertEqual(
-                        0o700,
-                        stat.S_IMODE(private_compiler.stat().st_mode),
-                    )
-                    self.assertEqual(
-                        0o700,
-                        stat.S_IMODE(prepared.toolchain_root.parent.stat().st_mode),
-                    )
+                ) as prepared,
+            ):
+                self.assertIsNotNone(prepared)
+                assert prepared is not None
+                prepared_root = prepared.toolchain_root.parent
+                private_compiler = prepared.toolchain_root / "bin" / "clang++"
+                self.assertEqual(source.read_bytes(), private_compiler.read_bytes())
+                self.assertEqual(binary.read_bytes(), prepared.binary.read_bytes())
+                for path in (
+                    prepared_root,
+                    prepared.toolchain_root,
+                    private_compiler.parent,
+                    private_compiler,
+                    prepared.binary,
+                ):
+                    self.assertEqual(0o700, stat.S_IMODE(path.stat().st_mode), str(path))
 
             assert prepared_root is not None
             self.assertFalse(prepared_root.exists())
@@ -115,25 +116,25 @@ class FreestandingToolchainFixtureTests(unittest.TestCase):
     def test_explicit_fixture_is_validated_without_mutation_or_cleanup(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nebula-toolchain-explicit-") as temp_dir:
             root = Path(temp_dir) / "toolchain"
-            (root / "bin").mkdir(parents=True)
+            root.mkdir(mode=0o700)
+            (root / "bin").mkdir(mode=0o700)
             compiler = root / "bin" / "clang++"
             _write_fake_compiler(compiler)
             before = compiler.read_bytes()
             binary = Path(temp_dir) / "nebula"
             _write_fake_binary(binary)
 
-            with mock.patch.dict(
-                os.environ,
-                {"NEBULA_FREESTANDING_TOOLCHAIN_ROOT": str(root)},
-            ):
-                with fixture.prepared_freestanding_toolchain(
+            with (
+                mock.patch.dict(os.environ, {"NEBULA_FREESTANDING_TOOLCHAIN_ROOT": str(root)}),
+                fixture.prepared_freestanding_toolchain(
                     [_tagged_case()], TESTS_ROOT, binary
-                ) as prepared:
-                    self.assertIsNotNone(prepared)
-                    assert prepared is not None
-                    self.assertEqual(root.resolve(), prepared.toolchain_root)
-                    self.assertNotEqual(binary.resolve(), prepared.binary)
-                    self.assertEqual(binary.read_bytes(), prepared.binary.read_bytes())
+                ) as prepared,
+            ):
+                self.assertIsNotNone(prepared)
+                assert prepared is not None
+                self.assertEqual(root.resolve(), prepared.toolchain_root)
+                self.assertNotEqual(binary.resolve(), prepared.binary)
+                self.assertEqual(binary.read_bytes(), prepared.binary.read_bytes())
 
             self.assertTrue(root.exists())
             self.assertEqual(before, compiler.read_bytes())
@@ -182,7 +183,8 @@ class FreestandingToolchainFixtureTests(unittest.TestCase):
     def test_resolver_preflight_rejects_group_writable_compiler(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nebula-toolchain-resolver-") as temp_dir:
             root = Path(temp_dir) / "toolchain"
-            (root / "bin").mkdir(parents=True)
+            root.mkdir(mode=0o700)
+            (root / "bin").mkdir(mode=0o700)
             compiler = root / "bin" / "clang++"
             _write_fake_compiler(compiler)
             compiler.chmod(0o770)
@@ -196,9 +198,10 @@ class FreestandingToolchainFixtureTests(unittest.TestCase):
             base = Path(temp_dir)
             root = base / "toolchain"
             bin_directory = root / "bin"
-            bin_directory.mkdir(parents=True)
+            root.mkdir(mode=0o700)
+            bin_directory.mkdir(mode=0o700)
             trusted_directory = base / "trusted"
-            trusted_directory.mkdir()
+            trusted_directory.mkdir(mode=0o700)
             marker = base / "executed"
             target = trusted_directory / "clang-real"
             target.write_text(
@@ -225,7 +228,8 @@ class FreestandingToolchainFixtureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="nebula-toolchain-escape-") as temp_dir:
             base = Path(temp_dir)
             root = base / "toolchain"
-            (root / "bin").mkdir(parents=True)
+            root.mkdir(mode=0o700)
+            (root / "bin").mkdir(mode=0o700)
             target = base / "clang-real"
             _write_fake_compiler(target)
             (root / "bin" / "clang++").symlink_to(target)
@@ -238,7 +242,8 @@ class FreestandingToolchainFixtureTests(unittest.TestCase):
     def test_capability_probe_rejects_excessive_compiler_output(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nebula-toolchain-output-") as temp_dir:
             root = Path(temp_dir) / "toolchain"
-            (root / "bin").mkdir(parents=True)
+            root.mkdir(mode=0o700)
+            (root / "bin").mkdir(mode=0o700)
             compiler = root / "bin" / "clang++"
             compiler.write_text(
                 f"#!{sys.executable}\n"

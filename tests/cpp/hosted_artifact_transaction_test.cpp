@@ -1,5 +1,6 @@
 #include "cli/hosted_artifact_transaction.hpp"
 #include "cli/hosted_artifact_transaction_test_hooks.hpp"
+#include "private_fixture_directory.hpp"
 
 #include <array>
 #include <cerrno>
@@ -37,47 +38,6 @@ bool expect(bool condition, const std::string &message) {
     std::cerr << "hosted-artifact-transaction-test: " << message << '\n';
   return condition;
 }
-
-class TemporaryDirectory final {
-public:
-  TemporaryDirectory() {
-    std::error_code error;
-    const fs::path base = fs::temp_directory_path(error);
-    if (error)
-      return;
-#if defined(_WIN32)
-    const auto process = static_cast<unsigned long>(::GetCurrentProcessId());
-#else
-    const auto process = static_cast<unsigned long>(::getpid());
-#endif
-    for (unsigned long attempt = 0U; attempt < 128U; ++attempt) {
-      path_ = base / ("nebula-hosted-transaction-test-" + std::to_string(process) + "-" +
-                      std::to_string(attempt));
-      if (fs::create_directory(path_, error))
-        return;
-      if (error && error != std::errc::file_exists) {
-        path_.clear();
-        return;
-      }
-      error.clear();
-    }
-    path_.clear();
-  }
-
-  ~TemporaryDirectory() {
-    if (path_.empty())
-      return;
-    std::error_code error;
-    fs::remove_all(path_, error);
-    if (error)
-      std::cerr << "hosted-artifact-transaction-test: cleanup failed: " << error.message() << '\n';
-  }
-
-  [[nodiscard]] const fs::path &path() const { return path_; }
-
-private:
-  fs::path path_;
-};
 
 bool write_file(const fs::path &path, std::string_view payload) {
   std::ofstream output(path, std::ios::binary | std::ios::trunc);
@@ -264,7 +224,7 @@ bool run_large_additional_input_index_test(const fs::path &root) {
   const fs::path directory = root / "large-additional-input-index";
   const fs::path inputs = directory / "inputs";
   std::error_code error;
-  fs::create_directories(inputs, error);
+  nebula::test::create_fixture_directories({directory, inputs}, error);
   bool ok = expect(!error, "failed to create large additional-input fixture directories");
   const fs::path initial_input = directory / "initial.nb";
   const fs::path artifact = directory / "app.out";
@@ -353,7 +313,7 @@ bool run_large_additional_input_index_test(const fs::path &root) {
 bool run_additional_input_hardlink_transition_test(const fs::path &root) {
   const fs::path directory = root / "additional-input-hardlink-transition";
   std::error_code error;
-  fs::create_directories(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create hard-link transition fixture directory");
   const fs::path initial_input = directory / "initial.nb";
   const fs::path additional_input = directory / "header.hpp";
@@ -399,8 +359,7 @@ bool run_additional_input_symlink_retarget_test(const fs::path &root) {
   const fs::path first = directory / "first";
   const fs::path second = directory / "second";
   std::error_code error;
-  fs::create_directories(first, error);
-  fs::create_directories(second, error);
+  nebula::test::create_fixture_directories({directory, first, second}, error);
   bool ok = expect(!error, "failed to create additional-input retarget fixtures");
   const fs::path initial_input = directory / "initial.nb";
   ok &= expect(write_file(initial_input, "initial") &&
@@ -446,7 +405,7 @@ bool run_untrusted_output_parent_test(const fs::path &root) {
   const fs::path input = root / "untrusted-parent-input.nb";
   const fs::path shared = root / "untrusted-parent";
   std::error_code error;
-  fs::create_directory(shared, error);
+  nebula::test::create_fixture_directories({shared}, error);
   bool ok =
     expect(!error && write_file(input, "protected"), "failed to create untrusted-parent fixtures");
   ok &= expect(::chmod(shared.c_str(), 0777) == 0, "failed to make output parent shared-writable");
@@ -477,7 +436,7 @@ std::vector<fs::path> transaction_lock_paths(const fs::path &artifact, const fs:
 bool run_lock_file_policy_test(const fs::path &root) {
   const fs::path directory = root / "lock-file-policy";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error && ::chmod(directory.c_str(), 01777) == 0,
                    "failed to create sticky lock-policy directory");
   const fs::path input = root / "lock-file-policy-input.nb";
@@ -539,7 +498,7 @@ bool run_lock_file_policy_test(const fs::path &root) {
 bool run_lock_entry_replacement_test(const fs::path &root) {
   const fs::path directory = root / "lock-entry-replacement";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error && ::chmod(directory.c_str(), 01777) == 0,
                    "failed to create sticky lock-replacement directory");
   const fs::path input = root / "lock-entry-replacement-input.nb";
@@ -586,7 +545,7 @@ bool run_lock_entry_replacement_test(const fs::path &root) {
 bool run_finish_lock_revalidation_test(const fs::path &root) {
   const fs::path directory = root / "finish-lock-revalidation";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error && ::chmod(directory.c_str(), 01777) == 0,
                    "failed to create sticky finish-lock directory");
   const fs::path input = root / "finish-lock-revalidation-input.nb";
@@ -656,7 +615,7 @@ bool refresh_or_add_darwin_provenance(const fs::path &path) {
 bool run_darwin_metadata_security_transition_tests(const fs::path &root) {
   const fs::path directory = root / "darwin-metadata-security";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create Darwin metadata-security directory");
   const fs::path input = directory / "input.nb";
   ok &= write_file(input, "protected");
@@ -792,7 +751,7 @@ bool run_mutation_and_abort_test(const fs::path &root) {
 bool run_explicit_failed_build_adoption_test(const fs::path &root) {
   const fs::path directory = root / "failed-build-adoption";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create failed-build-adoption directory");
   const fs::path input = directory / "input.nb";
   const fs::path artifact = directory / "app.out";
@@ -820,7 +779,7 @@ bool run_explicit_failed_build_adoption_test(const fs::path &root) {
 bool run_unadopted_unknown_output_preservation_test(const fs::path &root) {
   const fs::path directory = root / "unknown-output-preservation";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create unknown-output-preservation directory");
   const fs::path input = directory / "input.nb";
   const fs::path artifact = directory / "app.out";
@@ -847,7 +806,7 @@ bool run_unadopted_unknown_output_preservation_test(const fs::path &root) {
 bool run_fault_rollback_test(const fs::path &root, FaultPoint point, std::string_view name) {
   const fs::path directory = root / std::string(name);
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create fault-test directory");
   const fs::path input = directory / "input.nb";
   const fs::path artifact = directory / "app.out";
@@ -897,7 +856,7 @@ void mutate_final_protected_input(void *opaque_context) {
 bool run_final_protected_input_revalidation_test(const fs::path &root) {
   const fs::path directory = root / "final-protected-input-revalidation";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create final protected-input fixture directory");
   const fs::path input = directory / "input.nb";
   const fs::path artifact = directory / "app.out";
@@ -947,7 +906,7 @@ bool run_final_protected_input_revalidation_test(const fs::path &root) {
 bool run_protected_swap_test(const fs::path &root) {
   const fs::path directory = root / "protected-swap";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create protected-swap directory");
   const fs::path input = directory / "input.nb";
   const fs::path artifact = directory / "app.out";
@@ -983,7 +942,7 @@ bool run_protected_swap_test(const fs::path &root) {
 bool run_protected_content_mutation_test(const fs::path &root) {
   const fs::path directory = root / "protected-content-mutation";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create protected-content-mutation directory");
   const fs::path input = directory / "input.nb";
   const fs::path artifact = directory / "app.out";
@@ -1019,8 +978,7 @@ bool run_protected_directory_membership_test(const fs::path &root) {
   const fs::path include_directory = directory / "include";
   const fs::path output_directory = directory / "output";
   std::error_code error;
-  fs::create_directories(include_directory, error);
-  fs::create_directories(output_directory, error);
+  nebula::test::create_fixture_directories({directory, include_directory, output_directory}, error);
   bool ok = expect(!error, "failed to create protected-directory fixtures");
   const fs::path input = directory / "input.nb";
   const fs::path header = include_directory / "answer.hpp";
@@ -1059,7 +1017,7 @@ bool run_protected_directory_membership_test(const fs::path &root) {
 bool run_internal_name_collision_regression_test(const fs::path &root) {
   const fs::path directory = root / "internal-name-collision";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create internal-name-collision directory");
   const fs::path input = directory / "input.nb";
   const fs::path artifact = directory / "app.out";
@@ -1098,7 +1056,7 @@ bool run_internal_name_collision_regression_test(const fs::path &root) {
 bool run_destination_snapshot_regression_tests(const fs::path &root) {
   const fs::path directory = root / "destination-snapshot";
   std::error_code error;
-  fs::create_directory(directory, error);
+  nebula::test::create_fixture_directories({directory}, error);
   bool ok = expect(!error, "failed to create destination-snapshot directory");
   const fs::path input = directory / "input.nb";
   ok &= write_file(input, "protected");
@@ -1164,9 +1122,7 @@ bool run_destination_snapshot_regression_tests(const fs::path &root) {
 } // namespace
 
 int main() {
-  TemporaryDirectory temporary;
-  if (!expect(!temporary.path().empty(), "failed to allocate temporary directory"))
-    return 1;
+  nebula::test::PrivateFixtureDirectory temporary("hosted-artifact-transaction");
   bool ok = run_successful_replacement_test(temporary.path());
   ok &= run_conflict_tests(temporary.path());
   ok &= run_large_additional_input_index_test(temporary.path());

@@ -1,4 +1,5 @@
 #include "cli/hosted_native_dependencies.hpp"
+#include "private_fixture_directory.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -23,6 +24,9 @@ void write_file(const fs::path &path, std::string_view contents) {
   output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
   output.close();
   expect(!output.fail(), "could not finish test file: " + path.string());
+#if !defined(_WIN32)
+  fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+#endif
 }
 
 fs::path require_canonical(const fs::path &path) {
@@ -58,19 +62,11 @@ void parser_contract() {
 }
 
 void discovery_contract(const fs::path &self) {
-  const fs::path root =
-    fs::temp_directory_path() /
-    ("nebula-hosted-dependencies-test-" +
-     std::to_string(static_cast<unsigned long long>(std::hash<std::string>{}(self.string()))));
+  nebula::test::PrivateFixtureDirectory fixture("hosted-dependencies");
+  const auto &root = fixture.path();
   std::error_code cleanup_error;
-  fs::remove_all(root, cleanup_error);
-  cleanup_error.clear();
-  fs::create_directories(root / "scratch", cleanup_error);
-  expect(!cleanup_error, "could not create dependency test directory");
-#if !defined(_WIN32)
-  fs::permissions(root / "scratch", fs::perms::owner_all, fs::perm_options::replace, cleanup_error);
-  expect(!cleanup_error, "could not make dependency scratch directory private");
-#endif
+  nebula::test::create_fixture_directories({root / "scratch"}, cleanup_error);
+  expect(!cleanup_error, "could not create a private dependency test directory");
 
   const fs::path source = root / "host.cpp";
   const fs::path header = root / "answer with space.hpp";
@@ -190,8 +186,6 @@ void discovery_contract(const fs::path &self) {
 #endif
 
   expect(fs::is_empty(root / "scratch"), "dependency discovery left temporary depfiles behind");
-  fs::remove_all(root, cleanup_error);
-  expect(!cleanup_error, "could not clean dependency test directory");
 }
 
 } // namespace
