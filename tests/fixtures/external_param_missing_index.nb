@@ -1,0 +1,2 @@
+@param_escape_unknown
+extern fn inspect(data: String) -> String

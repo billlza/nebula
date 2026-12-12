@@ -1,11 +1,14 @@
 #pragma once
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace nebula::frontend {
@@ -24,28 +27,39 @@ struct ExternalEscapeContract {
 inline std::optional<std::size_t> parse_external_contract_index(std::string_view digits) {
   if (digits.empty()) return std::nullopt;
   std::size_t value = 0;
-  for (char ch : digits) {
-    if (ch < '0' || ch > '9') return std::nullopt;
-    value = value * 10 + static_cast<std::size_t>(ch - '0');
-  }
+  const auto* end = digits.data() + digits.size();
+  const auto [next, error] = std::from_chars(digits.data(), end, value);
+  if (error != std::errc{} || next != end) return std::nullopt;
   return value;
 }
 
-inline std::optional<std::size_t> parse_external_contract_param_annotation(std::string_view annotation,
-                                                                           std::string_view suffix) {
-  if (!annotation.starts_with("param") || !annotation.ends_with(suffix)) return std::nullopt;
-  const std::size_t prefix_len = std::string_view("param").size();
-  const std::size_t digits_len = annotation.size() - prefix_len - suffix.size();
-  return parse_external_contract_index(annotation.substr(prefix_len, digits_len));
+struct ExternalParamAnnotation {
+  std::string_view digits;
+  ExternalEscapeState state;
+};
+
+// Recognize the annotation before parsing the index. A malformed index in a
+// known contract must produce a diagnostic, not turn into an unrelated tag.
+inline std::optional<ExternalParamAnnotation> external_param_annotation(std::string_view text) {
+  constexpr std::string_view prefix = "param";
+  if (!text.starts_with(prefix)) return std::nullopt;
+  text.remove_prefix(prefix.size());
+  constexpr std::pair<std::string_view, ExternalEscapeState> suffixes[] = {
+      {"_noescape", ExternalEscapeState::NoEscape},
+      {"_may_escape", ExternalEscapeState::MayEscape},
+      {"_escape_unknown", ExternalEscapeState::Unknown},
+  };
+  for (const auto& [suffix, state] : suffixes) {
+    if (text.ends_with(suffix)) {
+      return ExternalParamAnnotation{text.substr(0, text.size() - suffix.size()), state};
+    }
+  }
+  return std::nullopt;
 }
 
 inline bool is_external_escape_contract_annotation(std::string_view annotation) {
-  if (annotation == "returns_fresh") return true;
-  if (annotation.starts_with("returns_param")) return true;
-  if (annotation.starts_with("param") && annotation.ends_with("_noescape")) return true;
-  if (annotation.starts_with("param") && annotation.ends_with("_may_escape")) return true;
-  if (annotation.starts_with("param") && annotation.ends_with("_escape_unknown")) return true;
-  return false;
+  return annotation == "returns_fresh" || annotation.starts_with("returns_param") ||
+         external_param_annotation(annotation).has_value();
 }
 
 inline ExternalEscapeContract parse_external_escape_contract(const std::vector<std::string>& annotations,
@@ -54,6 +68,14 @@ inline ExternalEscapeContract parse_external_escape_contract(const std::vector<s
   contract.return_depends_on_param.assign(param_count, false);
   contract.param_states.assign(param_count, ExternalEscapeState::Unspecified);
 
+  auto read_index = [&](std::string_view digits, std::string_view annotation) {
+    const auto index = parse_external_contract_index(digits);
+    if (!index) {
+      contract.errors.push_back("invalid decimal parameter index in external escape contract: @" +
+                                std::string(annotation));
+    }
+    return index;
+  };
   auto push_missing_param = [&](std::string_view annotation) {
     contract.errors.push_back("external escape contract references a missing parameter: @" +
                               std::string(annotation));
@@ -95,9 +117,10 @@ inline ExternalEscapeContract parse_external_escape_contract(const std::vector<s
     if (annotation.starts_with("returns_param")) {
       contract.has_annotations = true;
       contract.has_return_contract = true;
-      const auto index =
-          parse_external_contract_index(annotation.substr(std::string_view("returns_param").size()));
-      if (!index.has_value() || *index >= contract.return_depends_on_param.size()) {
+      const auto index = read_index(
+          std::string_view(annotation).substr(std::string_view("returns_param").size()), annotation);
+      if (!index) continue;
+      if (*index >= contract.return_depends_on_param.size()) {
         push_missing_param(annotation);
         continue;
       }
@@ -109,23 +132,11 @@ inline ExternalEscapeContract parse_external_escape_contract(const std::vector<s
       continue;
     }
 
-    if (auto index = parse_external_contract_param_annotation(annotation, "_noescape");
-        index.has_value()) {
+    if (const auto param = external_param_annotation(annotation)) {
       contract.has_annotations = true;
-      set_param_state(*index, ExternalEscapeState::NoEscape, annotation);
-      continue;
-    }
-    if (auto index = parse_external_contract_param_annotation(annotation, "_may_escape");
-        index.has_value()) {
-      contract.has_annotations = true;
-      set_param_state(*index, ExternalEscapeState::MayEscape, annotation);
-      continue;
-    }
-    if (auto index = parse_external_contract_param_annotation(annotation, "_escape_unknown");
-        index.has_value()) {
-      contract.has_annotations = true;
-      set_param_state(*index, ExternalEscapeState::Unknown, annotation);
-      continue;
+      if (const auto index = read_index(param->digits, annotation)) {
+        set_param_state(*index, param->state, annotation);
+      }
     }
   }
 

@@ -102,6 +102,8 @@ Extern boundaries may opt into explicit escape/ownership contracts via item anno
 - `@paramN_escape_unknown`: parameter `N` stays conservative `Unknown`
 
 Contract rules:
+- Parameter indices are zero-based decimal numbers. An empty, malformed, overflowing or
+  out-of-range index produces `NBL-U003`.
 - bare `extern fn` remains opaque/conservative by default
 - unspecified parameters inside a contract remain `Unknown`
 - return path remains conservative unless `@returns_fresh` or one/more `@returns_paramN` annotations are present

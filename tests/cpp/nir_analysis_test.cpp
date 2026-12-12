@@ -1,9 +1,12 @@
+#include "frontend/external_contract.hpp"
 #include "passes/call_target_resolver.hpp"
 #include "passes/dead_code_elim.hpp"
 #include "passes/escape_analysis.hpp"
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -108,6 +111,35 @@ void check_escape_dependencies() {
   }
 }
 
+void check_external_contracts() {
+  using namespace nebula::frontend;
+  const auto largest = std::numeric_limits<std::size_t>::max();
+  const auto maximum = std::to_string(largest);
+  require(parse_external_contract_index(maximum) == largest, "lost maximum valid index");
+  require(!parse_external_contract_index(maximum + "0"), "overflowed index accepted");
+
+  const auto valid = parse_external_escape_contract(
+      {"param00_noescape", "param1_may_escape", "param2_escape_unknown", "returns_param1"}, 3);
+  require(valid.errors.empty() && valid.has_annotations && valid.has_return_contract,
+          "valid external annotation rejected");
+  require(valid.param_states == std::vector{ExternalEscapeState::NoEscape,
+                                            ExternalEscapeState::MayEscape,
+                                            ExternalEscapeState::Unknown},
+          "parameter contracts changed meaning");
+  require(valid.return_depends_on_param == std::vector<bool>{false, true, false},
+          "wrong return dependency");
+  for (const auto &annotation : {"param_noescape", "param1a_may_escape", "param-1_escape_unknown",
+                                 "returns_param", "returns_param000000000000000000000009",
+                                 "param18446744073709551616_noescape"}) {
+    const auto invalid = parse_external_escape_contract({annotation}, 1);
+    require(invalid.errors.size() == 1 && invalid.errors[0].find(annotation) != std::string::npos,
+            "incorrect malformed contract diagnostic");
+    require(invalid.param_states[0] == ExternalEscapeState::Unspecified &&
+                !invalid.return_depends_on_param[0],
+            "invalid index aliased another parameter");
+  }
+}
+
 void check_cascading_dead_bindings() {
   Program p;
   auto &body = *function(p, "dead").body;
@@ -137,5 +169,6 @@ void check_cascading_dead_bindings() {
 int main() {
   check_call_targets();
   check_escape_dependencies();
+  check_external_contracts();
   check_cascading_dead_bindings();
 }

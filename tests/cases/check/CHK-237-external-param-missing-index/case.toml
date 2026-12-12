@@ -1,0 +1,12 @@
+id = "CHK-237-external-param-missing-index"
+suite = "check"
+command = "check"
+source = "fixtures/external_param_missing_index.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-U003"
+severity = "error"
+category = "unsafe-boundary"
+risk = "high"

@@ -1,0 +1,12 @@
+id = "CHK-235-external-param-overflow"
+suite = "check"
+command = "check"
+source = "fixtures/external_param_overflow.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-U003"
+severity = "error"
+category = "unsafe-boundary"
+risk = "high"

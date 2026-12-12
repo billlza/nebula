@@ -1,0 +1,2 @@
+@paramX_may_escape
+extern fn inspect(data: String) -> String
