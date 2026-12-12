@@ -10,9 +10,9 @@ reason = "requires the Unix hosted runtime exercised by this case"
 kind = "shell"
 run = '''
 set -eu
+umask 077
 
 root="work/hosted-precommit-signal"
-rm -rf "$root"
 mkdir -p "$root/src" "$root/headers"
 
 cat >"$root/nebula.toml" <<'EOF'
@@ -97,7 +97,9 @@ done
 if test "$is_link" -eq 1 && test "$has_object" -eq 1; then
   printf '%s\n' "$$" >"$(dirname "$0")/link.pid"
 fi
-exec c++ "$@"
+# Use the same default C++ driver as the baseline. On Ubuntu the generic
+# c++ alias can omit its driver family from the version banner.
+exec clang++ "$@"
 EOF
 chmod 700 "$wrapper"
 
@@ -133,7 +135,10 @@ with (root / "interrupted.log").open("wb") as log:
     deadline = time.monotonic() + 90.0
     while not marker.exists() or marker.stat().st_size == 0:
         if process.poll() is not None:
-            raise SystemExit("Nebula exited before the final host link started")
+            raise SystemExit(
+                "Nebula exited before the final host link started\n"
+                + (root / "interrupted.log").read_text(encoding="utf-8")[-2048:]
+            )
         if time.monotonic() >= deadline:
             process.kill()
             process.wait()

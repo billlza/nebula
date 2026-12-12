@@ -42,9 +42,9 @@ def make_case_sandbox(case_id: str, tests_root: Path) -> Path:
         shutil.copytree(fixtures_src, fixtures_dst, dirs_exist_ok=True)
         _remove_shared_write_permissions(fixtures_dst)
 
-        (base / "generated_cpp").mkdir(parents=True, exist_ok=True)
-        (base / "artifacts").mkdir(parents=True, exist_ok=True)
-        (base / "work").mkdir(parents=True, exist_ok=True)
+        (base / "generated_cpp").mkdir(mode=0o700)
+        (base / "artifacts").mkdir(mode=0o700)
+        (base / "work").mkdir(mode=0o700)
     except BaseException as exc:
         try:
             shutil.rmtree(base)

@@ -52,6 +52,18 @@ class RunnerStatusTests(unittest.TestCase):
             keep_temp=False,
         )
 
+    def test_sandbox_output_directories_are_private(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "fixtures").mkdir()
+            sandbox = runner.make_case_sandbox("TST-PRIVATE-DIRS", root)
+            self.addCleanup(runner.cleanup_case_sandbox, sandbox)
+            for name in ("generated_cpp", "artifacts", "work"):
+                directory = sandbox / name
+                self.assertTrue(directory.is_dir())
+                if os.name == "posix":
+                    self.assertEqual(directory.stat().st_mode & 0o077, 0, directory)
+
     def test_unmet_platform_tool_and_env_preconditions_skip_before_sandbox(self) -> None:
         case = _case(
             "TST-DECLARED-SKIP",

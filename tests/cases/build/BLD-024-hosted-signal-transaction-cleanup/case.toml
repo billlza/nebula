@@ -9,10 +9,10 @@ reason = "requires the Unix hosted runtime exercised by this case"
 kind = "shell"
 run = '''
 set -eu
+umask 077
 
 root="work/hosted-signal-transaction"
-rm -rf "$root"
-mkdir -p "$root"
+mkdir "$root"
 
 cat >"$root/main.nb" <<'EOF'
 fn main() -> Void {
@@ -58,7 +58,9 @@ if test "$is_compile" -eq 1 && test "$is_probe" -eq 0; then
   printf '%s\n' "$$" >"$(dirname "$0")/compiler.pid"
   sleep 30
 fi
-exec c++ "$@"
+# Use the same default C++ driver as the baseline. On Ubuntu the generic
+# c++ alias can omit its driver family from the version banner.
+exec clang++ "$@"
 EOF
 chmod 700 "$wrapper"
 
@@ -95,7 +97,8 @@ with (root / "interrupted.log").open("wb") as log:
     while not marker.exists() or marker.stat().st_size == 0:
         if process.poll() is not None:
             raise SystemExit(
-                "Nebula exited before the slow compiler reached its compile phase"
+                "Nebula exited before the slow compiler reached its compile phase\n"
+                + (root / "interrupted.log").read_text(encoding="utf-8")[-2048:]
             )
         if time.monotonic() >= deadline:
             process.kill()

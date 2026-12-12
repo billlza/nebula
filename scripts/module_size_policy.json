@@ -342,7 +342,7 @@
     },
     {
       "path": "tests/cases/build/BLD-020-freestanding-transaction-and-toolchain/case.toml",
-      "maximum_logical_lines": 1212
+      "maximum_logical_lines": 1211
     },
     {
       "path": "tests/cases/test/TST-224-example-release-control-plane-workspace-approval-runner-smoke/case.toml",

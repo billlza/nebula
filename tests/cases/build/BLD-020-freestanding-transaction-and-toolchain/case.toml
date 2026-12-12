@@ -7,11 +7,11 @@ timeout = 180
 kind = "shell"
 run = '''
 set -eu
+umask 077
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     root="work/freestanding-transaction-windows"
-    rm -rf "$root"
-    mkdir -p "$root"
+    mkdir "$root"
     set +e
     "$NEBULA_BINARY" build "$NEBULA_REPO_ROOT/tests/fixtures/freestanding_entry.nb" \
       --emit freestanding-object --target x86_64-unknown-none --panic trap \
@@ -26,7 +26,6 @@ case "$(uname -s)" in
     ;;
 esac
 root="$(pwd -P)/work/freestanding-transaction"
-rm -rf "$root"
 mkdir -p "$root/a" "$root/b"
 source="$NEBULA_REPO_ROOT/tests/fixtures/freestanding_entry.nb"
 real_toolchain_root=$(sh "$NEBULA_REPO_ROOT/tests/lib/resolve_freestanding_toolchain_root.sh")
