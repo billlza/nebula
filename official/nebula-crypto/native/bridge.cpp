@@ -11,6 +11,7 @@
 #include <cstring>
 #include <exception>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -168,18 +169,6 @@ RtResult<RtBytes> system_random_bytes(std::int64_t len) {
 #endif
   }
   return make_ok(RtBytes{std::move(bytes)});
-}
-
-std::string bytes_to_hex(const RtBytes& bytes) {
-  static constexpr char kHex[] = "0123456789abcdef";
-  std::string out;
-  out.resize(bytes.data.size() * 2);
-  for (std::size_t i = 0; i < bytes.data.size(); ++i) {
-    const unsigned char value = static_cast<unsigned char>(bytes.data[i]);
-    out[i * 2] = kHex[(value >> 4) & 0x0F];
-    out[i * 2 + 1] = kHex[value & 0x0F];
-  }
-  return out;
 }
 
 int hex_nibble(char ch) {
@@ -346,14 +335,18 @@ std::array<unsigned char, 32> sha256_digest(std::string_view data) {
 }
 
 std::string bytes_to_hex_view(const unsigned char* data, std::size_t len) {
-  static constexpr char kHex[] = "0123456789abcdef";
   std::string out;
-  out.resize(len * 2);
-  for (std::size_t i = 0; i < len; ++i) {
-    const unsigned char value = data[i];
-    out[i * 2] = kHex[(value >> 4) & 0x0F];
-    out[i * 2 + 1] = kHex[value & 0x0F];
-  }
+  if (len > out.max_size() / 2) throw std::length_error("hex output exceeds string capacity");
+  out.resize_and_overwrite(len * 2, [data, len](char* dst, std::size_t) noexcept {
+    const auto digit = [](unsigned nibble) {
+      return static_cast<char>('0' + nibble + (nibble > 9 ? 'a' - '0' - 10 : 0));
+    };
+    for (std::size_t i = 0; i < len; ++i) {
+      dst[i * 2] = digit(data[i] >> 4);
+      dst[i * 2 + 1] = digit(data[i] & 15);
+    }
+    return len * 2;
+  });
   return out;
 }
 
@@ -669,7 +662,7 @@ RtBytes __nebula_crypto_sha3_512(RtBytes data) {
 }
 
 std::string __nebula_crypto_hex(RtBytes data) {
-  return bytes_to_hex(data);
+  return bytes_to_hex_view(reinterpret_cast<const unsigned char*>(data.data.data()), data.data.size());
 }
 
 RtResult<RtBytes> __nebula_crypto_from_hex(std::string text) {

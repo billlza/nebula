@@ -12,6 +12,7 @@
   - `native/vendor/blake3/blake3_neon.c`
   - `native/vendor/blake3/blake3.h`
   - `native/vendor/blake3/blake3_impl.h`
+  - `native/vendor/blake3/blake3_avx2.c`
 - SHA256:
   - `blake3.c`: `b118ddf7cf9e6e5ef3fded72dcb1acf9dfdc4ea923cbe4605900ad6ee9afe1af`
   - `blake3_dispatch.c`: `134f21550138c0af6312925c988aeee35df287e4119e8ad1d206fccdb2238fe3`
@@ -19,12 +20,17 @@
   - `blake3_neon.c`: `6d0a45272f1c04c9f19a8934dc6d21dbf4bda37a219381e836b90a0bc14e7f08`
   - `blake3.h`: `46d19744aa113945880479fbbb7405e60f0be6ab6a64cc9a7f516206a97bbeea`
   - `blake3_impl.h`: `712f9bcdf926572751e4ce869e4c57c560cf9fcf4192989a04a2dda853f47c1a`
+  - `blake3_avx2.c`: `9694f0d39edcac2c40bd8b1797ebea0dbb3ff11f23ad8d2144ada2189725c655`
 
-The hashes above cover the checked-in files. Four trailing spaces were removed
-from `blake3_impl.h` and `blake3_neon.c` in total. The copy of `LICENSE_A2LLVM`
-omits one final blank line.
+The hashes cover the checked-in files. The import trims trailing whitespace in
+blake3_impl.h, blake3_neon.c and blake3_avx2.c. LICENSE_A2LLVM omits one final
+blank line.
 
-The package uses a single-source shim (`native/blake3_all.c`) that keeps x86 on the portable path and enables NEON only on ARM64 hosts. That preserves correctness across Nebula's current `[native]` contract without pretending we already support asm/per-source SIMD tuning.
+The upstream dispatcher uses AVX2 for parallel chunks on capable x86-64 hosts.
+Only the separate AVX2 translation unit requests the extra instructions.
+Serial compression stays portable. ARM64 keeps the upstream NEON path. The
+dispatcher translation unit keeps the upstream subtree width assertion in
+release builds.
 
 ## liboqs portable subset
 

@@ -1,7 +1,10 @@
-#define BLAKE3_NO_SSE2 1
-#define BLAKE3_NO_SSE41 1
-#define BLAKE3_NO_AVX2 1
-#define BLAKE3_NO_AVX512 1
+// Keep the upstream parent-reduction width check in optimized builds.
+// Its stack workspace requires num_cvs <= MAX_SIMD_DEGREE_OR_2.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
+#include "nebula_blake3_config.h"
 
 #include "blake3.c"
 #include "blake3_dispatch.c"

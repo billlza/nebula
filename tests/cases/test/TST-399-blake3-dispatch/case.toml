@@ -1,0 +1,35 @@
+id = "TST-399-blake3-dispatch"
+suite = "test"
+description = "Exercise the manifest's release build of BLAKE3 on realigned and unaligned input"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+sys.path.insert(0, str(repo / "scripts"))
+from competitive_bench import c_compiler_path, crypto_support_inputs
+
+compiler = c_compiler_path()
+if not compiler:
+    raise SystemExit("a C compiler is required to check BLAKE3")
+sources, includes = crypto_support_inputs()
+native = repo / "official/nebula-crypto/native"
+selected = [src for src in sources if src.parent == native and src.name.startswith("blake3_")]
+verify = Path(os.environ["NEBULA_TESTS_ROOT"]) / "cases/test/TST-399-blake3-dispatch/verify.c"
+exe = Path("work/verify-dispatch.exe").resolve()
+subprocess.run([
+    compiler, "-std=gnu11", "-O3", "-DNDEBUG", "-Wall", "-Wextra", "-Werror",
+    *(f"-I{directory}" for directory in includes),
+    str(verify), *(str(source) for source in selected), "-o", str(exe),
+], check=True, timeout=60)
+subprocess.run([str(exe)], check=True, timeout=30)
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["blake3-vectors-ok"]
