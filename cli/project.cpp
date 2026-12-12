@@ -24,6 +24,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace {
 
@@ -57,10 +58,6 @@ struct LockedPackageWithManifest {
   LockedPackage locked;
   PackageManifest manifest;
 };
-
-constexpr int kProjectLockSchemaVersion = 2;
-constexpr int kLockToolchainSchemaVersion = 1;
-constexpr int kLockCacheSchemaVersion = 2;
 
 std::string trim(std::string_view text) {
   std::size_t start = 0;
@@ -906,9 +903,9 @@ bool lockfile_is_stale(std::string& read_error,
                        const ProjectLock& lock,
                        const fs::path& root_manifest_path,
                        BoundedRegistryPackageFingerprintMap* observed_registry = nullptr) {
-  if (lock.schema_version != kProjectLockSchemaVersion) return true;
-  if (lock.toolchain_schema_version != kLockToolchainSchemaVersion) return true;
-  if (lock.cache_schema_version != kLockCacheSchemaVersion) return true;
+  if (lock.schema_version != ProjectLock::kSchemaVersion) return true;
+  if (lock.toolchain_schema_version != ProjectLock::kToolchainSchemaVersion) return true;
+  if (lock.cache_schema_version != ProjectLock::kCacheSchemaVersion) return true;
 
   if (!root_manifest_path.empty()) {
     std::vector<Diagnostic> diags;
@@ -952,9 +949,6 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
                                         const fs::path& backend_sdk_root,
                                         bool refresh_git_sources) {
   out = ProjectLock{};
-  out.schema_version = kProjectLockSchemaVersion;
-  out.toolchain_schema_version = kLockToolchainSchemaVersion;
-  out.cache_schema_version = kLockCacheSchemaVersion;
 
   PackageManifest root_manifest;
   if (!read_package_manifest(manifest_path, root_manifest, diags, stage)) return false;
@@ -1348,15 +1342,7 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
   return true;
 }
 
-bool synthesize_root_lock(const fs::path& input,
-                          ProjectLock& out,
-                          std::vector<Diagnostic>& diags,
-                          DiagnosticStage stage) {
-  const auto manifest_path = resolve_root_manifest(input);
-  if (manifest_path.has_value()) {
-    return resolve_project_lock_from_manifest(*manifest_path, out, diags, stage, {}, false);
-  }
-
+LockedPackageWithManifest standalone_package(const fs::path& input) {
   const fs::path abs_input = fs::absolute(input);
   const fs::path entry_path = fs::is_directory(abs_input) ? (abs_input / "main.nb") : abs_input;
   LockedPackage root;
@@ -1372,14 +1358,7 @@ bool synthesize_root_lock(const fs::path& input,
   manifest.entry = root.entry;
   manifest.src_dir = root.src_dir;
   root.manifest_hash = manifest_fingerprint(manifest);
-  if (!assign_local_fingerprints(root, manifest, diags, stage)) return false;
-  out = ProjectLock{};
-  out.schema_version = kProjectLockSchemaVersion;
-  out.toolchain_schema_version = kLockToolchainSchemaVersion;
-  out.cache_schema_version = kLockCacheSchemaVersion;
-  out.root_package = root.name;
-  out.packages.push_back(std::move(root));
-  return true;
+  return {std::move(root), std::move(manifest)};
 }
 
 } // namespace
@@ -1940,7 +1919,7 @@ bool read_project_lock(const fs::path& path,
         "lockfile schema is incomplete", "dependency resolution cannot continue"));
     return false;
   }
-  if (out.schema_version != 1 && out.schema_version != kProjectLockSchemaVersion) {
+  if (out.schema_version != 1 && out.schema_version != ProjectLock::kSchemaVersion) {
     diags.push_back(make_cli_diag(
         Severity::Error, "NBL-CLI-LOCK-SCHEMA",
         "unsupported lockfile schema_version in: " + path.string(), stage, DiagnosticRisk::High,
@@ -2038,9 +2017,16 @@ bool resolve_project_lock(const fs::path& input,
                           const fs::path& backend_sdk_root,
                           bool refresh_git_sources) {
   const auto manifest_path = resolve_root_manifest(input);
-  if (!manifest_path.has_value()) return synthesize_root_lock(input, out, diags, stage);
-  return resolve_project_lock_from_manifest(*manifest_path, out, diags, stage, backend_sdk_root,
-                                            refresh_git_sources);
+  if (manifest_path.has_value()) {
+    return resolve_project_lock_from_manifest(*manifest_path, out, diags, stage, backend_sdk_root,
+                                              refresh_git_sources);
+  }
+  auto [root, manifest] = standalone_package(input);
+  if (!assign_local_fingerprints(root, manifest, diags, stage)) return false;
+  out = ProjectLock{};
+  out.root_package = root.name;
+  out.packages.push_back(std::move(root));
+  return true;
 }
 
 bool publish_package_to_local_registry(const fs::path& input,
@@ -2344,7 +2330,11 @@ bool load_project_input(const fs::path& input,
       }
     }
   } else {
-    if (!synthesize_root_lock(abs_input, lock, diags, stage)) return false;
+    // No persisted lock selects this standalone build. Bind only the entry
+    // point and its resolved imports, verified below against their disk hashes.
+    auto root = standalone_package(abs_input).locked;
+    lock.root_package = root.name;
+    lock.packages.push_back(std::move(root));
   }
 
   std::unordered_map<std::string, LockedPackage> package_by_name;
@@ -3074,7 +3064,9 @@ bool load_project_input(const fs::path& input,
     if (pkg_it == package_by_name.end()) continue;
     const auto& pkg = pkg_it->second;
     cache_seed << "pkg " << pkg.name << " " << pkg.version << " " << pkg.source_kind << " "
-               << pkg.source_hint << " " << pkg.integrity_fingerprint << "\n";
+               << pkg.source_hint << " "
+               << (root_manifest_path.empty() ? pkg.manifest_hash : pkg.integrity_fingerprint)
+               << "\n";
   }
   for (const auto &[root, content_sha256] : hosted_tree_content_identities) {
     cache_seed << "hosted_tree.path=" << root.generic_string() << "\n";
@@ -3302,7 +3294,7 @@ bool load_project_input(const fs::path& input,
     cache_seed << "bound_directory.entries=" << identity.entry_count << "\n";
     cache_seed << "bound_directory.membership_sha256=" << identity.membership_sha256 << "\n";
   }
-  out.cache_key_source = cache_seed.str();
+  out.cache_key_source = std::move(cache_seed).str();
   for (auto& lease : registry_read_leases) {
     const nebula::cli::LocalRegistryTransactionError release_error = lease->release();
     if (release_error.code != nebula::cli::LocalRegistryTransactionErrorCode::None) {
@@ -3338,24 +3330,23 @@ LoadedCompileInput load_compile_input(const fs::path& input,
     return out;
   }
 
-  for (const auto& source : loaded.sources) {
-    out.compile_sources.push_back(source);
+  out.source_files.reserve(loaded.sources.size());
+  for (const auto& source : loaded.sources)
     out.source_files.push_back(source.path);
-  }
-
+  out.compile_sources = std::move(loaded.sources);
   out.ok = true;
-  out.root_manifest_path = loaded.root_manifest_path;
-  out.lockfile_path = loaded.lockfile_path;
-  out.manifest_path = loaded.manifest_path;
-  out.project_root = loaded.project_root;
-  out.module_root = fs::exists(loaded.project_root / "src") ? (loaded.project_root / "src")
-                                                            : loaded.entry_path.parent_path();
-  out.entry_file = loaded.entry_path;
-  out.project_name = loaded.project_name;
-  out.cache_key_source = loaded.cache_key_source;
-  out.build_input_identities = loaded.build_input_identities;
-  out.build_input_directory_identities = loaded.build_input_directory_identities;
-  out.host_cxx_sources = loaded.host_cxx_sources;
-  out.native_inputs = loaded.native_inputs;
+  out.root_manifest_path = std::move(loaded.root_manifest_path);
+  out.lockfile_path = std::move(loaded.lockfile_path);
+  out.manifest_path = std::move(loaded.manifest_path);
+  out.project_root = std::move(loaded.project_root);
+  out.module_root = fs::exists(out.project_root / "src") ? out.project_root / "src"
+                                                         : loaded.entry_path.parent_path();
+  out.entry_file = std::move(loaded.entry_path);
+  out.project_name = std::move(loaded.project_name);
+  out.cache_key_source = std::move(loaded.cache_key_source);
+  out.build_input_identities = std::move(loaded.build_input_identities);
+  out.build_input_directory_identities = std::move(loaded.build_input_directory_identities);
+  out.host_cxx_sources = std::move(loaded.host_cxx_sources);
+  out.native_inputs = std::move(loaded.native_inputs);
   return out;
 }

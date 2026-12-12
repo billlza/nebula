@@ -84,9 +84,26 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="nebula-analysis-") as tmp:
         for size in (256, 512, 1024):
             for kind in ("chain", "branch", "dead", "reassign"):
-                case = Path(tmp) / f"{kind}-{size}.nb"
+                # Old compilers walk sibling files when loading standalone input.
+                # Keep previous benchmark sizes out of every timed sample.
+                directory = Path(tmp) / f"{kind}-{size}"
+                directory.mkdir()
+                case = directory / f"{kind}-{size}.nb"
                 case.write_text(source(kind, size), encoding="utf-8")
                 results[case.name] = measure(binaries, case, args.rounds)
+        directory = Path(tmp) / "standalone"
+        directory.mkdir()
+        case = directory / "main.nb"
+        case.write_text(source("chain", 64), encoding="utf-8")
+        results["standalone-alone"] = measure(binaries, case, args.rounds)
+        siblings = directory / "unrelated"
+        siblings.mkdir()
+        for i in range(512):
+            (siblings / f"module-{i}.nb").write_text(
+                f"module unrelated{i}\nfn id{i}(input: Int) -> Int {{ return input }}\n",
+                encoding="utf-8",
+            )
+        results["standalone-512-siblings"] = measure(binaries, case, args.rounds)
         for name in PROJECTS:
             results[name] = measure(binaries, ROOT / name, args.rounds)
     print(json.dumps({

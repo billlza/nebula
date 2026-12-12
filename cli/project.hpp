@@ -62,11 +62,15 @@ struct LockedPackage {
 };
 
 struct ProjectLock {
-  int schema_version = 2;
+  static constexpr int kSchemaVersion = 2;
+  static constexpr int kToolchainSchemaVersion = 1;
+  static constexpr int kCacheSchemaVersion = 2;
+
+  int schema_version = kSchemaVersion;
   std::string root_package;
   std::string root_manifest_hash;
-  int toolchain_schema_version = 1;
-  int cache_schema_version = 2;
+  int toolchain_schema_version = kToolchainSchemaVersion;
+  int cache_schema_version = kCacheSchemaVersion;
   std::vector<LockedPackage> packages;
 };
 

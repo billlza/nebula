@@ -1,0 +1,74 @@
+id = "RUN-091-standalone-module-reuse"
+suite = "run"
+source = "work/standalone/main.nb"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+mkdir -p work/standalone
+cat >work/standalone/main.nb <<'EOF'
+module main
+import value
+
+fn main() -> Void {
+  print(answer())
+}
+EOF
+cat >work/standalone/value.nb <<'EOF'
+module value
+
+fn answer() -> String {
+  return "old-input"
+}
+EOF
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+args = ["--run-gate", "none", "--reuse", "--disk-cache", "on", "--disk-cache-dir", "work/cache", "--cache-report", "on", "--cache-report-format", "json", "-o", "artifacts/standalone.out"]
+expect_rc = 0
+expect_stdout_contains = ["old-input", '"disk_misses":2']
+forbid_stdout_contains = ["NBL-CLI-REUSE"]
+
+[[steps]]
+kind = "shell"
+run = '''
+mkdir work/standalone/other
+printf 'module unrelated\n' > work/standalone/other/unrelated.nb
+printf '// sibling source\n' > work/standalone/unused.cpp
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+args = ["--run-gate", "none", "--reuse", "--disk-cache", "on", "--disk-cache-dir", "work/cache", "--cache-report", "on", "--cache-report-format", "json", "-o", "artifacts/standalone.out"]
+expect_rc = 0
+expect_stdout_contains = ["old-input", "NBL-CLI-REUSE", '"disk_hits":1', '"disk_misses":0']
+forbid_stdout_contains = ["wrote artifact:"]
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 - <<'PY'
+import os
+from pathlib import Path
+
+dep = Path("work/standalone/value.nb")
+before = dep.stat()
+dep.write_bytes(dep.read_bytes().replace(b"old-input", b"new-input"))
+os.utime(dep, ns=(before.st_atime_ns, before.st_mtime_ns))
+PY
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+args = ["--run-gate", "none", "--reuse", "--disk-cache", "on", "--disk-cache-dir", "work/cache", "--cache-report", "on", "--cache-report-format", "json", "-o", "artifacts/standalone.out"]
+expect_rc = 0
+expect_stdout_contains = ["new-input", '"disk_misses":2']
+forbid_stdout_contains = ["old-input", "NBL-CLI-REUSE"]
