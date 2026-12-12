@@ -2,10 +2,15 @@ module hash
 import std::bytes
 import std::result
 
+@param0_noescape
 extern fn __nebula_crypto_blake3(data: Bytes) -> Bytes
+@param0_noescape
 extern fn __nebula_crypto_sha3_256(data: Bytes) -> Bytes
+@param0_noescape
 extern fn __nebula_crypto_sha3_512(data: Bytes) -> Bytes
+@param0_noescape
 extern fn __nebula_crypto_hex(data: Bytes) -> String
+@param0_noescape
 extern fn __nebula_crypto_from_hex(text: String) -> Result<Bytes, String>
 
 fn blake3(data: Bytes) -> Bytes {

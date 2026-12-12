@@ -1,3 +1,4 @@
+#include "hash_bytes.hpp"
 #include "nebula_crypto_native.h"
 #include "secure_memory.hpp"
 
@@ -11,7 +12,6 @@
 #include <cstring>
 #include <exception>
 #include <new>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,6 +27,11 @@ using nebula::rt::result_err_ptr;
 using nebula::rt::result_is_err;
 using nebula::rt::result_ok_ptr;
 using nebula::crypto_native::SecretBytesOwner;
+using nebula::crypto_native::bytes_to_hex_view;
+using nebula::crypto_native::hex_bytes;
+using nebula::crypto_native::blake3_bytes;
+using nebula::crypto_native::sha3_256_bytes;
+using nebula::crypto_native::sha3_512_bytes;
 using nebula::crypto_native::secure_zeroize;
 
 template <typename T>
@@ -334,22 +339,6 @@ std::array<unsigned char, 32> sha256_digest(std::string_view data) {
   return out;
 }
 
-std::string bytes_to_hex_view(const unsigned char* data, std::size_t len) {
-  std::string out;
-  if (len > out.max_size() / 2) throw std::length_error("hex output exceeds string capacity");
-  out.resize_and_overwrite(len * 2, [data, len](char* dst, std::size_t) noexcept {
-    const auto digit = [](unsigned nibble) {
-      return static_cast<char>('0' + nibble + (nibble > 9 ? 'a' - '0' - 10 : 0));
-    };
-    for (std::size_t i = 0; i < len; ++i) {
-      dst[i * 2] = digit(data[i] >> 4);
-      dst[i * 2 + 1] = digit(data[i] & 15);
-    }
-    return len * 2;
-  });
-  return out;
-}
-
 RtResult<std::string> hmac_sha256_hex_result(std::string_view key, const RtBytes& data) {
   try {
     ZeroizingArray<64> key_block;
@@ -637,37 +626,18 @@ RtResult<RtBytes> ml_dsa_sign_result(const RtBytes& secret_key_bytes, const RtBy
 
 } // namespace
 
-RtBytes __nebula_crypto_blake3(RtBytes data) {
-  std::string digest(NEBULA_CRYPTO_BLAKE3_BYTES, '\0');
-  nebula_crypto_blake3_digest(reinterpret_cast<const std::uint8_t*>(data.data.data()),
-                              data.data.size(),
-                              reinterpret_cast<std::uint8_t*>(digest.data()));
-  return RtBytes{std::move(digest)};
-}
+// Keep the original overloads linkable by existing generated C++.
+RtBytes __nebula_crypto_blake3(RtBytes data) { return blake3_bytes(data); }
+RtBytes __nebula_crypto_sha3_256(RtBytes data) { return sha3_256_bytes(data); }
+RtBytes __nebula_crypto_sha3_512(RtBytes data) { return sha3_512_bytes(data); }
+std::string __nebula_crypto_hex(RtBytes data) { return hex_bytes(data); }
+RtResult<RtBytes> __nebula_crypto_from_hex(std::string text) { return hex_to_bytes(text); }
 
-RtBytes __nebula_crypto_sha3_256(RtBytes data) {
-  std::string digest(NEBULA_CRYPTO_SHA3_256_BYTES, '\0');
-  nebula_crypto_sha3_256_digest(reinterpret_cast<const std::uint8_t*>(data.data.data()),
-                                data.data.size(),
-                                reinterpret_cast<std::uint8_t*>(digest.data()));
-  return RtBytes{std::move(digest)};
-}
-
-RtBytes __nebula_crypto_sha3_512(RtBytes data) {
-  std::string digest(NEBULA_CRYPTO_SHA3_512_BYTES, '\0');
-  nebula_crypto_sha3_512_digest(reinterpret_cast<const std::uint8_t*>(data.data.data()),
-                                data.data.size(),
-                                reinterpret_cast<std::uint8_t*>(digest.data()));
-  return RtBytes{std::move(digest)};
-}
-
-std::string __nebula_crypto_hex(RtBytes data) {
-  return bytes_to_hex_view(reinterpret_cast<const unsigned char*>(data.data.data()), data.data.size());
-}
-
-RtResult<RtBytes> __nebula_crypto_from_hex(std::string text) {
-  return hex_to_bytes(text);
-}
+RtBytes __nebula_crypto_blake3(const RtBytes& data) { return blake3_bytes(data); }
+RtBytes __nebula_crypto_sha3_256(const RtBytes& data) { return sha3_256_bytes(data); }
+RtBytes __nebula_crypto_sha3_512(const RtBytes& data) { return sha3_512_bytes(data); }
+std::string __nebula_crypto_hex(const RtBytes& data) { return hex_bytes(data); }
+RtResult<RtBytes> __nebula_crypto_from_hex(const std::string& text) { return hex_to_bytes(text); }
 
 RtResult<RtBytes> __nebula_crypto_random_bytes(std::int64_t len) {
   return system_random_bytes(len);

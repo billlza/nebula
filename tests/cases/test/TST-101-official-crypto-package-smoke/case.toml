@@ -16,6 +16,24 @@ expect_rc = 0
 kind = "nebula"
 command = "run"
 source = "work/official-crypto/app"
-args = ["--run-gate", "none"]
+args = ["--run-gate", "none", "--emit-cpp", "--out-dir", "work/official-crypto/output"]
 expect_rc = 0
 expect_stdout_contains = ["crypto-ok"]
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PYTHON'
+from pathlib import Path
+
+cpp = Path("work/official-crypto/output/main.cpp").read_text(encoding="utf-8")
+for name in ("blake3", "sha3_256", "sha3_512", "hex", "from_hex"):
+    parameter = "std::string" if name == "from_hex" else "nebula::rt::Bytes"
+    declaration = f"__nebula_crypto_{name}(const {parameter}& "
+    if cpp.count(declaration) != 1:
+        raise AssertionError(f"missing unique read-only declaration for {name}")
+print("hash-abi-ok")
+PYTHON
+'''
+expect_rc = 0
+expect_stdout_contains = ["hash-abi-ok"]

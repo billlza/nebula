@@ -2,6 +2,7 @@
 
 #include "codegen/cpp_bytes.hpp"
 #include "codegen/cpp_literals.hpp"
+#include "codegen/hosted_externs.hpp"
 #include "codegen/local_uses.hpp"
 #include "codegen/symbol_names.hpp"
 
@@ -380,38 +381,9 @@ static std::string cpp_param_decl(const Function& fn, const Param& p, const deta
   return cpp_decl(p.ty, p.name, false);
 }
 
-static bool extern_uses_hosted_const_ref_contract(const Function& fn) {
-  if (fn.is_async) return false;
-  // Only exact native-hosted preview surfaces that opt into the C++ const-ref ABI belong here.
-  // Runtime std externs keep their by-value wrapper signatures unless their definitions move too.
-  static const std::unordered_set<std::string_view> kConstRefExterns = {
-      "__nebula_ui_headless_action_summary_wire",
-      "__nebula_ui_headless_dispatch_action_wire",
-      "__nebula_ui_headless_dispatch_action_summary_wire",
-      "__nebula_ui_typed_snapshot_text",
-      "__nebula_rt_json_get_string",
-      "__nebula_rt_json_get_int",
-      "__nebula_rt_json_get_bool",
-      "__nebula_rt_json_get_value",
-      "__nebula_rt_json_as_string",
-      "__nebula_rt_json_as_int",
-      "__nebula_rt_json_as_bool",
-      "__nebula_rt_json_array_len",
-      "__nebula_rt_json_array_get",
-      "__nebula_thin_host_generated_command_kind",
-      "__nebula_thin_host_generated_command_correlation_id",
-      "__nebula_thin_host_generated_command_state_revision",
-      "__nebula_thin_host_generated_command_payload",
-      "__nebula_thin_host_generated_command_payload_string",
-      "__nebula_thin_host_generated_command_payload_int",
-      "__nebula_thin_host_generated_command_payload_bool",
-  };
-  return kConstRefExterns.contains(fn.name);
-}
-
 static std::string cpp_extern_param_decl(const Function& fn, const Param& p) {
   if (p.is_ref) return cpp_decl(p.ty, p.name, true);
-  if (extern_uses_hosted_const_ref_contract(fn) && should_pass_param_by_const_ref(p.ty)) {
+  if (detail::extern_uses_hosted_const_ref_contract(fn) && should_pass_param_by_const_ref(p.ty)) {
     return "const " + cpp_type(p.ty) + "& " + p.name;
   }
   return cpp_decl(p.ty, p.name, false);

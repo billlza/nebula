@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -28,9 +29,41 @@ Program list_types(bool recursive) {
   }
   return program;
 }
+bool check_hash_parameter_abi() {
+  Program program;
+  auto& fn = std::get<Function>(program.items.emplace_back().node);
+  fn.is_extern = true;
+  fn.name = "__nebula_crypto_hex";
+  fn.qualified_name = {"nebula-crypto", "hash", fn.name};
+  auto bytes = Ty::Struct("Bytes");
+  bytes.qualified_name = nebula::frontend::QualifiedName{"std", "bytes", "Bytes"};
+  fn.params.push_back({{}, 1, false, "data", bytes});
+  fn.ret = Ty::String();
+  const auto declares = [&](std::string_view parameter) {
+    const auto cpp = nebula::codegen::emit_cpp23(program, {});
+    return cpp.find(fn.name + "(" + std::string(parameter) + " data);") != std::string::npos;
+  };
+
+  if (!declares("nebula::rt::Bytes")) return false;
+  fn.annotations = {"param0_noescape"};
+  if (!declares("const nebula::rt::Bytes&")) return false;
+  fn.qualified_name.package_name = "other";
+  if (!declares("nebula::rt::Bytes")) return false;
+  fn.qualified_name.package_name = "nebula-crypto";
+  fn.qualified_name.module_name = "other";
+  if (!declares("nebula::rt::Bytes")) return false;
+  fn.qualified_name.module_name = "hash";
+  fn.annotations = {"param0_may_escape"};
+  return declares("nebula::rt::Bytes");
+}
+
 } // namespace
 
 int main() {
+  if (!check_hash_parameter_abi()) {
+    std::cerr << "unexpected hash parameter ABI\n";
+    return EXIT_FAILURE;
+  }
   const auto recursive = list_types(true);
   const auto flat = list_types(false);
   const nebula::passes::RepOwnerResult ownership{};

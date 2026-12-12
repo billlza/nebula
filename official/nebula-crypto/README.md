@@ -58,6 +58,13 @@ The repository also exercises an experimental Windows x64 build with Clang and
 MinGW. It uses Windows CNG for system randomness and winpthreads for SHA-3
 initialization. Cross-linking alone does not qualify a Windows release.
 
+The five synchronous hash and hex functions take a read-only view for the
+duration of the native call. Results own their bytes. The package exports both
+C++ signatures so code generated with earlier compilers can still link.
+Compilers select the reference overload only for these registered functions
+when their declarations include `@param0_noescape`. Other extern declarations
+keep their existing calling conventions.
+
 Design notes for this wave:
 
 - PQC is shipped as a curated, portable primitive slice: ML-KEM-768 and ML-DSA-65.
