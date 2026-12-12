@@ -1,0 +1,6 @@
+id = "RUN-109-http-route-diagnostics"
+suite = "run"
+command = "run"
+source = "fixtures/http_route_diagnostics.nb"
+expect_rc = 0
+expect_stdout_contains = ["route-diagnostics-ok"]

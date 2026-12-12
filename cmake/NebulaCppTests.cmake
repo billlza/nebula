@@ -150,41 +150,14 @@ add_test(
   COMMAND nebula-hosted-artifact-transaction-tests
 )
 
-add_executable(nebula-runtime-result-tests
-  tests/cpp/runtime_result_test.cpp
-)
-target_include_directories(nebula-runtime-result-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-runtime-result-tests)
-add_test(
-  NAME nebula-runtime-result-tests
-  COMMAND nebula-runtime-result-tests
-)
-
-add_executable(nebula-runtime-bytes-tests
-  tests/cpp/runtime_bytes_test.cpp
-)
-target_include_directories(nebula-runtime-bytes-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-runtime-bytes-tests)
-add_test(
-  NAME nebula-runtime-bytes-tests
-  COMMAND nebula-runtime-bytes-tests
-)
-
-add_executable(nebula-runtime-json-tests
-  tests/cpp/runtime_json_test.cpp
-)
-target_include_directories(nebula-runtime-json-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-runtime-json-tests)
-add_test(
-  NAME nebula-runtime-json-tests
-  COMMAND nebula-runtime-json-tests
-)
+foreach(component IN ITEMS result bytes json http)
+  set(runtime_test "nebula-runtime-${component}-tests")
+  add_executable(${runtime_test} tests/cpp/runtime_${component}_test.cpp)
+  target_include_directories(${runtime_test} PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+  nebula_enable_project_warnings(${runtime_test})
+  add_test(NAME ${runtime_test} COMMAND ${runtime_test})
+endforeach()
+unset(runtime_test)
 
 add_executable(nebula-host-process-tests
   tests/cpp/host_process_test.cpp

@@ -1,0 +1,40 @@
+module main
+import std::http
+import std::bytes
+
+fn make_get() -> Method { return Get }
+
+fn make_request(path: String) -> Request {
+  return Request(make_get(), path, from_string("payload"))
+}
+
+fn invalid(pattern: String) -> Bool {
+  match compile_route(pattern) {
+    Ok(route) => { return false }
+    Err(msg) => { return !path_matches(pattern, make_request(pattern)) }
+  }
+}
+
+fn parity(pattern: String, path: String, expected: Bool) -> Bool {
+  let req = make_request(path)
+  match compile_route(pattern) {
+    Ok(route) => {
+      return compiled_path_matches(route, req) == expected &&
+             path_matches(pattern, req) == expected
+    }
+    Err(msg) => { return false }
+  }
+}
+
+fn main() -> Int {
+  if !invalid("/v1/:") { return 1 }
+  if !invalid("/:org/items/:") { return 2 }
+  if path_matches("/:/tail", make_request("/:/tail")) { return 3 }
+  if !parity("/hosts/example:8080", "/hosts/example:8080", true) { return 4 }
+  if !parity("/:name", "/:name", true) { return 5 }
+  if !parity("/:name/end", "//end", false) { return 6 }
+  if !parity("/:first/:second", "/a/b/c", false) { return 7 }
+  if !parity("/:first/:second", "/a/b", true) { return 8 }
+  print("route-consistency-ok")
+  return 0
+}

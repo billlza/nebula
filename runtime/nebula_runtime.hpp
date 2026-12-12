@@ -4481,56 +4481,42 @@ inline Result<std::vector<std::string>, std::string> parse_http_connection_token
   return ok_result(tokens);
 }
 
-inline std::optional<std::string> parse_http_header_value(std::string_view headers,
-                                                          std::string_view header_name) {
-  const std::string_view wanted = trim_http_token_view(header_name);
-  if (wanted.empty()) return std::nullopt;
-  std::size_t cursor = 0;
-  while (cursor < headers.size()) {
-    const std::size_t line_end = headers.find("\r\n", cursor);
-    const std::string_view line =
-        line_end == std::string::npos ? std::string_view(headers).substr(cursor)
-                                      : std::string_view(headers).substr(cursor, line_end - cursor);
+// Advance past each examined line. The returned view is valid while the
+// original header text is alive and unchanged.
+inline std::optional<std::string_view> next_http_header_value(std::string_view& headers,
+                                                               std::string_view wanted) {
+  while (!headers.empty()) {
+    const std::size_t end = headers.find("\r\n");
+    const std::string_view line = headers.substr(0, end);
+    headers = end == std::string_view::npos ? std::string_view{} : headers.substr(end + 2);
     const std::size_t colon = line.find(':');
-    if (colon != std::string::npos) {
-      const std::string_view name = trim_http_token_view(line.substr(0, colon));
-      if (ascii_ieq(name, wanted)) {
-        return std::string(trim_http_token_view(line.substr(colon + 1)));
-      }
+    if (colon != std::string_view::npos && ascii_ieq(trim_http_token_view(line.substr(0, colon)), wanted)) {
+      return trim_http_token_view(line.substr(colon + 1));
     }
-    if (line_end == std::string::npos) break;
-    cursor = line_end + 2;
   }
   return std::nullopt;
 }
 
-inline Result<std::optional<std::string>, std::string> parse_http_unique_header_value(std::string_view headers,
-                                                                                       std::string_view header_name) {
-  const std::string_view wanted = trim_http_token_view(header_name);
+inline std::optional<std::string> parse_http_header_value(std::string_view headers,
+                                                          std::string_view header_name) {
+  const auto wanted = trim_http_token_view(header_name);
+  if (wanted.empty()) return std::nullopt;
+  const auto value = next_http_header_value(headers, wanted);
+  if (!value) return std::nullopt;
+  return std::string(*value);
+}
+
+inline Result<std::optional<std::string>, std::string> parse_http_unique_header_value(
+    std::string_view headers, std::string_view header_name) {
+  const auto wanted = trim_http_token_view(header_name);
   if (wanted.empty()) return ok_result(std::optional<std::string>{});
-  std::optional<std::string> out;
-  std::size_t cursor = 0;
-  while (cursor < headers.size()) {
-    const std::size_t line_end = headers.find("\r\n", cursor);
-    const std::string_view line =
-        line_end == std::string::npos ? std::string_view(headers).substr(cursor)
-                                      : std::string_view(headers).substr(cursor, line_end - cursor);
-    const std::size_t colon = line.find(':');
-    if (colon != std::string::npos) {
-      const std::string_view name = trim_http_token_view(line.substr(0, colon));
-      if (ascii_ieq(name, wanted)) {
-        const std::string value = std::string(trim_http_token_view(line.substr(colon + 1)));
-        if (out.has_value()) {
-          return err_result<std::optional<std::string>>(
-              "duplicate HTTP header values found: " + ascii_lower_copy(wanted));
-        }
-        out = value;
-      }
-    }
-    if (line_end == std::string::npos) break;
-    cursor = line_end + 2;
+  const auto value = next_http_header_value(headers, wanted);
+  if (!value) return ok_result(std::optional<std::string>{});
+  if (next_http_header_value(headers, wanted)) {
+    return err_result<std::optional<std::string>>(
+        "duplicate HTTP header values found: " + ascii_lower_copy(wanted));
   }
-  return ok_result(out);
+  return ok_result(std::optional<std::string>{std::in_place, *value});
 }
 
 inline Result<HttpMethod, std::string> parse_http_method(std::string_view token) {
@@ -4820,7 +4806,7 @@ inline Result<HttpRouteCaptureViews, std::string>
 http_compiled_route_capture_views(const HttpRoutePattern& route,
                                   std::string_view path,
                                   std::size_t expected_count,
-                                  std::string wrong_arity_message) {
+                                  std::string_view wrong_arity_message) {
   if (path.empty() || path.front() != '/') {
     return err_result<HttpRouteCaptureViews>("request path must start with '/'");
   }
@@ -4837,8 +4823,8 @@ http_compiled_route_capture_views(const HttpRoutePattern& route,
       if (path_segment.empty()) {
         return err_result<HttpRouteCaptureViews>("request path does not match route pattern");
       }
-      if (captured_count >= expected_count) {
-        return err_result<HttpRouteCaptureViews>(std::move(wrong_arity_message));
+      if (captured_count >= expected_count || captured_count >= captured.values.size()) {
+        return err_result<HttpRouteCaptureViews>(std::string(wrong_arity_message));
       }
       captured.values[captured_count] = path_segment;
       captured_count += 1;
@@ -4854,7 +4840,7 @@ http_compiled_route_capture_views(const HttpRoutePattern& route,
     return err_result<HttpRouteCaptureViews>("request path does not match route pattern");
   }
   if (captured_count != expected_count) {
-    return err_result<HttpRouteCaptureViews>(std::move(wrong_arity_message));
+    return err_result<HttpRouteCaptureViews>(std::string(wrong_arity_message));
   }
   return ok_result(captured);
 }
@@ -4922,14 +4908,13 @@ inline bool http_path_matches_single_param(std::string_view prefix,
 
 inline bool http_path_matches(std::string_view pattern, std::string_view path) {
   if (pattern.empty() || path.empty() || pattern.front() != '/' || path.front() != '/') return false;
-  if (pattern == path) return true;
+  if (pattern.find("/:") == std::string_view::npos) return pattern == path;
 
   const auto single_param = analyze_http_single_param_pattern(pattern);
   if (single_param.recognized) {
     return single_param.valid &&
            http_path_matches_single_param(single_param.prefix, single_param.suffix, path);
   }
-  if (pattern.find(':') == std::string_view::npos) return false;
 
   const auto& compiled = http_cached_route_pattern(pattern);
   if (result_is_err(compiled)) return false;
@@ -4953,14 +4938,11 @@ http_route_param1_single_param_fast(std::string_view pattern, std::string_view p
 inline bool http_path_matches_single_param(std::string_view prefix,
                                            std::string_view suffix,
                                            std::string_view path) {
-  if (path.size() <= prefix.size() + suffix.size()) return false;
-  if (path.substr(0, prefix.size()) != prefix) return false;
-  if (!suffix.empty()) {
-    if (path.size() < suffix.size() || path.substr(path.size() - suffix.size()) != suffix) return false;
-  }
-  const std::string_view captured =
-      path.substr(prefix.size(), path.size() - prefix.size() - suffix.size());
-  return !captured.empty() && captured.find('/') == std::string_view::npos;
+  if (!path.starts_with(prefix)) return false;
+  path.remove_prefix(prefix.size());
+  if (path.size() <= suffix.size() || !path.ends_with(suffix)) return false;
+  path.remove_suffix(suffix.size());
+  return path.find('/') == std::string_view::npos;
 }
 
 inline bool http_path_matches_trailing_prefix(std::string_view prefix, std::string_view path) {
@@ -4970,6 +4952,7 @@ inline bool http_path_matches_trailing_prefix(std::string_view prefix, std::stri
 inline Result<std::string, std::string> http_route_param1_single_param(std::string_view prefix,
                                                                        std::string_view suffix,
                                                                        std::string_view path) {
+  if (!path.starts_with('/')) return err_result<std::string>("request path must start with '/'");
   if (!http_path_matches_single_param(prefix, suffix, path)) {
     return err_result<std::string>("request path does not match route pattern");
   }
@@ -4988,7 +4971,7 @@ inline Result<std::string, std::string> http_route_param1(std::string_view patte
   if (path.empty() || path.front() != '/') {
     return err_result<std::string>("request path must start with '/'");
   }
-  if (auto fast = http_route_param1_single_param_fast(pattern, path); fast.has_value()) return *fast;
+  if (auto fast = http_route_param1_single_param_fast(pattern, path)) return std::move(*fast);
 
   const auto& compiled = http_cached_route_pattern(pattern);
   if (result_is_err(compiled)) return err_result<std::string>(result_err_ref(compiled));
@@ -5149,11 +5132,11 @@ inline Result<HttpRequest, std::string> parse_http_request_message(const std::st
 }
 
 inline Result<std::string, std::string> http_header(const HttpRequest& request, std::string_view name) {
-  const auto value = parse_http_header_value(request.headers, name);
+  auto value = parse_http_header_value(request.headers, name);
   if (!value.has_value()) {
     return err_result<std::string>("HTTP header not found: " + std::string(name));
   }
-  return ok_result(*value);
+  return ok_result(std::move(*value));
 }
 
 inline Result<std::string, std::string> http_unique_header(const HttpRequest& request, std::string_view name) {
@@ -5167,7 +5150,7 @@ inline Result<std::string, std::string> http_unique_header(const HttpRequest& re
   if (!maybe_value.has_value()) {
     return err_result<std::string>("HTTP header not found: " + std::string(name));
   }
-  return ok_result(*maybe_value);
+  return ok_result(std::move(*maybe_value));
 }
 
 inline Result<std::string, std::string> http_content_type(const HttpRequest& request) {
@@ -5509,7 +5492,7 @@ inline Result<HttpClientResponseHead, std::string> parse_http_client_response_he
   out.status = status;
   out.headers = std::string(headers);
   if (auto ct = parse_http_header_value(headers, "Content-Type"); ct.has_value()) {
-    out.content_type = *ct;
+    out.content_type = std::move(*ct);
   }
 
   if (http_response_status_forbids_body(status) ||
@@ -6110,11 +6093,11 @@ inline Future<Result<HttpClientResponse, std::string>> http_read_response_for(Tc
 
 inline Result<std::string, std::string> http_response_header(const HttpClientResponse& response,
                                                              std::string_view name) {
-  const auto value = parse_http_header_value(response.headers, name);
+  auto value = parse_http_header_value(response.headers, name);
   if (!value.has_value()) {
     return err_result<std::string>("HTTP header not found: " + std::string(name));
   }
-  return ok_result(*value);
+  return ok_result(std::move(*value));
 }
 
 template <typename T>

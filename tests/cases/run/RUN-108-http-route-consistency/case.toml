@@ -1,0 +1,6 @@
+id = "RUN-108-http-route-consistency"
+suite = "run"
+command = "run"
+source = "fixtures/http_route_consistency.nb"
+expect_rc = 0
+expect_stdout_contains = ["route-consistency-ok"]

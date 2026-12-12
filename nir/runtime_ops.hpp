@@ -78,6 +78,24 @@ inline std::optional<std::string> runtime_std_call_name(const Expr::Call& call) 
       if (qualified->local_name == "array_get") return "nebula::rt::json_array_get";
     }
     if (qualified->module_name == "http") {
+      // Route wrappers have already projected the request path. The hosted
+      // matcher borrows it and any compiled pattern for this call only.
+      if (qualified->local_name == "__nebula_rt_http_path_matches") return "nebula::rt::http_path_matches";
+      if (qualified->local_name == "__nebula_rt_http_route_param1") return "nebula::rt::http_route_param1";
+      if (qualified->local_name == "__nebula_rt_http_route_params2") return "nebula::rt::http_route_params2";
+      if (qualified->local_name == "__nebula_rt_http_route_params3") return "nebula::rt::http_route_params3";
+      if (qualified->local_name == "__nebula_rt_http_compiled_path_matches") {
+        return "nebula::rt::http_compiled_path_matches";
+      }
+      if (qualified->local_name == "__nebula_rt_http_compiled_route_param1") {
+        return "nebula::rt::http_compiled_route_param1";
+      }
+      if (qualified->local_name == "__nebula_rt_http_compiled_route_params2") {
+        return "nebula::rt::http_compiled_route_params2";
+      }
+      if (qualified->local_name == "__nebula_rt_http_compiled_route_params3") {
+        return "nebula::rt::http_compiled_route_params3";
+      }
       if (qualified->local_name == "text_response") return "nebula::rt::http_text_response";
       if (qualified->local_name == "ok_text") return "nebula::rt::http_ok_text";
       if (qualified->local_name == "bad_request_text") return "nebula::rt::http_bad_request_text";

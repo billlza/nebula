@@ -15,6 +15,7 @@ cases=(
   nebula-cpp-backend-tests
   nebula-runtime-bytes-tests
   nebula-runtime-json-tests
+  nebula-runtime-http-tests
   nebula-benchmark-report-tests
   nebula-project-inputs-tests
   nebula-artifact-metadata-tests

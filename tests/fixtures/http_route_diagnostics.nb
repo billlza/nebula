@@ -1,0 +1,39 @@
+module main
+import std::http
+import std::bytes
+import std::result
+
+fn make_get() -> Method { return Get }
+
+fn malformed(result: Result<String, String>) -> Bool {
+  match result {
+    Ok(name) => { return false }
+    Err(msg) => { return msg == "request path must start with '/'" }
+  }
+}
+
+fn check_paths(route: RoutePattern, pattern: String, path: String) -> Bool {
+  let req = Request(make_get(), path, from_string("body"))
+  return malformed(route_param1("/users/:name", req)) &&
+         malformed(route_param1(pattern, req)) &&
+         malformed(compiled_route_param1(route, req))
+}
+
+fn passthrough(pattern: String, number: Int) -> Int {
+  if pattern == "local" { return number }
+  return 0
+}
+
+fn main() -> Int {
+  match compile_route("/users/:name") {
+    Ok(route) => {
+      if !check_paths(route, "/users/:name", "") { return 1 }
+      if !check_paths(route, "/users/:name", "users/alex") { return 2 }
+    }
+    Err(msg) => { print(msg) return 3 }
+  }
+  let compiled_route_params3 = passthrough
+  if compiled_route_params3("local", 7) != 7 { return 4 }
+  print("route-diagnostics-ok")
+  return 0
+}
