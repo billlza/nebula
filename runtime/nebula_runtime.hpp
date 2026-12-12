@@ -790,7 +790,7 @@ struct JsonObjectIndex {
   }
 
   void mark_incomplete() {
-    count = 0;
+    // Keep the indexed prefix. Lookups resume after its last value.
     complete = false;
   }
 
@@ -2664,7 +2664,11 @@ public:
   explicit JsonCursor(std::string_view text) : text_(text) {}
 
   void skip_ws() {
-    while (pos_ < text_.size() && std::isspace(static_cast<unsigned char>(text_[pos_]))) pos_ += 1;
+    while (pos_ < text_.size()) {
+      const char ch = text_[pos_];
+      if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') break;
+      ++pos_;
+    }
   }
 
   bool eof() const { return pos_ >= text_.size(); }
@@ -2814,6 +2818,8 @@ inline bool scan_json_string_literal(JsonCursor& cursor,
           std::uint16_t low_surrogate = 0;
           if (!parse_json_hex_quad(cursor, low_surrogate)) return false;
           if (low_surrogate < 0xDC00 || low_surrogate > 0xDFFF) return false;
+        } else if (code_unit >= 0xDC00 && code_unit <= 0xDFFF) {
+          return false;
         }
         break;
       }
@@ -2893,6 +2899,11 @@ inline bool parse_json_array(JsonCursor& cursor,
                              JsonArrayIndex* array_items = nullptr,
                              JsonValueView* out = nullptr);
 
+inline bool parse_json_field(JsonCursor& cursor, JsonObjectField& field) {
+  return scan_json_string_literal(cursor, field.key_start, field.key_end, field.key_needs_decode) &&
+         cursor.consume(':') && parse_json_value(cursor, &field.value);
+}
+
 inline bool parse_json_object(JsonCursor& cursor,
                               JsonObjectIndex* object_fields = nullptr,
                               JsonValueView* out = nullptr) {
@@ -2911,22 +2922,10 @@ inline bool parse_json_object(JsonCursor& cursor,
     return true;
   }
   while (true) {
-    std::size_t key_start = 0;
-    std::size_t key_end = 0;
-    bool key_needs_decode = false;
-    if (!scan_json_string_literal(cursor, key_start, key_end, key_needs_decode)) return false;
-    if (!cursor.consume(':')) return false;
-    JsonValueView value_view;
-    if (!parse_json_value(cursor, &value_view)) return false;
-    if (object_fields != nullptr) {
-      JsonObjectField field;
-      field.key_start = key_start;
-      field.key_end = key_end;
-      field.key_needs_decode = key_needs_decode;
-      field.value = value_view;
-      if (!object_fields->push_back(std::move(field))) {
-        object_fields = nullptr;
-      }
+    JsonObjectField field;
+    if (!parse_json_field(cursor, field)) return false;
+    if (object_fields != nullptr && !object_fields->push_back(std::move(field))) {
+      object_fields = nullptr;
     }
     cursor.skip_ws();
     if (cursor.eof()) return false;
@@ -3074,39 +3073,39 @@ inline bool json_object_field_key_equals(const JsonValue& value,
   return decode_json_string_content(raw_key, decoded_key) && decoded_key == key;
 }
 
-inline std::optional<std::string_view> json_lookup_field_text(const JsonValue& value,
-                                                              std::string_view key) {
-  if (value.has_object_fields) {
-    for (std::size_t i = 0; i < value.object_fields.count; ++i) {
-      const auto& field = value.object_fields.fields[i];
-      if (json_object_field_key_equals(value, field, key)) {
-        return std::string_view(value.text).substr(field.value.raw_start,
-                                                   field.value.raw_end - field.value.raw_start);
-      }
-    }
+inline std::optional<JsonValueView> json_scan_field_tail(const JsonValue& value,
+                                                          std::string_view key) {
+  JsonCursor cursor(value.text);
+  const auto& index = value.object_fields;
+  if (index.count != 0) {
+    cursor.set_pos(index.fields[index.count - 1].value.raw_end);
+    if (!cursor.consume(',')) return std::nullopt;
+  } else if (!cursor.consume('{')) {
     return std::nullopt;
   }
+  do {
+    JsonObjectField field;
+    if (!parse_json_field(cursor, field)) return std::nullopt;
+    if (json_object_field_key_equals(value, field, key)) return field.value;
+  } while (cursor.consume(','));
+  return std::nullopt;
+}
 
-  JsonCursor cursor(value.text);
-  if (!cursor.consume('{')) return std::nullopt;
-  cursor.skip_ws();
-  if (!cursor.eof() && cursor.peek() == '}') return std::nullopt;
-  while (true) {
-    std::string candidate_key;
-    if (!parse_json_string_literal(cursor, &candidate_key)) return std::nullopt;
-    if (!cursor.consume(':')) return std::nullopt;
-    const std::size_t value_start = cursor.pos();
-    if (!parse_json_value(cursor)) return std::nullopt;
-    const std::size_t value_end = cursor.pos();
-    if (candidate_key == key) {
-      return cursor.slice(value_start, value_end);
-    }
-    cursor.skip_ws();
-    if (cursor.eof()) return std::nullopt;
-    if (cursor.peek() == '}') return std::nullopt;
-    if (cursor.peek() != ',') return std::nullopt;
-    cursor.set_pos(cursor.pos() + 1);
+inline std::optional<JsonValueView> json_lookup_field_view(const JsonValue& value,
+                                                           std::string_view key) {
+  for (std::size_t i = 0; i < value.object_fields.count; ++i) {
+    const auto& field = value.object_fields.fields[i];
+    if (json_object_field_key_equals(value, field, key)) return field.value;
   }
+  if (value.has_object_fields) return std::nullopt;
+  return json_scan_field_tail(value, key);
+}
+
+inline std::optional<std::string_view> json_lookup_field_text(const JsonValue& value,
+                                                              std::string_view key) {
+  const auto view = json_lookup_field_view(value, key);
+  if (!view) return std::nullopt;
+  return std::string_view(value.text).substr(view->raw_start, view->raw_end - view->raw_start);
 }
 
 struct JsonIndexedSlice {
@@ -3122,15 +3121,10 @@ inline JsonValueView json_relative_view(JsonValueView view, std::size_t start) {
 
 inline std::optional<JsonIndexedSlice> json_lookup_field_indexed(const JsonValue& value,
                                                                  std::string_view key) {
-  if (!value.has_object_fields) return std::nullopt;
-  for (std::size_t i = 0; i < value.object_fields.count; ++i) {
-    const auto& field = value.object_fields.fields[i];
-    if (!json_object_field_key_equals(value, field, key)) continue;
-    const auto raw = std::string_view(value.text).substr(field.value.raw_start,
-                                                         field.value.raw_end - field.value.raw_start);
-    return JsonIndexedSlice{raw, json_relative_view(field.value, field.value.raw_start)};
-  }
-  return std::nullopt;
+  const auto view = json_lookup_field_view(value, key);
+  if (!view) return std::nullopt;
+  const auto raw = std::string_view(value.text).substr(view->raw_start, view->raw_end - view->raw_start);
+  return JsonIndexedSlice{raw, json_relative_view(*view, view->raw_start)};
 }
 
 inline std::optional<std::string_view> json_lookup_array_item_text(const JsonValue& value, std::int64_t index) {
@@ -3160,6 +3154,17 @@ inline JsonValueView json_shifted_view(JsonValueView value, std::size_t offset) 
   value.raw_start += offset;
   value.raw_end += offset;
   return value;
+}
+
+inline JsonValueView json_embedded_view(const JsonValue& value, std::size_t start, std::size_t end) {
+  // Retain the token boundaries inside parsed text with leading or trailing whitespace.
+  if (value.parsed.kind != JsonValueKind::Unknown && value.structured == nullptr) {
+    return json_shifted_view(value.parsed, start);
+  }
+  JsonValueView view = value.parsed;
+  view.raw_start = start;
+  view.raw_end = end;
+  return view;
 }
 
 inline JsonValue make_structured_json_value(JsonStructuredValue value) {
@@ -3274,9 +3279,7 @@ inline void append_json_object_field(std::string& out,
   field.key_start = key_start;
   field.key_end = key_end;
   field.key_needs_decode = key_needs_decode;
-  field.value = json_shifted_view(value.parsed, value_start);
-  field.value.raw_start = value_start;
-  field.value.raw_end = out.size();
+  field.value = json_embedded_view(value, value_start, out.size());
   object_fields.push_back(std::move(field));
 }
 
@@ -3343,23 +3346,19 @@ inline bool json_structured_object_push(JsonStructuredValue& object,
 }
 
 inline Result<JsonValue, std::string> json_parse(std::string text) {
-  JsonCursor cursor(text);
-  cursor.skip_ws();
-  const bool top_level_object = !cursor.eof() && cursor.peek() == '{';
-  const bool top_level_array = !cursor.eof() && cursor.peek() == '[';
   JsonObjectIndex object_fields;
   JsonArrayIndex array_items;
   JsonValueView parsed;
-  if (!parse_json_document(text, top_level_object ? &object_fields : nullptr, top_level_array ? &array_items : nullptr, &parsed)) {
+  if (!parse_json_document(text, &object_fields, &array_items, &parsed)) {
     return err_result<JsonValue>("invalid narrow JSON document");
   }
-  if (top_level_object && object_fields.count > 0) {
-    return ok_result(JsonValue{std::move(text), std::move(parsed), std::move(object_fields)});
+  if (parsed.kind == JsonValueKind::Object) {
+    return ok_result(JsonValue{std::move(text), parsed, std::move(object_fields)});
   }
-  if (top_level_array) {
-    return ok_result(JsonValue{std::move(text), std::move(parsed), std::move(array_items)});
+  if (parsed.kind == JsonValueKind::Array) {
+    return ok_result(JsonValue{std::move(text), parsed, std::move(array_items)});
   }
-  return ok_result(JsonValue{std::move(text), std::move(parsed)});
+  return ok_result(JsonValue{std::move(text), parsed});
 }
 
 inline Result<JsonValue, std::string> json_parse_bytes(Bytes bytes) {
@@ -3714,10 +3713,7 @@ inline void append_json_array_item(std::string& out,
   } else {
     out += value.text;
   }
-  auto view = value.parsed;
-  view.raw_start = value_start;
-  view.raw_end = out.size();
-  array_items.items.push_back(view);
+  array_items.items.push_back(json_embedded_view(value, value_start, out.size()));
 }
 
 inline JsonValue json_array0() {
@@ -3775,11 +3771,9 @@ inline JsonValue json_array_build(JsonArrayBuilder builder) {
 }
 
 inline Result<JsonValue, std::string> json_get_value(const JsonValue& value, std::string_view key) {
-  const auto indexed = json_lookup_field_indexed(value, key);
-  if (indexed.has_value()) return json_indexed_subvalue(indexed->raw, indexed->view);
-  const auto field = json_lookup_field_text(value, key);
-  if (!field.has_value()) return err_result<JsonValue>("JSON field not found: " + std::string(key));
-  return json_parse(std::string(*field));
+  const auto field = json_lookup_field_indexed(value, key);
+  if (!field) return err_result<JsonValue>("JSON field not found: " + std::string(key));
+  return json_indexed_subvalue(field->raw, field->view);
 }
 
 inline Result<std::string, std::string> json_as_string(const JsonValue& value) {
@@ -3823,13 +3817,9 @@ inline Result<std::int64_t, std::string> json_array_len(const JsonValue& value) 
 }
 
 inline Result<JsonValue, std::string> json_array_get(const JsonValue& value, std::int64_t index) {
-  const auto indexed = json_lookup_array_item_indexed(value, index);
-  if (indexed.has_value()) return json_indexed_subvalue(indexed->raw, indexed->view);
-  const auto item = json_lookup_array_item_text(value, index);
-  if (!item.has_value()) {
-    return err_result<JsonValue>("JSON array index out of range");
-  }
-  return json_parse(std::string(*item));
+  const auto item = json_lookup_array_item_indexed(value, index);
+  if (!item) return err_result<JsonValue>("JSON array index out of range");
+  return json_indexed_subvalue(item->raw, item->view);
 }
 
 inline Result<void, std::string> fs_replace_file_atomic(const hostfs::path& from, const hostfs::path& to) {
@@ -4308,83 +4298,37 @@ inline Result<ProcessOutput, std::string> process_run(ProcessCommand command) {
 #endif
 
 inline Result<std::string, std::string> json_get_string(const JsonValue& value, std::string_view key) {
-  if (value.has_object_fields) {
-    for (std::size_t i = 0; i < value.object_fields.count; ++i) {
-      const auto& field = value.object_fields.fields[i];
-      if (!json_object_field_key_equals(value, field, key)) continue;
-      if (field.value.kind != JsonValueKind::String) {
-        return err_result<std::string>("JSON field is not a string: " + std::string(key));
-      }
-      const std::string_view raw =
-          std::string_view(value.text).substr(field.value.raw_start + 1,
-                                              field.value.raw_end - field.value.raw_start - 2);
-      if (!field.value.string_needs_decode) return ok_result(std::string(raw));
-      std::string out;
-      if (!decode_json_string_content(raw, out)) {
-        return err_result<std::string>("JSON field is not a string: " + std::string(key));
-      }
-      return ok_result(out);
-    }
-    return err_result<std::string>("JSON string field not found: " + std::string(key));
-  }
-  const auto field = json_lookup_field_text(value, key);
-  if (!field.has_value()) return err_result<std::string>("JSON string field not found: " + std::string(key));
-  JsonCursor cursor(*field);
-  std::string out;
-  if (!parse_json_string_literal(cursor, &out)) {
+  const auto field = json_lookup_field_view(value, key);
+  if (!field) return err_result<std::string>("JSON string field not found: " + std::string(key));
+  if (field->kind != JsonValueKind::String) {
     return err_result<std::string>("JSON field is not a string: " + std::string(key));
   }
-  cursor.skip_ws();
-  if (!cursor.eof()) return err_result<std::string>("JSON field is not a string: " + std::string(key));
-  return ok_result(out);
+  const auto raw = std::string_view(value.text).substr(field->raw_start + 1,
+                                                      field->raw_end - field->raw_start - 2);
+  if (!field->string_needs_decode) return ok_result(std::string(raw));
+  std::string out;
+  if (!decode_json_string_content(raw, out)) {
+    return err_result<std::string>("JSON field is not a string: " + std::string(key));
+  }
+  return ok_result(std::move(out));
 }
 
 inline Result<std::int64_t, std::string> json_get_int(const JsonValue& value, std::string_view key) {
-  if (value.has_object_fields) {
-    for (std::size_t i = 0; i < value.object_fields.count; ++i) {
-      const auto& field = value.object_fields.fields[i];
-      if (!json_object_field_key_equals(value, field, key)) continue;
-      if (field.value.kind != JsonValueKind::Int) {
-        return err_result<std::int64_t>("JSON field is not an int: " + std::string(key));
-      }
-      return ok_result(field.value.int_value);
-    }
-    return err_result<std::int64_t>("JSON int field not found: " + std::string(key));
-  }
-  const auto field = json_lookup_field_text(value, key);
-  if (!field.has_value()) return err_result<std::int64_t>("JSON int field not found: " + std::string(key));
-  JsonCursor cursor(*field);
-  std::int64_t out = 0;
-  if (!parse_json_int_literal(cursor, &out)) {
+  const auto field = json_lookup_field_view(value, key);
+  if (!field) return err_result<std::int64_t>("JSON int field not found: " + std::string(key));
+  if (field->kind != JsonValueKind::Int) {
     return err_result<std::int64_t>("JSON field is not an int: " + std::string(key));
   }
-  cursor.skip_ws();
-  if (!cursor.eof()) return err_result<std::int64_t>("JSON field is not an int: " + std::string(key));
-  return ok_result(out);
+  return ok_result(field->int_value);
 }
 
 inline Result<bool, std::string> json_get_bool(const JsonValue& value, std::string_view key) {
-  if (value.has_object_fields) {
-    for (std::size_t i = 0; i < value.object_fields.count; ++i) {
-      const auto& field = value.object_fields.fields[i];
-      if (!json_object_field_key_equals(value, field, key)) continue;
-      if (field.value.kind != JsonValueKind::Bool) {
-        return err_result<bool>("JSON field is not a bool: " + std::string(key));
-      }
-      return ok_result(field.value.bool_value);
-    }
-    return err_result<bool>("JSON bool field not found: " + std::string(key));
-  }
-  const auto field = json_lookup_field_text(value, key);
-  if (!field.has_value()) return err_result<bool>("JSON bool field not found: " + std::string(key));
-  JsonCursor cursor(*field);
-  bool out = false;
-  if (!parse_json_bool_literal(cursor, &out)) {
+  const auto field = json_lookup_field_view(value, key);
+  if (!field) return err_result<bool>("JSON bool field not found: " + std::string(key));
+  if (field->kind != JsonValueKind::Bool) {
     return err_result<bool>("JSON field is not a bool: " + std::string(key));
   }
-  cursor.skip_ws();
-  if (!cursor.eof()) return err_result<bool>("JSON field is not a bool: " + std::string(key));
-  return ok_result(out);
+  return ok_result(field->bool_value);
 }
 
 inline std::string ascii_lower(std::string text) {

@@ -1,0 +1,6 @@
+id = "RUN-107-json-unicode-escapes"
+suite = "run"
+command = "run"
+source = "fixtures/json_unicode_escapes.nb"
+expect_rc = 0
+expect_stdout_contains = ["json-unicode-escapes-ok"]

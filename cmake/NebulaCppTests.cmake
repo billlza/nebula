@@ -174,6 +174,18 @@ add_test(
   COMMAND nebula-runtime-bytes-tests
 )
 
+add_executable(nebula-runtime-json-tests
+  tests/cpp/runtime_json_test.cpp
+)
+target_include_directories(nebula-runtime-json-tests PRIVATE
+  ${NEBULA_GENERATED_INCLUDE_DIR}
+)
+nebula_enable_project_warnings(nebula-runtime-json-tests)
+add_test(
+  NAME nebula-runtime-json-tests
+  COMMAND nebula-runtime-json-tests
+)
+
 add_executable(nebula-host-process-tests
   tests/cpp/host_process_test.cpp
   cli/compiler_process.cpp

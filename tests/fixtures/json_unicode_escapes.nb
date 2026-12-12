@@ -1,0 +1,32 @@
+module main
+import std::json
+import std::result
+
+fn invalid(text: String) -> Bool {
+  match parse(text) {
+    Ok(value) => { return false }
+    Err(msg) => { return msg == "invalid narrow JSON document" }
+  }
+}
+
+fn valid_pair() -> Result<Bool, String> {
+  let object = parse("{\"\\ud83d\\ude80\":\"\\ud83d\\ude80\"}")?
+  let value = get_string(object, "🚀")?
+  return Ok(value == "🚀")
+}
+
+fn main() -> Int {
+  if !invalid("\"\\udc00\"") { return 1 }
+  if !invalid("{\"\\udfff\":0}") { return 2 }
+  if !invalid("[{\"child\":\"\\udf10\"}]") { return 3 }
+  if !invalid("\"\\ud800\"") { return 4 }
+  if !invalid("\"\\ud800\\u0050\"") { return 5 }
+  match valid_pair() {
+    Ok(ok) => {
+      if !ok { return 6 }
+      print("json-unicode-escapes-ok")
+      return 0
+    }
+    Err(msg) => { print(msg) return 7 }
+  }
+}

@@ -14,6 +14,7 @@ cases=(
   nebula-nir-analysis-tests
   nebula-cpp-backend-tests
   nebula-runtime-bytes-tests
+  nebula-runtime-json-tests
   nebula-benchmark-report-tests
   nebula-project-inputs-tests
   nebula-artifact-metadata-tests

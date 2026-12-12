@@ -1,0 +1,40 @@
+module main
+import std::json
+import std::result
+
+fn rejected(text: String) -> Bool {
+  match parse(text) {
+    Ok(value) => { return false }
+    Err(msg) => { return msg == "invalid narrow JSON document" }
+  }
+}
+
+fn decoded(text: String) -> Result<String, String> {
+  let value = parse(text)?
+  return as_string(value)
+}
+
+fn check_ws() -> Result<Bool, String> {
+  let normal = parse(" \t\r\n{\"flag\" \n: \t true\r } \r\n")?
+  let flag = get_bool(normal, "flag")?
+  if !flag { return Ok(false) }
+  return check_non_json_spaces()
+}
+
+fn check_non_json_spaces() -> Result<Bool, String> {
+  let vt = decoded("\"\\u000btrue\"")?
+  let ff = decoded("\"null\\f\"")?
+  let array_text = decoded("\"[0,\\u000b1]\"")?
+  return Ok(rejected(vt) && rejected(ff) && rejected(array_text))
+}
+
+fn main() -> Int {
+  match check_ws() {
+    Ok(ok) => {
+      if !ok { return 1 }
+      print("json-whitespace-ok")
+      return 0
+    }
+    Err(msg) => { print(msg) return 2 }
+  }
+}

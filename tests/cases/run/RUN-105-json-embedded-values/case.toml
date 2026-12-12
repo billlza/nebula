@@ -1,0 +1,6 @@
+id = "RUN-105-json-embedded-values"
+suite = "run"
+command = "run"
+source = "fixtures/json_embedded_values.nb"
+expect_rc = 0
+expect_stdout_contains = ["json-embedded-values-ok"]

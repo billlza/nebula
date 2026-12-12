@@ -1,0 +1,6 @@
+id = "RUN-106-json-whitespace"
+suite = "run"
+command = "run"
+source = "fixtures/json_whitespace.nb"
+expect_rc = 0
+expect_stdout_contains = ["json-whitespace-ok"]

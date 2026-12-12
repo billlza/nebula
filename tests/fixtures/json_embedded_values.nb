@@ -1,0 +1,80 @@
+module main
+import std::json
+import std::result
+
+fn check_values() -> Result<Int, String> {
+  let raw = parse(" \t\"star\" \r\n")?
+  let escaped = parse("  \"\\u661f\\n\"  ")?
+  let doc = object2("first", raw, "second", escaped)
+  let direct = check_direct(doc)?
+  if direct != 0 { return Ok(direct) }
+  return check_items(doc, array2(raw, escaped))
+}
+
+fn check_direct(doc: Json) -> Result<Int, String> {
+  let first = get_string(doc, "first")?
+  if first != "star" { return Ok(1) }
+  let second = get_string(doc, "second")?
+  if second != "星\n" { return Ok(2) }
+  return Ok(0)
+}
+
+fn check_items(doc: Json, items: Json) -> Result<Int, String> {
+  let nested = get_value(doc, "second")?
+  if stringify(nested) != "\"\\u661f\\n\"" { return Ok(3) }
+  let item = array_get(items, 1)?
+  if stringify(item) != stringify(nested) { return Ok(4) }
+  let text = stringify(doc)
+  if text != "{\"first\": \t\"star\" \r\n,\"second\":  \"\\u661f\\n\"  }" { return Ok(5) }
+
+  return check_wide()
+}
+
+fn check_wide() -> Result<Int, String> {
+  let wide = parse("{\"a\":7,\"b\":1,\"c\":2,\"d\":3,\"e\":4,\"f\":5,\"g\":6,\"h\":\"eight\"  , \"\\u0069\" :  \"nine\" , \"ok\":true, \"a\":9, \"z\":[7]}")?
+  let a = get_int(wide, "a")?
+  let h = get_string(wide, "h")?
+  let i = get_string(wide, "i")?
+  if a != 7 || h != "eight" || i != "nine" { return Ok(6) }
+  return check_tail(wide)
+}
+
+fn check_tail(wide: Json) -> Result<Int, String> {
+  let ok = get_bool(wide, "ok")?
+  if !ok { return Ok(6) }
+  let z = get_value(wide, "z")?
+  let number = single_integer(z)?
+  if number != 7 { return Ok(6) }
+  return check_errors(wide)
+}
+
+fn single_integer(z: Json) -> Result<Int, String> {
+  let last = array_get(z, 0)?
+  return as_int(last)
+}
+
+fn check_errors(wide: Json) -> Result<Int, String> {
+  match get_int(wide, "absent") {
+    Ok(value) => { return Ok(7) }
+    Err(msg) => {
+      if msg != "JSON int field not found: absent" { return Ok(8) }
+    }
+  }
+  match get_bool(wide, "i") {
+    Ok(value) => { return Ok(9) }
+    Err(msg) => {
+      if msg != "JSON field is not a bool: i" { return Ok(10) }
+    }
+  }
+  return Ok(0)
+}
+
+fn main() -> Int {
+  match check_values() {
+    Ok(rc) => {
+      if rc == 0 { print("json-embedded-values-ok") }
+      return rc
+    }
+    Err(msg) => { print(msg) return 11 }
+  }
+}
