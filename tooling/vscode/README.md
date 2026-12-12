@@ -1,6 +1,6 @@
 # Nebula VS Code Extension
 
-This extension provides a VS Code integration for Nebula.
+The extension requires VS Code 1.91 or later for the bundled language client.
 
 Current features:
 
@@ -24,10 +24,13 @@ Configuration:
 
 - `nebula.binaryPath`: path to the `nebula` CLI binary
 
-Development:
+Formatting, symbol explanations, and project creation run asynchronously. Commands have a 30-second timeout and a 1 MiB limit per output stream. Cancelling formatting or editing the document discards stale edits.
+
+## Development
 
 ```bash
 cd tooling/vscode
-npm install
+npm ci --ignore-scripts
 npm run compile
+npm test
 ```

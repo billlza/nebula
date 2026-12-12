@@ -1,6 +1,4 @@
-import * as childProcess from "node:child_process";
-import * as fs from "node:fs";
-import * as os from "node:os";
+import { execute, formatSource } from "./commands";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -11,7 +9,8 @@ import {
 } from "vscode-languageclient/node";
 
 let client: LanguageClient | undefined;
-let outputChannel: vscode.OutputChannel | undefined;
+let transition: Promise<void> = Promise.resolve();
+let outputChannel: vscode.LogOutputChannel | undefined;
 let lspCompletionAvailable = false;
 
 const vscodeLanguageSelector: vscode.DocumentSelector = [
@@ -52,37 +51,34 @@ function nebulaBinaryPath(): string {
   return vscode.workspace.getConfiguration("nebula").get<string>("binaryPath", "nebula");
 }
 
-function ensureOutputChannel(): vscode.OutputChannel {
+function ensureOutputChannel(): vscode.LogOutputChannel {
   if (outputChannel === undefined) {
-    outputChannel = vscode.window.createOutputChannel("Nebula");
+    outputChannel = vscode.window.createOutputChannel("Nebula", { log: true });
   }
   return outputChannel;
 }
 
-function runNebula(
+async function runNebula(
   args: string[],
-  options: { cwd?: string; input?: string } = {},
-): childProcess.SpawnSyncReturns<string> {
+  cwd?: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const channel = ensureOutputChannel();
-  channel.appendLine(`[cmd] ${nebulaBinaryPath()} ${args.join(" ")}`);
-  const result = childProcess.spawnSync(nebulaBinaryPath(), args, {
-    cwd: options.cwd,
-    input: options.input,
-    encoding: "utf8",
-  });
-  if (result.stdout) {
-    channel.appendLine(result.stdout.trimEnd());
+  const executable = nebulaBinaryPath();
+  channel.info(`[cmd] ${executable} ${args.join(" ")}`);
+  try {
+    const { stdout, stderr } = await execute(executable, args, cwd, signal);
+    if (stderr) channel.info(stderr.trimEnd());
+    return stdout;
+  } catch (error) {
+    if (signal?.aborted) throw new vscode.CancellationError();
+    channel.error(String(error));
+    channel.show(true);
+    throw error;
   }
-  if (result.stderr) {
-    channel.appendLine(result.stderr.trimEnd());
-  }
-  return result;
 }
 
-async function startLanguageClient(context: vscode.ExtensionContext): Promise<void> {
-  if (client !== undefined) {
-    return;
-  }
+async function startLanguageClient(): Promise<boolean> {
 
   const serverOptions: ServerOptions = {
     command: nebulaBinaryPath(),
@@ -95,30 +91,38 @@ async function startLanguageClient(context: vscode.ExtensionContext): Promise<vo
     outputChannel: ensureOutputChannel(),
   };
 
-  client = new LanguageClient("nebula", "Nebula Language Server", serverOptions, clientOptions);
-  context.subscriptions.push(client);
+  const next = new LanguageClient("nebula", "Nebula Language Server", serverOptions, clientOptions);
   try {
-    await client.start();
-    lspCompletionAvailable =
-      client.initializeResult?.capabilities?.completionProvider !== undefined;
+    await next.start();
+    client = next;
+    lspCompletionAvailable = next.initializeResult?.capabilities?.completionProvider !== undefined;
+    return true;
   } catch (error) {
-    ensureOutputChannel().appendLine(String(error));
-    client = undefined;
-    lspCompletionAvailable = false;
+    ensureOutputChannel().error(String(error));
+    await next.dispose();
     void vscode.window.showWarningMessage(
-      "Nebula language server failed to start. Falling back to local editor features.",
+      "Nebula language server failed to start. Local editor features remain available.",
     );
+    return false;
   }
 }
 
-async function restartLanguageClient(context: vscode.ExtensionContext): Promise<void> {
-  if (client !== undefined) {
-    const current = client;
-    client = undefined;
-    lspCompletionAvailable = false;
-    await current.stop();
-  }
-  await startLanguageClient(context);
+// A settings change can arrive during a manual restart. Dispose the previous
+// client before starting another and keep shutdown in the same queue.
+function changeLanguageClient(start: boolean): Promise<boolean> {
+  const current = transition.then(async () => {
+    if (client !== undefined) {
+      await client.dispose();
+      client = undefined;
+      lspCompletionAvailable = false;
+    }
+    return start && startLanguageClient();
+  });
+  transition = current.then(
+    () => undefined,
+    error => ensureOutputChannel().error(String(error)),
+  );
+  return current;
 }
 
 function wholeDocumentRange(document: vscode.TextDocument): vscode.Range {
@@ -129,27 +133,24 @@ function wholeDocumentRange(document: vscode.TextDocument): vscode.Range {
 
 async function formatNebulaDocument(
   document: vscode.TextDocument,
+  token: vscode.CancellationToken,
 ): Promise<vscode.TextEdit[]> {
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nebula-vscode-"));
-  const tempPath = path.join(tempRoot, path.basename(document.fileName || "document.nb"));
-
+  if (token.isCancellationRequested) throw new vscode.CancellationError();
+  const version = document.version;
+  const original = document.getText();
+  const cwd = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
+  const controller = new AbortController();
+  const subscription = token.onCancellationRequested(() => controller.abort());
   try {
-    fs.writeFileSync(tempPath, document.getText(), "utf8");
-    const result = runNebula(["fmt", tempPath], {
-      cwd: vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath,
+    const formatted = await formatSource(document.fileName, original, async file => {
+      await runNebula(["fmt", file], cwd, controller.signal);
     });
-    if (result.status !== 0) {
-      throw new Error(result.stderr || "nebula fmt failed");
+    if (token.isCancellationRequested || document.isClosed || document.version !== version) {
+      throw new vscode.CancellationError();
     }
-
-    const formatted = fs.readFileSync(tempPath, "utf8");
-    if (formatted === document.getText()) {
-      return [];
-    }
-
-    return [vscode.TextEdit.replace(wholeDocumentRange(document), formatted)];
+    return formatted === original ? [] : [vscode.TextEdit.replace(wholeDocumentRange(document), formatted)];
   } finally {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
+    subscription.dispose();
   }
 }
 
@@ -190,21 +191,10 @@ async function explainSymbol(): Promise<void> {
   if (symbol.length > 0) {
     args.splice(4, 0, "--symbol", symbol);
   }
-  const result = runNebula(
-    args,
-    { cwd: workspaceFolder?.uri.fsPath },
-  );
-
-  if (result.status !== 0 || !result.stdout) {
-    vscode.window.showErrorMessage(
-      symbol.length > 0 ? `Nebula explain failed for ${symbol}.` : "Nebula explain failed at the current cursor position.",
-    );
-    ensureOutputChannel().show(true);
-    return;
-  }
+  const output = await runNebula(args, workspaceFolder?.uri.fsPath);
 
   try {
-    const parsed = JSON.parse(result.stdout) as {
+    const parsed = JSON.parse(output) as {
       symbol_matches?: Array<{ detail: string; path: string; line: number; col: number }>;
       variables?: Array<{ function: string; name: string; rep: string; owner: string }>;
       async?: Array<{
@@ -277,31 +267,26 @@ async function createNewProject(): Promise<void> {
   }
 
   const target = path.join(parent[0].fsPath, projectName);
-  const result = runNebula(["new", target], { cwd: parent[0].fsPath });
-  if (result.status !== 0) {
-    vscode.window.showErrorMessage(`Nebula new failed for ${projectName}.`);
-    ensureOutputChannel().show(true);
-    return;
-  }
-
+  await runNebula(["new", target], parent[0].fsPath);
   void vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(target), true);
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  await startLanguageClient(context);
+  context.subscriptions.push(ensureOutputChannel());
+  await changeLanguageClient(true);
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (event.affectsConfiguration("nebula.binaryPath")) {
-        await restartLanguageClient(context);
+        await changeLanguageClient(true);
       }
     }),
   );
 
   context.subscriptions.push(
     vscode.languages.registerDocumentFormattingEditProvider(vscodeLanguageSelector, {
-      provideDocumentFormattingEdits(document) {
-        return formatNebulaDocument(document);
+      provideDocumentFormattingEdits(document, _options, token) {
+        return formatNebulaDocument(document, token);
       },
     }),
   );
@@ -325,17 +310,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("nebula.explainSymbol", explainSymbol),
     vscode.commands.registerCommand("nebula.newProject", createNewProject),
     vscode.commands.registerCommand("nebula.restartLanguageServer", async () => {
-      await restartLanguageClient(context);
-      vscode.window.showInformationMessage("Nebula language server restarted.");
+      if (await changeLanguageClient(true)) {
+        void vscode.window.showInformationMessage("Nebula language server restarted.");
+      }
     }),
   );
 }
 
 export async function deactivate(): Promise<void> {
-  if (client !== undefined) {
-    const current = client;
-    client = undefined;
-    lspCompletionAvailable = false;
-    await current.stop();
-  }
+  await changeLanguageClient(false);
+  outputChannel = undefined;
 }

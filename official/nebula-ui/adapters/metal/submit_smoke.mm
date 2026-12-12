@@ -56,6 +56,12 @@ int main(int argc, char** argv) {
     }
     [command_buffer commit];
     [command_buffer waitUntilCompleted];
+    if (command_buffer.status != MTLCommandBufferStatusCompleted) {
+      std::cerr << "nebula-ui-metal-submit-error: command buffer did not complete, status="
+                << static_cast<unsigned long>(command_buffer.status) << "\n";
+      return 2;
+    }
+    std::cout << "nebula-ui-metal-buffer-status=completed\n";
   }
 
   std::cout << "nebula-ui-metal-submit-smoke-ok\n";

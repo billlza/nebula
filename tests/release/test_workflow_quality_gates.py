@@ -152,16 +152,20 @@ class WorkflowQualityGateTests(unittest.TestCase):
         self.assertGreater(upload, body.index("- name: Run Contract Tests\n"))
         self.assertGreater(upload, body.index("- name: Run Contract Tests (MSYS2)\n"))
 
-    def test_official_javascript_actions_target_node24_majors(self) -> None:
+    def test_all_workflow_actions_use_reviewed_release_commits(self) -> None:
         workflows = self.release + self.contract
-        expected = (
-            "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6",
-            "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6",
-            "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6",
-            "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7",
-        )
-        for action in expected:
-            self.assertIn(action, workflows)
+        expected = {
+            "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2",
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2",
+            "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
+            "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
+            "msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0",
+            "softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5",
+        }
+        used = set(re.findall(r"^\s*(?:- )?uses:\s*(.+)$", workflows, re.MULTILINE))
+        self.assertEqual(used, expected)
         for retired_commit in (
             "34e114876b0b11c390a56381ad16ebd13914f8d5",
             "a26af69be951a213d495a4c3e4e4022e16d87065",

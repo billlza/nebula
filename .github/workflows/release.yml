@@ -18,7 +18,7 @@ jobs:
       notes: ${{ steps.meta.outputs.notes }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - id: meta
         name: Read Release Metadata
@@ -46,15 +46,15 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: tests/universe_os_gap_analysis/.python-version
 
       - name: Install Exact Gap Analysis Dependencies
-        run: python3 -m pip install -r tests/universe_os_gap_analysis/requirements.txt
+        run: python3 -m pip install --require-hashes -r tests/universe_os_gap_analysis/requirements.txt
 
       - name: Run Universe OS Gap Analysis Tests
         env:
@@ -112,11 +112,11 @@ jobs:
       SOURCE_DATE_EPOCH: "0"
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
         if: matrix.shell_kind == 'unix'
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
@@ -130,7 +130,7 @@ jobs:
 
       - name: Setup MSYS2
         if: matrix.shell_kind == 'msys2'
-        uses: msys2/setup-msys2@e9898307ac31d1a803454791be09ab9973336e1c # v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: CLANG64
           update: true
@@ -361,7 +361,7 @@ jobs:
           always() &&
           (steps.contract_unix.outcome != 'skipped' ||
            steps.contract_msys2.outcome != 'skipped')
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-contract-reports-${{ matrix.target }}
           path: |
@@ -535,7 +535,7 @@ jobs:
 
       - name: Attest Release Archive
         id: attest-archive
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/nebula-v${{ needs.meta.outputs.version }}-${{ matrix.asset_suffix }}
 
@@ -554,7 +554,7 @@ jobs:
 
       - name: Attest Release SBOM
         id: attest-sbom
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/nebula-v${{ needs.meta.outputs.version }}-${{ matrix.asset_suffix }}
           sbom-path: dist/nebula-v${{ needs.meta.outputs.version }}-${{ matrix.stage_suffix }}.spdx.json
@@ -568,7 +568,7 @@ jobs:
       - name: Attest Backend SDK Archive (Linux)
         if: matrix.shell_kind == 'unix' && matrix.target == 'linux-x86_64'
         id: attest-backend-sdk-archive
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/nebula-backend-sdk-v${{ needs.meta.outputs.version }}-linux-x86_64.tar.gz
 
@@ -581,7 +581,7 @@ jobs:
       - name: Attest Backend SDK SBOM (Linux)
         if: matrix.shell_kind == 'unix' && matrix.target == 'linux-x86_64'
         id: attest-backend-sdk-sbom
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/nebula-backend-sdk-v${{ needs.meta.outputs.version }}-linux-x86_64.tar.gz
           sbom-path: dist/nebula-backend-sdk-v${{ needs.meta.outputs.version }}-linux-x86_64.spdx.json
@@ -600,7 +600,7 @@ jobs:
             -Destination "dist/nebula-v${{ needs.meta.outputs.version }}-${{ matrix.stage_suffix }}.sbom.intoto.jsonl"
 
       - name: Upload Release Asset
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-asset-${{ matrix.target }}
           path: |
@@ -622,15 +622,15 @@ jobs:
       attestations: write
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
       - name: Download Platform Assets
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-asset-*
           merge-multiple: true
@@ -657,7 +657,7 @@ jobs:
 
       - name: Attest Release Checksums
         id: attest-checksums
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/SHA256SUMS.txt
 
@@ -758,7 +758,7 @@ jobs:
           test -f "dist/${{ needs.meta.outputs.notes }}"
 
       - name: Upload Release Bundle
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle
           path: dist
@@ -768,19 +768,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, ubuntu-latest]
+        os: [macos-26, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
       - name: Download Release Bundle
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-bundle
           path: release-bundle
@@ -815,13 +815,13 @@ jobs:
       contents: write
     steps:
       - name: Download Release Bundle
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-bundle
           path: dist
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: v${{ needs.meta.outputs.version }}
           name: Nebula v${{ needs.meta.outputs.version }}

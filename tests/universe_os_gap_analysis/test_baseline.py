@@ -71,13 +71,16 @@ def _dry_run_model():
             dry_run=True,
         )
         result = run_pipeline(config)
+    if result.exit_code != EXIT_OK or result.model is None:
+        raise AssertionError(f"curated dry run failed ({result.error_code}): {result.findings}")
     return result
 
 
 class CuratedBaselineValidityTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.result = _dry_run_model()
-        self.model = self.result.model
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.result = _dry_run_model()
+        cls.model = cls.result.model
 
     def test_curated_baseline_reaches_exit_ok(self) -> None:
         self.assertEqual(self.result.exit_code, EXIT_OK, msg=self.result.findings)
@@ -132,9 +135,10 @@ class CuratedBaselineValidityTests(unittest.TestCase):
 
 
 class EvidenceDisciplineTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.model = _dry_run_model().model
-        self.domain_by_id = {str(d.id): d for d in self.model.domains}
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.model = _dry_run_model().model
+        cls.domain_by_id = {str(d.id): d for d in cls.model.domains}
 
     def test_substrate_domains_stay_zero_without_evidence(self) -> None:
         for assessment in self.model.assessments:
