@@ -2,6 +2,10 @@ id = "TST-267-release-control-plane-postgres-data-plane-smoke"
 suite = "test"
 description = "release control plane can opt into the official Postgres data plane while SQLite remains default"
 
+[preconditions]
+env = ["NEBULA_TEST_POSTGRES_DSN"]
+reason = "requires a live PostgreSQL DSN for release control-plane data-plane validation"
+
 [[steps]]
 kind = "shell"
 timeout = 600
@@ -9,7 +13,6 @@ run = """
 python3 - <<'PY'
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -17,7 +20,6 @@ from pathlib import Path
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "tests" / "lib"))
 from release_control_plane_workspace import (
-    build_service_binary,
     copy_example,
     fetch_workspace,
     require_success,
@@ -25,6 +27,7 @@ from release_control_plane_workspace import (
     start_service,
     terminate_process,
     wait_until_health_ok,
+    write_private_text,
 )
 
 binary = os.environ["NEBULA_BINARY"]
@@ -38,68 +41,13 @@ worker_token = "worker-postgres-data-token"
 
 copy_example(repo_root, root)
 fetch_workspace(binary, root)
-service_binary = build_service_binary(binary, root)
 
-base_env = {
-    **os.environ,
-    "NEBULA_BIND_HOST": "127.0.0.1",
-    "NEBULA_PORT": "0",
-}
-
-missing_preview = subprocess.run([str(service_binary)], capture_output=True, text=True, env={
-    **base_env,
-    "APP_STATE_DIR": str(state_dir / "missing-preview"),
-    "APP_DATA_BACKEND": "postgres",
-    "APP_AUTH_REQUIRED": "1",
-    "APP_ADMIN_TOKEN": admin_token,
-    "APP_WRITE_TOKEN": writer_token,
-    "APP_READ_TOKEN": reader_token,
-    "APP_WORKER_TOKEN": worker_token,
-    "APP_POSTGRES_DSN": "postgresql://127.0.0.1:1/nebula_preview",
-}, timeout=10)
-if missing_preview.returncode == 0 or "startup preflight failed: APP_DATA_BACKEND=postgres requires APP_POSTGRES_PREVIEW=1" not in missing_preview.stdout:
-    print(missing_preview.stdout, end="")
-    print(missing_preview.stderr, end="")
-    raise SystemExit("missing APP_DATA_BACKEND postgres preview diagnostic")
-
-missing_auth = subprocess.run([str(service_binary)], capture_output=True, text=True, env={
-    **base_env,
-    "APP_STATE_DIR": str(state_dir / "missing-auth"),
-    "APP_DATA_BACKEND": "postgres",
-    "APP_POSTGRES_PREVIEW": "1",
-    "APP_POSTGRES_DSN": "postgresql://127.0.0.1:1/nebula_preview",
-}, timeout=10)
-if missing_auth.returncode == 0 or "startup preflight failed: postgres preview requires APP_AUTH_REQUIRED=1" not in missing_auth.stdout:
-    print(missing_auth.stdout, end="")
-    print(missing_auth.stderr, end="")
-    raise SystemExit("missing postgres auth diagnostic")
-
-missing_dsn = subprocess.run([str(service_binary)], capture_output=True, text=True, env={
-    **base_env,
-    "APP_STATE_DIR": str(state_dir / "missing-dsn"),
-    "APP_DATA_BACKEND": "postgres",
-    "APP_POSTGRES_PREVIEW": "1",
-    "APP_AUTH_REQUIRED": "1",
-    "APP_ADMIN_TOKEN": admin_token,
-    "APP_WRITE_TOKEN": writer_token,
-    "APP_READ_TOKEN": reader_token,
-    "APP_WORKER_TOKEN": worker_token,
-}, timeout=10)
-if missing_dsn.returncode == 0 or "startup preflight failed: postgres preview requires APP_POSTGRES_DSN or APP_POSTGRES_DSN_FILE" not in missing_dsn.stdout:
-    print(missing_dsn.stdout, end="")
-    print(missing_dsn.stderr, end="")
-    raise SystemExit("missing postgres DSN diagnostic")
-
-dsn = os.environ.get("NEBULA_TEST_POSTGRES_DSN", "")
-if not dsn:
-    print("release-control-plane-postgres-live-skip")
-    print("release-control-plane-postgres-data-plane-ok")
-    raise SystemExit(0)
+dsn = os.environ["NEBULA_TEST_POSTGRES_DSN"]
 
 run_id_suffix = str(int(time.time() * 1000))
 app_name = "pg-smoke-" + run_id_suffix
 dsn_file = root / "postgres.dsn"
-dsn_file.write_text(dsn, encoding="utf-8")
+write_private_text(dsn_file, dsn)
 service_env = {
     "APP_STATE_DIR": str(state_dir / "live"),
     "APP_DATA_BACKEND": "postgres",

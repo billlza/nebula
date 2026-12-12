@@ -1,0 +1,95 @@
+id = "TST-390-nebula-ui-metal-device-submit"
+suite = "test"
+description = "a physical Metal device accepts the native UI command-buffer submit contract"
+
+[preconditions]
+platforms = ["macos"]
+tools = ["clang++"]
+env = ["NEBULA_TEST_METAL_DEVICE"]
+reason = "requires an explicitly selected macOS host with a physical Metal device"
+
+[[steps]]
+kind = "shell"
+timeout = 120
+run = """
+python3 - <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+work = Path("work/nebula_ui_metal_device_submit")
+work.mkdir(parents=True, exist_ok=True)
+tree_path = work / "tree.json"
+tree_path.write_text(json.dumps({
+    "schema": "nebula-ui.tree.v1",
+    "root": {
+        "schema": "nebula-ui.tree.v1",
+        "component": "Window",
+        "props": {"title": "Metal Device Gate"},
+        "children": [
+            {
+                "schema": "nebula-ui.tree.v1",
+                "component": "Text",
+                "props": {"text": "Ready"},
+                "children": [],
+            },
+            {
+                "schema": "nebula-ui.tree.v1",
+                "component": "Input",
+                "props": {
+                    "value": "targets",
+                    "action": "targets.filter",
+                    "accessibility_label": "Filter targets",
+                },
+                "children": [],
+            },
+        ],
+    },
+}, separators=(",", ":")), encoding="utf-8")
+
+source = repo / "official" / "nebula-ui" / "adapters" / "metal" / "submit_smoke.mm"
+out = work / "nebula-ui-metal-submit-smoke"
+subprocess.run([
+    os.environ.get("CXX", "clang++"),
+    "-std=c++20",
+    "-fobjc-arc",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-I", str(repo / "official" / "nebula-ui" / "adapters" / "common"),
+    "-iquote", str(repo),
+    str(source),
+    "-framework", "Foundation",
+    "-framework", "Metal",
+    "-o", str(out),
+], check=True)
+
+result = subprocess.run(
+    [str(out), "--tree-json", str(tree_path)],
+    capture_output=True,
+    text=True,
+    check=False,
+)
+print(result.stdout, end="")
+print(result.stderr, end="", file=sys.stderr)
+if result.returncode != 0:
+    raise SystemExit(f"Metal submit smoke failed: rc={result.returncode}")
+if "nebula-ui-metal-submit-skip-no-device" in result.stdout:
+    raise SystemExit("NEBULA_TEST_METAL_DEVICE was declared but no Metal device was available")
+for marker in (
+    "nebula-ui-metal-submit-smoke-ok",
+    "nebula-ui-metal-render-list-schema=nebula-ui.render-list.v1",
+    "nebula-ui-metal-command-count=3",
+    "nebula-ui-tree-input-action=targets.filter",
+):
+    if marker not in result.stdout:
+        raise SystemExit(f"Metal device marker missing {marker!r}")
+
+print("nebula-ui-metal-device-submit-ok")
+PY
+"""
+expect_rc = 0
+expect_stdout_contains = ["nebula-ui-metal-device-submit-ok"]

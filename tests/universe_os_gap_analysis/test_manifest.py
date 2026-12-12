@@ -40,6 +40,7 @@ from tools.universe_os_gap_analysis.model_builder import (
     canonical_reference_ids,
     publish_assessment,
 )
+from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
 from tools.universe_os_gap_analysis.models import AssessmentModel
 
 from .test_validator import build_valid_model
@@ -164,11 +165,16 @@ class AtomicPublishWithManifestTests(unittest.TestCase):
                     "assessment.json",
                     "capability_matrix.csv",
                     MANIFEST_ARTIFACT_NAME,
+                    OUTPUT_OWNER_MARKER,
                 },
             )
             # The recorded digests describe exactly the bytes on disk.
             manifest = json.loads(
                 (Path(tmp) / MANIFEST_ARTIFACT_NAME).read_bytes().decode("utf-8")
+            )
+            self.assertNotIn(
+                OUTPUT_OWNER_MARKER,
+                {entry["name"] for entry in manifest["artifacts"]},
             )
             for entry in manifest["artifacts"]:
                 written = (Path(tmp) / entry["name"]).read_bytes()

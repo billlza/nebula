@@ -54,6 +54,18 @@ from .hard_gate_graph import HardGateGraph
 from .identifiers import ReferenceId, reference
 from .maturity import MaturityAssessment
 from .models import MaturityScore, TargetLevel
+from .target_achievement_types import (
+    ConflictImpact,
+    DEFAULT_DOMAIN_THRESHOLD,
+    DEFAULT_GATE_THRESHOLD,
+    HOSTED_ADJACENCY_LEVEL,
+    MandatoryDomainRequirement,
+    NON_AGGREGATE_STATEMENT,
+    ScopedBlocker,
+    TargetAchievementReport,
+    TargetLevelAchievement,
+    UnmetDomain,
+)
 
 # --------------------------------------------------------------------------- #
 # TGT-* error codes (fail closed; the graph and maturity stages already ran). #
@@ -66,20 +78,6 @@ TGT_DUPLICATE_REQUIREMENT = "TGT-DUPLICATE-REQUIREMENT"
 _TARGET_ORDER: dict[TargetLevel, int] = {
     level: index for index, level in enumerate(TargetLevel)
 }
-HOSTED_ADJACENCY_LEVEL = TargetLevel.T0_HOSTED_ADJACENCY
-
-# Default per-domain minimum maturity for a mandatory domain to count as met.
-DEFAULT_DOMAIN_THRESHOLD = MaturityScore.SUPPORTED_PRODUCTION_CAPABILITY
-# Default maturity at which a Hard-Gate is considered satisfied as a dependency.
-DEFAULT_GATE_THRESHOLD = MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT
-
-NON_AGGREGATE_STATEMENT = (
-    "Target achievement is an all-or-nothing per-level gate on mandatory "
-    "domains, Hard-Gates, conflicts, and validation; it produces no total "
-    "score, average, percentage, or schedule estimate."
-)
-
-
 class TargetAchievementError(ValueError):
     """A fail-closed target-achievement error carrying a ``TGT-*`` code and refs."""
 
@@ -89,206 +87,6 @@ class TargetAchievementError(ValueError):
         detail = ", ".join(self.object_refs)
         suffix = f" [{detail}]" if detail else ""
         super().__init__(f"{code}: {message}{suffix}")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class MandatoryDomainRequirement:
-    """A mandatory capability domain that a target level requires.
-
-    ``minimum_maturity`` is the per-domain ordinal threshold the domain's
-    *effective* score must reach; it is compared directly, never summed with any
-    other domain's score.
-    """
-
-    domain_id: str
-    target_level: TargetLevel
-    minimum_maturity: MaturityScore = DEFAULT_DOMAIN_THRESHOLD
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.domain_id, str) or not self.domain_id.strip():
-            raise ValueError("domain_id must be a non-empty string")
-        if not isinstance(self.target_level, TargetLevel):
-            raise TypeError("target_level must be a TargetLevel")
-        if not isinstance(self.minimum_maturity, MaturityScore):
-            raise TypeError("minimum_maturity must be a MaturityScore")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class ScopedBlocker:
-    """A scoped blocker that holds a single target level unachieved.
-
-    The blocker is *scoped* to exactly one target level; it never propagates to
-    any other level. A production generated-C++/host-tooling dependency is the
-    canonical T1 blocker (Requirements 7.4, 7.5, 15.2).
-    """
-
-    id: str
-    target_level: TargetLevel
-    reason: str
-    requirement_refs: tuple[str, ...] = ()
-    active: bool = True
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.id, str) or not self.id.strip():
-            raise ValueError("id must be a non-empty string")
-        if not isinstance(self.target_level, TargetLevel):
-            raise TypeError("target_level must be a TargetLevel")
-        if not isinstance(self.reason, str) or not self.reason.strip():
-            raise ValueError("reason must be a non-empty string")
-        refs = tuple(self.requirement_refs)
-        if not all(isinstance(item, str) and item.strip() for item in refs):
-            raise ValueError("requirement_refs must be non-empty strings")
-        object.__setattr__(self, "requirement_refs", refs)
-        if not isinstance(self.active, bool):
-            raise TypeError("active must be a bool")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class ConflictImpact:
-    """A blocking-evidence-conflict impact projected onto capability domains."""
-
-    conflict_id: str
-    blocking: bool
-    domain_ids: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.conflict_id, str) or not self.conflict_id.strip():
-            raise ValueError("conflict_id must be a non-empty string")
-        if not isinstance(self.blocking, bool):
-            raise TypeError("blocking must be a bool")
-        domains = tuple(self.domain_ids)
-        if not all(isinstance(item, str) and item.strip() for item in domains):
-            raise ValueError("domain_ids must be non-empty strings")
-        object.__setattr__(self, "domain_ids", domains)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class UnmetDomain:
-    """A mandatory domain whose effective maturity is below its threshold."""
-
-    domain_id: ReferenceId
-    effective_score: MaturityScore
-    required_minimum: MaturityScore
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "domain_id", reference(self.domain_id))
-        if not isinstance(self.effective_score, MaturityScore):
-            raise TypeError("effective_score must be a MaturityScore")
-        if not isinstance(self.required_minimum, MaturityScore):
-            raise TypeError("required_minimum must be a MaturityScore")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class TargetLevelAchievement:
-    """The achievement decision and rationale for one target level."""
-
-    level: TargetLevel
-    order: int
-    is_hosted_adjacency: bool
-    achieved: bool
-    validation_ok: bool
-    satisfied_mandatory_domain_ids: tuple[ReferenceId, ...]
-    unmet_mandatory_domains: tuple[UnmetDomain, ...]
-    satisfied_gate_ids: tuple[ReferenceId, ...]
-    unsatisfied_gate_ids: tuple[ReferenceId, ...]
-    next_hard_gate_id: ReferenceId | None
-    blocking_dependency_ids: tuple[ReferenceId, ...]
-    active_blockers: tuple[ScopedBlocker, ...]
-    blocking_conflict_ids: tuple[ReferenceId, ...]
-    limitations: tuple[str, ...]
-    rationale: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.level, TargetLevel):
-            raise TypeError("level must be a TargetLevel")
-        if not isinstance(self.order, int) or isinstance(self.order, bool):
-            raise TypeError("order must be an int")
-        for name in ("is_hosted_adjacency", "achieved", "validation_ok"):
-            if not isinstance(getattr(self, name), bool):
-                raise TypeError(f"{name} must be a bool")
-        object.__setattr__(
-            self,
-            "satisfied_mandatory_domain_ids",
-            tuple(sorted((reference(d) for d in self.satisfied_mandatory_domain_ids), key=str)),
-        )
-        unmet = tuple(self.unmet_mandatory_domains)
-        if not all(isinstance(item, UnmetDomain) for item in unmet):
-            raise TypeError("unmet_mandatory_domains must contain UnmetDomain values")
-        object.__setattr__(
-            self,
-            "unmet_mandatory_domains",
-            tuple(sorted(unmet, key=lambda item: str(item.domain_id))),
-        )
-        object.__setattr__(
-            self,
-            "satisfied_gate_ids",
-            tuple(sorted((reference(g) for g in self.satisfied_gate_ids), key=str)),
-        )
-        object.__setattr__(
-            self,
-            "unsatisfied_gate_ids",
-            tuple(sorted((reference(g) for g in self.unsatisfied_gate_ids), key=str)),
-        )
-        if self.next_hard_gate_id is not None:
-            object.__setattr__(self, "next_hard_gate_id", reference(self.next_hard_gate_id))
-        object.__setattr__(
-            self,
-            "blocking_dependency_ids",
-            tuple(sorted((reference(g) for g in self.blocking_dependency_ids), key=str)),
-        )
-        blockers = tuple(self.active_blockers)
-        if not all(isinstance(item, ScopedBlocker) for item in blockers):
-            raise TypeError("active_blockers must contain ScopedBlocker values")
-        object.__setattr__(
-            self, "active_blockers", tuple(sorted(blockers, key=lambda item: item.id))
-        )
-        object.__setattr__(
-            self,
-            "blocking_conflict_ids",
-            tuple(sorted((reference(c) for c in self.blocking_conflict_ids), key=str)),
-        )
-        limitations = tuple(self.limitations)
-        if not all(isinstance(item, str) and item.strip() for item in limitations):
-            raise ValueError("limitations must be non-empty strings")
-        object.__setattr__(self, "limitations", limitations)
-        if not isinstance(self.rationale, str) or not self.rationale.strip():
-            raise ValueError("rationale must be a non-empty string")
-        # An achieved level cannot carry any unmet condition (internal invariant).
-        if self.achieved and (
-            self.unmet_mandatory_domains
-            or self.unsatisfied_gate_ids
-            or self.active_blockers
-            or self.blocking_conflict_ids
-            or not self.validation_ok
-        ):
-            raise ValueError("an achieved level cannot carry an unmet condition")
-
-
-@dataclass(frozen=True, slots=True)
-class TargetAchievementReport:
-    """All per-level achievement decisions, ordered T0 through T5."""
-
-    results: tuple[TargetLevelAchievement, ...]
-
-    def __post_init__(self) -> None:
-        results = tuple(self.results)
-        if not all(isinstance(item, TargetLevelAchievement) for item in results):
-            raise TypeError("results must contain TargetLevelAchievement values")
-        object.__setattr__(
-            self, "results", tuple(sorted(results, key=lambda item: item.order))
-        )
-
-    def result_for(self, level: TargetLevel) -> TargetLevelAchievement:
-        for result in self.results:
-            if result.level is level:
-                return result
-        raise KeyError(f"no achievement result for {level!r}")
-
-    def achieved_levels(self) -> tuple[TargetLevel, ...]:
-        return tuple(result.level for result in self.results if result.achieved)
-
-    def is_achieved(self, level: TargetLevel) -> bool:
-        return self.result_for(level).achieved
 
 
 def production_backend_blocker(

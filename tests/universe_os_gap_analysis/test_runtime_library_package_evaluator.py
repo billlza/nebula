@@ -61,8 +61,12 @@ def _record(
     origin: RevisionOrigin = RevisionOrigin.COMMITTED_REVISION,
     source_path: str = "spec/library_layers.md",
     limitations: tuple[str, ...] = (),
-    verification_state: VerificationState = VerificationState.NOT_RUN,
+    verification_state: VerificationState = VerificationState.VALIDATED,
+    capability_id: str | None = None,
+    target_level: TargetLevel | None = None,
 ) -> EvidenceRecord:
+    if (capability_id is None) != (target_level is None):
+        raise ValueError("capability_id and target_level must be supplied together")
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value, evidence_kind.value),
         claim_key=claim_key,
@@ -74,7 +78,10 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=EvidenceScope(
+            capability_ids=(reference(capability_id),) if capability_id else (),
+            target_levels=(target_level,) if target_level else (),
+        ),
         limitations=limitations,
         trust_assumptions=(),
         verification_state=verification_state,
@@ -99,6 +106,8 @@ class RuntimeAspectTests(unittest.TestCase):
                 claim="Hosted runtime services run on the host OS and C++ runtime header.",
                 status=EvidenceStatus.COMPILER_TOOLING_GA,
                 source_path="runtime/nebula_runtime.hpp",
+                capability_id=_HOSTED_RUNTIME,
+                target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
             )
         )
         result = evaluate_runtime_library_package(bundle)
@@ -134,6 +143,8 @@ class RuntimeAspectTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.SOURCE,
                 origin=RevisionOrigin.CURRENT_WORKTREE,
                 source_path="runtime/freestanding_panic.cpp",
+                capability_id=_PANIC,
+                target_level=TargetLevel.T2_FREESTANDING_SUBSTRATE,
             )
         )
         result = evaluate_runtime_library_package(bundle)
@@ -190,8 +201,11 @@ class StdAssessmentTests(unittest.TestCase):
                 ),
                 status=EvidenceStatus.BACKEND_SDK_GA,
                 evidence_kind=EvidenceKind.TEST_EXECUTION,
+                origin=RevisionOrigin.EXECUTION_ARTIFACT,
                 source_path="std/conformance.nb",
                 verification_state=VerificationState.VALIDATED,
+                capability_id=_STD,
+                target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
             )
         )
         result = evaluate_runtime_library_package(bundle)
@@ -299,6 +313,8 @@ class PackageFacetTests(unittest.TestCase):
                 claim="The package manifest (nebula.toml) is parsed and validated.",
                 status=EvidenceStatus.COMPILER_TOOLING_GA,
                 source_path="cli/manifest.cpp",
+                capability_id=_MANIFEST,
+                target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
             )
         )
         result = evaluate_runtime_library_package(bundle)

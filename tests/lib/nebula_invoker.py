@@ -52,6 +52,18 @@ def _normalize_windows_shell_environment(environment: dict[str, str]) -> None:
             environment[key] = _windows_interoperable_path(value)
 
 
+def _execution_environment(
+    extra_env: dict[str, str] | None,
+    removed_env: tuple[str, ...],
+) -> dict[str, str]:
+    environment = os.environ.copy()
+    for name in removed_env:
+        environment.pop(name, None)
+    if extra_env:
+        environment.update(extra_env)
+    return environment
+
+
 def _resolve_windows_bash() -> Path:
     candidate = shutil.which("bash.exe")
     if candidate is None:
@@ -171,6 +183,7 @@ def run_step(
     cwd: Path,
     timeout_sec: int = 120,
     extra_env: dict[str, str] | None = None,
+    removed_env: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     kind = step["kind"]
 
@@ -190,9 +203,7 @@ def run_step(
         raise InvocationError(f"unsupported step kind: {kind}")
 
     t0 = time.perf_counter()
-    env = os.environ.copy()
-    if extra_env:
-        env.update(extra_env)
+    env = _execution_environment(extra_env, removed_env)
     if shell_source is not None and _is_windows_host():
         _normalize_windows_shell_environment(env)
 

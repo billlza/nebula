@@ -88,6 +88,9 @@ See:
 - `docs/support_matrix.md`
 - `docs/app_platform_convergence.md`
 - `docs/universeos_convergence.md`
+- `docs/language_maturity_comparison.md`
+- `docs/universeos/input_architecture.md`
+- `docs/module_size_policy.md`
 - `docs/stability_policy.md`
 - `docs/official_package_tiering.md`
 - `docs/reverse_proxy_deployment.md`
@@ -356,6 +359,9 @@ included in Nebula's child-process diagnostics.
 
 This hosted path still mirrors remote exact-version packages into a local registry root before the
 core resolver runs; it widens the distribution/install contract, not the core resolver model.
+Package versions are canonical lowercase path identities matching
+`[0-9a-z][0-9a-z._+-]{0,127}`, so one textual version maps to one registry path on both
+case-sensitive and case-insensitive supported filesystems.
 
 Current 1.0 primary authoring story is small-to-medium CLI / system tools. `nebula run` supports
 argument pass-through via `--`, and CLI-oriented programs may use `fn main() -> Int` to return a

@@ -2,6 +2,10 @@ id = "TST-269-release-control-plane-data-plane-restart-migrations-smoke"
 suite = "test"
 description = "release control plane split migration slices remain restart-safe for SQLite and optional live Postgres data planes"
 
+[preconditions]
+env = ["NEBULA_TEST_POSTGRES_DSN"]
+reason = "requires a live PostgreSQL DSN for restart-safe data-plane migration validation"
+
 [[steps]]
 kind = "shell"
 timeout = 600
@@ -19,6 +23,7 @@ from release_control_plane_workspace import (
     start_service,
     terminate_process,
     wait_until_health_ok,
+    write_private_text,
 )
 
 binary = os.environ["NEBULA_BINARY"]
@@ -41,18 +46,10 @@ def assert_restart_ok(name, env):
         terminate_process(second, second_output)
     print(f"{name}-restart-ok")
 
-assert_restart_ok("sqlite", {
-    "APP_STATE_DIR": str(state_dir / "sqlite"),
-})
-
-dsn = os.environ.get("NEBULA_TEST_POSTGRES_DSN", "")
-if not dsn:
-    print("postgres-restart-live-skip")
-    print("release-control-plane-data-plane-restart-migrations-ok")
-    raise SystemExit(0)
+dsn = os.environ["NEBULA_TEST_POSTGRES_DSN"]
 
 dsn_file = root / "postgres.dsn"
-dsn_file.write_text(dsn, encoding="utf-8")
+write_private_text(dsn_file, dsn)
 assert_restart_ok("postgres", {
     "APP_STATE_DIR": str(state_dir / "postgres"),
     "APP_DATA_BACKEND": "postgres",

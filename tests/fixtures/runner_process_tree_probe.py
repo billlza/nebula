@@ -1354,7 +1354,7 @@ def _verify_structured_infrastructure_failure() -> int:
     if len(calls) != 1 or len(results) != 1:
         raise RuntimeError("runner continued after an injected infrastructure failure")
     result = results[0]
-    if result.get("status") != "failed" or result.get("rc") != 125:
+    if result.get("status") != "infrastructure_error" or result.get("rc") != 125:
         raise RuntimeError(f"infrastructure failure result was not forced to fail: {result!r}")
     if result.get("infrastructure_error") != "injected cleanup failure":
         raise RuntimeError(f"infrastructure failure context was lost: {result!r}")
@@ -1594,7 +1594,7 @@ def _verify_structured_infrastructure_failure() -> int:
             )
         boundary_result = boundary_results[0]
         if (
-            boundary_result.get("status") != "failed"
+            boundary_result.get("status") != "infrastructure_error"
             or boundary_result.get("rc") != 125
             or boundary not in str(boundary_result.get("infrastructure_error", ""))
         ):

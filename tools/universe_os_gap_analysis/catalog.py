@@ -6,6 +6,16 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Iterable
 
+from .catalog_types import (
+    CapabilityBoundary,
+    CapabilityDefinition,
+    ChecklistItemDefinition,
+    ConclusionEvidence,
+    EvidencePathNode,
+    InitialConclusion,
+    MaturityRubricEntry,
+    TargetLevelDefinition,
+)
 from .identifiers import StableId
 from .models import MaturityScore, TargetLevel
 
@@ -20,146 +30,6 @@ NON_ADDITIVE_MATURITY_STATEMENT = (
     "Capability maturity scores are non-additive ordinal values; they must not "
     "be summed, averaged, converted to percentages, or interpreted as schedule estimates."
 )
-
-
-class CapabilityBoundary(str, Enum):
-    """The ownership boundary that prevents hosted evidence leaking into OS work."""
-
-    HOSTED_ADJACENCY = "Hosted_Adjacency"
-    OS_SUBSTRATE = "OS_Substrate"
-
-
-@dataclass(frozen=True, slots=True)
-class TargetLevelDefinition:
-    level: TargetLevel
-    order: int
-    title: str
-    definition: str
-    boundary: CapabilityBoundary
-
-
-@dataclass(frozen=True, slots=True)
-class MaturityRubricEntry:
-    score: MaturityScore
-    meaning: str
-
-
-@dataclass(frozen=True, slots=True)
-class ChecklistItemDefinition:
-    id: StableId
-    capability_id: StableId
-    title: str
-    mandatory: bool = True
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "id", StableId(self.id))
-        object.__setattr__(self, "capability_id", StableId(self.capability_id))
-        if not self.title.strip():
-            raise ValueError("checklist title must not be empty")
-        if not isinstance(self.mandatory, bool):
-            raise TypeError("mandatory must be a bool")
-
-
-@dataclass(frozen=True, slots=True)
-class CapabilityDefinition:
-    id: StableId
-    name: str
-    target_level: TargetLevel
-    boundary: CapabilityBoundary
-    mandatory_for_target: bool
-    checklist: tuple[ChecklistItemDefinition, ...]
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "id", StableId(self.id))
-        if not self.name.strip():
-            raise ValueError("capability name must not be empty")
-        if not isinstance(self.target_level, TargetLevel):
-            raise TypeError("target_level must be a TargetLevel")
-        if not isinstance(self.boundary, CapabilityBoundary):
-            raise TypeError("boundary must be a CapabilityBoundary")
-        if not isinstance(self.mandatory_for_target, bool):
-            raise TypeError("mandatory_for_target must be a bool")
-        if not self.checklist:
-            raise ValueError("each capability must define checklist metadata")
-        if any(item.capability_id != self.id for item in self.checklist):
-            raise ValueError("checklist item capability references must match their owner")
-
-
-@dataclass(frozen=True, slots=True)
-class InitialConclusion:
-    id: StableId
-    text: str
-    requirement_ref: str
-    overturning_evidence: str
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "id", StableId(self.id))
-        for value in (self.text, self.requirement_ref, self.overturning_evidence):
-            if not value.strip():
-                raise ValueError("initial conclusion fields must not be empty")
-
-
-@dataclass(frozen=True, slots=True)
-class ConclusionEvidence:
-    """A normalized repository-evidence decision gating snapshot conclusions.
-
-    Defaults preserve the original constructor while making every qualification
-    explicit for collectors that need to reject plans, adjacent scope, or
-    otherwise unaccepted evidence.
-    """
-
-    conclusion_id: StableId
-    contradicts: bool
-    direct: bool
-    verified: bool
-    newer_than_snapshot: bool
-    repository_evidence: bool = True
-    accepted: bool = True
-    same_scope: bool = True
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "conclusion_id", StableId(self.conclusion_id))
-        for field_name in (
-            "contradicts",
-            "direct",
-            "verified",
-            "newer_than_snapshot",
-            "repository_evidence",
-            "accepted",
-            "same_scope",
-        ):
-            if not isinstance(getattr(self, field_name), bool):
-                raise TypeError(f"{field_name} must be a bool")
-
-    @property
-    def overturns(self) -> bool:
-        return all(
-            (
-                self.contradicts,
-                self.direct,
-                self.verified,
-                self.newer_than_snapshot,
-                self.repository_evidence,
-                self.accepted,
-                self.same_scope,
-            )
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class EvidencePathNode:
-    id: StableId
-    title: str
-    target_level: TargetLevel
-    dependency_ids: tuple[StableId, ...] = ()
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "id", StableId(self.id))
-        object.__setattr__(
-            self, "dependency_ids", tuple(StableId(value) for value in self.dependency_ids)
-        )
-        if not self.title.strip():
-            raise ValueError("evidence path title must not be empty")
 
 
 TARGET_LEVEL_DEFINITIONS = (

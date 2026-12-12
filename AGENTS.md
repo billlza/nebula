@@ -24,9 +24,10 @@ claim. UniverseOS is a staged future direction, not a current support promise.
 - Treat warnings as failures in strict builds. Fix the warning source instead of suppressing it.
 - Preserve user or generated changes you did not make unless the task explicitly asks to remove
   them.
-- Use a GPT-5.5 xhigh sub-agent for non-trivial Codex work when sub-agents are available, with a
-  bounded task and a disjoint write scope. If that exact sub-agent is unavailable, state that
-  explicitly before continuing.
+- Default to a single agent. When independent verification materially reduces uncertainty, use
+  GPT-6.3 Astra (`gpt-6.3-astra`) with `max` reasoning for a bounded task. Prefer read-only work
+  and keep any authorized write scopes disjoint. If that configuration is unavailable, say so
+  and continue without substituting a different model or reasoning level.
 
 ## Build And Test
 

@@ -55,8 +55,12 @@ def _record(
     evidence_kind: EvidenceKind = EvidenceKind.SPECIFICATION,
     origin: RevisionOrigin = RevisionOrigin.COMMITTED_REVISION,
     source_path: str = "docs/universeos/kernel_boundary.md",
-    verification_state: VerificationState = VerificationState.NOT_RUN,
+    verification_state: VerificationState = VerificationState.VALIDATED,
+    capability_id: str | None = None,
+    target_level: TargetLevel | None = None,
 ) -> EvidenceRecord:
+    if (capability_id is None) != (target_level is None):
+        raise ValueError("capability_id and target_level must be supplied together")
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value, evidence_kind.value),
         claim_key=claim_key,
@@ -68,7 +72,10 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=EvidenceScope(
+            capability_ids=(reference(capability_id),) if capability_id else (),
+            target_levels=(target_level,) if target_level else (),
+        ),
         limitations=(),
         trust_assumptions=(),
         verification_state=verification_state,
@@ -213,6 +220,8 @@ class DirectImplementationEvidenceTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.SOURCE,
                 origin=RevisionOrigin.CURRENT_WORKTREE,
                 source_path="kernel/mmu.nb",
+                capability_id=_HW_MMU,
+                target_level=TargetLevel.T3_BOOT_AND_KERNEL_FOUNDATION,
             )
         )
         result = evaluate_kernel_hardware_driver(bundle)

@@ -1,0 +1,102 @@
+id = "TST-343-release-control-plane-postgres-preflight"
+suite = "test"
+description = "Postgres data-plane startup rejects missing preview, authentication, and DSN configuration without requiring a live database"
+
+[[steps]]
+kind = "shell"
+timeout = 600
+run = """
+python3 - <<'PY'
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
+sys.path.insert(0, str(repo_root / "tests" / "lib"))
+from release_control_plane_workspace import (
+    build_service_binary,
+    copy_example,
+    fetch_workspace,
+)
+
+binary = os.environ["NEBULA_BINARY"]
+root = Path("work/release_control_plane_postgres_preflight")
+state_dir = root / "state"
+admin_token = "admin-postgres-preflight-token"
+writer_token = "writer-postgres-preflight-token"
+reader_token = "reader-postgres-preflight-token"
+worker_token = "worker-postgres-preflight-token"
+
+copy_example(repo_root, root)
+fetch_workspace(binary, root)
+service_binary = build_service_binary(binary, root)
+
+base_env = {
+    **os.environ,
+    "NEBULA_BIND_HOST": "127.0.0.1",
+    "NEBULA_PORT": "0",
+}
+
+checks = [
+    (
+        "missing-preview",
+        {
+            "APP_DATA_BACKEND": "postgres",
+            "APP_AUTH_REQUIRED": "1",
+            "APP_ADMIN_TOKEN": admin_token,
+            "APP_WRITE_TOKEN": writer_token,
+            "APP_READ_TOKEN": reader_token,
+            "APP_WORKER_TOKEN": worker_token,
+            "APP_POSTGRES_DSN": "postgresql://127.0.0.1:1/nebula_preview",
+        },
+        "startup preflight failed: APP_DATA_BACKEND=postgres requires APP_POSTGRES_PREVIEW=1",
+    ),
+    (
+        "missing-auth",
+        {
+            "APP_DATA_BACKEND": "postgres",
+            "APP_POSTGRES_PREVIEW": "1",
+            "APP_POSTGRES_DSN": "postgresql://127.0.0.1:1/nebula_preview",
+        },
+        "startup preflight failed: postgres preview requires APP_AUTH_REQUIRED=1",
+    ),
+    (
+        "missing-dsn",
+        {
+            "APP_DATA_BACKEND": "postgres",
+            "APP_POSTGRES_PREVIEW": "1",
+            "APP_AUTH_REQUIRED": "1",
+            "APP_ADMIN_TOKEN": admin_token,
+            "APP_WRITE_TOKEN": writer_token,
+            "APP_READ_TOKEN": reader_token,
+            "APP_WORKER_TOKEN": worker_token,
+        },
+        "startup preflight failed: postgres preview requires APP_POSTGRES_DSN or APP_POSTGRES_DSN_FILE",
+    ),
+]
+
+for name, extra_env, expected in checks:
+    result = subprocess.run(
+        [str(service_binary)],
+        capture_output=True,
+        text=True,
+        env={
+            **base_env,
+            "APP_STATE_DIR": str(state_dir / name),
+            **extra_env,
+        },
+        timeout=10,
+    )
+    print(result.stdout, end="")
+    print(result.stderr, end="")
+    if result.returncode == 0:
+        raise SystemExit(f"{name} preflight unexpectedly succeeded")
+    if expected not in result.stdout:
+        raise SystemExit(f"{name} preflight diagnostic missing: expected {expected!r}")
+
+print("release-control-plane-postgres-preflight-ok")
+PY
+"""
+expect_rc = 0
+expect_stdout_contains = ["release-control-plane-postgres-preflight-ok"]

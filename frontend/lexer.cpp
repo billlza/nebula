@@ -190,13 +190,16 @@ Token Lexer::lex_number() {
       }
       break;
     }
+    const char next = peek();
     if (!saw_digit) {
+      if (std::isalnum(static_cast<unsigned char>(next)) || next == '_') {
+        throw LexError("invalid digit in numeric literal", span_from(start));
+      }
       throw LexError("expected digit in numeric literal", span_from(start));
     }
     if (last_was_sep) {
       throw LexError("invalid numeric separator placement", span_from(start));
     }
-    const char next = peek();
     if (std::isalnum(static_cast<unsigned char>(next)) || next == '_') {
       throw LexError("invalid digit in numeric literal", span_from(start));
     }

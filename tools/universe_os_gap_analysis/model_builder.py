@@ -56,6 +56,11 @@ from typing import TYPE_CHECKING, Callable, Iterable, Sequence
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids an import cycle.
     from .manifest import ManifestBuilder
 
+from .assessment_model_builder import (
+    build_assessment_model,
+    canonical_reference_ids,
+)
+from .artifact_profile import validate_artifact_profile as _validate_artifact_profile
 from .models import (
     AssessmentModel,
     AssessmentRevision,
@@ -73,6 +78,7 @@ from .models import (
     ValidationFinding,
     ValidationResult,
 )
+from .publish_transaction import _atomic_commit
 from .validator import validate_assessment_model
 
 # --------------------------------------------------------------------------- #
@@ -84,103 +90,8 @@ RPT_DUPLICATE_ARTIFACT = "RPT-DUPLICATE-ARTIFACT"
 RPT_PARITY_FOREIGN_FACT = "RPT-PARITY-FOREIGN-FACT"
 RPT_PARITY_MISSING_PROJECTION = "RPT-PARITY-MISSING-PROJECTION"
 RPT_MANIFEST_FAILED = "RPT-MANIFEST-FAILED"
-
-
-def build_assessment_model(
-    *,
-    revision: AssessmentRevision,
-    source_inventory: Iterable[SourceInventoryEntry] = (),
-    evidence_records: Iterable[EvidenceRecord] = (),
-    conflicts: Iterable[EvidenceConflict] = (),
-    target_levels: Iterable[TargetLevel] | None = None,
-    domains: Iterable[CapabilityDomain] = (),
-    assessments: Iterable[CapabilityAssessment] = (),
-    gaps: Iterable[GapEntry] = (),
-    hard_gates: Iterable[HardGate] = (),
-    assumptions: Iterable[str] = (),
-    non_claims: Iterable[str] = (),
-    observed_conclusions: Iterable[ObservedConclusion] = (),
-    recommendations: Iterable[Recommendation] = (),
-    validate: bool = True,
-) -> AssessmentModel:
-    """Aggregate every assessment input into the single canonical model.
-
-    All inputs are the outputs of the earlier pipeline stages (Revision Binder,
-    Source Inventory, Evidence Collector/Claim Guard, evaluators, Hard-Gate
-    graph, maturity assessor, gap register, roadmap). This function merges them
-    into exactly one :class:`AssessmentModel` -- the one source of truth every
-    renderer must project from (Requirement 14.7).
-
-    When ``target_levels`` is omitted, the canonical six-level target model
-    (``T0``-``T5``) is used, since a publishable report must always present the
-    full hierarchy (Requirement 2.2, 14.1).
-
-    When ``validate`` is true (the default), the Task 10.1 validator is run and
-    its :class:`ValidationResult` is attached to ``model.validation`` so callers
-    can inspect the fail-closed findings without a second pass. Attaching the
-    result never changes what the validator sees: the validator ignores
-    ``model.validation`` entirely.
-    """
-
-    if not isinstance(revision, AssessmentRevision):
-        raise TypeError("revision must be an AssessmentRevision")
-
-    levels: tuple[TargetLevel, ...]
-    if target_levels is None:
-        levels = tuple(TargetLevel)
-    else:
-        levels = tuple(target_levels)
-
-    model = AssessmentModel(
-        revision=revision,
-        source_inventory=tuple(source_inventory),
-        evidence_records=tuple(evidence_records),
-        conflicts=tuple(conflicts),
-        target_levels=levels,
-        domains=tuple(domains),
-        assessments=tuple(assessments),
-        gaps=tuple(gaps),
-        hard_gates=tuple(hard_gates),
-        assumptions=tuple(assumptions),
-        non_claims=tuple(non_claims),
-        observed_conclusions=tuple(observed_conclusions),
-        recommendations=tuple(recommendations),
-    )
-
-    if not validate:
-        return model
-
-    result = validate_assessment_model(model)
-    return _with_validation(model, result)
-
-
-def canonical_reference_ids(model: AssessmentModel) -> frozenset[str]:
-    """Return every object identifier the canonical model actually defines.
-
-    An artifact may only reference identifiers in this set; anything else is a
-    "foreign fact" a renderer must never invent (Requirement 14.7). The set spans
-    the revision root, inventory entries, evidence records, conflicts, domains,
-    gaps, Hard-Gates, observed conclusions, and recommendations.
-    """
-
-    ids: set[str] = {str(model.revision.repository_root_id)}
-    for entry in model.source_inventory:
-        ids.add(str(entry.id))
-    for record in model.evidence_records:
-        ids.add(str(record.id))
-    for conflict in model.conflicts:
-        ids.add(str(conflict.id))
-    for domain in model.domains:
-        ids.add(str(domain.id))
-    for gap in model.gaps:
-        ids.add(str(gap.id))
-    for gate in model.hard_gates:
-        ids.add(str(gate.id))
-    for conclusion in model.observed_conclusions:
-        ids.add(str(conclusion.id))
-    for recommendation in model.recommendations:
-        ids.add(str(recommendation.id))
-    return frozenset(ids)
+_RPT_ARTIFACT_TOO_LARGE = "RPT-ARTIFACT-TOO-LARGE"
+_RPT_ARTIFACT_SET_TOO_LARGE = "RPT-ARTIFACT-SET-TOO-LARGE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +158,7 @@ def publish_assessment(
     *,
     output_dir: str | os.PathLike[str] | None = None,
     manifest_builder: "ManifestBuilder | None" = None,
+    pre_commit_check: Callable[[], None] | None = None,
 ) -> PublishResult:
     """Validate, render, parity-check, and atomically publish a model.
 
@@ -273,12 +185,22 @@ def publish_assessment(
        existing name, or references a foreign identifier fails the whole publish
        (``RPT-MANIFEST-FAILED`` / ``RPT-DUPLICATE-ARTIFACT`` /
        ``RPT-PARITY-FOREIGN-FACT``) and nothing is written.
+    3c. **Enforce the artifact profile.** The same per-file and whole-set byte
+       bounds used by final validation are checked before any commit.
     4. **Commit atomically.** Only once every check passes are the buffered bytes
-       written. When ``output_dir`` is given, artifacts are staged in a private
-       temporary directory and then moved into place, so a partially written or
-       "half-valid" report can never be left behind. When ``output_dir`` is
-       ``None`` the transaction is a dry run: artifacts are returned in memory and
-       nothing is written.
+       written. ``output_dir`` is a dedicated artifact root: a new complete
+       generation is staged, synced, and swapped as one directory while publishers
+       for the same root are serialized. A failed swap restores the complete prior
+       generation or leaves an explicit recoverable transaction. When
+       ``output_dir`` is ``None`` the transaction is a dry run: artifacts are
+       returned in memory and nothing is written.
+
+    When ``pre_commit_check`` is provided, it runs once after rendering,
+    parity-checking, and optional manifest construction are complete. For a
+    durable publish it runs under the output-root publication lock after staging
+    and syncing, but before the existing output is moved. For a dry run it runs
+    immediately before the successful result is returned. The hook must be
+    read-only. Any exception propagates unchanged and no output is changed.
 
     On any failure the function returns ``published=False`` and writes nothing;
     it never raises for a model/rendering/parity problem (every problem becomes a
@@ -416,10 +338,31 @@ def publish_assessment(
         seen_names.add(manifest.name)
         artifacts.append(manifest)
 
+    profile_violation = _validate_artifact_profile(artifacts)
+    if profile_violation is not None:
+        return PublishResult(
+            published=False,
+            validation=validation,
+            findings=(
+                _finding(
+                    _RPT_ARTIFACT_TOO_LARGE
+                    if profile_violation.scope == "artifact"
+                    else _RPT_ARTIFACT_SET_TOO_LARGE,
+                    ("14.1",),
+                    (profile_violation.artifact_name,),
+                ),
+            ),
+            artifacts=tuple(artifacts),
+        )
+
     # -- Step 4: commit atomically (or return in memory on a dry run). --------
     written: tuple[str, ...] = ()
     if output_dir is not None:
-        written = _atomic_commit(output_dir, artifacts)
+        written = _atomic_commit(
+            output_dir, artifacts, pre_commit_check=pre_commit_check
+        )
+    elif pre_commit_check is not None:
+        pre_commit_check()
 
     return PublishResult(
         published=True,
@@ -428,53 +371,6 @@ def publish_assessment(
         artifacts=tuple(artifacts),
         written_paths=written,
     )
-
-
-def _atomic_commit(
-    output_dir: str | os.PathLike[str], artifacts: Sequence[RenderedArtifact]
-) -> tuple[str, ...]:
-    """Write every artifact via a private staging directory, then move in place.
-
-    All artifacts are written to a temporary staging directory first; only after
-    every staged write succeeds are the files moved into ``output_dir``. If any
-    staged write fails, the staging directory is removed and ``output_dir`` is
-    left exactly as it was, so a prior valid assessment is never clobbered by a
-    partial one (Requirement 9.7, 14.1).
-    """
-
-    destination = Path(output_dir)
-    destination.mkdir(parents=True, exist_ok=True)
-
-    staging = Path(tempfile.mkdtemp(prefix=".assessment-staging-", dir=destination))
-    try:
-        for artifact in artifacts:
-            staged_path = staging / artifact.name
-            staged_path.parent.mkdir(parents=True, exist_ok=True)
-            staged_path.write_bytes(artifact.content)
-
-        written: list[str] = []
-        for artifact in artifacts:
-            staged_path = staging / artifact.name
-            final_path = destination / artifact.name
-            final_path.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(staged_path, final_path)
-            written.append(str(final_path))
-    except OSError:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-
-    return tuple(sorted(written))
-
-
-def _with_validation(
-    model: AssessmentModel, result: ValidationResult
-) -> AssessmentModel:
-    """Return a copy of ``model`` carrying ``result`` in its validation field."""
-
-    return dataclasses.replace(model, validation=result)
-
 
 def _finding(
     code: str,

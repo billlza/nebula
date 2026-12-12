@@ -14,11 +14,10 @@ tested without spawning a process.
 Execution policy (explicit and read-only by default):
 
 * No network access (``NETWORK_ENABLED`` is ``False``).
-* No external command execution (``EXTERNAL_COMMANDS_ENABLED`` is ``False`` and
-  the reused :class:`~tools.universe_os_gap_analysis.execution.ExecutionPolicy`
-  is *disabled* by default). Command execution is opt-in via an explicit local
-  allowlist only; the default pipeline never runs a command and therefore
-  produces no execution evidence.
+* No external command execution (``EXTERNAL_COMMANDS_ENABLED`` is ``False``).
+  The canonical pipeline rejects enabled execution policies until execution
+  artifacts have an atomic publication and structured-provenance boundary;
+  allowlisted execution remains available only through the standalone runner.
 * The repository is only ever read; the sole write target is the explicit
   ``--output-dir``, and even then only when the run is *not* a dry run and the
   whole publish transaction succeeds.
@@ -83,6 +82,37 @@ from .models import (
     SourceInventoryEntry,
     ValidationFinding,
 )
+from .pipeline_contract import (
+    DEFAULT_EVALUATORS,
+    DEFAULT_RENDERERS,
+    EXIT_OK,
+    EXIT_PIPELINE_ERROR,
+    EXIT_RENDER_PARITY_FAILED,
+    EXIT_REPOSITORY_DRIFT,
+    EXIT_VALIDATION_FAILED,
+    EXTERNAL_COMMANDS_ENABLED,
+    EvaluatorCallable,
+    EvaluatorOutput,
+    ModelAssembler,
+    NETWORK_ENABLED,
+    PIPELINE_STAGE_ORDER,
+    PipelineConfig,
+    PipelineContext,
+    PipelineResult,
+    STAGE_ADAPTER,
+    STAGE_ASSEMBLY,
+    STAGE_CLAIM_GUARD,
+    STAGE_CONFLICTS,
+    STAGE_EVALUATORS,
+    STAGE_EVIDENCE,
+    STAGE_INVENTORY,
+    STAGE_PUBLISH,
+    STAGE_REVISION,
+    StageOutcome,
+    read_only_execution_policy,
+)
+from .pipeline_revision import require_same_source_identity
+from .publication_workspace import publication_workspace
 from .revision import RevisionBinder, RevisionBindingError
 from .table_renderer import (
     render_capability_matrix_csv,
@@ -90,203 +120,6 @@ from .table_renderer import (
     render_gap_register_csv,
     render_gap_register_json,
 )
-
-# --------------------------------------------------------------------------- #
-# Explicit read-only execution policy.                                         #
-# --------------------------------------------------------------------------- #
-NETWORK_ENABLED = False
-EXTERNAL_COMMANDS_ENABLED = False
-
-
-def read_only_execution_policy() -> ExecutionPolicy:
-    """Return the explicit, disabled-by-default local execution policy.
-
-    The default pipeline never enables the network or runs a command; command
-    execution is opt-in only through an explicit local allowlist supplied on a
-    non-default :class:`ExecutionPolicy` (Requirement 1.4, 13.1).
-    """
-
-    return ExecutionPolicy()
-
-
-# --------------------------------------------------------------------------- #
-# Fail-closed exit codes.                                                      #
-# --------------------------------------------------------------------------- #
-EXIT_OK = 0
-EXIT_REPOSITORY_DRIFT = 3
-EXIT_PIPELINE_ERROR = 4
-EXIT_VALIDATION_FAILED = 5
-EXIT_RENDER_PARITY_FAILED = 6
-
-# Ordered stage names, used for deterministic reporting.
-STAGE_REVISION = "revision-binder"
-STAGE_INVENTORY = "source-inventory"
-STAGE_ADAPTER = "evidence-adapter"
-STAGE_EVIDENCE = "evidence-collector"
-STAGE_CONFLICTS = "conflict-detection"
-STAGE_CLAIM_GUARD = "claim-guard"
-STAGE_EVALUATORS = "evaluators"
-STAGE_ASSEMBLY = "model-assembly"
-STAGE_PUBLISH = "validate-and-publish"
-
-PIPELINE_STAGE_ORDER: tuple[str, ...] = (
-    STAGE_REVISION,
-    STAGE_INVENTORY,
-    STAGE_ADAPTER,
-    STAGE_EVIDENCE,
-    STAGE_CONFLICTS,
-    STAGE_CLAIM_GUARD,
-    STAGE_EVALUATORS,
-    STAGE_ASSEMBLY,
-    STAGE_PUBLISH,
-)
-
-# The full renderer set published from the single canonical model. Each renderer
-# maps the model to exactly one in-memory artifact; ``publish_assessment``
-# enforces cross-artifact reference parity before anything is written. The
-# digest-bound artifact manifest is not a plain renderer (it must digest the
-# other artifacts' bytes), so it is added by the publish transaction via
-# ``PipelineConfig.manifest_builder`` and committed atomically with this set.
-DEFAULT_RENDERERS: tuple[Renderer, ...] = (
-    render_assessment_json,
-    render_schema,
-    render_capability_matrix_csv,
-    render_capability_matrix_json,
-    render_gap_register_csv,
-    render_gap_register_json,
-    render_markdown,
-)
-
-
-@dataclass(frozen=True, slots=True)
-class EvaluatorOutput:
-    """A normalized evaluator result: the domains and gaps it produced.
-
-    Individual evaluators expose slightly different result shapes; the pipeline
-    normalizes each into this common projection so the model assembler can treat
-    every evaluator uniformly.
-    """
-
-    name: str
-    domains: tuple[CapabilityDomain, ...] = ()
-    gaps: tuple[GapEntry, ...] = ()
-
-
-# An evaluator adapter maps the shared evidence layers to a normalized output.
-EvaluatorCallable = Callable[[EvidenceBundle, GuardedEvidence], EvaluatorOutput]
-
-
-def _run_language_evaluator(
-    bundle: EvidenceBundle, guarded: GuardedEvidence
-) -> EvaluatorOutput:
-    draft = evaluate_language_type_system(bundle, guarded)
-    return EvaluatorOutput(
-        name="language-type-system",
-        domains=(draft.domain,),
-        gaps=tuple(draft.gaps),
-    )
-
-
-def _run_memory_evaluator(
-    bundle: EvidenceBundle, guarded: GuardedEvidence
-) -> EvaluatorOutput:
-    evaluation = evaluate_memory_concurrency_safety(bundle, guarded)
-    return EvaluatorOutput(
-        name="memory-concurrency-safety",
-        domains=tuple(draft.domain for draft in evaluation.domain_drafts),
-        gaps=tuple(evaluation.gaps),
-    )
-
-
-# The declarative evaluators wired into the default pipeline. Task 14.2 supplies
-# the remaining curated evaluators through a custom assembler.
-DEFAULT_EVALUATORS: tuple[EvaluatorCallable, ...] = (
-    _run_language_evaluator,
-    _run_memory_evaluator,
-)
-
-
-@dataclass(frozen=True, slots=True)
-class PipelineConfig:
-    """Immutable configuration for one pipeline run.
-
-    ``execution_policy`` defaults to the disabled, read-only policy; supplying an
-    enabled policy is the only way to opt into allowlisted local command
-    execution. ``renderers`` defaults to the full artifact set. ``evaluators`` is
-    the ordered set of declarative evaluators run against the shared evidence
-    layers.
-    """
-
-    repo_root: Path
-    output_dir: Path
-    dry_run: bool = False
-    execution_policy: ExecutionPolicy = field(default_factory=read_only_execution_policy)
-    renderers: tuple[Renderer, ...] = DEFAULT_RENDERERS
-    evaluators: tuple[EvaluatorCallable, ...] = DEFAULT_EVALUATORS
-    manifest_builder: ManifestBuilder | None = build_artifact_manifest
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "repo_root", Path(self.repo_root))
-        object.__setattr__(self, "output_dir", Path(self.output_dir))
-        if not isinstance(self.execution_policy, ExecutionPolicy):
-            raise TypeError("execution_policy must be an ExecutionPolicy")
-        object.__setattr__(self, "renderers", tuple(self.renderers))
-        object.__setattr__(self, "evaluators", tuple(self.evaluators))
-
-
-@dataclass(frozen=True, slots=True)
-class PipelineContext:
-    """Everything the deterministic stages produced, handed to the assembler."""
-
-    config: PipelineConfig
-    revision: AssessmentRevision
-    inventory: tuple[SourceInventoryEntry, ...]
-    adapter_bundle: AdapterBundle
-    evidence_bundle: EvidenceBundle
-    conflicts: tuple[EvidenceConflict, ...]
-    guarded: GuardedEvidence
-    evaluator_outputs: tuple[EvaluatorOutput, ...]
-    execution_evidence: tuple[ExecutionEvidence, ...] = ()
-
-
-# A model assembler turns the deterministic context into the canonical model.
-ModelAssembler = Callable[[PipelineContext], AssessmentModel]
-
-
-@dataclass(frozen=True, slots=True)
-class StageOutcome:
-    """The recorded result of one pipeline stage."""
-
-    name: str
-    status: str  # "ok" | "failed" | "skipped"
-    detail: str = ""
-    error_code: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class PipelineResult:
-    """The outcome of a full pipeline run.
-
-    ``exit_code`` is the fail-closed process exit code. ``published`` is true only
-    when the artifacts were committed (never true for a dry run). ``written_paths``
-    lists any files committed to disk (empty on a dry run or any failure).
-    """
-
-    exit_code: int
-    published: bool
-    dry_run: bool
-    stages: tuple[StageOutcome, ...]
-    revision: AssessmentRevision | None = None
-    model: AssessmentModel | None = None
-    publish_result: PublishResult | None = None
-    findings: tuple[ValidationFinding, ...] = ()
-    error_code: str | None = None
-    detail: str = ""
-    written_paths: tuple[str, ...] = ()
-
-    @property
-    def ok(self) -> bool:
-        return self.exit_code == EXIT_OK
 
 
 def default_model_assembler(context: PipelineContext) -> AssessmentModel:
@@ -351,11 +184,12 @@ def run_pipeline(
 
     repo_root = config.repo_root
     output_dir = config.output_dir
+    revision_exclusions = (output_dir, publication_workspace(output_dir))
     stages: list[StageOutcome] = []
 
     # -- Stage: Revision Binder (fail closed on drift / binding failure). ---- #
     try:
-        revision = RevisionBinder().bind(repo_root, (output_dir,))
+        revision = RevisionBinder().bind(repo_root, revision_exclusions)
     except RevisionBindingError as error:
         drift = error.code in {"REV-DRIFT", "REV-ROOT-DRIFT"}
         exit_code = EXIT_REPOSITORY_DRIFT if drift else EXIT_PIPELINE_ERROR
@@ -481,12 +315,20 @@ def run_pipeline(
     stages.append(StageOutcome(STAGE_ASSEMBLY, "ok"))
 
     # -- Stage: Validator + Renderers via the all-or-nothing publish gate. --- #
-    publish = publish_assessment(
-        model,
-        config.renderers,
-        output_dir=None if config.dry_run else output_dir,
-        manifest_builder=config.manifest_builder,
-    )
+    def verify_final_revision() -> None:
+        rebound = RevisionBinder().bind(repo_root, revision_exclusions)
+        require_same_source_identity(revision, rebound)
+
+    try:
+        publish = publish_assessment(
+            model,
+            config.renderers,
+            output_dir=None if config.dry_run else output_dir,
+            manifest_builder=config.manifest_builder,
+            pre_commit_check=verify_final_revision,
+        )
+    except RevisionBindingError as error:
+        return _revision_drift_failure(stages, error, revision, model, config)
     if not publish.published:
         if not publish.validation.valid:
             exit_code = EXIT_VALIDATION_FAILED
@@ -547,4 +389,27 @@ def _stage_failure(
         revision=revision,
         error_code=code,
         detail=f"{code}: {detail}",
+    )
+
+
+def _revision_drift_failure(
+    stages: list[StageOutcome],
+    error: RevisionBindingError,
+    revision: AssessmentRevision,
+    model: AssessmentModel,
+    config: PipelineConfig,
+) -> PipelineResult:
+    """Return the observable fail-closed result for the final revision barrier."""
+
+    stages.append(StageOutcome(STAGE_PUBLISH, "failed", error.message, error.code))
+    return PipelineResult(
+        exit_code=EXIT_REPOSITORY_DRIFT,
+        published=False,
+        dry_run=config.dry_run,
+        stages=tuple(stages),
+        revision=revision,
+        model=model,
+        error_code=error.code,
+        detail=f"{error.code}: {error.message}",
+        written_paths=(),
     )

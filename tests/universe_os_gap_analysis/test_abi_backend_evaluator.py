@@ -57,8 +57,12 @@ def _record(
     evidence_kind: EvidenceKind = EvidenceKind.SOURCE,
     origin: RevisionOrigin = RevisionOrigin.COMMITTED_REVISION,
     source_path: str = "spec/abi_layout.md",
-    verification_state: VerificationState = VerificationState.NOT_RUN,
+    verification_state: VerificationState = VerificationState.VALIDATED,
+    capability_id: str | None = None,
+    target_level: TargetLevel | None = None,
 ) -> EvidenceRecord:
+    if (capability_id is None) != (target_level is None):
+        raise ValueError("capability_id and target_level must be supplied together")
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value),
         claim_key=claim_key,
@@ -70,7 +74,10 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=EvidenceScope(
+            capability_ids=(reference(capability_id),) if capability_id else (),
+            target_levels=(target_level,) if target_level else (),
+        ),
         limitations=(),
         trust_assumptions=(),
         verification_state=verification_state,
@@ -127,6 +134,8 @@ class ScopeIsolationTests(unittest.TestCase):
                     status=EvidenceStatus.REPO_PREVIEW,
                     origin=RevisionOrigin.CURRENT_WORKTREE,
                     source_path="runtime/runtime_abi.hpp",
+                    capability_id=_RUNTIME,
+                    target_level=TargetLevel.T2_FREESTANDING_SUBSTRATE,
                 )
             )
         )
@@ -167,6 +176,8 @@ class PipelineStageTests(unittest.TestCase):
                     claim="The frontend parser and typechecker lower source to a typed AST.",
                     origin=RevisionOrigin.CURRENT_WORKTREE,
                     source_path="frontend/parser.cpp",
+                    capability_id=_FRONTEND,
+                    target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
                 )
             )
         )
@@ -206,6 +217,8 @@ class PipelineStageTests(unittest.TestCase):
                     status=EvidenceStatus.REPO_PREVIEW,
                     origin=RevisionOrigin.CURRENT_WORKTREE,
                     source_path="codegen/native_backend.cpp",
+                    capability_id=_NATIVE_CODEGEN,
+                    target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
                 )
             )
         )
@@ -267,6 +280,8 @@ class T1IndependenceTests(unittest.TestCase):
                     status=EvidenceStatus.REPO_PREVIEW,
                     origin=RevisionOrigin.CURRENT_WORKTREE,
                     source_path="docs/compiler_dependency_inventory.md",
+                    capability_id="capability-pipeline-bootstrap",
+                    target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
                 )
             )
         )
@@ -290,6 +305,8 @@ class T1IndependenceTests(unittest.TestCase):
                     status=EvidenceStatus.REPO_PREVIEW,
                     origin=RevisionOrigin.CURRENT_WORKTREE,
                     source_path="docs/bootstrap.md",
+                    capability_id="capability-pipeline-bootstrap",
+                    target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
                 )
             )
         )
@@ -310,6 +327,8 @@ class PrimitiveObjectWordingTests(unittest.TestCase):
                     origin=RevisionOrigin.EXECUTION_ARTIFACT,
                     source_path="tests/artifacts/bld-017.log",
                     verification_state=VerificationState.VALIDATED,
+                    capability_id="capability-hardware-lowlevel-primitives",
+                    target_level=TargetLevel.T2_FREESTANDING_SUBSTRATE,
                 )
             )
         )

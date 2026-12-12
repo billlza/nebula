@@ -65,8 +65,39 @@ Current 1.0 GA scope:
   - `[[native.generated_headers]]` with `out`, `template`, and `values`
 - registry resolution defaults to `<project-or-workspace>/.nebula/registry` and may be overridden
   with `NEBULA_REGISTRY_ROOT`
-- `publish` writes versioned package artifacts into that local registry; identical re-publish is
-  allowed, but changed contents under the same version are rejected unless `--force` is used
+- package and registry identities are portable single path components validated while loading the
+  manifest, before any filesystem access:
+  - `[package].name` and exact-version dependency keys match
+    `[a-z0-9][a-z0-9_-]{0,127}`
+  - `[package].version` matches `[0-9a-z][0-9a-z._+-]{0,127}`; lowercase canonicalization makes the
+    text-to-path mapping injective on supported case-sensitive and case-insensitive filesystems.
+    This is a transport identity contract, not a claim that every value is semantic-version syntax
+  - path, git, and installed dependency aliases match `[A-Za-z_][A-Za-z0-9_]{0,127}`; an installed
+    package target separately follows the package-name rule
+  - dot segments, separators, control bytes, percent escapes, trailing dots, Windows device names,
+    and manifests with more than 256 dependencies are rejected explicitly
+- `publish` writes versioned package artifacts into that local registry; a byte-identical bounded
+  tree re-publish is idempotent, while identity-matched content drift is rejected unless `--force`
+  is used
+- local publish snapshots are limited to 10,000 entries, 64 MiB per regular file, 256 MiB total,
+  and 1,024 encoded bytes per relative path; symbolic links, Windows reparse points, special files,
+  unstable reads, and trees beyond those limits fail explicitly
+- publishers serialize each exact package identity with a no-follow cross-process lock; staging and
+  forced-replacement backups are unique private siblings under the same registry root, and the old
+  complete tree is restored when the staged-tree install fails (cleanup or rollback uncertainty is
+  reported instead of being treated as success)
+- registry readers hold a shared lease while validating identity, manifest, the complete bounded
+  tree, and loaded build inputs; hosted artifact publication revalidates the captured file and tree
+  identities, so a post-load package replacement fails as concurrent modification
+- for readers using the registry lock protocol this is a process-level atomic-visibility and
+  rollback contract, not a crash/power-loss durability claim: the local registry transaction does
+  not currently fsync/FlushFileBuffers every staged file and directory generation before returning
+- private staging permissions/ACLs, exclusive no-follow file creation, and repeated plain-tree
+  validation protect transaction-owned contents inside a trusted registry namespace
+- the configured registry root, every writable ancestor of that root, and authority to rename or
+  replace its namespace are a trusted local-configuration boundary; private staging is not an OS
+  sandbox against the same OS principal, an administrator/root principal, or any actor that can
+  replace that namespace
 - hosted registry integration is shipped through the bundled registry helper:
   - release archives carry it under `tooling/registry`
   - install prefixes place it under `share/nebula/registry`
@@ -113,9 +144,16 @@ Current 1.0 GA scope:
 - experimental hosted `build` and build-enabled `run` publish generated source, artifact, metadata,
   optional C ABI header, and optional import library through one process-level transaction. Public
   destinations are locked in canonical owner-controlled parents; staged files are private, exact
-  protected-input digests are revalidated before publication, compiler-generated depfiles must
-  match the pre-compilation native-header closure, and a failed process-level commit is rolled back
-  without reporting success. On POSIX, the sealed output crosses one explicit signal checkpoint:
+  tool identities are content-revalidated at both boundaries of each bounded multi-unit compiler
+  or archiver batch, protected-input digests are revalidated before publication, and
+  compiler-generated depfiles must match the pre-compilation native-header closure. Re-hashing the
+  same large compiler between translation units is deliberately avoided; any successful batch with
+  identity drift fails before publication. Native dependency discovery and hosted compile/link each
+  share one 300000 ms monotonic operation budget across all child tools; translation units cannot
+  reset that budget. Confirmed exhaustion returns `124`, while a child that independently selects
+  `124` is diagnosed separately. Cleanup and final tool-identity revalidation still run after budget
+  exhaustion. A failed process-level commit is rolled back without
+  reporting success. On POSIX, the sealed output crosses one explicit signal checkpoint:
   an already-observed termination signal aborts before commit, while later delivery remains blocked
   until transaction cleanup completes. This is not a power-loss/SIGKILL atomic-set guarantee;
   linker-selected inputs, durable multi-file journaling, and startup recovery remain future work

@@ -4,4 +4,11 @@ command = "check"
 source = "fixtures/octal_integer_literals_invalid_digit.nb"
 args = ["--diag-format", "json"]
 expect_rc = 1
-expect_substrings = ["invalid digit in numeric literal"]
+
+[[expect_diag]]
+code = "NBL-PAR900"
+message = "invalid digit in numeric literal"
+severity = "error"
+stage = "build"
+category = "parser"
+risk = "high"

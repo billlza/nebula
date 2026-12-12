@@ -78,8 +78,10 @@ ResolverExceptionSetup take_injected_resolver_exception_setup() noexcept {
 
 namespace {
 
+#if !defined(_WIN32)
 constexpr std::size_t kQueryStreamLimitBytes = 64U * 1024U;
 constexpr std::uint32_t kQueryTimeoutMilliseconds = 5000U;
+#endif
 
 void append_detail(std::string &detail, std::string_view additional) {
   if (additional.empty())
@@ -96,6 +98,7 @@ FreestandingToolchainResolutionResult failure(FreestandingToolchainErrorCode cod
   return result;
 }
 
+#if !defined(_WIN32)
 std::string trim_ascii(std::string value) {
   const auto is_space = [](unsigned char byte) {
     return byte == static_cast<unsigned char>(' ') || byte == static_cast<unsigned char>('\t') ||
@@ -109,6 +112,7 @@ std::string trim_ascii(std::string value) {
     --last;
   return value.substr(first, last - first);
 }
+#endif
 
 void append_length_delimited(std::ostringstream &output, std::string_view key,
                              std::string_view value) {
@@ -144,6 +148,7 @@ bool revalidate_tool(const ResolvedToolIdentity &expected, std::string_view role
   return true;
 }
 
+#if !defined(_WIN32)
 struct QueryResult {
   std::optional<std::string> output;
   std::string detail;
@@ -167,12 +172,14 @@ private:
   CompilerTerminationSignalScope *signals_;
   bool active_ = true;
 };
+#endif
 
 void append_redelivery_suppressed(std::string &detail, std::string_view reason) {
   append_detail(detail, "original caller termination signal redelivery was suppressed because " +
                           std::string(reason));
 }
 
+#if !defined(_WIN32)
 void append_redelivery_disabled(std::string &detail, std::string_view reason) {
   append_detail(detail,
                 "caller termination signal redelivery is disabled because " + std::string(reason));
@@ -264,12 +271,10 @@ bool canonicalize_root(const std::filesystem::path &root, std::filesystem::path 
                    : "freestanding toolchain root is not a directory";
     return false;
   }
-#if !defined(_WIN32)
   if (!validate_owner_controlled_directory_chain(canonical, detail)) {
     detail = "freestanding toolchain root is outside the owner-controlled boundary: " + detail;
     return false;
   }
-#endif
   return true;
 }
 
@@ -288,14 +293,10 @@ bool resolve_identity(const std::filesystem::path &path, std::string_view role,
                    : std::string(role) + " is not a regular file";
     return false;
   }
-#if !defined(_WIN32)
   if (require_executable && !validate_owner_controlled_executable(canonical, detail)) {
     detail = std::string(role) + " is outside the owner-controlled boundary: " + detail;
     return false;
   }
-#else
-  (void)require_executable;
-#endif
   const FileDigestResult digest = sha256_file(canonical);
   if (!digest.ok()) {
     detail = "could not hash " + std::string(role) + ": " + digest.detail;
@@ -306,6 +307,7 @@ bool resolve_identity(const std::filesystem::path &path, std::string_view role,
   identity.sha256 = digest.value->sha256;
   return true;
 }
+#endif
 
 } // namespace
 

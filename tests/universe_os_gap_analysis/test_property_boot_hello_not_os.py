@@ -50,6 +50,7 @@ from tools.universe_os_gap_analysis.models import (
     MaturityScore,
     RevisionOrigin,
     SourceLocation,
+    TargetLevel,
     VerificationState,
 )
 
@@ -157,7 +158,12 @@ def _qemu_serial_hello_record() -> EvidenceRecord:
         origin=RevisionOrigin.CURRENT_WORKTREE,
         evidence_kind=EvidenceKind.SOURCE,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=EvidenceScope(
+            capability_ids=(
+                reference(stable_id("domain", "boot", "qemu-execution")),
+            ),
+            target_levels=(TargetLevel.T3_BOOT_AND_KERNEL_FOUNDATION,),
+        ),
         limitations=(),
         trust_assumptions=(),
         verification_state=VerificationState.VALIDATED,

@@ -1,0 +1,191 @@
+"""Core evidence candidate, bundle, status, and conflict models."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Mapping
+
+from .evidence_policy import IMPLEMENTED_STATUSES
+from .identifiers import RepositoryPath, reference, stable_id
+from .models import (
+    EvidenceConflict,
+    EvidenceKind,
+    EvidenceRecord,
+    EvidenceScope,
+    EvidenceStatus,
+    RevisionOrigin,
+    SourceLocation,
+    VerificationState,
+)
+from .public_api_compat import bind_public_function, bind_public_type
+
+
+_PUBLIC_MODULE = f"{__package__}.evidence"
+
+
+def decide_status(
+    *,
+    source_path: str | None,
+    plan_only: bool,
+    negative_claim: bool,
+    audited_absence: bool,
+    proposed_status: EvidenceStatus | None = None,
+) -> EvidenceStatus:
+    """Apply the fail-closed base status decision order."""
+
+    if proposed_status is not None and not isinstance(proposed_status, EvidenceStatus):
+        raise TypeError("proposed_status must be an EvidenceStatus or None")
+    if (
+        proposed_status is EvidenceStatus.UNSUPPORTED
+        and not (negative_claim or audited_absence)
+    ):
+        raise ValueError(
+            "Unsupported requires an explicit non-claim/negative gate or audited absence"
+        )
+    if source_path is None:
+        return EvidenceStatus.UNKNOWN
+    if plan_only:
+        return EvidenceStatus.PLANNED
+    if negative_claim or audited_absence:
+        return EvidenceStatus.UNSUPPORTED
+    return proposed_status if proposed_status is not None else EvidenceStatus.UNKNOWN
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ClaimInput:
+    """A normalized, pre-classification evidence candidate for one claim key."""
+
+    claim_key: str
+    claim: str
+    evidence_kind: EvidenceKind
+    origin: RevisionOrigin
+    source_path: str | None
+    location: SourceLocation | None = None
+    scope: EvidenceScope = field(default_factory=EvidenceScope)
+    proposed_status: EvidenceStatus | None = None
+    plan_only: bool = False
+    negative_claim: bool = False
+    audited_absence: bool = False
+    verification_state: VerificationState = VerificationState.NOT_RUN
+    limitations: tuple[str, ...] = ()
+    trust_assumptions: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.claim_key, str) or not self.claim_key.strip():
+            raise ValueError("claim_key must be a non-empty string")
+        if not isinstance(self.claim, str) or not self.claim.strip():
+            raise ValueError("claim must be a non-empty string")
+        if not isinstance(self.evidence_kind, EvidenceKind):
+            raise TypeError("evidence_kind must be an EvidenceKind")
+        if not isinstance(self.origin, RevisionOrigin):
+            raise TypeError("origin must be a RevisionOrigin")
+        if self.source_path is not None:
+            object.__setattr__(self, "source_path", RepositoryPath(self.source_path))
+        if self.location is not None and not isinstance(self.location, SourceLocation):
+            raise TypeError("location must be a SourceLocation or None")
+        if not isinstance(self.scope, EvidenceScope):
+            raise TypeError("scope must be an EvidenceScope")
+        if not isinstance(self.verification_state, VerificationState):
+            raise TypeError("verification_state must be a VerificationState")
+        for name in ("plan_only", "negative_claim", "audited_absence"):
+            if not isinstance(getattr(self, name), bool):
+                raise TypeError(f"{name} must be a bool")
+
+    @property
+    def status(self) -> EvidenceStatus:
+        return decide_status(
+            source_path=self.source_path,
+            plan_only=self.plan_only,
+            negative_claim=self.negative_claim,
+            audited_absence=self.audited_absence,
+            proposed_status=self.proposed_status,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceBundle:
+    """Deduplicated evidence records grouped by stable claim key."""
+
+    records: tuple[EvidenceRecord, ...]
+    by_claim_key: Mapping[str, tuple[EvidenceRecord, ...]]
+
+    def __post_init__(self) -> None:
+        records = tuple(self.records)
+        if not all(isinstance(item, EvidenceRecord) for item in records):
+            raise TypeError("records must contain EvidenceRecord values")
+        record_ids = tuple(str(item.id) for item in records)
+        if len(record_ids) != len(set(record_ids)):
+            raise ValueError("records must not contain duplicate evidence IDs")
+        object.__setattr__(self, "records", records)
+        object.__setattr__(self, "by_claim_key", dict(self.by_claim_key))
+
+    @property
+    def claim_keys(self) -> tuple[str, ...]:
+        return tuple(sorted(self.by_claim_key))
+
+    def records_for(self, claim_key: str) -> tuple[EvidenceRecord, ...]:
+        return self.by_claim_key.get(claim_key, ())
+
+
+def _claim_polarity(status: EvidenceStatus) -> str | None:
+    if status in IMPLEMENTED_STATUSES:
+        return "implemented"
+    if status is EvidenceStatus.PLANNED:
+        return "planned"
+    if status is EvidenceStatus.UNSUPPORTED:
+        return "unsupported"
+    return None
+
+
+class EvidenceConflictDetector:
+    """Detect incompatible claims without selecting a winning record."""
+
+    def detect(self, bundle: EvidenceBundle) -> tuple[EvidenceConflict, ...]:
+        if not isinstance(bundle, EvidenceBundle):
+            raise TypeError("bundle must be an EvidenceBundle")
+        conflicts: list[EvidenceConflict] = []
+        for claim_key in sorted(bundle.by_claim_key):
+            records = bundle.records_for(claim_key)
+            assertive = tuple(
+                record
+                for record in records
+                if _claim_polarity(record.status) is not None
+            )
+            polarities = {_claim_polarity(record.status) for record in assertive}
+            if len(polarities) >= 2:
+                conflicts.append(self._build_conflict(claim_key, assertive))
+        return tuple(sorted(conflicts, key=lambda conflict: str(conflict.id)))
+
+    @staticmethod
+    def _build_conflict(
+        claim_key: str, records: tuple[EvidenceRecord, ...]
+    ) -> EvidenceConflict:
+        return EvidenceConflict(
+            id=stable_id("conflict", claim_key),
+            claim_key=claim_key,
+            evidence_ids=tuple(reference(record.id) for record in records),
+            incompatible_values=tuple(record.status.value for record in records),
+            locations=tuple(record.location for record in records),
+            blocking=any(record.status in IMPLEMENTED_STATUSES for record in records),
+        )
+
+
+def detect_evidence_conflicts(bundle: EvidenceBundle) -> tuple[EvidenceConflict, ...]:
+    """Convenience API for lossless, order-independent conflict detection."""
+
+    return EvidenceConflictDetector().detect(bundle)
+
+
+for _public_type in (ClaimInput, EvidenceBundle, EvidenceConflictDetector):
+    bind_public_type(_public_type, _PUBLIC_MODULE)
+for _public_function in (decide_status, detect_evidence_conflicts):
+    bind_public_function(_public_function, _PUBLIC_MODULE)
+
+
+__all__ = [
+    "ClaimInput",
+    "EvidenceBundle",
+    "EvidenceConflictDetector",
+    "decide_status",
+    "detect_evidence_conflicts",
+]

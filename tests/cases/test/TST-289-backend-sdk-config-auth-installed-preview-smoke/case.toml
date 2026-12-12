@@ -2,6 +2,11 @@ id = "TST-289-backend-sdk-config-auth-installed-preview-smoke"
 suite = "test"
 description = "backend SDK ships nebula-config and nebula-auth as installed preview packages"
 
+[preconditions]
+platforms = ["linux"]
+architectures = ["x86_64"]
+reason = "requires the supported Linux x86_64 backend SDK installation target"
+
 [[steps]]
 kind = "shell"
 run = '''
@@ -9,14 +14,10 @@ python3 - <<'PY'
 import hashlib
 import json
 import os
-import platform
 import shutil
 import subprocess
 from pathlib import Path
 
-if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
-    print("backend-sdk-config-auth-install-skip-unsupported-host")
-    raise SystemExit(0)
 
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 root = Path("work/backend_sdk_config_auth_install")

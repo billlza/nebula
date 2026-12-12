@@ -75,6 +75,17 @@ set(NEBULA_CLI_SOURCES
   cli/parse.cpp
   cli/build_run.cpp
   cli/freestanding_object_system.cpp
+  cli/local_registry_file_io.cpp
+  cli/local_registry_filesystem.cpp
+  cli/local_registry_lock.cpp
+  cli/local_registry_source_copy.cpp
+  cli/local_registry_transaction.cpp
+  cli/local_registry_tree.cpp
+  cli/package_identity.cpp
+  cli/project_git_dependencies.cpp
+  cli/project_package_sources.cpp
+  cli/project_path_identity.cpp
+  cli/project_registry_access.cpp
   cli/project.cpp
   cli/tooling.cpp
   codegen/cpp_backend.cpp
@@ -179,6 +190,7 @@ add_library(nebula-cli-support STATIC
   cli/hosted_artifact_transaction.cpp
   cli/hosted_native_dependencies.cpp
   cli/hosted_object_workspace.cpp
+  cli/hosted_tool_batch.cpp
   cli/hosted_toolchain.cpp
   cli/freestanding_toolchain.cpp
   cli/log_value.cpp
@@ -257,260 +269,10 @@ nebula_enable_project_warnings(nebula-freestanding-support)
 nebula_enable_project_warnings(nebula-freestanding-transaction)
 nebula_enable_project_warnings(nebula-boot-contract)
 nebula_enable_project_warnings(nebula-protocol-abi-validator)
-
-find_package(Python3 COMPONENTS Interpreter REQUIRED)
-
-enable_testing()
-add_executable(nebula-freestanding-support-tests
-  tests/cpp/freestanding_support_test.cpp
-)
-target_include_directories(nebula-freestanding-support-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-freestanding-support-tests)
-target_link_libraries(nebula-freestanding-support-tests PRIVATE
-  nebula-cli-support
-  nebula-freestanding-support
-)
-add_test(
-  NAME nebula-freestanding-support-tests
-  COMMAND nebula-freestanding-support-tests
-)
-
-add_executable(nebula-protocol-abi-contract-tests
-  tests/cpp/protocol_abi_contract_test.cpp
-)
-target_include_directories(nebula-protocol-abi-contract-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-protocol-abi-contract-tests)
-target_link_libraries(nebula-protocol-abi-contract-tests PRIVATE
-  nebula-boot-contract
-  nebula-cli-support
-)
-add_test(
-  NAME nebula-protocol-abi-contract-tests
-  COMMAND nebula-protocol-abi-contract-tests
-)
-add_test(
-  NAME nebula-protocol-install-snapshot-tests
-  COMMAND ${CMAKE_COMMAND}
-          "-DNEBULA_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
-          "-DNEBULA_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/tests/protocol-install-snapshot"
-          "-DNEBULA_CMAKE_COMMAND=${CMAKE_COMMAND}"
-          "-DNEBULA_GENERATOR=${CMAKE_GENERATOR}"
-          -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/protocol_install_snapshot_test.cmake"
-)
-
-add_executable(nebula-artifact-metadata-tests
-  tests/cpp/artifact_metadata_test.cpp
-)
-target_include_directories(nebula-artifact-metadata-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-artifact-metadata-tests)
-target_link_libraries(nebula-artifact-metadata-tests PRIVATE nebula-cli-support)
-add_test(
-  NAME nebula-artifact-metadata-tests
-  COMMAND nebula-artifact-metadata-tests
-)
-
-add_executable(nebula-hosted-artifact-transaction-tests
-  tests/cpp/hosted_artifact_transaction_test.cpp
-  cli/artifact_digest.cpp
-  cli/artifact_metadata.cpp
-  cli/hosted_artifact_transaction.cpp
-  cli/path_security.cpp
-)
-target_include_directories(nebula-hosted-artifact-transaction-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-hosted-artifact-transaction-tests)
-target_compile_definitions(nebula-hosted-artifact-transaction-tests PRIVATE
-  NEBULA_HOSTED_ARTIFACT_TRANSACTION_TESTING=1
-)
-if(WIN32)
-  target_sources(nebula-hosted-artifact-transaction-tests PRIVATE
-    cli/windows_object_identity.cpp
-    cli/windows_private_security.cpp
-  )
-  target_link_libraries(nebula-hosted-artifact-transaction-tests PRIVATE advapi32)
+include(CTest)
+if(BUILD_TESTING)
+  include(cmake/NebulaTests.cmake)
 endif()
-add_test(
-  NAME nebula-hosted-artifact-transaction-tests
-  COMMAND nebula-hosted-artifact-transaction-tests
-)
-
-add_executable(nebula-runtime-result-tests
-  tests/cpp/runtime_result_test.cpp
-)
-target_include_directories(nebula-runtime-result-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-runtime-result-tests)
-add_test(
-  NAME nebula-runtime-result-tests
-  COMMAND nebula-runtime-result-tests
-)
-
-add_executable(nebula-host-process-tests
-  tests/cpp/host_process_test.cpp
-  cli/compiler_process.cpp
-  cli/host_process.cpp
-  cli/termination_signal.cpp
-)
-target_include_directories(nebula-host-process-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-host-process-tests)
-target_compile_definitions(nebula-host-process-tests PRIVATE
-  NEBULA_HOST_PROCESS_TESTING=1
-)
-add_test(
-  NAME nebula-host-process-tests
-  COMMAND nebula-host-process-tests
-)
-
-add_executable(nebula-hosted-toolchain-tests
-  tests/cpp/hosted_toolchain_test.cpp
-)
-target_include_directories(nebula-hosted-toolchain-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-hosted-toolchain-tests)
-target_link_libraries(nebula-hosted-toolchain-tests PRIVATE nebula-cli-support)
-add_test(
-  NAME nebula-hosted-toolchain-tests
-  COMMAND nebula-hosted-toolchain-tests
-)
-
-add_executable(nebula-hosted-native-dependencies-tests
-  tests/cpp/hosted_native_dependencies_test.cpp
-)
-target_include_directories(nebula-hosted-native-dependencies-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-hosted-native-dependencies-tests)
-target_link_libraries(nebula-hosted-native-dependencies-tests PRIVATE nebula-cli-support)
-add_test(
-  NAME nebula-hosted-native-dependencies-tests
-  COMMAND nebula-hosted-native-dependencies-tests
-)
-
-add_executable(nebula-hosted-object-workspace-tests
-  tests/cpp/hosted_object_workspace_test.cpp
-)
-target_include_directories(nebula-hosted-object-workspace-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-nebula_enable_project_warnings(nebula-hosted-object-workspace-tests)
-target_link_libraries(nebula-hosted-object-workspace-tests PRIVATE nebula-cli-support)
-add_test(
-  NAME nebula-hosted-object-workspace-tests
-  COMMAND nebula-hosted-object-workspace-tests
-)
-
-add_executable(nebula-verified-executable-lease-tests
-  tests/cpp/verified_executable_lease_test.cpp
-  cli/verified_executable_lease.cpp
-)
-target_include_directories(nebula-verified-executable-lease-tests PRIVATE
-  ${NEBULA_GENERATED_INCLUDE_DIR}
-)
-target_compile_definitions(nebula-verified-executable-lease-tests PRIVATE
-  NEBULA_VERIFIED_EXECUTABLE_LEASE_TESTING=1
-)
-nebula_enable_project_warnings(nebula-verified-executable-lease-tests)
-target_link_libraries(nebula-verified-executable-lease-tests PRIVATE nebula-cli-support)
-add_test(
-  NAME nebula-verified-executable-lease-tests
-  COMMAND nebula-verified-executable-lease-tests
-)
-
-if(UNIX)
-  add_executable(nebula-compiler-process-containment-tests
-    tests/cpp/compiler_process_containment_test.cpp
-    cli/compiler_process.cpp
-  )
-  target_include_directories(nebula-compiler-process-containment-tests PRIVATE
-    ${NEBULA_GENERATED_INCLUDE_DIR}
-  )
-  nebula_enable_project_warnings(nebula-compiler-process-containment-tests)
-  add_test(
-    NAME nebula-compiler-process-containment-tests
-    COMMAND nebula-compiler-process-containment-tests
-  )
-
-  add_executable(nebula-freestanding-transaction-tests
-    tests/cpp/freestanding_transaction_test.cpp
-  )
-  target_include_directories(nebula-freestanding-transaction-tests PRIVATE
-    ${NEBULA_GENERATED_INCLUDE_DIR}
-  )
-  target_link_libraries(nebula-freestanding-transaction-tests PRIVATE
-    nebula-freestanding-transaction
-  )
-  nebula_enable_project_warnings(nebula-freestanding-transaction-tests)
-  add_test(
-    NAME nebula-freestanding-transaction-tests
-    COMMAND nebula-freestanding-transaction-tests
-  )
-
-  add_executable(nebula-freestanding-toolchain-signal-tests
-    tests/cpp/freestanding_toolchain_signal_test.cpp
-    cli/artifact_digest.cpp
-    cli/artifact_metadata.cpp
-    cli/compiler_process.cpp
-    cli/elf_object.cpp
-    cli/freestanding_object.cpp
-    cli/freestanding_toolchain.cpp
-    cli/host_process.cpp
-    cli/log_value.cpp
-    cli/path_security.cpp
-    cli/termination_signal.cpp
-    cli/verified_executable_lease.cpp
-  )
-  target_include_directories(nebula-freestanding-toolchain-signal-tests PRIVATE
-    ${NEBULA_GENERATED_INCLUDE_DIR}
-  )
-  target_compile_definitions(nebula-freestanding-toolchain-signal-tests PRIVATE
-    NEBULA_FREESTANDING_TOOLCHAIN_TESTING=1
-    NEBULA_FREESTANDING_TRANSACTION_TESTING=1
-    NEBULA_VERIFIED_EXECUTABLE_LEASE_TESTING=1
-  )
-  nebula_enable_project_warnings(nebula-freestanding-toolchain-signal-tests)
-  add_test(
-    NAME nebula-freestanding-toolchain-signal-tests
-    COMMAND nebula-freestanding-toolchain-signal-tests
-  )
-
-  add_executable(nebula-termination-signal-tests
-    tests/cpp/termination_signal_test.cpp
-    cli/termination_signal.cpp
-  )
-  target_include_directories(nebula-termination-signal-tests PRIVATE
-    ${NEBULA_GENERATED_INCLUDE_DIR}
-  )
-  nebula_enable_project_warnings(nebula-termination-signal-tests)
-  add_test(
-    NAME nebula-termination-signal-tests
-    COMMAND nebula-termination-signal-tests
-  )
-endif()
-
-add_test(
-  NAME nebula-contract-tests
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run.py
-          --suite all
-          --report text
-          --binary $<TARGET_FILE:nebula>
-)
-
-add_custom_target(nebula-contract-tests
-  COMMAND ${CMAKE_CTEST_COMMAND} -R nebula-contract-tests --output-on-failure
-  DEPENDS nebula
-  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-)
 
 # Keep this before every install rule so a corrupted protocol snapshot fails
 # before the destination prefix is changed.

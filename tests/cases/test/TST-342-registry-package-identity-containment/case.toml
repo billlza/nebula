@@ -1,0 +1,35 @@
+id = "TST-342-registry-package-identity-containment"
+suite = "test"
+description = "Registry package identity is validated before it can influence a filesystem path."
+
+[[steps]]
+kind = "shell"
+run = "python3 - <<'PY'\nfrom pathlib import Path\n\nroot = Path('work')\nfor package, name, version in [\n    ('bad-name', '../escape', '1.0.0'),\n    ('bad-version', 'valid-pkg', '../escape'),\n    ('bad-version-case', 'valid-pkg', '1.0.0-RC1'),\n]:\n    package_root = root / package\n    (package_root / 'src').mkdir(parents=True, exist_ok=True)\n    (package_root / 'nebula.toml').write_text(\n        f'schema_version = 1\\n\\n[package]\\nname = \"{name}\"\\nversion = \"{version}\"\\nentry = \"src/lib.nb\"\\nsrc_dir = \"src\"\\n',\n        encoding='utf-8',\n    )\n    (package_root / 'src' / 'lib.nb').write_text('module lib\\n', encoding='utf-8')\n\napp = root / 'consumer'\nregistry_package = root / 'registry' / 'dep' / '1.0.0'\n(app / 'src').mkdir(parents=True, exist_ok=True)\n(registry_package / 'src').mkdir(parents=True, exist_ok=True)\n(app / 'nebula.toml').write_text(\n    'schema_version = 1\\n\\n[package]\\nname = \"consumer\"\\nversion = \"0.1.0\"\\nentry = \"src/main.nb\"\\nsrc_dir = \"src\"\\n\\n[dependencies]\\ndep = \"1.0.0\"\\n',\n    encoding='utf-8',\n)\n(app / 'src' / 'main.nb').write_text('module main\\n', encoding='utf-8')\n(registry_package / 'nebula.toml').write_text(\n    'schema_version = 1\\n\\n[package]\\nname = \"other\"\\nversion = \"1.0.0\"\\nentry = \"src/lib.nb\"\\nsrc_dir = \"src\"\\n',\n    encoding='utf-8',\n)\n(registry_package / 'src' / 'lib.nb').write_text('module lib\\n', encoding='utf-8')\nPY"
+
+[[steps]]
+kind = "shell"
+run = "NEBULA_REGISTRY_ROOT=\"$PWD/work/registry\" \"$NEBULA_BINARY\" publish work/bad-name"
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-MANIFEST-IDENTITY"]
+must_not_exist = ["work/escape"]
+
+[[steps]]
+kind = "shell"
+run = "NEBULA_REGISTRY_ROOT=\"$PWD/work/registry\" \"$NEBULA_BINARY\" publish work/bad-version"
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-MANIFEST-IDENTITY"]
+must_not_exist = ["work/registry/escape"]
+
+[[steps]]
+kind = "shell"
+run = "NEBULA_REGISTRY_ROOT=\"$PWD/work/registry\" \"$NEBULA_BINARY\" publish work/bad-version-case"
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-MANIFEST-IDENTITY"]
+must_not_exist = ["work/registry/valid-pkg/1.0.0-RC1"]
+
+[[steps]]
+kind = "shell"
+run = "NEBULA_REGISTRY_ROOT=\"$PWD/work/registry\" \"$NEBULA_BINARY\" fetch work/consumer"
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-DEP-REGISTRY-IDENTITY"]
+must_not_exist = ["work/consumer/nebula.lock"]

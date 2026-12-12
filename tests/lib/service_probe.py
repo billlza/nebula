@@ -587,11 +587,8 @@ def _print_process_output(stdout: str, stderr: str) -> None:
     print(stderr, end="" if not stderr or stderr.endswith("\n") else "\n")
 
 
-def terminate_process(
-    proc: LongLivedProcess,
-    output: ServiceProbeOutput,
-) -> None:
-    """Finish a captured service, preserving an active primary exception."""
+def terminate_process(proc: LongLivedProcess, output: ServiceProbeOutput) -> bool:
+    """Finish a service; preserve primary errors and report complete cleanup."""
 
     active_exception = sys.exception()
     try:
@@ -601,6 +598,8 @@ def terminate_process(
             raise
         active_exception.add_note(f"service cleanup failed: {exc}")
         _print_process_output(exc.stdout, exc.stderr)
+        return False
+    return True
 
 
 def fail_with_output(

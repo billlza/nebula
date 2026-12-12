@@ -90,15 +90,16 @@ _MANDATORY_TOPICS: tuple[str, ...] = (
 )
 
 
-def _oracle_present_tense(
-    status: EvidenceStatus, kind: EvidenceKind, origin: RevisionOrigin
-) -> bool:
+def _oracle_present_tense(record: EvidenceRecord) -> bool:
     """Requirement 13.1, derived independently from the implementation."""
 
     return (
-        status in _IMPLEMENTED_STATUSES
-        and kind in _DIRECT_IMPLEMENTATION_KINDS
-        and origin in _CURRENT_REVISION_ORIGINS
+        record.status in _IMPLEMENTED_STATUSES
+        and record.evidence_kind in _DIRECT_IMPLEMENTATION_KINDS
+        and record.origin in _CURRENT_REVISION_ORIGINS
+        and record.verification_state is VerificationState.VALIDATED
+        and bool(record.scope.capability_ids)
+        and bool(record.scope.target_levels)
     )
 
 
@@ -142,6 +143,11 @@ def _records(draw: st.DrawFn) -> EvidenceRecord:
     )
     source_path = draw(_paths) + draw(st.sampled_from([".md", ".nb", ".py", ".toml"]))
     scope = EvidenceScope(
+        capability_ids=(
+            (reference(stable_id("domain", "property-21", claim_key)),)
+            if draw(st.booleans())
+            else ()
+        ),
         target_levels=tuple(
             draw(
                 st.lists(
@@ -191,9 +197,10 @@ def test_present_tense_only_for_direct_current_revision_evidence(
     """Requirement 13.1 + 13.3: exercise the real Claim Guard wording gate.
 
     Present tense is permitted iff the record carries an implemented status via a
-    direct implementation/executable kind from a current-revision origin. The
-    guarded status must always equal the record's own status verbatim (never an
-    upgrade), and documentation/example evidence can never claim present tense.
+    direct implementation/executable kind from a current-revision origin, is
+    validated, and names both its capability and target scope. The guarded status
+    must always equal the record's own status verbatim (never an upgrade), and
+    documentation/example evidence can never claim present tense.
     """
 
     guarded = guard_evidence(_bundle(records))
@@ -202,9 +209,7 @@ def test_present_tense_only_for_direct_current_revision_evidence(
         claim = guarded.claim_for(record.id)
         assert claim is not None
 
-        expected = _oracle_present_tense(
-            record.status, record.evidence_kind, record.origin
-        )
+        expected = _oracle_present_tense(record)
         # 13.1: the real guard agrees with the independently derived oracle.
         assert claim.present_tense_permitted is expected
         # Present tense is emitted only when permitted (never fabricated).

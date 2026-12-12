@@ -4,7 +4,7 @@ This directory hosts the automated contract test system for Nebula CLI and diagn
 
 ## Quick start
 
-From repo root (`/Users/bill/Desktop/nebula/nebula`):
+Run these commands from the repository root.
 
 ```bash
 cmake -S . -B build
@@ -23,7 +23,7 @@ python3 tests/run.py --filter 'RUN-00[1-6]*' --keep-temp
 
 ## Harness entrypoint
 
-- `python3 /Users/bill/Desktop/nebula/nebula/tests/run.py`
+- `python3 tests/run.py`
 - Options:
   - `--suite all|check|build|run|test|bench|safety|abi`
   - `--filter <glob>`
@@ -31,6 +31,7 @@ python3 tests/run.py --filter 'RUN-00[1-6]*' --keep-temp
   - `--perf-json-out <path>` (non-gating performance summary)
   - `--perf-top <N>` (slowest-case rows in perf summary)
   - `--keep-temp`
+  - `--fail-on-skip` (make any declared precondition skip return a nonzero harness exit)
   - `--timeout <seconds>` (default per-step timeout; timed-out steps return `124`)
   - `--binary <path>` (optional override)
 
@@ -94,6 +95,34 @@ run = "echo '//touch' >> fixtures/smoke.nb"
 expect_rc = 0
 ```
 
+Case manifests are validated before filtering or execution. The schema is closed: unknown
+top-level, step, or diagnostic-matcher fields are errors, and scalar/list/table types must match
+the examples exactly (booleans are not accepted where integers are required). `id` and `suite`
+are required. Optional `description` and `tags = ["..."]` metadata are preserved by the loader.
+The diagnostic aliases `expect_diag`/`expect_diagnostics` and
+`forbid_diag`/`forbid_diagnostics` are individually supported, but both spellings of one alias
+must not appear in the same table. `source`, `must_exist[]`, and `must_not_exist[]` are portable
+sandbox-relative paths; absolute paths, backslash separators, empty segments, and `.`/`..`
+segments are rejected.
+
+Optional case-level preconditions are declarative and are evaluated before a sandbox or step is
+started:
+
+```toml
+[preconditions]
+platforms = ["linux", "macos"]
+architectures = ["arm64", "x86_64"]
+tools = ["git"]
+env = ["NEBULA_TEST_POSTGRES_DSN"]
+reason = "requires hosted PostgreSQL validation dependencies"
+```
+
+All declared categories are combined with AND semantics. `platforms` is an allowlist using
+`linux`, `macos`, or `windows`. `architectures` uses canonical `arm64` and `x86_64` names; host
+spellings such as `aarch64` and `amd64` are normalized before comparison. Every `tools` entry must
+resolve on `PATH`; every `env` entry must have a non-empty value. `reason` is mandatory and
+non-empty. A case is never skipped by parsing stdout or interpreting a return code.
+
 Supported assertion fields per step:
 
 - `expect_rc`
@@ -103,9 +132,24 @@ Supported assertion fields per step:
 - `forbid_stdout_contains[]`
 - `expect_stdout_regex[]`
 - `expect_diag[]` / `forbid_diag[]`
-  - match keys: `code`, `stage`, `severity`, `risk`, `category`, `predictive`, `confidence_min`, `confidence_max`
+  - common match keys: `code`, `message`, `stage`, `severity`, `risk`, `category`,
+    `predictive`, `confidence_min`, `confidence_max`, plus the machine-owner, warning taxonomy,
+    span, grouping, suggestion, and related-span fields emitted by the diagnostics contract
 - `require_diag_keys[]`
 - `must_exist[]` / `must_not_exist[]`
+
+Result statuses are fixed:
+
+- `passed`: every executed step assertion passed
+- `failed`: a product/test assertion failed
+- `skipped`: a declared precondition was unmet; `skip_reason` is always non-empty
+- `infrastructure_error`: the harness, process containment, sandbox, or cleanup failed; the return
+  code is nonzero, code `125` is reserved and cannot be accepted through `expect_rc`, and the suite
+  stops immediately
+
+Text, JSON, performance JSON, and JUnit preserve these distinctions. JUnit uses `<failure>`,
+`<skipped>`, and `<error>` respectively. Skips are non-gating by default; pass `--fail-on-skip` when
+hosted or release evidence requires every selected precondition to be satisfied.
 
 Shell step runtime environment:
 - `NEBULA_BINARY`: resolved nebula binary path from harness
@@ -141,7 +185,9 @@ Harness isolation contract:
 tests/
   run.py
   requirements.txt
+  harness/
   lib/
+  release/
   fixtures/
   cases/
     check/ build/ run/ test/ bench/ safety/ abi/
@@ -187,6 +233,14 @@ tests/
 - package-manager exact-version/path/workspace/local-registry publish coverage:
   `TST-020`, `TST-021`, `TST-024`, `TST-025`, `TST-032`, `TST-033`, `TST-034`, `TST-035`,
   `TST-036`, `TST-037`, `TST-038`, `TST-039`, `TST-040`
+- local-registry transaction targets:
+  `ctest -R nebula-local-registry-transaction-tests` exercises the real cross-process writer/shared
+  reader lock protocol, rollback/cleanup classification, atomic cooperating publication, and tree
+  budgets; `ctest -R nebula-local-registry-file-copy-tests` exercises native no-follow source
+  handles, bounded multi-chunk streaming, post-digest replacement/growth, POSIX symlink/FIFO
+  rejection, and distinct unsafe/limit/concurrent/I/O errors. These tests treat the configured
+  registry root, its writable ancestors, and namespace ownership as trusted local configuration;
+  they do not claim that private staging sandboxes an actor able to replace that namespace.
 - install/release smoke coverage:
   `TST-039`, `TST-040`, `TST-041`, `TST-042`
 - protocol install snapshot target: `ctest -R nebula-protocol-install-snapshot-tests` configures
@@ -217,6 +271,14 @@ tests/
   external `SIGINT`/`SIGTERM` cleanup with original signal exit semantics, no-replace transaction,
   concurrency, log escaping, hostile compiler-output types, rollback, failure cleanup, and the
   explicit Windows host-unsupported contract)
+  - on POSIX, the harness snapshots the selected Nebula test binary and prepares one owner-private
+    Clang root only when a selected case carries the `freestanding-toolchain` tag; macOS copies the
+    trusted Xcode compiler rather than mutating Homebrew, Linux copies the resolved trusted
+    `clang++`, and an explicit `NEBULA_FREESTANDING_TOOLCHAIN_ROOT` is never overwritten or
+    recursively cleaned; validation creates and removes only bounded private probe/lease files
+  - the current `x86_64-none-clang-cxx20-v4` probe intentionally needs no Clang resource tree
+    because it uses `-nostdinc`, `-nostdinc++`, and compile-only output; a command-schema expansion
+    must add an explicit validated resource closure instead of an implicit fallback
 - POSIX termination-scope unit target: `ctest -R nebula-termination-signal-tests` proves that a
   pending signal cannot bypass suppression before the transaction freeze, that later signals are
   handed to the caller only after cleanup, and that caller-blocked pending signals are preserved

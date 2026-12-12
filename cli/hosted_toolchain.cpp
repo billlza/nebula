@@ -170,12 +170,13 @@ struct ToolQueryResult {
 };
 
 ToolQueryResult
-run_bounded_tool_query(const std::vector<std::string> &arguments, std::string_view purpose,
+run_bounded_tool_query(const std::filesystem::path &execution_path,
+                       const std::vector<std::string> &arguments, std::string_view purpose,
                        const std::vector<HostEnvironmentOverride> &environment,
                        bool allow_empty_output = false,
                        CompilerTerminationSignalScope *termination_signals = nullptr) {
   HostProcessRequest request;
-  request.executable_path = arguments.front();
+  request.executable_path = execution_path;
   request.arguments = arguments;
   request.inherit_environment = false;
   request.environment_overrides = environment;
@@ -375,7 +376,8 @@ ExecutablePathResolutionResult resolve_executable_path(std::string_view command,
 }
 
 ToolResolutionResult
-resolve_executable_identity_at_path(const std::filesystem::path &executable, bool query_version,
+resolve_executable_identity_at_path(const std::filesystem::path &executable,
+                                    std::string_view logical_argv0, bool query_version,
                                     std::string_view role,
                                     const std::vector<HostEnvironmentOverride> &environment,
                                     CompilerTerminationSignalScope *termination_signals) {
@@ -388,7 +390,8 @@ resolve_executable_identity_at_path(const std::filesystem::path &executable, boo
 
   std::string version;
   if (query_version) {
-    ToolQueryResult query = run_bounded_tool_query({executable.string(), "--version"},
+    ToolQueryResult query = run_bounded_tool_query(executable,
+                                                   {std::string(logical_argv0), "--version"},
                                                    std::string(role) + " version query",
                                                    environment, false, termination_signals);
     if (!query.value.has_value()) {
@@ -412,11 +415,12 @@ resolve_executable_identity(std::string_view command, bool query_version, std::s
     result.detail = std::move(executable.detail);
     return result;
   }
-  return resolve_executable_identity_at_path(*executable.value, query_version, role, environment,
-                                             termination_signals);
+  return resolve_executable_identity_at_path(*executable.value, executable.value->string(),
+                                             query_version, role, environment, termination_signals);
 }
 
 ToolQueryResult probe_archiver_capability(const std::filesystem::path &compiler,
+                                          std::string_view compiler_argv0,
                                           std::string_view standard_flag,
                                           const std::filesystem::path &archiver,
                                           const std::vector<HostEnvironmentOverride> &environment,
@@ -456,7 +460,9 @@ ToolQueryResult probe_archiver_capability(const std::filesystem::path &compiler,
   }
 
   ToolQueryResult compilation = run_bounded_tool_query(
-    {compiler.string(), std::string(standard_flag), "-c", source.string(), "-o", member.string()},
+    compiler,
+    {std::string(compiler_argv0), std::string(standard_flag), "-c", source.string(), "-o",
+     member.string()},
     "host archiver object probe compilation", environment, true, termination_signals);
   if (!compilation.value.has_value())
     return fail_with_cleanup(std::move(compilation.detail));
@@ -474,8 +480,8 @@ ToolQueryResult probe_archiver_capability(const std::filesystem::path &compiler,
   }
 
   ToolQueryResult execution = run_bounded_tool_query(
-    {archiver.string(), "rcs", archive.string(), member.string()}, "host archiver capability probe",
-    environment, true, termination_signals);
+    archiver, {archiver.string(), "rcs", archive.string(), member.string()},
+    "host archiver capability probe", environment, true, termination_signals);
   if (!execution.value.has_value())
     return fail_with_cleanup(std::move(execution.detail));
   if (!execution.stdout_data.empty() || !execution.stderr_data.empty())
@@ -503,7 +509,7 @@ ToolQueryResult probe_archiver_capability(const std::filesystem::path &compiler,
   }
 
   ToolQueryResult members = run_bounded_tool_query(
-    {archiver.string(), "t", archive.string(), member.filename().string()},
+    archiver, {archiver.string(), "t", archive.string(), member.filename().string()},
     "host archiver member-list probe", environment, false, termination_signals);
   if (!members.value.has_value())
     return fail_with_cleanup(std::move(members.detail));
@@ -535,7 +541,8 @@ std::string ascii_lower(std::string value) {
 }
 
 std::optional<std::vector<ResolvedToolDependency>> resolve_compiler_dependencies(
-  const ResolvedToolIdentity &compiler, const std::vector<HostEnvironmentOverride> &environment,
+  const ResolvedToolIdentity &compiler, std::string_view compiler_argv0,
+  const std::vector<HostEnvironmentOverride> &environment,
   std::string &detail, CompilerTerminationSignalScope *termination_signals) {
   const std::string version = ascii_lower(compiler.version);
   std::vector<std::string_view> program_names;
@@ -555,7 +562,8 @@ std::optional<std::vector<ResolvedToolDependency>> resolve_compiler_dependencies
   dependencies.reserve(program_names.size());
   for (const std::string_view program_name : program_names) {
     ToolQueryResult query = run_bounded_tool_query(
-      {compiler.executable.string(), "-print-prog-name=" + std::string(program_name)},
+      compiler.executable,
+      {std::string(compiler_argv0), "-print-prog-name=" + std::string(program_name)},
       "compiler child-tool query for " + std::string(program_name), environment, false,
       termination_signals);
     if (!query.value.has_value()) {
@@ -581,7 +589,8 @@ bool valid_standard_flag(std::string_view flag) {
          flag.find_first_of(" \t\r\n") == std::string_view::npos;
 }
 
-ToolQueryResult probe_standard_flag(const std::filesystem::path &compiler, std::string_view flag,
+ToolQueryResult probe_standard_flag(const std::filesystem::path &compiler,
+                                    std::string_view compiler_argv0, std::string_view flag,
                                     const std::vector<HostEnvironmentOverride> &environment,
                                     CompilerTerminationSignalScope *termination_signals) {
 #if defined(_WIN32)
@@ -590,12 +599,15 @@ ToolQueryResult probe_standard_flag(const std::filesystem::path &compiler, std::
   constexpr std::string_view kNullDevice = "/dev/null";
 #endif
   return run_bounded_tool_query(
-    {compiler.string(), std::string(flag), "-x", "c++", "-fsyntax-only", std::string(kNullDevice)},
+    compiler,
+    {std::string(compiler_argv0), std::string(flag), "-x", "c++", "-fsyntax-only",
+     std::string(kNullDevice)},
     "C++ standard capability query", environment, true, termination_signals);
 }
 
 std::optional<std::string>
 select_standard_flag(const std::filesystem::path &compiler,
+                     std::string_view compiler_argv0,
                      const std::optional<std::string> &requested,
                      const std::vector<HostEnvironmentOverride> &environment, std::string &detail,
                      CompilerTerminationSignalScope *termination_signals) {
@@ -605,7 +617,7 @@ select_standard_flag(const std::filesystem::path &compiler,
       return std::nullopt;
     }
     ToolQueryResult probe =
-      probe_standard_flag(compiler, *requested, environment, termination_signals);
+      probe_standard_flag(compiler, compiler_argv0, *requested, environment, termination_signals);
     if (!probe.value.has_value()) {
       detail = "configured C++ standard flag is unsupported: " + probe.detail;
       return std::nullopt;
@@ -616,7 +628,7 @@ select_standard_flag(const std::filesystem::path &compiler,
   for (const std::string_view candidate :
        {std::string_view("-std=c++23"), std::string_view("-std=c++2b")}) {
     ToolQueryResult probe =
-      probe_standard_flag(compiler, candidate, environment, termination_signals);
+      probe_standard_flag(compiler, compiler_argv0, candidate, environment, termination_signals);
     if (probe.value.has_value())
       return std::string(candidate);
     if (!failures.empty())
@@ -665,61 +677,72 @@ HostedToolPathResolutionResult path_resolution_failure(HostedToolPathFailureKind
 
 bool same_hosted_tool_paths(const ResolvedHostedToolPaths &lhs,
                             const ResolvedHostedToolPaths &rhs) {
-  return lhs.compiler == rhs.compiler && lhs.archiver == rhs.archiver &&
-         lhs.nebula_executable == rhs.nebula_executable;
+  return lhs.compiler == rhs.compiler && lhs.compiler_argv0 == rhs.compiler_argv0 &&
+         lhs.archiver == rhs.archiver && lhs.nebula_executable == rhs.nebula_executable;
 }
 
 } // namespace
 
 struct HostedToolchainResolverAccess {
   static ResolvedHostedToolchain
-  create(ResolvedToolIdentity compiler, std::optional<ResolvedToolIdentity> archiver,
-         ResolvedToolIdentity nebula_executable, std::string target_triple,
-         std::string cxx_standard_flag, std::filesystem::path working_directory,
+  create(ResolvedToolIdentity compiler, std::string compiler_argv0,
+         std::optional<ResolvedToolIdentity> archiver, ResolvedToolIdentity nebula_executable,
+         std::string target_triple, std::string cxx_standard_flag,
+         std::filesystem::path working_directory,
          std::vector<ResolvedToolDependency> compiler_dependencies,
          std::vector<HostEnvironmentOverride> execution_environment, std::string environment_sha256,
          CompilerTerminationSignalScope *termination_signals) {
     return ResolvedHostedToolchain(
-      std::move(compiler), std::move(archiver), std::move(nebula_executable),
-      std::move(target_triple), std::move(cxx_standard_flag), std::move(working_directory),
-      std::move(compiler_dependencies), std::move(execution_environment),
-      std::move(environment_sha256), termination_signals);
+      std::move(compiler), std::move(compiler_argv0), std::move(archiver),
+      std::move(nebula_executable), std::move(target_triple), std::move(cxx_standard_flag),
+      std::move(working_directory), std::move(compiler_dependencies),
+      std::move(execution_environment), std::move(environment_sha256), termination_signals);
   }
 };
 
 ResolvedHostedToolchain::ResolvedHostedToolchain(
-  ResolvedToolIdentity compiler, std::optional<ResolvedToolIdentity> archiver,
-  ResolvedToolIdentity nebula_executable, std::string target_triple, std::string cxx_standard_flag,
-  std::filesystem::path working_directory,
+  ResolvedToolIdentity compiler, std::string compiler_argv0,
+  std::optional<ResolvedToolIdentity> archiver, ResolvedToolIdentity nebula_executable,
+  std::string target_triple, std::string cxx_standard_flag, std::filesystem::path working_directory,
   std::vector<ResolvedToolDependency> compiler_dependencies,
   std::vector<HostEnvironmentOverride> execution_environment, std::string environment_sha256,
   CompilerTerminationSignalScope *termination_signals)
-    : compiler_(std::move(compiler)), archiver_(std::move(archiver)),
-      nebula_executable_(std::move(nebula_executable)), target_triple_(std::move(target_triple)),
-      cxx_standard_flag_(std::move(cxx_standard_flag)),
+    : compiler_(std::move(compiler)), compiler_argv0_(std::move(compiler_argv0)),
+      archiver_(std::move(archiver)), nebula_executable_(std::move(nebula_executable)),
+      target_triple_(std::move(target_triple)), cxx_standard_flag_(std::move(cxx_standard_flag)),
       working_directory_(std::move(working_directory)),
       compiler_dependencies_(std::move(compiler_dependencies)),
       execution_environment_(std::move(execution_environment)),
       environment_sha256_(std::move(environment_sha256)),
       termination_signals_(termination_signals) {}
 
-HostProcessResult ResolvedHostedToolchain::execute(const std::vector<std::string> &arguments,
+HostProcessResult ResolvedHostedToolchain::execute(const std::filesystem::path &execution_path,
+                                                   const std::vector<std::string> &arguments,
                                                    std::uint32_t timeout_milliseconds) const {
   HostProcessResult failure;
   if (arguments.empty()) {
     failure.infrastructure_error = "resolved hosted tool execution requires logical argv[0]";
     return failure;
   }
-  const std::filesystem::path executable(arguments.front());
-  const bool is_compiler = executable == compiler_.executable;
-  const bool is_archiver = archiver_.has_value() && executable == archiver_->executable;
+  const bool is_compiler = execution_path == compiler_.executable;
+  const bool is_archiver = archiver_.has_value() && execution_path == archiver_->executable;
   if (!is_compiler && !is_archiver) {
     failure.infrastructure_error =
       "resolved hosted tool execution rejected an executable outside its bounded snapshot";
     return failure;
   }
+  if (is_compiler && arguments.front() != compiler_argv0_) {
+    failure.infrastructure_error =
+      "resolved hosted compiler execution requires its bound logical argv[0]";
+    return failure;
+  }
+  if (is_archiver && arguments.front() != archiver_->executable.string()) {
+    failure.infrastructure_error =
+      "resolved hosted archiver execution requires its canonical logical argv[0]";
+    return failure;
+  }
   HostProcessRequest request;
-  request.executable_path = executable;
+  request.executable_path = execution_path;
   request.arguments = arguments;
   request.inherit_environment = false;
   request.environment_overrides = execution_environment_;
@@ -769,8 +792,9 @@ bool ResolvedHostedToolchain::revalidate(std::string &detail) const {
 
 std::string ResolvedHostedToolchain::provenance_identity() const {
   std::ostringstream identity;
-  identity << "resolved-hosted-toolchain-v3\n";
+  identity << "resolved-hosted-toolchain-v4\n";
   append_length_delimited(identity, "compiler_path", compiler_.executable.generic_string());
+  append_length_delimited(identity, "compiler_argv0", compiler_argv0_);
   identity << "compiler_size=" << compiler_.size << '\n';
   identity << "compiler_sha256=" << compiler_.sha256 << '\n';
   append_length_delimited(identity, "compiler_version", compiler_.version);
@@ -854,8 +878,8 @@ HostedToolPathResolutionResult resolve_hosted_tool_paths(const HostedToolchainRe
   }
 
   HostedToolPathResolutionResult result;
-  result.value = ResolvedHostedToolPaths{std::move(*compiler.value), std::move(archiver),
-                                         std::move(*self.value)};
+  result.value = ResolvedHostedToolPaths{std::move(*compiler.value), std::move(compiler_command),
+                                         std::move(archiver), std::move(*self.value)};
   return result;
 }
 
@@ -869,21 +893,22 @@ resolve_hosted_toolchain_from_paths(const HostedToolchainRequest &request,
     return resolution_failure(std::move(environment.detail));
 
   ToolResolutionResult compiler = resolve_executable_identity_at_path(
-    paths.compiler, true, "host C++ compiler", environment.entries, request.termination_signals);
+    paths.compiler, paths.compiler_argv0, true, "host C++ compiler", environment.entries,
+    request.termination_signals);
   if (!compiler.value.has_value())
     return resolution_failure(std::move(compiler.detail));
 
   std::string dependency_detail;
   std::optional<std::vector<ResolvedToolDependency>> compiler_dependencies =
-    resolve_compiler_dependencies(*compiler.value, environment.entries, dependency_detail,
-                                  request.termination_signals);
+    resolve_compiler_dependencies(*compiler.value, paths.compiler_argv0, environment.entries,
+                                  dependency_detail, request.termination_signals);
   if (!compiler_dependencies.has_value()) {
     return resolution_failure(std::move(dependency_detail));
   }
 
   ToolQueryResult target = run_bounded_tool_query(
-    {compiler.value->executable.string(), "-dumpmachine"}, "compiler target-triple query",
-    environment.entries, false, request.termination_signals);
+    compiler.value->executable, {paths.compiler_argv0, "-dumpmachine"},
+    "compiler target-triple query", environment.entries, false, request.termination_signals);
   if (!target.value.has_value())
     return resolution_failure(std::move(target.detail));
   if (target.value->find_first_of(" \t\r\n") != std::string::npos ||
@@ -898,9 +923,9 @@ resolve_hosted_toolchain_from_paths(const HostedToolchainRequest &request,
       standard_override = configured;
   }
   std::string standard_detail;
-  std::optional<std::string> standard =
-    select_standard_flag(compiler.value->executable, standard_override, environment.entries,
-                         standard_detail, request.termination_signals);
+  std::optional<std::string> standard = select_standard_flag(
+    compiler.value->executable, paths.compiler_argv0, standard_override, environment.entries,
+    standard_detail, request.termination_signals);
   if (!standard.has_value())
     return resolution_failure(std::move(standard_detail));
 
@@ -910,7 +935,8 @@ resolve_hosted_toolchain_from_paths(const HostedToolchainRequest &request,
       return resolution_failure("hosted tool path preview omitted the required archiver");
     }
     ToolResolutionResult resolved_archiver = resolve_executable_identity_at_path(
-      *paths.archiver, false, "host archiver", environment.entries, request.termination_signals);
+      *paths.archiver, paths.archiver->string(), false, "host archiver", environment.entries,
+      request.termination_signals);
     if (!resolved_archiver.value.has_value()) {
       return resolution_failure(std::move(resolved_archiver.detail));
     }
@@ -931,7 +957,8 @@ resolve_hosted_toolchain_from_paths(const HostedToolchainRequest &request,
                                 pre_probe_detail);
     }
     ToolQueryResult capability = probe_archiver_capability(
-      compiler.value->executable, *standard, resolved_archiver.value->executable,
+      compiler.value->executable, paths.compiler_argv0, *standard,
+      resolved_archiver.value->executable,
       environment.entries, request.termination_signals);
     std::string post_probe_detail;
     const bool inputs_unchanged = revalidate_archiver_probe_inputs(post_probe_detail);
@@ -950,8 +977,10 @@ resolve_hosted_toolchain_from_paths(const HostedToolchainRequest &request,
   }
 
   ToolResolutionResult self =
-    resolve_executable_identity_at_path(paths.nebula_executable, false, "Nebula executable",
-                                        environment.entries, request.termination_signals);
+    resolve_executable_identity_at_path(paths.nebula_executable,
+                                        paths.nebula_executable.string(), false,
+                                        "Nebula executable", environment.entries,
+                                        request.termination_signals);
   if (!self.value.has_value())
     return resolution_failure(std::move(self.detail));
 
@@ -969,8 +998,8 @@ resolve_hosted_toolchain_from_paths(const HostedToolchainRequest &request,
   }
 
   ResolvedHostedToolchain resolved = HostedToolchainResolverAccess::create(
-    std::move(*compiler.value), std::move(archiver), std::move(*self.value),
-    std::move(*target.value), std::move(*standard), working_directory,
+    std::move(*compiler.value), paths.compiler_argv0, std::move(archiver),
+    std::move(*self.value), std::move(*target.value), std::move(*standard), working_directory,
     std::move(*compiler_dependencies), std::move(environment.entries),
     std::move(environment.sha256), request.termination_signals);
   std::string revalidation_detail;

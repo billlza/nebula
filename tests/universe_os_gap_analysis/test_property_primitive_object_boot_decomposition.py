@@ -51,6 +51,7 @@ from tools.universe_os_gap_analysis.models import (
     MaturityScore,
     RevisionOrigin,
     SourceLocation,
+    TargetLevel,
     VerificationState,
 )
 
@@ -96,13 +97,7 @@ _LINK_KEY = "deterministic-linked-elf"
 _MEDIA_KEY = "boot-media"
 _EXECUTION_KEY = "qemu-execution"
 _PRIMITIVE_OBJECT_KEY = "primitive-et-rel-object"
-
-# Statuses/kinds that assert current implementation (used by the gate_passed
-# oracle for the primitive-object finding).
-_DIRECT_KINDS: frozenset[EvidenceKind] = frozenset(
-    {EvidenceKind.SOURCE, EvidenceKind.TEST_EXECUTION, EvidenceKind.ARTIFACT}
-)
-
+_LOW_LEVEL_PRIMITIVES = "capability-hardware-lowlevel-primitives"
 
 def _oracle_forbidden_hits(text: str) -> tuple[str, ...]:
     """Independently recompute which forbidden terms occur in ``text``."""
@@ -116,9 +111,14 @@ def _oracle_gate_passed(records: tuple[EvidenceRecord, ...]) -> bool:
 
     for record in records:
         text = f"{record.claim_key}\n{record.claim}".lower()
-        if any(marker in text for marker in _PRIMITIVE_MARKERS) and (
-            record.verification_state is VerificationState.VALIDATED
-            or record.evidence_kind is EvidenceKind.TEST_EXECUTION
+        if (
+            any(marker in text for marker in _PRIMITIVE_MARKERS)
+            and record.evidence_kind
+            in {EvidenceKind.TEST_EXECUTION, EvidenceKind.ARTIFACT}
+            and record.verification_state is VerificationState.VALIDATED
+            and reference(_LOW_LEVEL_PRIMITIVES) in record.scope.capability_ids
+            and TargetLevel.T2_FREESTANDING_SUBSTRATE
+            in record.scope.target_levels
         ):
             return True
     return False
@@ -185,7 +185,14 @@ def _record(draw: st.DrawFn, *, primitive: bool | None = None) -> EvidenceRecord
         origin=origin,
         evidence_kind=kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=(
+            EvidenceScope(
+                capability_ids=(reference(_LOW_LEVEL_PRIMITIVES),),
+                target_levels=(TargetLevel.T2_FREESTANDING_SUBSTRATE,),
+            )
+            if make_primitive
+            else EvidenceScope()
+        ),
         limitations=(),
         trust_assumptions=(),
         verification_state=verification,

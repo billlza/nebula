@@ -4,6 +4,8 @@ import fnmatch
 from pathlib import Path
 from typing import Any
 
+from .case_schema import CaseSchemaError, validate_case_manifest
+
 try:
     import tomllib  # type: ignore[attr-defined]
 except ModuleNotFoundError:  # pragma: no cover
@@ -20,9 +22,12 @@ def _read_toml(path: Path) -> dict[str, Any]:
             "Python 3.11+ is required for tomllib. "
             "Install Python 3.11+ to run tests/run.py"
         )
-    with path.open("rb") as f:
-        data = tomllib.load(f)
-    if not isinstance(data, dict):
+    try:
+        with path.open("rb") as f:
+            data = tomllib.load(f)
+    except tomllib.TOMLDecodeError as exc:
+        raise CaseLoadError(f"{path}: invalid TOML: {exc}") from exc
+    if type(data) is not dict:
         raise CaseLoadError(f"{path}: expected table at top-level")
     return data
 
@@ -48,9 +53,13 @@ def _get_alias_value(raw: dict[str, Any],
     return default
 
 
-def _normalize_step(raw: dict[str, Any], case_default: dict[str, Any]) -> dict[str, Any]:
+def _normalize_step(
+    raw: dict[str, Any],
+    case_default: dict[str, Any],
+    context: str,
+) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    out["kind"] = str(raw.get("kind", "nebula"))
+    out["kind"] = raw.get("kind", "nebula")
 
     for key in ("command", "source"):
         if key in raw:
@@ -58,24 +67,21 @@ def _normalize_step(raw: dict[str, Any], case_default: dict[str, Any]) -> dict[s
         elif key in case_default:
             out[key] = case_default[key]
 
-    out["args"] = [str(x) for x in _as_list(raw.get("args", case_default.get("args", [])))]
-    out["expect_rc"] = int(raw.get("expect_rc", case_default.get("expect_rc", 0)))
+    out["args"] = list(_as_list(raw.get("args", case_default.get("args", []))))
+    out["expect_rc"] = raw.get("expect_rc", case_default.get("expect_rc", 0))
     timeout_value = raw.get("timeout", case_default.get("timeout"))
     if timeout_value is not None:
-        out["timeout"] = int(timeout_value)
+        out["timeout"] = timeout_value
 
-    out["expect_stdout_contains"] = [
-        str(x)
-        for x in _as_list(raw.get("expect_stdout_contains", case_default.get("expect_stdout_contains", [])))
-    ]
-    out["forbid_stdout_contains"] = [
-        str(x)
-        for x in _as_list(raw.get("forbid_stdout_contains", case_default.get("forbid_stdout_contains", [])))
-    ]
-    out["expect_stdout_regex"] = [
-        str(x)
-        for x in _as_list(raw.get("expect_stdout_regex", case_default.get("expect_stdout_regex", [])))
-    ]
+    out["expect_stdout_contains"] = list(
+        _as_list(raw.get("expect_stdout_contains", case_default.get("expect_stdout_contains", [])))
+    )
+    out["forbid_stdout_contains"] = list(
+        _as_list(raw.get("forbid_stdout_contains", case_default.get("forbid_stdout_contains", [])))
+    )
+    out["expect_stdout_regex"] = list(
+        _as_list(raw.get("expect_stdout_regex", case_default.get("expect_stdout_regex", [])))
+    )
 
     out["expect_diag"] = [
         dict(x)
@@ -89,47 +95,50 @@ def _normalize_step(raw: dict[str, Any], case_default: dict[str, Any]) -> dict[s
             _get_alias_value(raw, "forbid_diag", ("forbid_diagnostics",),
                              case_default.get("forbid_diag", [])))
     ]
-    out["require_diag_keys"] = [
-        str(x)
-        for x in _as_list(raw.get("require_diag_keys", case_default.get("require_diag_keys", [])))
-    ]
+    out["require_diag_keys"] = list(
+        _as_list(raw.get("require_diag_keys", case_default.get("require_diag_keys", [])))
+    )
 
-    out["must_exist"] = [
-        str(x) for x in _as_list(raw.get("must_exist", case_default.get("must_exist", [])))
-    ]
-    out["must_not_exist"] = [
-        str(x)
-        for x in _as_list(raw.get("must_not_exist", case_default.get("must_not_exist", [])))
-    ]
+    out["must_exist"] = list(
+        _as_list(raw.get("must_exist", case_default.get("must_exist", [])))
+    )
+    out["must_not_exist"] = list(
+        _as_list(raw.get("must_not_exist", case_default.get("must_not_exist", [])))
+    )
 
     if out["kind"] == "shell":
         run = raw.get("run")
         if not isinstance(run, str) or not run.strip():
-            raise CaseLoadError("shell step requires non-empty `run`")
+            raise CaseLoadError(f"{context}: shell step requires non-empty `run`")
         out["run"] = run
     elif out["kind"] == "nebula":
         cmd = out.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
-            raise CaseLoadError("nebula step requires `command`")
+            raise CaseLoadError(f"{context}: nebula step requires `command`")
         if cmd in {"check", "build", "run"}:
             src = out.get("source")
             if not isinstance(src, str) or not src.strip():
-                raise CaseLoadError(f"nebula {cmd} step requires `source`")
+                raise CaseLoadError(f"{context}: nebula {cmd} step requires `source`")
     else:
-        raise CaseLoadError(f"unsupported step kind: {out['kind']}")
+        raise CaseLoadError(f"{context}: unsupported step kind: {out['kind']}")
 
     return out
 
 
 def _normalize_case(path: Path, raw: dict[str, Any]) -> dict[str, Any]:
-    case_id = str(raw.get("id", path.parent.name))
-    suite = str(raw.get("suite", path.parent.parent.name))
+    try:
+        validate_case_manifest(path, raw)
+    except CaseSchemaError as exc:
+        raise CaseLoadError(str(exc)) from exc
+
+    case_id = raw["id"]
+    suite = raw["suite"]
 
     case_default = {
         "command": raw.get("command"),
         "source": raw.get("source"),
         "args": _as_list(raw.get("args", [])),
-        "expect_rc": int(raw.get("expect_rc", 0)),
+        "expect_rc": raw.get("expect_rc", 0),
         "timeout": raw.get("timeout"),
         "expect_stdout_contains": _as_list(raw.get("expect_stdout_contains", [])),
         "forbid_stdout_contains": _as_list(raw.get("forbid_stdout_contains", [])),
@@ -143,17 +152,23 @@ def _normalize_case(path: Path, raw: dict[str, Any]) -> dict[str, Any]:
 
     steps_raw = raw.get("steps")
     if steps_raw is None:
-        steps = [_normalize_step({}, case_default)]
+        steps = [_normalize_step({}, case_default, f"{path}: single-step shorthand")]
     else:
-        if not isinstance(steps_raw, list) or not steps_raw:
-            raise CaseLoadError("`steps` must be a non-empty list")
-        steps = [_normalize_step(dict(step), case_default) for step in steps_raw]
+        steps = [
+            _normalize_step(step, case_default, f"{path}: steps[{index}]")
+            for index, step in enumerate(steps_raw)
+        ]
 
     return {
         "id": case_id,
         "suite": suite,
         "path": str(path),
-        "tags": [str(x) for x in _as_list(raw.get("tags", []))],
+        "description": raw.get("description", ""),
+        "tags": list(_as_list(raw.get("tags", []))),
+        "preconditions": {
+            key: list(value) if isinstance(value, list) else value
+            for key, value in raw.get("preconditions", {}).items()
+        },
         "steps": steps,
     }
 

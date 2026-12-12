@@ -94,6 +94,24 @@ def require_success(result: subprocess.CompletedProcess[str], context: str) -> N
         raise SystemExit(f"{context} failed: rc={result.returncode}")
 
 
+def write_private_text(path: Path, value: str) -> None:
+    if not isinstance(value, str):
+        raise TypeError("private file content must be a string")
+    descriptor = os.open(
+        path,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        stat.S_IRUSR | stat.S_IWUSR,
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            descriptor = -1
+            handle.write(value)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+
+
 def _rewrite_path_dependencies(
     manifest_path: Path,
     replacements: dict[str, tuple[str, Path]],
@@ -135,6 +153,8 @@ def copy_example(repo_root: Path, dest: Path) -> None:
     elif dest.exists():
         shutil.rmtree(dest)
     shutil.copytree(repo_root / "examples" / "release_control_plane_workspace", dest)
+    for directory, _, _ in os.walk(dest):
+        Path(directory).chmod(stat.S_IRWXU)
 
     official_root = repo_root / "official"
     _rewrite_path_dependencies(
@@ -449,15 +469,15 @@ def _terminate_process_impl(
     return None
 
 
-def terminate_process(proc: ServiceProcess, output: ServiceOutput) -> None:
+def terminate_process(proc: ServiceProcess, output: ServiceOutput) -> bool:
     cleanup_error = _terminate_process_impl(proc, output)
     if cleanup_error is None:
-        return
+        return True
     active_exception = sys.exception()
     if active_exception is not None:
         active_exception.add_note(f"service cleanup failed: {cleanup_error}")
         _print_service_capture(cleanup_error.stdout, cleanup_error.stderr)
-        return
+        return False
     raise cleanup_error
 
 

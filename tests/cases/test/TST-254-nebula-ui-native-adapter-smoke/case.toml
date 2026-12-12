@@ -1,6 +1,10 @@
 id = "TST-254-nebula-ui-native-adapter-smoke"
 suite = "test"
 
+[preconditions]
+platforms = ["linux", "macos"]
+reason = "requires a supported native AppKit or GTK4 adapter host"
+
 [[steps]]
 kind = "shell"
 run = """
@@ -53,12 +57,10 @@ if system == 'darwin':
     require_markers(run.stdout, 'appkit')
 elif system == 'linux':
     if shutil.which('pkg-config') is None:
-        print('nebula-ui-gtk4-adapter-skip-missing-pkg-config')
-        raise SystemExit(0)
+        raise SystemExit('pkg-config is required for the GTK4 native adapter smoke')
     probe = subprocess.run(['pkg-config', '--exists', 'gtk4'], check=False)
     if probe.returncode != 0:
-        print('nebula-ui-gtk4-adapter-skip-missing-gtk4')
-        raise SystemExit(0)
+        raise SystemExit('GTK4 development metadata is required for the native adapter smoke')
     source = repo / 'official' / 'nebula-ui' / 'adapters' / 'gtk4' / 'minimal_window.cpp'
     out = work / 'nebula-ui-gtk4-smoke'
     flags = subprocess.check_output(['pkg-config', '--cflags', '--libs', 'gtk4'], text=True).split()
@@ -68,7 +70,7 @@ elif system == 'linux':
     print(run.stdout, end='')
     require_markers(run.stdout, 'gtk4')
 else:
-    print('nebula-ui-native-adapter-skip-unsupported-host')
+    raise SystemExit(f'unsupported native adapter host: {system}')
 PY
 """
 expect_rc = 0

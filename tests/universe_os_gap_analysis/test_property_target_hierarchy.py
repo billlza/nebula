@@ -137,7 +137,7 @@ def _record(
         scope=EvidenceScope(),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=VerificationState.VALIDATED,
     )
 
 

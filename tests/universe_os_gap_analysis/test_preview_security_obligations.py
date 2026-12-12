@@ -52,6 +52,10 @@ _SECURITY_MAINT = "capability-ecosystem-security-maintenance"
 _SBOM = "capability-release-sbom"
 _CRYPTO = "responsibility-app-crypto"
 _TLS = "responsibility-app-tls"
+_CLOSING_SCOPE = EvidenceScope(
+    capability_ids=(reference("capability-security-obligations"),),
+    target_levels=(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,),
+)
 
 
 def _record(
@@ -63,6 +67,8 @@ def _record(
     origin: RevisionOrigin = RevisionOrigin.COMMITTED_REVISION,
     source_path: str = "docs/official_package_tiering.md",
     limitations: tuple[str, ...] = (),
+    scope: EvidenceScope = EvidenceScope(),
+    verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value, origin.value),
@@ -75,10 +81,10 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=scope,
         limitations=limitations,
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -121,6 +127,8 @@ class NoPreviewSecuritySubjectTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.ARTIFACT,
                 origin=RevisionOrigin.COMMITTED_REVISION,
                 source_path=".github/workflows/release.yml",
+                scope=_CLOSING_SCOPE,
+                verification_state=VerificationState.VALIDATED,
             )
         )
         result = evaluate_preview_security_obligations(bundle)
@@ -210,6 +218,8 @@ class ObligationClosingTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.ARTIFACT,
                 origin=RevisionOrigin.COMMITTED_REVISION,
                 source_path=".github/workflows/release.yml",
+                scope=_CLOSING_SCOPE,
+                verification_state=VerificationState.VALIDATED,
             ),
         )
         result = evaluate_preview_security_obligations(bundle)
@@ -288,6 +298,8 @@ class ObligationClosingTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.ARTIFACT,
                 origin=RevisionOrigin.COMMITTED_REVISION,
                 source_path=".github/workflows/release.yml",
+                scope=_CLOSING_SCOPE,
+                verification_state=VerificationState.VALIDATED,
             ),
             _record(
                 claim_key="process:certification",
@@ -296,6 +308,8 @@ class ObligationClosingTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.ARTIFACT,
                 origin=RevisionOrigin.COMMITTED_REVISION,
                 source_path=".github/workflows/release.yml",
+                scope=_CLOSING_SCOPE,
+                verification_state=VerificationState.VALIDATED,
             ),
             _record(
                 claim_key="process:deployment",
@@ -304,6 +318,8 @@ class ObligationClosingTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.ARTIFACT,
                 origin=RevisionOrigin.COMMITTED_REVISION,
                 source_path=".github/workflows/release.yml",
+                scope=_CLOSING_SCOPE,
+                verification_state=VerificationState.VALIDATED,
             ),
             _record(
                 claim_key="process:vuln-response",
@@ -312,6 +328,8 @@ class ObligationClosingTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.ARTIFACT,
                 origin=RevisionOrigin.COMMITTED_REVISION,
                 source_path=".github/workflows/release.yml",
+                scope=_CLOSING_SCOPE,
+                verification_state=VerificationState.VALIDATED,
             ),
         )
         result = evaluate_preview_security_obligations(bundle)

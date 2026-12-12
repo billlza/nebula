@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -9,6 +11,22 @@ class SandboxCreationError(RuntimeError):
     def __init__(self, message: str, *, partial_path: Path | None = None):
         super().__init__(message)
         self.partial_path = partial_path
+
+
+def _remove_shared_write_permissions(root: Path) -> None:
+    """Keep copied fixtures executable while making their paths owner-controlled."""
+    for directory, directory_names, file_names in os.walk(root, followlinks=False):
+        paths = [Path(directory)]
+        paths.extend(Path(directory) / name for name in directory_names)
+        paths.extend(Path(directory) / name for name in file_names)
+        for path in paths:
+            state = path.stat(follow_symlinks=False)
+            if stat.S_ISLNK(state.st_mode):
+                continue
+            current_mode = stat.S_IMODE(state.st_mode)
+            hardened_mode = current_mode & ~(stat.S_IWGRP | stat.S_IWOTH)
+            if hardened_mode != current_mode:
+                path.chmod(hardened_mode)
 
 
 def make_case_sandbox(case_id: str, tests_root: Path) -> Path:
@@ -22,6 +40,7 @@ def make_case_sandbox(case_id: str, tests_root: Path) -> Path:
         fixtures_src = tests_root / "fixtures"
         fixtures_dst = base / "fixtures"
         shutil.copytree(fixtures_src, fixtures_dst, dirs_exist_ok=True)
+        _remove_shared_write_permissions(fixtures_dst)
 
         (base / "generated_cpp").mkdir(parents=True, exist_ok=True)
         (base / "artifacts").mkdir(parents=True, exist_ok=True)

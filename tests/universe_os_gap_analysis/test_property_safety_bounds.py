@@ -58,8 +58,8 @@ _OWNERSHIP = "capability-ownership-borrow-model"
 _SCHED = "capability-scheduler-independent-concurrency"
 _UNSAFE = "capability-unsafe-ffi-boundary"
 
-# Statuses / kinds / origins that DO license a present-tense current
-# implementation (must satisfy all three of the Claim Guard's conditions).
+# Statuses / kinds / origins used by records that also carry validated,
+# capability- and target-scoped evidence for a present-tense implementation.
 _IMPLEMENTED_STATUSES: tuple[EvidenceStatus, ...] = (
     EvidenceStatus.COMPILER_TOOLING_GA,
     EvidenceStatus.BACKEND_SDK_GA,
@@ -97,6 +97,8 @@ def _record(
     origin: RevisionOrigin,
     source_path: str,
     limitations: tuple[str, ...] = (),
+    scope: EvidenceScope = EvidenceScope(),
+    verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value, evidence_kind.value, origin.value),
@@ -109,10 +111,10 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=scope,
         limitations=limitations,
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -184,6 +186,11 @@ def _ownership_aspect(draw: st.DrawFn) -> tuple[list[EvidenceRecord], SafetyMode
             evidence_kind=draw(st.sampled_from(_DIRECT_KINDS)),
             origin=draw(st.sampled_from(_CURRENT_ORIGINS)),
             source_path="passes/borrow_checker.cpp",
+            scope=EvidenceScope(
+                capability_ids=(reference(_OWNERSHIP),),
+                target_levels=(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,),
+            ),
+            verification_state=VerificationState.VALIDATED,
         )
         return [record], SafetyModelStrength.NORMATIVE
 
@@ -280,6 +287,11 @@ def _concurrency_aspect(
             evidence_kind=draw(st.sampled_from(_DIRECT_KINDS)),
             origin=draw(st.sampled_from(_CURRENT_ORIGINS)),
             source_path="runtime/scheduler.cpp",
+            scope=EvidenceScope(
+                capability_ids=(reference(_SCHED),),
+                target_levels=(TargetLevel.T2_FREESTANDING_SUBSTRATE,),
+            ),
+            verification_state=VerificationState.VALIDATED,
         )
         return [record], ConcurrencyModelStrength.SCHEDULER_INDEPENDENT
 

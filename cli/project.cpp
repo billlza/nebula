@@ -1,7 +1,12 @@
 #include "project.hpp"
 #include "artifact_digest.hpp"
-#include "host_process.hpp"
-#include "tool_lookup.hpp"
+#include "local_registry_lock.hpp"
+#include "local_registry_transaction.hpp"
+#include "package_identity.hpp"
+#include "project_git_dependencies_internal.hpp"
+#include "project_package_sources_internal.hpp"
+#include "project_path_identity_internal.hpp"
+#include "project_registry_access_internal.hpp"
 
 #include "frontend/errors.hpp"
 #include "frontend/lexer.hpp"
@@ -10,7 +15,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -24,6 +28,19 @@
 
 namespace {
 
+using nebula::cli::project_detail::absolute_normalized;
+using nebula::cli::project_detail::acquire_locked_registry_read_leases;
+using nebula::cli::project_detail::acquire_registry_read_lease;
+using nebula::cli::project_detail::collect_package_source_files;
+using nebula::cli::project_detail::ensure_git_checkout;
+using nebula::cli::project_detail::git_head_revision;
+using nebula::cli::project_detail::lockfile_cache_root;
+using nebula::cli::project_detail::normalize_path_key;
+using nebula::cli::project_detail::path_is_within;
+using nebula::cli::project_detail::registry_root_for_manifest;
+using nebula::cli::project_detail::restore_missing_locked_git_checkouts;
+using nebula::cli::project_detail::validate_git_manifest_value;
+using nebula::cli::project_detail::validate_registry_identity_path;
 using nebula::frontend::Diagnostic;
 using nebula::frontend::DiagnosticRisk;
 using nebula::frontend::DiagnosticStage;
@@ -44,7 +61,8 @@ constexpr int kLockCacheSchemaVersion = 2;
 
 std::string trim(std::string_view text) {
   std::size_t start = 0;
-  while (start < text.size() && std::isspace(static_cast<unsigned char>(text[start]))) start += 1;
+  while (start < text.size() && std::isspace(static_cast<unsigned char>(text[start])))
+    start += 1;
   std::size_t end = text.size();
   while (end > start && std::isspace(static_cast<unsigned char>(text[end - 1]))) end -= 1;
   return std::string(text.substr(start, end - start));
@@ -64,32 +82,6 @@ bool read_text_file(const fs::path& path, std::string& out) {
   std::ifstream in(path);
   if (!in) return false;
   out.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  return true;
-}
-
-std::string normalize_path_key(const fs::path& path) {
-  std::error_code ec;
-  const fs::path canon = fs::weakly_canonical(path, ec);
-  return (ec ? path.lexically_normal() : canon.lexically_normal()).string();
-}
-
-fs::path absolute_normalized(const fs::path& path) {
-  std::error_code ec;
-  const fs::path canon = fs::weakly_canonical(path, ec);
-  return (ec ? fs::absolute(path) : canon).lexically_normal();
-}
-
-bool path_is_within(const fs::path& path, const fs::path& root) {
-  const fs::path normalized_path = absolute_normalized(path);
-  const fs::path normalized_root = absolute_normalized(root);
-  std::error_code ec;
-  const fs::path rel = fs::relative(normalized_path, normalized_root, ec);
-  if (ec) return false;
-  if (rel.empty()) return true;
-  for (const auto& part : rel) {
-    const std::string piece = part.string();
-    if (piece == "..") return false;
-  }
   return true;
 }
 
@@ -231,40 +223,6 @@ std::string stable_hash_string(const std::string& text) {
   std::ostringstream os;
   os << std::hex << h;
   return os.str();
-}
-
-std::optional<std::string> capture_command_output(const std::vector<std::string> &args,
-                                                  std::string &failure) {
-  failure.clear();
-  if (args.empty()) {
-    failure = "host command request was empty";
-    return std::nullopt;
-  }
-  const auto executable = find_executable_on_path(args.front());
-  if (!executable.has_value()) {
-    failure = "host command executable is unavailable";
-    return std::nullopt;
-  }
-
-  constexpr std::size_t kGitCaptureLimitBytes = 1024U * 1024U;
-  nebula::cli::HostProcessRequest request;
-  request.executable_path = *executable;
-  request.arguments = args;
-  request.stdout_mode = nebula::cli::HostProcessStreamMode::Capture;
-  request.stderr_mode = nebula::cli::HostProcessStreamMode::Discard;
-  request.max_stdout_bytes = kGitCaptureLimitBytes;
-  const nebula::cli::HostProcessResult result = nebula::cli::run_host_process(request);
-  std::string exit_error;
-  const int exit_code = nebula::cli::host_process_compatible_exit_code(result, exit_error);
-  if (!exit_error.empty()) {
-    failure = std::move(exit_error);
-    return std::nullopt;
-  }
-  if (exit_code != 0) {
-    failure = "host command exited with status " + std::to_string(exit_code);
-    return std::nullopt;
-  }
-  return trim(result.stdout_data);
 }
 
 std::optional<fs::path> resolve_root_manifest(const fs::path& input) {
@@ -448,149 +406,6 @@ std::string manifest_fingerprint(const PackageManifest& manifest) {
   return stable_hash_string(os.str());
 }
 
-fs::path default_registry_root_for_manifest(const fs::path& manifest_path) {
-  return manifest_path.parent_path() / ".nebula" / "registry";
-}
-
-[[maybe_unused]] fs::path registry_root_for_manifest(const fs::path& manifest_path) {
-  const char* registry_root_env = std::getenv("NEBULA_REGISTRY_ROOT");
-  if (registry_root_env != nullptr && *registry_root_env != '\0') {
-    return absolute_normalized(fs::path(registry_root_env));
-  }
-  return absolute_normalized(default_registry_root_for_manifest(manifest_path));
-}
-
-bool is_tracked_package_source(const fs::path& path) {
-  const std::string ext = path.extension().string();
-  return ext == ".nb" || ext == ".c" || ext == ".cc" || ext == ".cpp" || ext == ".cxx" ||
-         ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx";
-}
-
-std::vector<fs::path> collect_package_source_files(const LockedPackage &pkg,
-                                                   const PackageManifest &manifest,
-                                                   std::string *strict_error = nullptr) {
-  std::vector<fs::path> files;
-  std::set<std::string> seen;
-  auto record_error = [&](std::string detail) {
-    if (strict_error != nullptr && strict_error->empty()) {
-      *strict_error = std::move(detail);
-    }
-  };
-  auto add_file = [&](const fs::path& candidate) {
-    std::error_code ec;
-    const fs::file_status status = fs::symlink_status(candidate, ec);
-    const bool regular = strict_error == nullptr
-                           ? (!ec && fs::is_regular_file(candidate, ec) && !ec)
-                           : (!ec && fs::is_regular_file(status));
-    if (!regular) {
-      if (ec) {
-        record_error("failed to inspect package build input " + candidate.string() + ": " +
-                     ec.message());
-      } else if (fs::is_symlink(status)) {
-        record_error("package build input is a symbolic link: " + candidate.string());
-      } else {
-        record_error("package build input is not a regular file: " + candidate.string());
-      }
-      return;
-    }
-    const fs::path normalized = fs::absolute(candidate, ec).lexically_normal();
-    if (ec) {
-      record_error("failed to normalize package build input " + candidate.string() + ": " +
-                   ec.message());
-      return;
-    }
-    const std::string key = normalized.string();
-    if (!seen.insert(key).second) return;
-    files.push_back(normalized);
-  };
-  auto add_dir = [&](const fs::path &dir, bool include_all_regular_files = false) {
-    std::error_code dir_ec;
-    const fs::file_status root_status = fs::symlink_status(dir, dir_ec);
-    const bool directory = strict_error == nullptr
-                             ? (!dir_ec && fs::is_directory(dir, dir_ec) && !dir_ec)
-                             : (!dir_ec && fs::is_directory(root_status));
-    if (!directory) {
-      if (dir_ec) {
-        record_error("failed to inspect package source directory " + dir.string() + ": " +
-                     dir_ec.message());
-      } else if (fs::is_symlink(root_status)) {
-        record_error("package source directory is a symbolic link: " + dir.string());
-      } else {
-        record_error("package source directory is not a directory: " + dir.string());
-      }
-      return;
-    }
-    fs::recursive_directory_iterator iterator(dir, fs::directory_options::none, dir_ec);
-    const fs::recursive_directory_iterator end;
-    while (!dir_ec && iterator != end) {
-      const fs::path entry_path = iterator->path();
-      const fs::file_status entry_status = fs::symlink_status(entry_path, dir_ec);
-      if (dir_ec)
-        break;
-      if (fs::is_symlink(entry_status)) {
-        if (strict_error != nullptr) {
-          std::error_code target_error;
-          const bool target_is_directory = fs::is_directory(entry_path, target_error);
-          const bool tracked_source_link =
-            include_all_regular_files || is_tracked_package_source(entry_path);
-          if (target_error) {
-            record_error("failed to inspect symbolic-link target in package source tree " +
-                         entry_path.string() + ": " + target_error.message());
-            return;
-          }
-          if (target_is_directory || tracked_source_link) {
-            record_error("package build-input tree contains a symbolic link: " +
-                         entry_path.string());
-            return;
-          }
-        }
-        std::error_code regular_error;
-        if (fs::is_regular_file(entry_path, regular_error) && !regular_error &&
-            (include_all_regular_files || is_tracked_package_source(entry_path))) {
-          add_file(entry_path);
-        }
-      } else if (fs::is_regular_file(entry_status) &&
-                 (include_all_regular_files || is_tracked_package_source(entry_path))) {
-        add_file(entry_path);
-        if (strict_error != nullptr && !strict_error->empty())
-          return;
-      }
-      iterator.increment(dir_ec);
-    }
-    if (dir_ec) {
-      record_error("failed while enumerating package source directory " + dir.string() + ": " +
-                   dir_ec.message());
-    }
-  };
-
-  const fs::path src_root = manifest.src_dir.empty() ? pkg.root : (pkg.root / manifest.src_dir);
-  add_dir(src_root);
-
-  add_file(pkg.root / manifest.entry);
-  for (const auto &rel : manifest.host_cxx) {
-    add_file(pkg.root / rel);
-  }
-  for (const auto &rel : manifest.native.c_sources) {
-    add_file(pkg.root / rel);
-  }
-  for (const auto &rel : manifest.native.cxx_sources) {
-    add_file(pkg.root / rel);
-  }
-  for (const auto &rel : manifest.native.include_dirs)
-    add_dir(pkg.root / rel, true);
-  for (const auto& source : manifest.native.sources) {
-    add_file(pkg.root / source.path);
-    for (const auto &rel : source.include_dirs)
-      add_dir(pkg.root / rel, true);
-  }
-  for (const auto& header : manifest.native.generated_headers) add_file(pkg.root / header.template_path);
-
-  std::sort(files.begin(), files.end(), [](const fs::path& lhs, const fs::path& rhs) {
-    return lhs.generic_string() < rhs.generic_string();
-  });
-  return files;
-}
-
 std::string package_source_fingerprint(const LockedPackage& pkg, const PackageManifest& manifest) {
   std::ostringstream os;
   for (const auto& file : collect_package_source_files(pkg, manifest)) {
@@ -611,49 +426,166 @@ std::string package_source_fingerprint(const LockedPackage& pkg, const PackageMa
   return stable_hash_string(os.str());
 }
 
-std::vector<fs::path> collect_registry_integrity_files(const LockedPackage& pkg) {
-  std::vector<fs::path> files;
-  std::set<std::string> seen;
-  std::error_code ec;
-  if (!fs::exists(pkg.root, ec) || ec || !fs::is_directory(pkg.root, ec) || ec) return files;
+struct BoundedRegistryPackageFingerprint {
+  std::optional<nebula::cli::DirectoryTreeSnapshot> snapshot;
+  std::string source_fingerprint;
+  std::string integrity_fingerprint;
+  std::string detail;
 
-  for (const auto& entry : fs::recursive_directory_iterator(pkg.root, ec)) {
-    if (ec) break;
-    const fs::path rel = fs::relative(entry.path(), pkg.root, ec);
-    if (ec) {
-      ec.clear();
-      continue;
+  [[nodiscard]] bool ok() const noexcept {
+    return snapshot.has_value() && !source_fingerprint.empty() &&
+           !integrity_fingerprint.empty() && detail.empty();
+  }
+};
+
+using BoundedRegistryPackageFingerprintMap =
+    std::unordered_map<std::string, BoundedRegistryPackageFingerprint>;
+
+std::optional<std::string>
+stable_text_file_hash(const fs::path& path, const nebula::cli::FileDigest& expected,
+                      const nebula::cli::LocalRegistryTreeLimits& limits,
+                      std::string& detail) {
+  if (expected.size > limits.max_file_bytes) {
+    detail = "registry file exceeds the bounded per-file limit: " + path.string();
+    return std::nullopt;
+  }
+  std::ifstream input(path);
+  if (!input) {
+    detail = "failed to open bounded registry file: " + path.string();
+    return std::nullopt;
+  }
+  std::uint64_t hash = 1469598103934665603ULL;
+  std::uintmax_t bytes = 0U;
+  std::array<char, 64U * 1024U> buffer{};
+  while (input) {
+    input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    const std::streamsize count = input.gcount();
+    if (count <= 0)
+      break;
+    if (bytes > limits.max_file_bytes ||
+        static_cast<std::uintmax_t>(count) > limits.max_file_bytes - bytes) {
+      detail = "registry file grew beyond the bounded per-file limit while being read: " +
+               path.string();
+      return std::nullopt;
     }
-    bool skip = false;
-    for (const auto& part : rel) {
-      const std::string piece = part.string();
-      if (piece == ".git" || piece == ".nebula") {
-        skip = true;
-        break;
-      }
+    bytes += static_cast<std::uintmax_t>(count);
+    for (std::streamsize index = 0; index < count; ++index) {
+      hash ^= static_cast<std::uint64_t>(static_cast<unsigned char>(
+        buffer[static_cast<std::size_t>(index)]));
+      hash *= 1099511628211ULL;
     }
-    if (skip) {
-      if (entry.is_directory()) {
-        ec.clear();
-      }
-      continue;
-    }
-    if (!entry.is_regular_file()) continue;
-    if (rel.filename() == "nebula.lock") continue;
-    const fs::path normalized = absolute_normalized(entry.path());
-    if (!seen.insert(normalized.string()).second) continue;
-    files.push_back(normalized);
+  }
+  if (!input.eof()) {
+    detail = "failed while reading bounded registry file: " + path.string();
+    return std::nullopt;
+  }
+  const nebula::cli::FileDigestResult observed =
+      nebula::cli::sha256_file(path, limits.max_file_bytes);
+  if (!observed.ok() || *observed.value != expected) {
+    detail = observed.ok() ? "registry file changed after the bounded tree snapshot: " +
+                               path.string()
+                           : observed.detail;
+    return std::nullopt;
+  }
+  std::ostringstream encoded;
+  encoded << std::hex << hash;
+  detail.clear();
+  return encoded.str();
+}
+
+bool registry_integrity_file(const fs::path& relative) {
+  if (relative.filename() == "nebula.lock")
+    return false;
+  for (const fs::path& component : relative) {
+    if (component == ".git" || component == ".nebula")
+      return false;
+  }
+  return true;
+}
+
+BoundedRegistryPackageFingerprint
+bounded_registry_package_fingerprint(const LockedPackage& pkg,
+                                     const PackageManifest& manifest) {
+  BoundedRegistryPackageFingerprint result;
+  const nebula::cli::LocalRegistryTreeLimits limits;
+  nebula::cli::LocalRegistryTreeSnapshotResult first =
+      nebula::cli::snapshot_local_registry_tree(pkg.root, limits);
+  if (!first.ok()) {
+    result.detail = first.error.operation + ": " + first.error.detail;
+    return result;
+  }
+  std::unordered_map<std::string, nebula::cli::FileDigest> expected_files;
+  for (const nebula::cli::DirectoryTreeFileSnapshot& file : first.value->regular_files) {
+    expected_files.emplace(file.relative_path.generic_string(), file.content);
   }
 
-  std::sort(files.begin(), files.end(), [](const fs::path& lhs, const fs::path& rhs) {
-    return lhs.generic_string() < rhs.generic_string();
-  });
-  return files;
+  std::string collection_error;
+  const std::vector<fs::path> source_files =
+      collect_package_source_files(pkg, manifest, &collection_error);
+  if (!collection_error.empty()) {
+    result.detail = collection_error;
+    return result;
+  }
+  std::ostringstream source_identity;
+  for (const fs::path& file : source_files) {
+    const fs::path relative = file.lexically_relative(pkg.root);
+    const auto expected = expected_files.find(relative.generic_string());
+    if (relative.empty() || expected == expected_files.end()) {
+      result.detail = "registry source file is absent from its bounded tree snapshot: " +
+                      file.string();
+      return result;
+    }
+    const auto legacy_hash = stable_text_file_hash(file, expected->second, limits, result.detail);
+    if (!legacy_hash.has_value())
+      return result;
+    source_identity << "path=" << relative.generic_string() << "\n";
+    source_identity << "hash=" << *legacy_hash << "\n";
+  }
+  result.source_fingerprint = stable_hash_string(source_identity.str());
+
+  std::ostringstream integrity;
+  integrity << "name=" << pkg.name << "\n";
+  integrity << "version=" << pkg.version << "\n";
+  integrity << "source_kind=" << pkg.source_kind << "\n";
+  integrity << "source_hint=" << pkg.source_hint << "\n";
+  integrity << "resolved_rev=" << pkg.resolved_rev << "\n";
+  integrity << "manifest_hash=" << manifest_fingerprint(manifest) << "\n";
+  integrity << "source_fingerprint=" << result.source_fingerprint << "\n";
+  for (const nebula::cli::DirectoryTreeFileSnapshot& file : first.value->regular_files) {
+    if (!registry_integrity_file(file.relative_path))
+      continue;
+    const fs::path absolute = pkg.root / file.relative_path;
+    const auto legacy_hash = stable_text_file_hash(absolute, file.content, limits, result.detail);
+    if (!legacy_hash.has_value())
+      return result;
+    integrity << "registry_path=" << file.relative_path.generic_string() << "\n";
+    integrity << "registry_hash=" << *legacy_hash << "\n";
+  }
+  result.integrity_fingerprint = stable_hash_string(integrity.str());
+
+  nebula::cli::LocalRegistryTreeSnapshotResult second =
+      nebula::cli::snapshot_local_registry_tree(pkg.root, limits);
+  if (!second.ok()) {
+    result.detail = second.error.operation + ": " + second.error.detail;
+    return result;
+  }
+  if (first.value->content_sha256 != second.value->content_sha256) {
+    result.detail = "registry package tree changed while its bounded fingerprint was derived";
+    return result;
+  }
+  result.snapshot = std::move(*second.value);
+  result.detail.clear();
+  return result;
 }
 
 std::string package_integrity_fingerprint(const LockedPackage& pkg, const PackageManifest& manifest) {
   if (pkg.source_kind == "workspace") {
     return stable_hash_string("workspace\n" + manifest_fingerprint(manifest));
+  }
+  if (pkg.source_kind == "registry") {
+    const BoundedRegistryPackageFingerprint bounded =
+        bounded_registry_package_fingerprint(pkg, manifest);
+    return bounded.ok() ? bounded.integrity_fingerprint : std::string{};
   }
 
   std::ostringstream os;
@@ -667,21 +599,6 @@ std::string package_integrity_fingerprint(const LockedPackage& pkg, const Packag
   os << "manifest_hash=" << manifest_fingerprint(manifest) << "\n";
   os << "source_fingerprint=" << package_source_fingerprint(pkg, manifest) << "\n";
 
-  if (pkg.source_kind == "registry") {
-    for (const auto& file : collect_registry_integrity_files(pkg)) {
-      std::string text;
-      if (!read_text_file(file, text)) {
-        os << "missing=" << fs::relative(file, pkg.root).generic_string() << "\n";
-        continue;
-      }
-      std::error_code ec;
-      fs::path rel = fs::relative(file, pkg.root, ec);
-      if (ec) rel = file.filename();
-      os << "registry_path=" << rel.generic_string() << "\n";
-      os << "registry_hash=" << stable_hash_string(text) << "\n";
-    }
-  }
-
   return stable_hash_string(os.str());
 }
 
@@ -689,36 +606,12 @@ std::string package_lock_source_fingerprint(const LockedPackage& pkg, const Pack
   if (pkg.source_kind == "workspace") {
     return stable_hash_string("workspace-source\n" + manifest_fingerprint(manifest));
   }
+  if (pkg.source_kind == "registry") {
+    const BoundedRegistryPackageFingerprint bounded =
+        bounded_registry_package_fingerprint(pkg, manifest);
+    return bounded.ok() ? bounded.source_fingerprint : std::string{};
+  }
   return package_source_fingerprint(pkg, manifest);
-}
-
-std::string directory_tree_fingerprint(const fs::path& root) {
-  std::vector<fs::path> files;
-  std::error_code ec;
-  if (!fs::exists(root, ec) || ec) return {};
-  for (const auto& entry : fs::recursive_directory_iterator(root, ec)) {
-    if (ec) break;
-    if (!entry.is_regular_file()) continue;
-    files.push_back(entry.path());
-  }
-  std::sort(files.begin(), files.end(), [](const fs::path& lhs, const fs::path& rhs) {
-    return lhs.generic_string() < rhs.generic_string();
-  });
-
-  std::ostringstream os;
-  for (const auto& file : files) {
-    std::string text;
-    if (!read_text_file(file, text)) {
-      os << "missing=" << file.generic_string() << "\n";
-      continue;
-    }
-    std::error_code rel_ec;
-    fs::path rel = fs::relative(file, root, rel_ec);
-    if (rel_ec) rel = file.filename();
-    os << "path=" << rel.generic_string() << "\n";
-    os << "hash=" << stable_hash_string(text) << "\n";
-  }
-  return stable_hash_string(os.str());
 }
 
 std::string render_manifest_text(const PackageManifest& manifest) {
@@ -869,140 +762,6 @@ std::string render_publish_metadata(const PackageManifest& manifest,
   }
   out << "]\n";
   return out.str();
-}
-
-std::optional<std::string> git_head_revision(const fs::path &repo_root, std::string &failure) {
-  return capture_command_output({"git", "-C", repo_root.string(), "rev-parse", "HEAD"}, failure);
-}
-
-bool preflight_git_dependency_environment_impl(const ManifestDependency& dep,
-                                               std::vector<Diagnostic>& diags,
-                                               DiagnosticStage stage,
-                                               bool require_remote_probe,
-                                               std::string_view command_hint) {
-  const std::string command_text =
-      command_hint.empty() ? std::string("fetch/update") : std::string(command_hint);
-  if (!find_executable_on_path("git").has_value()) {
-    diags.push_back(make_cli_diag(
-        Severity::Error, "NBL-CLI-DEP-GIT-TOOL",
-        "git dependency support requires `git` on PATH", stage, DiagnosticRisk::High,
-        "nebula resolves git dependencies by invoking the host git executable",
-        "git dependencies cannot be fetched, updated, or pinned",
-        {"install git and retry nebula " + command_text,
-         "or replace the git dependency with a path/version source"}));
-    return false;
-  }
-
-  if (!require_remote_probe) return true;
-  std::string remote_probe_failure;
-  if (!capture_command_output({"git", "-c", "credential.interactive=never", "-c",
-                               "core.askPass=", "ls-remote", "--symref", dep.git, "HEAD"},
-                              remote_probe_failure)
-         .has_value()) {
-    diags.push_back(
-      make_cli_diag(Severity::Error, "NBL-CLI-DEP-GIT-REMOTE",
-                    "failed to reach git dependency source before checkout: " + dep.git, stage,
-                    DiagnosticRisk::High,
-                    "git ls-remote could not query the dependency source: " + remote_probe_failure,
-                    "dependency resolution cannot continue until the source is reachable",
-                    {"check network/auth access to the git remote before nebula " + command_text,
-                     "verify the git URL/path exists", "or remove the git dependency"}));
-    return false;
-  }
-  return true;
-}
-
-fs::path lockfile_cache_root(const fs::path& manifest_path) {
-  return manifest_path.parent_path() / ".nebula";
-}
-
-bool ensure_git_checkout(const ManifestDependency& dep,
-                         const fs::path& checkout_root,
-                         std::vector<Diagnostic>& diags,
-                         DiagnosticStage stage,
-                         bool refresh) {
-  const fs::path git_dir = checkout_root / ".git";
-  if (!preflight_git_dependency_environment_impl(
-          dep, diags, stage, !fs::exists(git_dir) || refresh, "fetch/update")) {
-    return false;
-  }
-  if (!fs::exists(git_dir)) {
-    fs::create_directories(checkout_root.parent_path());
-    if (run_command({"git", "clone", dep.git, checkout_root.string()}) != 0) {
-      diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-DEP-GIT-CLONE",
-          "failed to clone git dependency: " + dep.git, stage, DiagnosticRisk::High,
-          "git clone did not complete successfully", "dependency source is unavailable",
-          {"run nebula fetch again after fixing network/auth", "or remove the git dependency"}));
-      return false;
-    }
-  } else if (refresh) {
-    if (run_command({"git", "-C", checkout_root.string(), "fetch", "--all", "--tags", "--force"}) != 0) {
-      diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-DEP-GIT-FETCH",
-          "failed to refresh git dependency: " + dep.git, stage, DiagnosticRisk::High,
-          "git fetch did not complete successfully", "dependency revision may be stale",
-          {"run nebula update again after fixing network/auth"}));
-      return false;
-    }
-  }
-
-  if (!dep.rev.empty()) {
-    if (run_command({"git", "-C", checkout_root.string(), "checkout", "--force", dep.rev}) != 0) {
-      diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-DEP-GIT-REV",
-          "failed to checkout git dependency revision: " + dep.rev, stage, DiagnosticRisk::High,
-          "requested git revision was not available", "dependency source cannot be pinned",
-          {"verify rev/tag/branch exists", "or refresh with nebula update"}));
-      return false;
-    }
-  }
-
-  return true;
-}
-
-std::optional<ManifestDependency> locked_git_dependency_from_package(const LockedPackage& pkg) {
-  ManifestDependency dep;
-  dep.alias = pkg.name;
-  dep.kind = ManifestDependencyKind::Git;
-  if (!pkg.git_url.empty()) {
-    dep.git = pkg.git_url;
-    dep.rev = pkg.resolved_rev.empty() ? pkg.git_requested_rev : pkg.resolved_rev;
-  } else {
-    if (pkg.source_kind != "git" || pkg.source_hint.empty()) return std::nullopt;
-    const std::size_t sep = pkg.source_hint.rfind('#');
-    if (sep == std::string::npos || sep == 0 || sep + 1 >= pkg.source_hint.size()) {
-      return std::nullopt;
-    }
-    dep.git = pkg.source_hint.substr(0, sep);
-    dep.rev = pkg.resolved_rev.empty() ? pkg.source_hint.substr(sep + 1) : pkg.resolved_rev;
-  }
-  if (dep.git.empty() || dep.rev.empty()) return std::nullopt;
-  return dep;
-}
-
-bool restore_missing_locked_git_checkouts(ProjectLock& lock,
-                                          std::vector<Diagnostic>& diags,
-                                          DiagnosticStage stage) {
-  for (auto& pkg : lock.packages) {
-    if (pkg.source_kind != "git") continue;
-    if (!pkg.manifest_path.empty() && fs::exists(pkg.manifest_path)) continue;
-
-    const auto dep = locked_git_dependency_from_package(pkg);
-    if (!dep.has_value()) {
-      diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-LOCK-GIT-SOURCE",
-          "git-locked package has invalid source_hint/revision: " + pkg.name, stage,
-          DiagnosticRisk::High,
-          "nebula.lock cannot reconstruct the pinned git dependency checkout",
-          "dependency graph is no longer reproducible from the lockfile alone",
-          {"re-run nebula update to regenerate nebula.lock"}));
-      return false;
-    }
-
-    if (!ensure_git_checkout(*dep, pkg.root, diags, stage, false)) return false;
-  }
-  return true;
 }
 
 std::optional<std::pair<std::string, std::string>> split_dependency_import(std::string_view import_name) {
@@ -1230,7 +989,8 @@ std::optional<fs::path> default_workspace_member_manifest(const fs::path& worksp
 
 bool lockfile_is_stale(const fs::path& lock_path,
                        const ProjectLock& lock,
-                       const fs::path& root_manifest_path) {
+                       const fs::path& root_manifest_path,
+                       BoundedRegistryPackageFingerprintMap* observed_registry = nullptr) {
   if (lock.schema_version != kProjectLockSchemaVersion) return true;
   if (lock.toolchain_schema_version != kLockToolchainSchemaVersion) return true;
   if (lock.cache_schema_version != kLockCacheSchemaVersion) return true;
@@ -1249,8 +1009,20 @@ bool lockfile_is_stale(const fs::path& lock_path,
     PackageManifest manifest;
     if (!read_package_manifest(pkg.manifest_path, manifest, diags, DiagnosticStage::Build)) return true;
     if (pkg.manifest_hash != manifest_fingerprint(manifest)) return true;
-    if (pkg.source_fingerprint != package_lock_source_fingerprint(pkg, manifest)) return true;
-    if (pkg.integrity_fingerprint != package_integrity_fingerprint(pkg, manifest)) return true;
+    if (pkg.source_kind == "registry") {
+      const BoundedRegistryPackageFingerprint bounded =
+          bounded_registry_package_fingerprint(pkg, manifest);
+      if (!bounded.ok() || pkg.source_fingerprint != bounded.source_fingerprint ||
+          pkg.integrity_fingerprint != bounded.integrity_fingerprint) {
+        return true;
+      }
+      if (observed_registry != nullptr) {
+        observed_registry->insert_or_assign(pkg.name + "@" + pkg.version, bounded);
+      }
+    } else {
+      if (pkg.source_fingerprint != package_lock_source_fingerprint(pkg, manifest)) return true;
+      if (pkg.integrity_fingerprint != package_integrity_fingerprint(pkg, manifest)) return true;
+    }
   }
 
   (void)lock_path;
@@ -1316,6 +1088,8 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
     std::unordered_map<std::string, LockedPackageWithManifest> by_name;
     std::unordered_map<std::string, std::string> manifest_to_name;
     std::unordered_set<std::string> visiting;
+    std::unordered_map<std::string,
+                       std::unique_ptr<nebula::cli::LocalRegistryPackageLock>> registry_leases;
   };
 
   VisitState state;
@@ -1424,7 +1198,41 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
               source_kind = "workspace";
               source_hint = workspace_target->second.package_root.string();
             } else {
-              dep_manifest_path = registry_root / dep.alias / dep.version / "nebula.toml";
+              const nebula::cli::PackageIdentityValidationResult identity =
+                  nebula::cli::validate_package_identity(dep.alias, dep.version);
+              if (!identity.ok()) {
+                diags.push_back(make_cli_diag(
+                    Severity::Error, "NBL-CLI-DEP-REGISTRY-IDENTITY",
+                    "invalid exact registry dependency identity: " + dep.alias + "@" + dep.version,
+                    stage, DiagnosticRisk::High, identity.detail,
+                    "registry dependency cannot be mapped to a portable contained path"));
+                state.visiting.erase(manifest_key);
+                return std::nullopt;
+              }
+              const std::string lease_key = identity.value->name() + "@" +
+                                            identity.value->version();
+              if (state.registry_leases.find(lease_key) == state.registry_leases.end()) {
+                std::unique_ptr<nebula::cli::LocalRegistryPackageLock> lease;
+                if (!acquire_registry_read_lease(registry_root, *identity.value, lease, diags,
+                                                 stage)) {
+                  state.visiting.erase(manifest_key);
+                  return std::nullopt;
+                }
+                state.registry_leases.emplace(lease_key, std::move(lease));
+              }
+              std::string containment_detail;
+              if (!validate_registry_identity_path(registry_root, *identity.value,
+                                                   containment_detail)) {
+                diags.push_back(make_cli_diag(
+                    Severity::Error, "NBL-CLI-REGISTRY-CONTAINMENT",
+                    "unsafe registry dependency path for " + dep.alias + "@" + dep.version, stage,
+                    DiagnosticRisk::High, containment_detail,
+                    "dependency resolution refused to read outside the managed registry tree"));
+                state.visiting.erase(manifest_key);
+                return std::nullopt;
+              }
+              dep_manifest_path =
+                  registry_root / identity.value->registry_relative_path() / "nebula.toml";
               source_kind = "registry";
               source_hint = dep.alias + "@" + dep.version;
             }
@@ -1460,6 +1268,19 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
           }
 
           auto dep_it = state.by_name.find(*dep_name);
+          if (source_kind == "registry" &&
+              (dep_it == state.by_name.end() || *dep_name != dep.alias ||
+               dep_it->second.locked.version != dep.version)) {
+            diags.push_back(make_cli_diag(
+                Severity::Error, "NBL-CLI-DEP-REGISTRY-IDENTITY",
+                "registry manifest identity does not match requested dependency: " + dep.alias +
+                    "@" + dep.version,
+                stage, DiagnosticRisk::High,
+                "registry package name/version must exactly match the dependency identity",
+                "dependency resolution refused an identity-substituted registry package"));
+            state.visiting.erase(manifest_key);
+            return std::nullopt;
+          }
           if (dep_it != state.by_name.end() && dep_it->second.locked.source_kind == "path") {
             dep_it->second.locked.source_kind = source_kind;
             dep_it->second.locked.source_hint = source_hint;
@@ -1480,10 +1301,46 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
               }
               dep_it->second.locked.resolved_rev = *revision;
             }
-            dep_it->second.locked.source_fingerprint =
-                package_lock_source_fingerprint(dep_it->second.locked, dep_it->second.manifest);
-            dep_it->second.locked.integrity_fingerprint =
-                package_integrity_fingerprint(dep_it->second.locked, dep_it->second.manifest);
+            if (source_kind == "registry") {
+              const BoundedRegistryPackageFingerprint bounded =
+                  bounded_registry_package_fingerprint(dep_it->second.locked,
+                                                       dep_it->second.manifest);
+              if (!bounded.ok()) {
+                diags.push_back(make_cli_diag(
+                    Severity::Error, "NBL-CLI-REGISTRY-SNAPSHOT",
+                    "failed to capture bounded registry package snapshot: " + source_hint,
+                    stage, DiagnosticRisk::High, bounded.detail,
+                    "registry dependency cannot be resolved from an unsafe or unstable tree"));
+                state.visiting.erase(manifest_key);
+                return std::nullopt;
+              }
+              PackageManifest confirmed_manifest;
+              if (!read_package_manifest(dep_it->second.locked.manifest_path,
+                                         confirmed_manifest, diags, stage)) {
+                state.visiting.erase(manifest_key);
+                return std::nullopt;
+              }
+              if (manifest_fingerprint(confirmed_manifest) !=
+                  manifest_fingerprint(dep_it->second.manifest)) {
+                diags.push_back(make_cli_diag(
+                    Severity::Error, "NBL-CLI-REGISTRY-SNAPSHOT",
+                    "registry manifest changed while resolving " + source_hint,
+                    stage, DiagnosticRisk::High,
+                    "the parsed manifest does not match the manifest observed after the bounded tree snapshot",
+                    "dependency resolution refuses to combine different registry generations"));
+                state.visiting.erase(manifest_key);
+                return std::nullopt;
+              }
+              dep_it->second.locked.source_fingerprint = bounded.source_fingerprint;
+              dep_it->second.locked.integrity_fingerprint = bounded.integrity_fingerprint;
+            } else {
+              dep_it->second.locked.source_fingerprint =
+                  package_lock_source_fingerprint(dep_it->second.locked,
+                                                  dep_it->second.manifest);
+              dep_it->second.locked.integrity_fingerprint =
+                  package_integrity_fingerprint(dep_it->second.locked,
+                                                dep_it->second.manifest);
+            }
           }
           node.locked.dependencies.push_back({dep.alias, *dep_name});
         }
@@ -1571,6 +1428,17 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
     if (lhs.is_root != rhs.is_root) return lhs.is_root > rhs.is_root;
     return lhs.name < rhs.name;
   });
+  for (auto& [identity, lease] : state.registry_leases) {
+    const nebula::cli::LocalRegistryTransactionError release_error = lease->release();
+    if (release_error.code != nebula::cli::LocalRegistryTransactionErrorCode::None) {
+      diags.push_back(make_cli_diag(
+          Severity::Error, "NBL-CLI-REGISTRY-LEASE",
+          "failed to release registry read lease for " + identity, stage,
+          DiagnosticRisk::High, release_error.detail,
+          "dependency resolution cannot report success with uncertain lock cleanup"));
+      return false;
+    }
+  }
   return true;
 }
 
@@ -1610,15 +1478,6 @@ bool synthesize_root_lock(const fs::path& input,
 }
 
 } // namespace
-
-bool preflight_git_dependency_environment(const ManifestDependency& dep,
-                                          std::vector<Diagnostic>& diags,
-                                          DiagnosticStage stage,
-                                          bool require_remote_probe,
-                                          std::string_view command_hint) {
-  return preflight_git_dependency_environment_impl(
-      dep, diags, stage, require_remote_probe, command_hint);
-}
 
 bool read_package_manifest(const fs::path& path,
                            PackageManifest& out,
@@ -1872,7 +1731,60 @@ bool read_package_manifest(const fs::path& path,
           return false;
         }
       }
+      std::string identity_detail;
+      const bool alias_valid =
+          dep.kind == ManifestDependencyKind::Version
+              ? nebula::cli::validate_package_name(dep.alias, identity_detail)
+              : nebula::cli::validate_dependency_alias(dep.alias, identity_detail);
+      if (!alias_valid) {
+        diags.push_back(make_cli_diag(
+            Severity::Error, "NBL-CLI-MANIFEST-DEPENDENCY-IDENTITY",
+            "invalid dependency alias `" + dep.alias + "` in manifest: " + path.string(), stage,
+            DiagnosticRisk::High, identity_detail,
+            "dependency identity cannot be mapped to a portable registry path"));
+        return false;
+      }
+      if (dep.kind == ManifestDependencyKind::Version &&
+          !nebula::cli::validate_exact_version(dep.version, identity_detail)) {
+        diags.push_back(make_cli_diag(
+            Severity::Error, "NBL-CLI-MANIFEST-DEPENDENCY-IDENTITY",
+            "invalid exact dependency version for `" + dep.alias + "` in manifest: " +
+                path.string(),
+            stage, DiagnosticRisk::High, identity_detail,
+            "dependency identity cannot be mapped to a portable registry path"));
+        return false;
+      }
+      if (dep.kind == ManifestDependencyKind::Installed &&
+          !nebula::cli::validate_package_name(dep.installed, identity_detail)) {
+        diags.push_back(make_cli_diag(
+            Severity::Error, "NBL-CLI-MANIFEST-DEPENDENCY-IDENTITY",
+            "invalid installed package identity for `" + dep.alias + "` in manifest: " +
+                path.string(),
+            stage, DiagnosticRisk::High, identity_detail,
+            "installed dependency cannot be mapped to a portable package directory"));
+        return false;
+      }
+      if (dep.kind == ManifestDependencyKind::Git &&
+          (!validate_git_manifest_value(dep.git, "git dependency source", false,
+                                        identity_detail) ||
+           !validate_git_manifest_value(dep.rev, "git dependency revision", true,
+                                        identity_detail))) {
+        diags.push_back(make_cli_diag(
+            Severity::Error, "NBL-CLI-MANIFEST-GIT-IDENTITY",
+            "invalid git dependency value for `" + dep.alias + "` in manifest: " + path.string(),
+            stage, DiagnosticRisk::High, identity_detail,
+            "git dependency invocation refused an unsafe or unbounded argument"));
+        return false;
+      }
       out.dependencies.push_back(std::move(dep));
+      if (out.dependencies.size() > 256U) {
+        diags.push_back(make_cli_diag(
+            Severity::Error, "NBL-CLI-MANIFEST-DEPENDENCY-LIMIT",
+            "manifest declares more than 256 dependencies: " + path.string(), stage,
+            DiagnosticRisk::High, "package dependency count exceeds the bounded manifest contract",
+            "dependency graph construction cannot continue"));
+        return false;
+      }
     }
   }
 
@@ -1897,6 +1809,18 @@ bool read_package_manifest(const fs::path& path,
         DiagnosticRisk::High, "Nebula reserves the std import alias for bundled standard library modules",
         "dependency imports would become ambiguous",
         {"rename the dependency alias to a non-reserved name"}));
+    return false;
+  }
+
+  const nebula::cli::PackageIdentityValidationResult package_identity =
+      nebula::cli::validate_package_identity(out.name, out.version);
+  if (!package_identity.ok()) {
+    diags.push_back(make_cli_diag(
+        Severity::Error, "NBL-CLI-MANIFEST-IDENTITY",
+        "invalid package identity `" + out.name + "@" + out.version + "` in manifest: " +
+            path.string(),
+        stage, DiagnosticRisk::High, package_identity.detail,
+        "package identity cannot be mapped to a portable registry path"));
     return false;
   }
 
@@ -2311,31 +2235,40 @@ bool publish_package_to_local_registry(const fs::path& input,
   source_pkg.native = source_manifest.native;
 
   const fs::path registry_root = registry_root_for_manifest(registry_manifest_path);
-  const fs::path published_root = registry_root / source_manifest.name / source_manifest.version;
-  const fs::path staging_root = registry_root / ".publish-tmp" /
-                                (source_manifest.name + "-" + source_manifest.version + "-" +
-                                 stable_hash_string(target_manifest_path->string()));
-
-  std::error_code ec;
-  fs::remove_all(staging_root, ec);
-  ec.clear();
-  if (!fs::create_directories(staging_root, ec) && ec) {
+  const nebula::cli::PackageIdentityValidationResult identity =
+      nebula::cli::validate_package_identity(source_manifest.name, source_manifest.version);
+  if (!identity.ok()) {
     diags.push_back(make_cli_diag(
-        Severity::Error, "NBL-CLI-PUBLISH-IO",
-        "failed to create publish staging directory: " + staging_root.string(), stage, DiagnosticRisk::High,
-        "local registry staging directory is not writable", "package publish cannot continue"));
+        Severity::Error, "NBL-CLI-PUBLISH-IDENTITY",
+        "invalid registry package identity: " + source_manifest.name + "@" +
+            source_manifest.version,
+        stage, DiagnosticRisk::High, identity.detail,
+        "package publish cannot map the identity to a contained portable registry path"));
     return false;
   }
 
-  auto cleanup_staging = [&]() {
-    std::error_code cleanup_ec;
-    fs::remove_all(staging_root, cleanup_ec);
-  };
+  std::string source_tree_error;
+  bool source_tree_limit_exceeded = false;
+  const auto tracked_files =
+      collect_package_source_files(source_pkg, source_manifest, &source_tree_error,
+                                   &source_tree_limit_exceeded);
+  if (!source_tree_error.empty()) {
+    diags.push_back(make_cli_diag(
+        Severity::Error,
+        source_tree_limit_exceeded ? "NBL-CLI-PUBLISH-LIMIT" : "NBL-CLI-PUBLISH-FILE",
+        "unsafe package source tree: " + package_root.string(), stage, DiagnosticRisk::High,
+        source_tree_error,
+        source_tree_limit_exceeded
+            ? "registry publication exceeded its bounded tree contract"
+            : "registry publish requires a bounded tree of plain regular source files and directories"));
+    return false;
+  }
 
-  const auto tracked_files = collect_package_source_files(source_pkg, source_manifest);
+  nebula::cli::LocalRegistryPublishPlan plan(registry_root, *identity.value, package_root);
+  plan.force = force;
+  std::error_code relative_error;
   for (const auto& file : tracked_files) {
     if (!path_is_within(file, package_root)) {
-      cleanup_staging();
       diags.push_back(make_cli_diag(
           Severity::Error, "NBL-CLI-PUBLISH-FILE",
           "published file escapes package root: " + file.string(), stage, DiagnosticRisk::High,
@@ -2344,143 +2277,92 @@ bool publish_package_to_local_registry(const fs::path& input,
           {"move the file under the package root", "or stop referencing it from host_cxx/src_dir"}));
       return false;
     }
-    fs::path relative = fs::relative(file, package_root, ec);
-    if (ec) {
-      cleanup_staging();
+    fs::path relative = fs::relative(file, package_root, relative_error);
+    if (relative_error) {
       diags.push_back(make_cli_diag(
           Severity::Error, "NBL-CLI-PUBLISH-FILE",
           "failed to map published file into package root: " + file.string(), stage, DiagnosticRisk::High,
-          "published package contents could not be normalized",
+          "published package contents could not be normalized: " + relative_error.message(),
           "local registry artifact would be incomplete"));
       return false;
     }
-    const fs::path dest = staging_root / relative;
-    fs::create_directories(dest.parent_path(), ec);
-    if (ec) {
-      cleanup_staging();
-      diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-PUBLISH-IO",
-          "failed to create published file directory: " + dest.parent_path().string(), stage,
-          DiagnosticRisk::High, "local registry target directory is not writable",
-          "package publish cannot continue"));
-      return false;
-    }
-    fs::copy_file(file, dest, fs::copy_options::overwrite_existing, ec);
-    if (ec) {
-      cleanup_staging();
-      diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-PUBLISH-IO",
-          "failed to copy published file: " + file.string(), stage, DiagnosticRisk::High,
-          "source file could not be copied into the local registry",
-          "published package would be incomplete"));
-      return false;
-    }
+    plan.source_files.push_back({file, relative.lexically_normal()});
   }
 
-  const fs::path staged_manifest_path = staging_root / "nebula.toml";
-  if (!write_text_file(staged_manifest_path, render_manifest_text(published_manifest))) {
-    cleanup_staging();
+  LockedPackage metadata_pkg = source_pkg;
+  metadata_pkg.source_kind = "registry";
+  metadata_pkg.source_hint = published_manifest.name + "@" + published_manifest.version;
+  metadata_pkg.manifest_hash = manifest_fingerprint(published_manifest);
+  metadata_pkg.source_fingerprint =
+      package_lock_source_fingerprint(metadata_pkg, published_manifest);
+  plan.generated_files.push_back({"nebula.toml", render_manifest_text(published_manifest)});
+  plan.generated_files.push_back(
+      {"nebula-package.toml",
+       render_publish_metadata(published_manifest, metadata_pkg, metadata_pkg.manifest_hash,
+                               metadata_pkg.source_fingerprint)});
+
+  const nebula::cli::LocalRegistryPublishResult publish_result =
+      nebula::cli::publish_local_registry_package(plan);
+  if (!publish_result.ok()) {
+    std::string diagnostic_code = "NBL-CLI-PUBLISH-IO";
+    std::string cause = publish_result.error.detail;
+    std::string impact = "package publish did not complete";
+    std::vector<std::string> hints;
+    switch (publish_result.error.code) {
+    case nebula::cli::LocalRegistryTransactionErrorCode::AlreadyExists:
+      diagnostic_code = "NBL-CLI-PUBLISH-IMMUTABLE";
+      cause = "published package versions are immutable by default; " + cause;
+      impact = "consumers would not get deterministic exact-version replay";
+      hints = {"bump package.version before publishing", "or rerun nebula publish --force"};
+      break;
+    case nebula::cli::LocalRegistryTransactionErrorCode::Busy:
+      diagnostic_code = "NBL-CLI-PUBLISH-BUSY";
+      impact = "another process is publishing the same package identity";
+      break;
+    case nebula::cli::LocalRegistryTransactionErrorCode::UnsafePath:
+      diagnostic_code = "NBL-CLI-PUBLISH-UNSAFE";
+      impact = "registry publication refused to follow an unsafe filesystem object";
+      break;
+    case nebula::cli::LocalRegistryTransactionErrorCode::LimitExceeded:
+      diagnostic_code = "NBL-CLI-PUBLISH-LIMIT";
+      impact = "registry publication exceeded its bounded tree contract";
+      break;
+    case nebula::cli::LocalRegistryTransactionErrorCode::ConcurrentModification:
+      diagnostic_code = "NBL-CLI-PUBLISH-UNSTABLE";
+      impact = "source contents changed while the publish snapshot was captured";
+      break;
+    case nebula::cli::LocalRegistryTransactionErrorCode::RollbackIncomplete:
+      diagnostic_code = "NBL-CLI-PUBLISH-ROLLBACK";
+      impact = "the preserved package remains in the reported backup path and needs recovery";
+      break;
+    case nebula::cli::LocalRegistryTransactionErrorCode::CleanupIncomplete:
+      diagnostic_code = "NBL-CLI-PUBLISH-CLEANUP";
+      impact = "publication or cleanup state is uncertain and requires operator inspection";
+      break;
+    case nebula::cli::LocalRegistryTransactionErrorCode::InvalidPlan:
+    case nebula::cli::LocalRegistryTransactionErrorCode::Io:
+    case nebula::cli::LocalRegistryTransactionErrorCode::Publication:
+    case nebula::cli::LocalRegistryTransactionErrorCode::None:
+      break;
+    }
     diags.push_back(make_cli_diag(
-        Severity::Error, "NBL-CLI-PUBLISH-IO",
-        "failed to write published manifest: " + staged_manifest_path.string(), stage,
-        DiagnosticRisk::High, "local registry manifest path is not writable",
-        "package publish cannot continue"));
-    return false;
-  }
-
-  LockedPackage staged_pkg;
-  staged_pkg.name = published_manifest.name;
-  staged_pkg.version = published_manifest.version;
-  staged_pkg.root = staging_root;
-  staged_pkg.manifest_path = staged_manifest_path;
-  staged_pkg.entry = published_manifest.entry;
-  staged_pkg.src_dir = published_manifest.src_dir;
-  staged_pkg.source_kind = "registry";
-  staged_pkg.source_hint = published_manifest.name + "@" + published_manifest.version;
-  staged_pkg.host_cxx_sources = published_manifest.host_cxx;
-  staged_pkg.native = published_manifest.native;
-  staged_pkg.manifest_hash = manifest_fingerprint(published_manifest);
-  staged_pkg.source_fingerprint = package_lock_source_fingerprint(staged_pkg, published_manifest);
-
-  const fs::path staged_metadata_path = staging_root / "nebula-package.toml";
-  if (!write_text_file(staged_metadata_path,
-                       render_publish_metadata(published_manifest, staged_pkg, staged_pkg.manifest_hash,
-                                               staged_pkg.source_fingerprint))) {
-    cleanup_staging();
-    diags.push_back(make_cli_diag(
-        Severity::Error, "NBL-CLI-PUBLISH-IO",
-        "failed to write published metadata: " + staged_metadata_path.string(), stage,
-        DiagnosticRisk::High, "local registry metadata path is not writable",
-        "package publish cannot continue"));
-    return false;
-  }
-  staged_pkg.integrity_fingerprint = package_integrity_fingerprint(staged_pkg, published_manifest);
-
-  if (fs::exists(published_root, ec) && !ec) {
-    const std::string existing_tree = directory_tree_fingerprint(published_root);
-    const std::string staged_tree = directory_tree_fingerprint(staging_root);
-    if (!existing_tree.empty() && existing_tree == staged_tree) {
-      cleanup_staging();
-      out.registry_root = registry_root;
-      out.package_root = package_root;
-      out.manifest_path = *target_manifest_path;
-      out.published_root = published_root;
-      out.package_name = source_manifest.name;
-      out.package_version = source_manifest.version;
-      out.unchanged = true;
-      return true;
-    }
-    if (!force) {
-      cleanup_staging();
-      diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-PUBLISH-IMMUTABLE",
-          "registry package already exists with different contents: " + published_root.string(), stage,
-          DiagnosticRisk::High, "published package versions are immutable by default",
-          "consumers would not get deterministic exact-version replay",
-          {"bump package.version before publishing", "or rerun nebula publish --force"}));
-      return false;
-    }
-    fs::remove_all(published_root, ec);
-    if (ec) {
-      cleanup_staging();
-      diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-PUBLISH-IO",
-          "failed to replace published package: " + published_root.string(), stage, DiagnosticRisk::High,
-          "existing local registry package could not be removed",
-          "forced publish cannot continue"));
-      return false;
-    }
-    out.replaced = true;
-  }
-
-  fs::create_directories(published_root.parent_path(), ec);
-  if (ec) {
-    cleanup_staging();
-    diags.push_back(make_cli_diag(
-        Severity::Error, "NBL-CLI-PUBLISH-IO",
-        "failed to create registry package directory: " + published_root.parent_path().string(), stage,
-        DiagnosticRisk::High, "local registry package directory is not writable",
-        "package publish cannot continue"));
-    return false;
-  }
-
-  fs::rename(staging_root, published_root, ec);
-  if (ec) {
-    cleanup_staging();
-    diags.push_back(make_cli_diag(
-        Severity::Error, "NBL-CLI-PUBLISH-IO",
-        "failed to finalize local registry publish: " + published_root.string(), stage,
-        DiagnosticRisk::High, "published package staging directory could not be committed",
-        "package publish did not complete"));
+        Severity::Error, diagnostic_code,
+        "local registry publish transaction failed during " + publish_result.error.operation +
+            ": " + publish_result.error.path.string(),
+        stage, DiagnosticRisk::High, cause, impact, hints));
     return false;
   }
 
   out.registry_root = registry_root;
   out.package_root = package_root;
   out.manifest_path = *target_manifest_path;
-  out.published_root = published_root;
+  out.published_root = publish_result.published_root;
   out.package_name = source_manifest.name;
   out.package_version = source_manifest.version;
+  out.unchanged = publish_result.disposition ==
+                  nebula::cli::LocalRegistryPublishDisposition::Unchanged;
+  out.replaced = publish_result.disposition ==
+                 nebula::cli::LocalRegistryPublishDisposition::Replaced;
   return true;
 }
 
@@ -2497,6 +2379,8 @@ bool load_project_input(const fs::path& input,
   const fs::path abs_input = fs::absolute(input);
 
   ProjectLock lock;
+  std::vector<std::unique_ptr<nebula::cli::LocalRegistryPackageLock>> registry_read_leases;
+  BoundedRegistryPackageFingerprintMap observed_registry_packages;
   PackageManifest root_manifest;
   fs::path root_manifest_path;
   if (auto manifest_path = resolve_root_manifest(abs_input); manifest_path.has_value()) {
@@ -2520,7 +2404,11 @@ bool load_project_input(const fs::path& input,
       }
       if (!read_project_lock(lock_path, lock, diags, stage)) return false;
       if (!restore_missing_locked_git_checkouts(lock, diags, stage)) return false;
-      if (lockfile_is_stale(lock_path, lock, root_manifest_path)) {
+      if (!acquire_locked_registry_read_leases(lock, registry_read_leases, diags, stage)) {
+        return false;
+      }
+      if (lockfile_is_stale(lock_path, lock, root_manifest_path,
+                            &observed_registry_packages)) {
         diags.push_back(make_cli_diag(
             Severity::Error, "NBL-CLI-LOCK-STALE",
             "dependency lockfile is stale: " + lock_path.string(), stage, DiagnosticRisk::High,
@@ -2548,6 +2436,53 @@ bool load_project_input(const fs::path& input,
       package_by_manifest.insert({normalize_path_key(pkg.manifest_path), pkg.name});
       PackageManifest manifest;
       if (!read_package_manifest(pkg.manifest_path, manifest, diags, stage)) return false;
+      if (pkg.manifest_hash != manifest_fingerprint(manifest)) {
+        diags.push_back(make_cli_diag(
+            Severity::Error, "NBL-CLI-BUILD-IDENTITY",
+            "package manifest changed while the project graph was being loaded: " +
+                pkg.manifest_path.string(),
+            stage, DiagnosticRisk::High,
+            "parsed manifest no longer matches the lockfile manifest fingerprint",
+            "compilation refuses to combine dependency metadata from different snapshots"));
+        return false;
+      }
+      if (pkg.source_kind == "registry") {
+        const auto observed =
+            observed_registry_packages.find(pkg.name + "@" + pkg.version);
+        if (observed == observed_registry_packages.end() || !observed->second.ok()) {
+          diags.push_back(make_cli_diag(
+              Severity::Error, "NBL-CLI-REGISTRY-SNAPSHOT",
+              "registry package changed while the project graph was being loaded: " +
+                  pkg.name + "@" + pkg.version,
+              stage, DiagnosticRisk::High,
+              observed == observed_registry_packages.end()
+                  ? "bounded registry observation is unavailable"
+                  : observed->second.detail,
+              "compilation refuses an unsafe, unbounded, or concurrently modified registry tree"));
+          return false;
+        }
+        const BoundedRegistryPackageFingerprint& bounded = observed->second;
+        if (pkg.source_fingerprint != bounded.source_fingerprint ||
+            pkg.integrity_fingerprint != bounded.integrity_fingerprint) {
+          diags.push_back(make_cli_diag(
+              Severity::Error, "NBL-CLI-LOCK-STALE",
+              "registry package fingerprint no longer matches the lockfile: " + pkg.name + "@" +
+                  pkg.version,
+              stage, DiagnosticRisk::High,
+              "bounded registry source or integrity fingerprint changed after lockfile generation",
+              "package graph may no longer match source state",
+              {"run nebula update to refresh nebula.lock"}));
+          return false;
+        }
+        out.build_input_directory_identities.push_back(BuildInputDirectoryIdentity{
+            pkg.root, bounded.snapshot->membership.entry_count,
+            bounded.snapshot->membership.sha256});
+        for (const nebula::cli::DirectoryTreeFileSnapshot& file :
+             bounded.snapshot->regular_files) {
+          out.build_input_identities.push_back(BuildInputFileIdentity{
+              pkg.root / file.relative_path, file.content.size, file.content.sha256});
+        }
+      }
       package_manifest_by_name.insert({pkg.name, std::move(manifest)});
     }
   }
@@ -3453,6 +3388,17 @@ bool load_project_input(const fs::path& input,
     cache_seed << "bound_directory.membership_sha256=" << identity.membership_sha256 << "\n";
   }
   out.cache_key_source = cache_seed.str();
+  for (auto& lease : registry_read_leases) {
+    const nebula::cli::LocalRegistryTransactionError release_error = lease->release();
+    if (release_error.code != nebula::cli::LocalRegistryTransactionErrorCode::None) {
+      diags.push_back(make_cli_diag(
+          Severity::Error, "NBL-CLI-REGISTRY-LEASE",
+          "failed to release a registry build-input read lease", stage,
+          DiagnosticRisk::High, release_error.detail,
+          "project loading cannot report success with uncertain registry lock cleanup"));
+      return false;
+    }
+  }
   return true;
 }
 

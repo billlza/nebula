@@ -74,8 +74,13 @@ struct HostedNativeDependencyDiscoveryResult {
 };
 
 // Runs the resolved Clang/GCC driver in full `-M` mode for every translation
-// unit. Two complete discovery-and-hash passes must agree, so a changing or
-// newly shadowing include cannot be collapsed into one reusable build key.
+// unit. Each bounded pass content-revalidates the toolchain before its first
+// driver invocation and after its last successful invocation; it does not
+// re-hash large compiler binaries between translation units. Two complete
+// discovery-and-hash passes must agree, so a changing or newly shadowing
+// include cannot be collapsed into one reusable build key. The timeout is one
+// aggregate monotonic operation budget shared by both passes and every driver
+// child; cleanup and mandatory final revalidation still run after exhaustion.
 // scratch_directory must already be a private, non-symlink directory. POSIX
 // enforces euid ownership and mode 0700; same-UID processes remain inside the
 // caller-controlled trust boundary. Discovered POSIX spellings are resolved
@@ -90,7 +95,7 @@ struct HostedNativeDependencyDiscoveryResult {
 [[nodiscard]] HostedNativeDependencyDiscoveryResult discover_hosted_native_dependencies(
   const ResolvedHostedToolchain &toolchain, const std::vector<HostedNativeDependencyUnit> &units,
   const std::filesystem::path &scratch_directory, const HostedNativeDependencyLimits &limits = {},
-  std::uint32_t timeout_milliseconds = 5U * 60U * 1000U);
+  std::uint32_t batch_timeout_milliseconds = 5U * 60U * 1000U);
 
 // Captures one bounded dependency pass. Pipeline callers pair this with the
 // real compilation depfile (fresh build) or a second pass immediately before
@@ -99,7 +104,7 @@ struct HostedNativeDependencyDiscoveryResult {
 [[nodiscard]] HostedNativeDependencyDiscoveryResult discover_hosted_native_dependencies_once(
   const ResolvedHostedToolchain &toolchain, const std::vector<HostedNativeDependencyUnit> &units,
   const std::filesystem::path &scratch_directory, const HostedNativeDependencyLimits &limits = {},
-  std::uint32_t timeout_milliseconds = 5U * 60U * 1000U);
+  std::uint32_t batch_timeout_milliseconds = 5U * 60U * 1000U);
 
 // Consumes the `-MD -MF` files emitted by the real native compilation. Every
 // depfile must live directly inside scratch_directory and name its caller-

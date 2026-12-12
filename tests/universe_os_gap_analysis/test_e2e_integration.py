@@ -31,15 +31,13 @@ modified, and every non-zero exit is asserted to have written nothing.
 from __future__ import annotations
 
 import dataclasses
-import io
 import json
 import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from tools.universe_os_gap_analysis import cli, pipeline
+from tools.universe_os_gap_analysis import pipeline
 from tools.universe_os_gap_analysis.json_renderer import (
     ASSESSMENT_JSON_ARTIFACT_NAME,
     ASSESSMENT_SCHEMA_ARTIFACT_NAME,
@@ -63,6 +61,7 @@ from tools.universe_os_gap_analysis.pipeline import (
     PipelineContext,
     run_pipeline,
 )
+from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
 from tools.universe_os_gap_analysis.revision import RevisionBindingError
 from tools.universe_os_gap_analysis.table_renderer import (
     CAPABILITY_MATRIX_CSV,
@@ -244,8 +243,10 @@ class EndToEndSuccessTests(unittest.TestCase):
 
             on_disk = {child.name for child in output.iterdir()}
             # Every renderer's artifact plus the manifest is present.
-            self.assertEqual(on_disk, set(EXPECTED_ARTIFACTS))
-            # The written-paths report matches exactly what is on disk.
+            self.assertEqual(
+                on_disk, set(EXPECTED_ARTIFACTS) | {OUTPUT_OWNER_MARKER}
+            )
+            # The internal ownership marker is not a published artifact.
             self.assertEqual(
                 {Path(path).name for path in result.written_paths},
                 set(EXPECTED_ARTIFACTS),
@@ -441,108 +442,18 @@ class EndToEndFailClosedTests(unittest.TestCase):
             self.assertFalse(output.exists())
 
 
-class DefaultExecutionPolicyTests(unittest.TestCase):
-    """The default policy disables the network and external command execution."""
+def load_tests(
+    loader: unittest.TestLoader,
+    tests: unittest.TestSuite,
+    pattern: str | None,
+) -> unittest.TestSuite:
+    """Include split policy/atomic cases in direct and discovery-based runs."""
 
-    def test_pipeline_module_disables_network_and_commands(self) -> None:
-        self.assertFalse(pipeline.NETWORK_ENABLED)
-        self.assertFalse(pipeline.EXTERNAL_COMMANDS_ENABLED)
+    del pattern
+    from . import e2e_policy_atomic_cases
 
-    def test_default_config_policy_is_disabled_with_no_allowlist(self) -> None:
-        config = PipelineConfig(
-            repo_root=_real_repo_root(), output_dir=Path("/nonexistent-output")
-        )
-        self.assertFalse(config.execution_policy.enabled)
-        self.assertEqual(config.execution_policy.commands, ())
-
-    def test_cli_summary_reports_read_only_policy(self) -> None:
-        with TemporaryDirectory() as tmp:
-            output = Path(tmp) / "assessment-output"
-            stdout = io.StringIO()
-            with redirect_stdout(stdout):
-                cli.main(
-                    [
-                        "--repo-root",
-                        str(_real_repo_root()),
-                        "--output-dir",
-                        str(output),
-                        "--dry-run",
-                    ]
-                )
-            payload = json.loads(stdout.getvalue())
-            self.assertFalse(payload["networkEnabled"])
-            self.assertFalse(payload["externalCommandsEnabled"])
-            self.assertEqual(payload["writtenPaths"], [])
-
-
-class AtomicPublishTests(unittest.TestCase):
-    """Publishing is atomic: prior assessments are preserved on any failure."""
-
-    def test_failed_publish_preserves_prior_assessment(self) -> None:
-        with TemporaryDirectory() as tmp:
-            output = Path(tmp) / "assessment-output"
-            output.mkdir(parents=True)
-            # A prior, valid assessment already lives in the output directory.
-            prior = output / ASSESSMENT_JSON_ARTIFACT_NAME
-            prior_bytes = b'{"prior": "assessment"}'
-            prior.write_bytes(prior_bytes)
-
-            config = PipelineConfig(
-                repo_root=_real_repo_root(), output_dir=output, dry_run=False
-            )
-            # This run fails validation, so it must publish nothing and must not
-            # clobber the prior assessment.
-            result = _run_stable(
-                config, assembler=_static_assembler(_model_missing_record())
-            )
-
-            self.assertEqual(result.exit_code, EXIT_VALIDATION_FAILED)
-            self.assertFalse(result.published)
-            self.assertEqual(result.written_paths, ())
-            # The prior assessment is byte-for-byte intact.
-            self.assertEqual(prior.read_bytes(), prior_bytes)
-            # No staging directory leaked into the output directory.
-            self.assertTrue(_no_staging_left(output))
-
-    def test_failed_render_preserves_prior_assessment(self) -> None:
-        def boom(_model: AssessmentModel) -> RenderedArtifact:
-            raise RuntimeError("renderer blew up")
-
-        with TemporaryDirectory() as tmp:
-            output = Path(tmp) / "assessment-output"
-            output.mkdir(parents=True)
-            prior = output / ASSESSMENT_JSON_ARTIFACT_NAME
-            prior_bytes = b'{"prior": "assessment"}'
-            prior.write_bytes(prior_bytes)
-
-            config = PipelineConfig(
-                repo_root=_real_repo_root(),
-                output_dir=output,
-                dry_run=False,
-                renderers=(boom,),
-            )
-            result = _run_stable(
-                config, assembler=_static_assembler(build_valid_model())
-            )
-
-            self.assertEqual(result.exit_code, EXIT_RENDER_PARITY_FAILED)
-            self.assertFalse(result.published)
-            self.assertEqual(result.written_paths, ())
-            self.assertEqual(prior.read_bytes(), prior_bytes)
-            self.assertTrue(_no_staging_left(output))
-
-    def test_successful_publish_leaves_no_staging_directory(self) -> None:
-        with TemporaryDirectory() as tmp:
-            output = Path(tmp) / "assessment-output"
-            config = PipelineConfig(
-                repo_root=_real_repo_root(), output_dir=output, dry_run=False
-            )
-            result = _run_stable(
-                config, assembler=_static_assembler(build_valid_model())
-            )
-            self.assertEqual(result.exit_code, EXIT_OK, msg=result.findings)
-            self.assertTrue(result.published)
-            self.assertTrue(_no_staging_left(output))
+    tests.addTests(loader.loadTestsFromModule(e2e_policy_atomic_cases))
+    return tests
 
 
 if __name__ == "__main__":

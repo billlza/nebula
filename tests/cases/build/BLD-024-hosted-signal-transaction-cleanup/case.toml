@@ -1,17 +1,14 @@
 id = "BLD-024-hosted-signal-transaction-cleanup"
 suite = "build"
 
+[preconditions]
+platforms = ["linux", "macos"]
+reason = "requires the Unix hosted runtime exercised by this case"
+
 [[steps]]
 kind = "shell"
 run = '''
 set -eu
-
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*)
-    echo hosted-signal-cleanup-ok-windows-skip
-    exit 0
-    ;;
-esac
 
 root="work/hosted-signal-transaction"
 rm -rf "$root"

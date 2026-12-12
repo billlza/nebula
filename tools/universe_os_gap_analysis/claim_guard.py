@@ -41,6 +41,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
+from .evidence_policy import (
+    IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES,
+    is_direct_implementation,
+)
 from .evidence import EvidenceBundle
 from .identifiers import ReferenceId, reference
 from .models import (
@@ -114,18 +118,6 @@ _PRIMITIVE_OBJECT_MARKERS: tuple[str, ...] = (
     "freestanding object",
 )
 
-# Statuses that assert a present-tense (current) implementation to some scoped
-# degree. Distinct tiers are preserved; none of them is ever upgraded.
-_IMPLEMENTED_STATUSES: frozenset[EvidenceStatus] = frozenset(
-    {
-        EvidenceStatus.COMPILER_TOOLING_GA,
-        EvidenceStatus.BACKEND_SDK_GA,
-        EvidenceStatus.INSTALLED_PREVIEW,
-        EvidenceStatus.REPO_PREVIEW,
-        EvidenceStatus.EXPERIMENTAL,
-    }
-)
-
 # Hosted or scoped-release statuses that, on their own, cannot raise OS-substrate
 # maturity (Requirements 4.6, 8.6, 11.6).
 _HOSTED_SCOPED_STATUSES: frozenset[EvidenceStatus] = frozenset(
@@ -134,17 +126,6 @@ _HOSTED_SCOPED_STATUSES: frozenset[EvidenceStatus] = frozenset(
         EvidenceStatus.BACKEND_SDK_GA,
         EvidenceStatus.INSTALLED_PREVIEW,
         EvidenceStatus.REPO_PREVIEW,
-    }
-)
-
-# Direct implementation/executable evidence kinds. Specification, RFC, release,
-# workflow, example, test-definition, and non-claim evidence are not direct
-# implementation evidence and therefore never license present tense.
-_DIRECT_IMPLEMENTATION_KINDS: frozenset[EvidenceKind] = frozenset(
-    {
-        EvidenceKind.SOURCE,
-        EvidenceKind.TEST_EXECUTION,
-        EvidenceKind.ARTIFACT,
     }
 )
 
@@ -255,6 +236,9 @@ class GuardedEvidence:
         claims = tuple(self.claims)
         if not all(isinstance(item, GuardedClaim) for item in claims):
             raise TypeError("claims must contain GuardedClaim values")
+        claim_ids = tuple(str(item.evidence_id) for item in claims)
+        if len(claim_ids) != len(set(claim_ids)):
+            raise ValueError("claims must not contain duplicate evidence IDs")
         non_claims = tuple(self.non_claims)
         if not all(isinstance(item, GuardedNonClaim) for item in non_claims):
             raise TypeError("non_claims must contain GuardedNonClaim values")
@@ -343,9 +327,10 @@ class ClaimGuard:
         """Permit present tense only for direct current-revision implementation."""
 
         return (
-            record.status in _IMPLEMENTED_STATUSES
-            and record.evidence_kind in _DIRECT_IMPLEMENTATION_KINDS
+            is_direct_implementation(record)
             and record.origin in _CURRENT_REVISION_ORIGINS
+            and bool(record.scope.capability_ids)
+            and bool(record.scope.target_levels)
         )
 
     @staticmethod
@@ -357,8 +342,12 @@ class ClaimGuard:
         if record.evidence_kind is EvidenceKind.EXAMPLE:
             return True
         target_levels = record.scope.target_levels
+        hosted_levels = {
+            TargetLevel.T0_HOSTED_ADJACENCY,
+            TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
+        }
         return bool(target_levels) and all(
-            level is TargetLevel.T0_HOSTED_ADJACENCY for level in target_levels
+            level in hosted_levels for level in target_levels
         )
 
     @staticmethod

@@ -41,6 +41,7 @@ from tools.universe_os_gap_analysis.markdown_renderer import (
     ARTIFACT_NAME as MARKDOWN_ARTIFACT_NAME,
 )
 from tools.universe_os_gap_analysis.pipeline import EXIT_OK
+from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
 from tools.universe_os_gap_analysis.table_renderer import (
     CAPABILITY_MATRIX_CSV,
     CAPABILITY_MATRIX_JSON,
@@ -104,7 +105,7 @@ class DurableGenerationTests(unittest.TestCase):
             self.assertEqual(result.findings, ())
 
             on_disk = {child.name for child in output.iterdir()}
-            self.assertEqual(on_disk, set(EXPECTED_ARTIFACTS))
+            self.assertEqual(on_disk, set(EXPECTED_ARTIFACTS) | {OUTPUT_OWNER_MARKER})
             self.assertEqual(
                 {Path(path).name for path in result.written_paths},
                 set(EXPECTED_ARTIFACTS),

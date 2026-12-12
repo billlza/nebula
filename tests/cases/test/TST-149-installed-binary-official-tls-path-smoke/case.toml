@@ -1,6 +1,11 @@
 id = "TST-149-installed-binary-official-tls-path-smoke"
 suite = "test"
 
+[preconditions]
+platforms = ["linux", "macos"]
+tools = ["openssl"]
+reason = "requires a Unix hosted runtime and OpenSSL-backed TLS fixture"
+
 [[steps]]
 kind = "shell"
 run = '''
@@ -18,12 +23,6 @@ import threading
 from pathlib import Path
 
 system = platform.system().lower()
-if system.startswith('windows') or system.startswith('msys') or system.startswith('mingw') or system.startswith('cygwin'):
-    print('installed-tls-skip-unsupported-host')
-    raise SystemExit(0)
-if shutil.which('openssl') is None:
-    print('installed-tls-skip-missing-openssl')
-    raise SystemExit(0)
 
 repo_root = Path(os.environ['NEBULA_REPO_ROOT'])
 root = Path('work/installed_tls')

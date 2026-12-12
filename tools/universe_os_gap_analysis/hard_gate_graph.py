@@ -34,218 +34,28 @@ from typing import Iterable, Mapping
 
 from .identifiers import ReferenceId, reference
 from .models import HardGate, MaturityScore
+from .hard_gate_graph_types import (
+    GRF_CYCLE,
+    GRF_DUPLICATE_EDGE,
+    GRF_DUPLICATE_NODE,
+    GRF_ILLEGAL_BRANCH,
+    GRF_ILLEGAL_JOIN,
+    GRF_MISSING_RATIONALE,
+    GRF_MISSING_SCORE,
+    GRF_SCORE_RANGE,
+    GRF_SELF_EDGE,
+    GRF_UNKNOWN_NODE,
+    GateDependencyEdge,
+    GateEdge,
+    HardGateGraph,
+    HardGateGraphError,
+)
 
 # --------------------------------------------------------------------------- #
 # GRF-* error codes (fail closed before maturity is computed).                #
 # --------------------------------------------------------------------------- #
-GRF_DUPLICATE_NODE = "GRF-DUPLICATE-NODE"
-GRF_UNKNOWN_NODE = "GRF-UNKNOWN-NODE"
-GRF_SELF_EDGE = "GRF-SELF-EDGE"
-GRF_DUPLICATE_EDGE = "GRF-DUPLICATE-EDGE"
-GRF_MISSING_RATIONALE = "GRF-MISSING-RATIONALE"
-GRF_MISSING_SCORE = "GRF-MISSING-SCORE"
-GRF_SCORE_RANGE = "GRF-SCORE-RANGE"
-GRF_CYCLE = "GRF-CYCLE"
-GRF_ILLEGAL_JOIN = "GRF-ILLEGAL-JOIN"
-GRF_ILLEGAL_BRANCH = "GRF-ILLEGAL-BRANCH"
-
 _MIN_SCORE = int(MaturityScore.ABSENT)
 _MAX_SCORE = int(MaturityScore.MATURE_INDEPENDENT_ECOSYSTEM)
-
-
-class HardGateGraphError(ValueError):
-    """A fail-closed graph validation error carrying a ``GRF-*`` code and refs.
-
-    ``object_refs`` names the affected gate/edge identifiers so the assessment
-    validator can surface them alongside the requirement references.
-    """
-
-    def __init__(self, code: str, message: str, object_refs: Iterable[str] = ()) -> None:
-        self.code = code
-        self.object_refs = tuple(sorted({str(ref) for ref in object_refs}))
-        detail = f", ".join(self.object_refs)
-        suffix = f" [{detail}]" if detail else ""
-        super().__init__(f"{code}: {message}{suffix}")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class GateDependencyEdge:
-    """A raw dependency edge input: ``dependent_id`` depends on ``dependency_id``.
-
-    This raw form intentionally performs only light type checks so the graph
-    builder is the single place that fails closed with ``GRF-*`` codes for
-    structural problems (self edges, duplicates, unknown nodes, empty rationale).
-    """
-
-    dependent_id: str
-    dependency_id: str
-    blocking: bool = True
-    cap_rationale: str = ""
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.dependent_id, str) or not self.dependent_id:
-            raise TypeError("dependent_id must be a non-empty string")
-        if not isinstance(self.dependency_id, str) or not self.dependency_id:
-            raise TypeError("dependency_id must be a non-empty string")
-        if not isinstance(self.blocking, bool):
-            raise TypeError("blocking must be a bool")
-        if not isinstance(self.cap_rationale, str):
-            raise TypeError("cap_rationale must be a string")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class GateEdge:
-    """A validated dependency edge with a mandatory, non-empty cap rationale."""
-
-    dependent_id: ReferenceId
-    dependency_id: ReferenceId
-    blocking: bool
-    cap_rationale: str
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "dependent_id", reference(self.dependent_id))
-        object.__setattr__(self, "dependency_id", reference(self.dependency_id))
-        if not isinstance(self.blocking, bool):
-            raise TypeError("blocking must be a bool")
-        if not isinstance(self.cap_rationale, str) or not self.cap_rationale.strip():
-            raise ValueError("cap_rationale must be a non-empty string")
-
-    @property
-    def key(self) -> tuple[str, str]:
-        return (str(self.dependent_id), str(self.dependency_id))
-
-
-@dataclass(frozen=True, slots=True)
-class HardGateGraph:
-    """A validated Hard-Gate dependency graph ready for maturity capping.
-
-    Instances are only produced by :func:`build_hard_gate_graph`, which runs all
-    ``GRF-*`` validation first. The API here is read-only and deterministic
-    (every collection is sorted by stable identifier).
-    """
-
-    nodes: Mapping[str, HardGate]
-    edges: tuple[GateEdge, ...]
-    scores: Mapping[str, MaturityScore]
-    _dependents: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    _dependencies: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
-    _edge_by_key: Mapping[tuple[str, str], GateEdge] = field(default_factory=dict)
-
-    # -- basic accessors -------------------------------------------------- #
-
-    @property
-    def gate_ids(self) -> tuple[str, ...]:
-        return tuple(sorted(self.nodes))
-
-    def gate(self, gate_id: str) -> HardGate:
-        return self.nodes[str(gate_id)]
-
-    def score_of(self, gate_id: str) -> MaturityScore:
-        return self.scores[str(gate_id)]
-
-    def dependencies_of(self, gate_id: str, *, blocking_only: bool = False) -> tuple[ReferenceId, ...]:
-        """Return the prerequisite gate ids for ``gate_id`` (dependency edges)."""
-
-        key = str(gate_id)
-        if key not in self.nodes:
-            raise KeyError(f"unknown gate id: {gate_id!r}")
-        deps = self._dependencies.get(key, ())
-        if blocking_only:
-            deps = tuple(
-                dep for dep in deps if self._edge_by_key[(key, dep)].blocking
-            )
-        return tuple(reference(dep) for dep in deps)
-
-    def blocking_dependencies_of(self, gate_id: str) -> tuple[ReferenceId, ...]:
-        """Return only the *blocking* prerequisite gate ids (participate in cap)."""
-
-        return self.dependencies_of(gate_id, blocking_only=True)
-
-    def dependents_of(self, gate_id: str) -> tuple[ReferenceId, ...]:
-        key = str(gate_id)
-        if key not in self.nodes:
-            raise KeyError(f"unknown gate id: {gate_id!r}")
-        return tuple(reference(dep) for dep in self._dependents.get(key, ()))
-
-    def cap_rationale(self, dependent_id: str, dependency_id: str) -> str:
-        """Return the recorded cap rationale for a specific edge."""
-
-        return self._edge_by_key[(str(dependent_id), str(dependency_id))].cap_rationale
-
-    def edge(self, dependent_id: str, dependency_id: str) -> GateEdge:
-        return self._edge_by_key[(str(dependent_id), str(dependency_id))]
-
-    # -- parallel branches and join gates (Requirement 12.7) -------------- #
-
-    @property
-    def parallel_branches(self) -> Mapping[str, tuple[str, ...]]:
-        """Return ``branch label -> sorted gate ids`` for every declared branch."""
-
-        branches: dict[str, list[str]] = {}
-        for gate_id in sorted(self.nodes):
-            label = self.nodes[gate_id].parallel_branch
-            if label is not None:
-                branches.setdefault(label, []).append(gate_id)
-        return {label: tuple(sorted(ids)) for label, ids in sorted(branches.items())}
-
-    @property
-    def join_gate_ids(self) -> tuple[str, ...]:
-        """Return the sorted set of gate ids that are declared convergence points."""
-
-        joins: set[str] = set()
-        for gate in self.nodes.values():
-            for join_id in gate.join_gate_ids:
-                joins.add(str(join_id))
-        return tuple(sorted(joins))
-
-    def is_join_gate(self, gate_id: str) -> bool:
-        return str(gate_id) in set(self.join_gate_ids)
-
-    def branch_of(self, gate_id: str) -> str | None:
-        return self.nodes[str(gate_id)].parallel_branch
-
-    # -- ordering and frontier (Requirement 3.3) -------------------------- #
-
-    def dependency_ordered_path(self) -> tuple[str, ...]:
-        """Return a deterministic topological order: dependencies before dependents."""
-
-        indegree = {gate_id: len(self._dependencies.get(gate_id, ())) for gate_id in self.nodes}
-        ready = sorted(gate_id for gate_id, degree in indegree.items() if degree == 0)
-        order: list[str] = []
-        while ready:
-            current = ready.pop(0)
-            order.append(current)
-            newly_ready: list[str] = []
-            for dependent in self._dependents.get(current, ()):
-                indegree[dependent] -= 1
-                if indegree[dependent] == 0:
-                    newly_ready.append(dependent)
-            if newly_ready:
-                ready = sorted(ready + newly_ready)
-        # A validated graph is acyclic, so every node is emitted exactly once.
-        return tuple(order)
-
-    def unmet_gate_frontier(self, satisfied: Iterable[str] = ()) -> tuple[ReferenceId, ...]:
-        """Return unmet gates whose dependencies are all satisfied.
-
-        ``satisfied`` is the set of gate ids a caller (Task 8.2/8.3) considers
-        already met. The frontier is the leading edge of remaining work: every
-        gate that is not yet satisfied but all of whose prerequisites are. With
-        an empty ``satisfied`` set this is exactly the set of root gates.
-        """
-
-        satisfied_ids = {str(gate_id) for gate_id in satisfied}
-        unknown = satisfied_ids - set(self.nodes)
-        if unknown:
-            raise KeyError(f"unknown satisfied gate ids: {sorted(unknown)}")
-        frontier: list[str] = []
-        for gate_id in self.nodes:
-            if gate_id in satisfied_ids:
-                continue
-            deps = self._dependencies.get(gate_id, ())
-            if all(dep in satisfied_ids for dep in deps):
-                frontier.append(gate_id)
-        return tuple(reference(gate_id) for gate_id in sorted(frontier))
 
 
 def _default_cap_rationale(dependent: HardGate, dependency: HardGate) -> str:

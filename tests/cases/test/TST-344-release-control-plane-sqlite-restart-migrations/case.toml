@@ -1,0 +1,44 @@
+id = "TST-344-release-control-plane-sqlite-restart-migrations"
+suite = "test"
+description = "the default SQLite data-plane migration slices remain restart-safe without optional hosted services"
+
+[[steps]]
+kind = "shell"
+timeout = 600
+run = """
+python3 - <<'PY'
+import os
+import sys
+from pathlib import Path
+
+repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
+sys.path.insert(0, str(repo_root / "tests" / "lib"))
+from release_control_plane_workspace import (
+    copy_example,
+    fetch_workspace,
+    start_service,
+    terminate_process,
+    wait_until_health_ok,
+)
+
+binary = os.environ["NEBULA_BINARY"]
+root = Path("work/release_control_plane_sqlite_restart_migrations")
+
+copy_example(repo_root, root)
+fetch_workspace(binary, root)
+
+for attempt in ("first", "second"):
+    proc, output, port = start_service(binary, root, {
+        "APP_STATE_DIR": str(root / "state" / "sqlite"),
+    })
+    try:
+        wait_until_health_ok(proc, output, port)
+    finally:
+        terminate_process(proc, output)
+    print(f"sqlite-{attempt}-start-ok")
+
+print("release-control-plane-sqlite-restart-migrations-ok")
+PY
+"""
+expect_rc = 0
+expect_stdout_contains = ["release-control-plane-sqlite-restart-migrations-ok"]

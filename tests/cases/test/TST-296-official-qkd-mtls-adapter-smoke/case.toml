@@ -2,6 +2,11 @@ id = "TST-296-official-qkd-mtls-adapter-smoke"
 suite = "test"
 description = "official nebula-qkd can call an ETSI-shaped KME over outbound mTLS preview transport"
 
+[preconditions]
+platforms = ["linux", "macos"]
+tools = ["openssl"]
+reason = "requires a Unix hosted runtime and OpenSSL-backed TLS fixture"
+
 [[steps]]
 kind = "shell"
 run = """
@@ -9,7 +14,6 @@ python3 - <<'PY'
 import http.server
 import json
 import os
-import platform
 import queue
 import shutil
 import ssl
@@ -17,10 +21,6 @@ import subprocess
 import threading
 from pathlib import Path
 
-system = platform.system().lower()
-if system.startswith(("windows", "msys", "mingw", "cygwin")):
-    print("qkd-mtls-skip-unsupported-host")
-    raise SystemExit(0)
 if shutil.which("openssl") is None:
     raise SystemExit("openssl is required for QKD mTLS adapter smoke")
 

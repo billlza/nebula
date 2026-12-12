@@ -11,6 +11,10 @@ import tomllib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+_SCRIPT_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_SCRIPT_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_REPO_ROOT))
+
 
 REQUIRED_FAMILIES = {
     "UOS-DOC": r"^UOS-DOC-\d{3}$",
@@ -47,7 +51,7 @@ NON_CLAIM_TERMS = (
 
 
 def repo_root_from_script() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return _SCRIPT_REPO_ROOT
 
 
 def extract_json_block(text: str, registry_path: Path) -> dict[str, Any]:
@@ -113,81 +117,18 @@ def discover_contract_case_ids(repo_root: Path) -> tuple[set[str], list[str]]:
     return case_ids, errors
 
 
-def find_dependency_cycle(graph: dict[str, tuple[str, ...]]) -> list[str] | None:
-    """Return one deterministic dependency cycle, including its repeated start node."""
-
-    state = {gate_id: 0 for gate_id in graph}
-    for start in sorted(graph):
-        if state[start] != 0:
-            continue
-
-        path = [start]
-        positions = {start: 0}
-        stack: list[tuple[str, int]] = [(start, 0)]
-        state[start] = 1
-
-        while stack:
-            gate_id, dependency_index = stack[-1]
-            dependencies = graph[gate_id]
-            if dependency_index >= len(dependencies):
-                stack.pop()
-                state[gate_id] = 2
-                positions.pop(gate_id, None)
-                path.pop()
-                continue
-
-            dependency = dependencies[dependency_index]
-            stack[-1] = (gate_id, dependency_index + 1)
-            dependency_state = state[dependency]
-            if dependency_state == 0:
-                positions[dependency] = len(path)
-                path.append(dependency)
-                stack.append((dependency, 0))
-                state[dependency] = 1
-            elif dependency_state == 1:
-                cycle_start = positions[dependency]
-                return [*path[cycle_start:], dependency]
-
-    return None
-
-
 def validate_dependencies(
     gate_ids: set[str],
     gate_statuses: dict[str, str],
     gate_dependencies: dict[str, tuple[str, ...]],
 ) -> list[str]:
-    errors: list[str] = []
-    known_graph: dict[str, tuple[str, ...]] = {}
+    from tools.universe_os_gap_analysis.gate_registry_docs import (
+        validate_documented_dependencies,
+    )
 
-    for gate_id in sorted(gate_dependencies):
-        known_dependencies: list[str] = []
-        for dependency in gate_dependencies[gate_id]:
-            if dependency not in gate_ids:
-                errors.append(f"{gate_id}: depends_on references unknown gate {dependency}")
-                continue
-            if dependency == gate_id:
-                continue
-            known_dependencies.append(dependency)
-
-            gate_status = gate_statuses.get(gate_id)
-            dependency_status = gate_statuses.get(dependency)
-            if gate_status is None or dependency_status is None:
-                continue
-            if STATUS_RANK[gate_status] > STATUS_RANK[dependency_status]:
-                errors.append(
-                    f"{gate_id}: status {gate_status} outranks dependency "
-                    f"{dependency} status {dependency_status}"
-                )
-        known_graph[gate_id] = tuple(sorted(known_dependencies))
-
-    for gate_id in gate_ids - known_graph.keys():
-        known_graph[gate_id] = ()
-
-    cycle = find_dependency_cycle(known_graph)
-    if cycle is not None:
-        errors.append(f"dependency cycle detected: {' -> '.join(cycle)}")
-
-    return errors
+    return validate_documented_dependencies(
+        gate_ids, gate_statuses, gate_dependencies, STATUS_RANK
+    )
 
 
 def validate_registry(payload: dict[str, Any], repo_root: Path, registry_path: Path) -> list[str]:
@@ -196,8 +137,8 @@ def validate_registry(payload: dict[str, Any], repo_root: Path, registry_path: P
     errors.extend(case_discovery_errors)
 
     registry_version = payload.get("gate_registry_version")
-    if type(registry_version) is not int or registry_version != 2:
-        errors.append("gate_registry_version must be integer 2")
+    if type(registry_version) is not int or registry_version != 4:
+        errors.append("gate_registry_version must be integer 4")
 
     families = payload.get("gate_naming")
     if not isinstance(families, dict):
@@ -450,8 +391,40 @@ def main() -> int:
     registry_path = (args.registry or (repo_root / "docs" / "universeos" / "gate_registry.md")).resolve()
 
     try:
-        payload = extract_json_block(registry_path.read_text(encoding="utf-8"), registry_path)
-        errors = validate_registry(payload, repo_root, registry_path)
+        from tools.universe_os_gap_analysis.gate_registry import (
+            GateRegistryError,
+            parse_gate_registry,
+        )
+        from tools.universe_os_gap_analysis.gate_registry_docs import (
+            available_registry_source_paths,
+            evaluator_contract_ids,
+        )
+
+        registry_text = registry_path.read_text(encoding="utf-8")
+        payload = extract_json_block(registry_text, registry_path)
+        case_ids, case_errors = discover_contract_case_ids(repo_root)
+        if case_errors:
+            raise ValueError("; ".join(case_errors))
+        schema_errors: list[str] = []
+        try:
+            available_source_paths, available_direct_source_paths = (
+                available_registry_source_paths(payload, repo_root)
+            )
+            expected_domain_ids, expected_evaluator_gate_ids = (
+                evaluator_contract_ids()
+            )
+            parse_gate_registry(
+                registry_text,
+                source_path=registry_path.as_posix(),
+                case_ids=case_ids,
+                available_source_paths=available_source_paths,
+                available_direct_source_paths=available_direct_source_paths,
+                expected_domain_ids=expected_domain_ids,
+                expected_evaluator_gate_ids=expected_evaluator_gate_ids,
+            )
+        except GateRegistryError as error:
+            schema_errors.append(error.message)
+        errors = [*schema_errors, *validate_registry(payload, repo_root, registry_path)]
     except (OSError, ValueError) as exc:
         print(f"universeos-gate-docs-error: {exc}", file=sys.stderr)
         return 1

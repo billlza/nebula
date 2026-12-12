@@ -1,23 +1,23 @@
 id = "TST-230-official-tls-alpn-http11-fallback-smoke"
 suite = "test"
 
+[preconditions]
+platforms = ["linux", "macos"]
+tools = ["openssl"]
+reason = "requires a Unix hosted runtime and OpenSSL-backed TLS fixture"
+
 [[steps]]
 kind = "shell"
 run = '''
 python3 - <<'PY'
 import json
 import os
-import platform
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-system = platform.system().lower()
-if system.startswith('windows') or system.startswith('msys') or system.startswith('mingw') or system.startswith('cygwin'):
-    print('tls-alpn-http11-fallback-skip-unsupported-host')
-    raise SystemExit(0)
 if shutil.which('openssl') is None:
     raise SystemExit('openssl is required for official TLS ALPN fallback smoke test')
 

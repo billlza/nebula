@@ -69,7 +69,12 @@ def _record(
     ownership: Ownership | None = None,
     limitations: tuple[str, ...] = (),
     trust_assumptions: tuple[str, ...] = (),
+    capability_id: str | None = None,
+    target_level: TargetLevel | None = None,
+    verification_state: VerificationState = VerificationState.VALIDATED,
 ) -> EvidenceRecord:
+    if (capability_id is None) != (target_level is None):
+        raise ValueError("capability_id and target_level must be supplied together")
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value, origin.value),
         claim_key=claim_key,
@@ -81,10 +86,14 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(ownership=ownership),
+        scope=EvidenceScope(
+            capability_ids=(reference(capability_id),) if capability_id else (),
+            target_levels=(target_level,) if target_level else (),
+            ownership=ownership,
+        ),
         limitations=limitations,
         trust_assumptions=trust_assumptions,
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -228,6 +237,8 @@ class EcosystemAndReleaseGapTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.TEST_EXECUTION,
                 origin=RevisionOrigin.CURRENT_WORKTREE,
                 source_path=".github/workflows/contract-tests.yml",
+                capability_id=_CONTRACT_SUITES,
+                target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
             )
         )
         result = evaluate_application_ecosystem_release(bundle)
@@ -251,7 +262,6 @@ class EcosystemAndReleaseGapTests(unittest.TestCase):
         assert draft is not None
         self.assertFalse(draft.satisfied)
         self.assertIsNotNone(result.gap_for(_CONTRACT_SUITES))
-
 
 class ScopedReleaseIsolationTests(unittest.TestCase):
     def test_scoped_release_blocks_substrate_promotion(self) -> None:

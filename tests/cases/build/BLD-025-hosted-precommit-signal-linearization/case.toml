@@ -2,17 +2,14 @@ id = "BLD-025-hosted-precommit-signal-linearization"
 suite = "build"
 timeout = 180
 
+[preconditions]
+platforms = ["linux", "macos"]
+reason = "requires the Unix hosted runtime exercised by this case"
+
 [[steps]]
 kind = "shell"
 run = '''
 set -eu
-
-case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*)
-    echo hosted-precommit-signal-linearization-ok-windows-skip
-    exit 0
-    ;;
-esac
 
 root="work/hosted-precommit-signal"
 rm -rf "$root"

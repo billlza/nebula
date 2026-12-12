@@ -91,9 +91,19 @@ def _record(
     *,
     kind: EvidenceKind,
     status: EvidenceStatus,
+    verification_state: VerificationState = VerificationState.VALIDATED,
 ) -> EvidenceRecord:
     return EvidenceRecord(
-        id=str(stable_id("evidence", "property-23", unique, kind.value, status.value)),
+        id=str(
+            stable_id(
+                "evidence",
+                "property-23",
+                unique,
+                kind.value,
+                status.value,
+                verification_state.value,
+            )
+        ),
         claim_key=f"claim.{unique}",
         claim=f"Claim for {unique}",
         status=status,
@@ -106,7 +116,7 @@ def _record(
         scope=EvidenceScope(),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -117,12 +127,18 @@ def _record(
 
 @st.composite
 def _evidence_record(draw: st.DrawFn) -> EvidenceRecord:
-    """A freely varied evidence record (any kind, any status)."""
+    """A freely varied evidence record (any kind, status, and verification)."""
 
     kind = draw(st.sampled_from(tuple(EvidenceKind)))
     status = draw(st.sampled_from(tuple(EvidenceStatus)))
+    verification_state = draw(st.sampled_from(tuple(VerificationState)))
     unique = draw(st.from_regex(r"[a-z0-9]{6}", fullmatch=True))
-    return _record(unique, kind=kind, status=status)
+    return _record(
+        unique,
+        kind=kind,
+        status=status,
+        verification_state=verification_state,
+    )
 
 
 @st.composite
@@ -205,6 +221,28 @@ def test_maturity_cannot_exceed_two_without_all_score_three_conditions(
 
 # Feature: nebula-universe-os-gap-analysis, Property 23: Candidate evidence is required to exceed repository-local maturity 2 - liveness: with genuinely repeatable direct implementation evidence, supplying all three score-3 conditions lifts the score above 2, and removing any single condition restores the cap (proving the assessor is not vacuous).
 # **Validates: Requirements 15.4**
+def test_unvalidated_direct_implementation_stays_absent() -> None:
+    """A definition or failed run cannot establish even the first maturity rung."""
+
+    for verification_state in (
+        VerificationState.NOT_RUN,
+        VerificationState.FAILED,
+    ):
+        inp = DomainMaturityInput(
+            domain_id=_did(f"unvalidated-{verification_state.value}"),
+            gate_id=_gid("g"),
+            direct_evidence=(
+                _record(
+                    f"unvalidated-{verification_state.value}",
+                    kind=EvidenceKind.TEST_EXECUTION,
+                    status=EvidenceStatus.REPO_PREVIEW,
+                    verification_state=verification_state,
+                ),
+            ),
+        )
+        assert compute_raw_score(inp) is MaturityScore.ABSENT
+
+
 def test_all_three_conditions_remove_the_cap_and_any_removal_restores_it() -> None:
     """Deterministic non-tautology check on the cap-removal semantics."""
 
@@ -256,5 +294,6 @@ def test_all_three_conditions_remove_the_cap_and_any_removal_restores_it() -> No
 if __name__ == "__main__":
     # The verification virtualenv may lack a test runner; allow direct execution.
     test_maturity_cannot_exceed_two_without_all_score_three_conditions()
+    test_unvalidated_direct_implementation_stays_absent()
     test_all_three_conditions_remove_the_cap_and_any_removal_restores_it()
     print("Property 23 OK: candidate evidence is required to exceed maturity 2")

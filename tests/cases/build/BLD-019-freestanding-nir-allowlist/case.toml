@@ -1,5 +1,6 @@
 id = "BLD-019-freestanding-nir-allowlist"
 suite = "build"
+tags = ["freestanding-toolchain"]
 
 [[steps]]
 kind = "shell"

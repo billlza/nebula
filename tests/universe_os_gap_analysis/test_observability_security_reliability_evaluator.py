@@ -21,6 +21,9 @@ from tools.universe_os_gap_analysis.evaluators.observability_security_reliabilit
     OPERATIONS_CHECKLIST,
     AssessmentScope,
     ObservabilitySecurityReliabilityEvaluator,
+    OperationsChecklistItem,
+    OperationsDomainDraft,
+    OperationsEvaluation,
     OperationsGroup,
     OperationsScopeStrength,
     evaluate_observability_security_reliability,
@@ -67,7 +70,12 @@ def _record(
     source_path: str = "docs/universeos/architecture.md",
     limitations: tuple[str, ...] = (),
     trust_assumptions: tuple[str, ...] = (),
+    capability_id: str | None = None,
+    target_level: TargetLevel | None = None,
+    verification_state: VerificationState = VerificationState.VALIDATED,
 ) -> EvidenceRecord:
+    if (capability_id is None) != (target_level is None):
+        raise ValueError("capability_id and target_level must be supplied together")
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value),
         claim_key=claim_key,
@@ -79,10 +87,13 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=EvidenceScope(
+            capability_ids=(reference(capability_id),) if capability_id else (),
+            target_levels=(target_level,) if target_level else (),
+        ),
         limitations=limitations,
         trust_assumptions=trust_assumptions,
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -105,6 +116,8 @@ class ScopeDistinctionTests(unittest.TestCase):
                 status=EvidenceStatus.COMPILER_TOOLING_GA,
                 evidence_kind=EvidenceKind.SOURCE,
                 source_path="frontend/diagnostics.cpp",
+                capability_id=_COMPILER_DIAG,
+                target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
             )
         )
         result = evaluate_observability_security_reliability(bundle)
@@ -150,6 +163,8 @@ class ScopeDistinctionTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.SOURCE,
                 origin=RevisionOrigin.CURRENT_WORKTREE,
                 source_path="kernel/observe.nb",
+                capability_id=_KERNEL_OBS,
+                target_level=TargetLevel.T3_BOOT_AND_KERNEL_FOUNDATION,
             )
         )
         result = evaluate_observability_security_reliability(bundle)
@@ -275,6 +290,14 @@ class TrustAssumptionSurfacingTests(unittest.TestCase):
 
 
 class CoverageAndDeterminismTests(unittest.TestCase):
+    def test_original_module_reexports_public_models(self) -> None:
+        result = evaluate_observability_security_reliability(_bundle())
+        self.assertIsInstance(OPERATIONS_CHECKLIST[0], OperationsChecklistItem)
+        self.assertIsInstance(result, OperationsEvaluation)
+        self.assertTrue(
+            all(isinstance(draft, OperationsDomainDraft) for draft in result.domain_drafts)
+        )
+
     def test_all_domains_drafted(self) -> None:
         bundle = _bundle(
             _record(

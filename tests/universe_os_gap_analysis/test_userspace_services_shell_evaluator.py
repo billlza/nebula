@@ -11,86 +11,31 @@ from __future__ import annotations
 
 import unittest
 
-from tools.universe_os_gap_analysis.claim_guard import guard_evidence
 from tools.universe_os_gap_analysis.evaluators.userspace_services_shell import (
     USERSPACE_CHECKLIST,
     ProcessBoundaryStrength,
     UserspaceGateGroup,
-    UserspaceServicesShellEvaluator,
     evaluate_userspace_services_shell,
     gate_id,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
-from tools.universe_os_gap_analysis.identifiers import reference, stable_id
+from tools.universe_os_gap_analysis.identifiers import reference
 from tools.universe_os_gap_analysis.models import (
-    ConfidenceRating,
     EvidenceKind,
-    EvidenceRecord,
-    EvidenceScope,
     EvidenceStatus,
     GapCategory,
-    LocationKind,
     MaturityScore,
     Ownership,
     RevisionOrigin,
-    SourceLocation,
     TargetLevel,
-    VerificationState,
 )
-
-_REVISION_REF = reference("revision-userspace-test")
-
-_ISOLATION = "capability-userspace-process-isolation"
-_SANDBOX = "capability-userspace-sandbox"
-_IPC = "capability-userspace-ipc"
-_FS = "capability-userspace-filesystem-storage"
-_NET = "capability-userspace-network-stack"
-_SVC = "capability-userspace-service-manager"
-_IDENTITY = "capability-userspace-identity-policy-time-config"
-_RUNTIME = "capability-userspace-user-runtime-command"
-_APP = "capability-userspace-app-model-sdk"
-_DIST = "capability-userspace-app-distribution"
-_UPDATE = "capability-userspace-install-update-rollback"
-_BACKUP = "capability-userspace-backup-recovery"
-_SHELL = "capability-userspace-shell"
-
-
-def _record(
-    *,
-    claim_key: str,
-    claim: str,
-    status: EvidenceStatus = EvidenceStatus.EXPERIMENTAL,
-    evidence_kind: EvidenceKind = EvidenceKind.SOURCE,
-    origin: RevisionOrigin = RevisionOrigin.COMMITTED_REVISION,
-    source_path: str = "docs/universeos/kernel_boundary.md",
-    ownership: Ownership | None = None,
-    limitations: tuple[str, ...] = (),
-    trust_assumptions: tuple[str, ...] = (),
-) -> EvidenceRecord:
-    return EvidenceRecord(
-        id=stable_id("evidence", claim_key, claim, status.value),
-        claim_key=claim_key,
-        claim=claim,
-        status=status,
-        source_path=source_path,
-        location=SourceLocation(kind=LocationKind.HEADING, value=claim_key),
-        revision_ref=_REVISION_REF,
-        origin=origin,
-        evidence_kind=evidence_kind,
-        confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(ownership=ownership),
-        limitations=limitations,
-        trust_assumptions=trust_assumptions,
-        verification_state=VerificationState.NOT_RUN,
-    )
-
-
-def _bundle(*records: EvidenceRecord) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] = by_claim_key[record.claim_key] + (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
+from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
+    DISTRIBUTION_CAPABILITY_ID as _DIST,
+    FILESYSTEM_CAPABILITY_ID as _FS,
+    ISOLATION_CAPABILITY_ID as _ISOLATION,
+    SERVICE_MANAGER_CAPABILITY_ID as _SVC,
+    make_evidence_bundle as _bundle,
+    make_evidence_record as _record,
+)
 
 
 class ProcessBoundaryClassificationTests(unittest.TestCase):
@@ -140,6 +85,8 @@ class ProcessBoundaryClassificationTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.SOURCE,
                 origin=RevisionOrigin.CURRENT_WORKTREE,
                 source_path="kernel/process.nb",
+                capability_id=_ISOLATION,
+                target_level=TargetLevel.T4_ISOLATED_USERSPACE_PLATFORM,
             )
         )
         result = evaluate_userspace_services_shell(bundle)
@@ -229,6 +176,8 @@ class ZeroMaturityWithoutBoundaryTests(unittest.TestCase):
                 status=EvidenceStatus.REPO_PREVIEW,
                 origin=RevisionOrigin.CURRENT_WORKTREE,
                 source_path="kernel/process.nb",
+                capability_id=_ISOLATION,
+                target_level=TargetLevel.T4_ISOLATED_USERSPACE_PLATFORM,
             )
         )
         result = evaluate_userspace_services_shell(bundle)
@@ -352,97 +301,6 @@ class GapClassificationTests(unittest.TestCase):
         self.assertIn(GapCategory.VERIFICATION, gap.secondary_categories)
         self.assertNotEqual(gap.primary_category, GapCategory.VERIFICATION)
         self.assertGreaterEqual(gap.claim_risk, 1)
-
-
-class CoverageAndDeterminismTests(unittest.TestCase):
-    def test_all_thirteen_domains_are_drafted(self) -> None:
-        bundle = _bundle(
-            _record(
-                claim_key="source:docs/universeos/kernel_boundary.md",
-                claim="No userspace platform exists.",
-            )
-        )
-        result = evaluate_userspace_services_shell(bundle)
-        drafted = {str(d.domain.id) for d in result.domain_drafts}
-        expected = {str(item.capability_id) for item in USERSPACE_CHECKLIST}
-        self.assertEqual(drafted, expected)
-        self.assertEqual(len(drafted), len(USERSPACE_CHECKLIST))
-
-    def test_required_domains_are_covered(self) -> None:
-        """Every Requirement 10.4/10.5 concept appears in the checklist markers."""
-
-        required_keywords = (
-            "filesystem",
-            "storage",
-            "network",
-            "service manager",
-            "identity",
-            "policy",
-            "time",
-            "configuration",
-            "installation",
-            "update",
-            "rollback",
-            "backup",
-            "recovery",
-            "user runtime",
-            "command",
-            "application model",
-            "gui",
-            "accessibility",
-            "sandbox",
-            "distribution",
-            "sdk",
-        )
-        all_markers = "\n".join(
-            marker for item in USERSPACE_CHECKLIST for marker in item.markers
-        ).lower()
-        for keyword in required_keywords:
-            self.assertIn(keyword, all_markers, msg=f"missing coverage for {keyword}")
-
-    def test_evaluation_is_order_independent(self) -> None:
-        records = (
-            _record(
-                claim_key="nonclaim:docs/universeos/kernel_boundary.md",
-                claim="No process isolation exists.",
-                status=EvidenceStatus.UNSUPPORTED,
-                evidence_kind=EvidenceKind.NON_CLAIM,
-            ),
-            _record(
-                claim_key="example:hosted-filesystem",
-                claim="A hosted filesystem runs on the host OS.",
-                status=EvidenceStatus.BACKEND_SDK_GA,
-                evidence_kind=EvidenceKind.EXAMPLE,
-                ownership=Ownership.HOST_OWNED,
-                source_path="examples/fs/main.nb",
-            ),
-            _record(
-                claim_key="source:docs/universeos/architecture.md",
-                claim="No GUI shell or accessibility shell exists.",
-                source_path="docs/universeos/architecture.md",
-            ),
-        )
-        forward = evaluate_userspace_services_shell(_bundle(*records))
-        reverse = evaluate_userspace_services_shell(_bundle(*reversed(records)))
-        self.assertEqual(
-            [str(g.id) for g in forward.gaps], [str(g.id) for g in reverse.gaps]
-        )
-        self.assertEqual(
-            forward.process_boundary_strength, reverse.process_boundary_strength
-        )
-
-    def test_uses_provided_guarded_evidence(self) -> None:
-        bundle = _bundle(
-            _record(
-                claim_key="source:docs/universeos/kernel_boundary.md",
-                claim="No userspace platform exists.",
-            )
-        )
-        guarded = guard_evidence(bundle)
-        result = UserspaceServicesShellEvaluator().evaluate(bundle, guarded)
-        self.assertEqual(
-            result.process_boundary_strength, ProcessBoundaryStrength.ABSENT
-        )
 
 
 if __name__ == "__main__":

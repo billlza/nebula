@@ -3,14 +3,13 @@
 from .adapters import (
     AdapterBundle,
     CaseManifest,
-    GateDefinition,
     MetadataRecord,
     RepositoryEvidenceAdapter,
-    SourceDocumentMapping,
     WorkflowArtifactDefinition,
     WorkflowJobDefinition,
     adapt_repository_evidence,
 )
+from .gate_registry import DomainGateMapping, GateDefinition, SourceDocumentMapping
 from .claim_guard import (
     ClaimGuard,
     ClaimTense,
@@ -136,6 +135,7 @@ __all__ = [
     "AssumptionKind",
     "CLM_UNRECORDED_ASSUMPTION_CODE",
     "CaseManifest",
+    "DomainGateMapping",
     "CategoryManifest",
     "ChecklistEvaluator",
     "ChecklistItem",

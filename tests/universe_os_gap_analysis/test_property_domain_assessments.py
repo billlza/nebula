@@ -109,6 +109,7 @@ def _record(
     *,
     kind: EvidenceKind,
     status: EvidenceStatus,
+    verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
         id=str(stable_id("evidence", "prop6", unique)),
@@ -124,7 +125,7 @@ def _record(
         scope=EvidenceScope(),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -319,7 +320,12 @@ def test_assessor_is_live_and_non_tautological() -> None:
     graph = build_hard_gate_graph(gates)
 
     strong_evidence = (
-        _record("strong", kind=EvidenceKind.TEST_EXECUTION, status=EvidenceStatus.REPO_PREVIEW),
+        _record(
+            "strong",
+            kind=EvidenceKind.TEST_EXECUTION,
+            status=EvidenceStatus.REPO_PREVIEW,
+            verification_state=VerificationState.VALIDATED,
+        ),
     )
     inputs = (
         # No evidence -> raw and effective 0 regardless of gate scores.

@@ -61,7 +61,6 @@ from tools.universe_os_gap_analysis.evidence import (
 )
 from tools.universe_os_gap_analysis.inventory import discover_source_inventory
 from tools.universe_os_gap_analysis.models import (
-    EvidenceKind,
     EvidenceStatus,
     MaturityScore,
     TargetLevel,
@@ -248,23 +247,19 @@ class CuratedBaselineValidityTests(unittest.TestCase):
 
 
 class CompilerToolingGaBoundaryTests(unittest.TestCase):
-    """GA frontiers stay hosted/language-scoped and capped at repository-local 2."""
+    """Registry gate status is preserved without fabricating GA frontiers."""
 
     def setUp(self) -> None:
         self.context, self.model = _curated()
         self.domain_by_id = {str(d.id): d for d in self.model.domains}
 
-    def test_ga_frontiers_exist_only_at_hosted_levels(self) -> None:
+    def test_registry_does_not_fabricate_ga_frontiers(self) -> None:
         ga_gates = [g for g in self.model.hard_gates if g.status in _GA_STATUSES]
-        # The hosted compiler/tooling and independent-language frontiers carry a
-        # GA status; there is at least one such frontier.
-        self.assertTrue(ga_gates, "expected at least one GA capability frontier")
-        for gate in ga_gates:
-            self.assertIn(
-                gate.target_level,
-                _HOSTED_LEVELS,
-                msg=f"GA frontier {gate.id} is not hosted/language scoped",
-            )
+        self.assertEqual(ga_gates, [])
+        self.assertEqual(
+            {gate.status for gate in self.model.hard_gates},
+            {EvidenceStatus.PLANNED, EvidenceStatus.EXPERIMENTAL},
+        )
 
     def test_ga_frontiers_capped_at_repository_local_two(self) -> None:
         for gate in self.model.hard_gates:
@@ -275,13 +270,15 @@ class CompilerToolingGaBoundaryTests(unittest.TestCase):
                     msg=f"GA frontier {gate.id} exceeds repository-local cap 2",
                 )
 
-    def test_substrate_frontiers_are_unsupported_zero(self) -> None:
+    def test_substrate_frontiers_preserve_registry_status_and_score_zero(self) -> None:
         substrate_gates = [
             g for g in self.model.hard_gates if g.target_level in _SUBSTRATE_LEVELS
         ]
         self.assertTrue(substrate_gates)
         for gate in substrate_gates:
-            self.assertEqual(gate.status, EvidenceStatus.UNSUPPORTED)
+            self.assertIn(
+                gate.status, {EvidenceStatus.PLANNED, EvidenceStatus.EXPERIMENTAL}
+            )
             self.assertEqual(int(gate.maturity_score), 0)
             self.assertNotIn(gate.status, _GA_STATUSES)
 
@@ -381,7 +378,7 @@ class ExternalHostCompilerLimitationTests(unittest.TestCase):
 
 
 class OsSubstrateUnsupportedTests(unittest.TestCase):
-    """Every OS-substrate domain is Unsupported / maturity 0 with no plan inference."""
+    """Every OS-substrate domain remains maturity 0 with evaluator status intact."""
 
     def setUp(self) -> None:
         self.context, self.model = _curated()
@@ -392,7 +389,7 @@ class OsSubstrateUnsupportedTests(unittest.TestCase):
         for level in _SUBSTRATE_LEVELS:
             self.assertIn(level, levels, msg=f"missing substrate level {level.value}")
 
-    def test_substrate_domains_are_zero_unsupported_and_credit_no_evidence(self) -> None:
+    def test_substrate_domains_are_zero_and_credit_no_evidence(self) -> None:
         checked = 0
         for assessment in self.model.assessments:
             domain = self.domain_by_id[str(assessment.domain_id)]
@@ -403,11 +400,7 @@ class OsSubstrateUnsupportedTests(unittest.TestCase):
                     int(assessment.effective_score), 0, msg=str(domain.id)
                 )
                 self.assertEqual(assessment.evidence_ids, (), msg=str(domain.id))
-                self.assertEqual(
-                    assessment.evidence_status,
-                    EvidenceStatus.UNSUPPORTED,
-                    msg=str(domain.id),
-                )
+                self.assertNotIn(assessment.evidence_status, _GA_STATUSES)
         self.assertGreater(checked, 0)
 
     def test_no_capability_is_inferred_from_plans(self) -> None:
@@ -461,159 +454,18 @@ class InitialConclusionContractTests(unittest.TestCase):
         self.assertIn(self.by_ref["15.7"].text, self.texts)  # shortest path
 
 
-class UnknownBoundaryTests(unittest.TestCase):
-    """The ``Unknown`` boundary: pathless / unresolved evidence stays bounded.
+def load_tests(
+    loader: unittest.TestLoader,
+    tests: unittest.TestSuite,
+    pattern: str | None,
+) -> unittest.TestSuite:
+    """Include split status-boundary cases in direct and discovery runs."""
 
-    ``Unknown`` marks capabilities with no verifiable current-revision
-    implementation path (Requirements 4.2, 13.5). The real repository yields many
-    such records. This boundary asserts that an ``Unknown`` classification is:
+    del pattern
+    from . import baseline_status_boundary_cases
 
-    * represented in the curated evidence (it is a live, used status);
-    * never upgraded to a GA classification;
-    * confined to hosted / language-platform summaries -- the OS substrate is
-      strictly ``Unsupported`` (maturity 0), never merely ``Unknown``
-      (Requirements 4.5, 10.6, 15.5); and
-    * never credited above repository-local maturity 2 (Requirement 15.4).
-    """
-
-    def setUp(self) -> None:
-        self.context, self.model = _curated()
-        self.domain_by_id = {str(d.id): d for d in self.model.domains}
-
-    def test_unknown_status_is_represented(self) -> None:
-        unknown_records = [
-            r
-            for r in self.model.evidence_records
-            if r.status is EvidenceStatus.UNKNOWN
-        ]
-        self.assertTrue(
-            unknown_records, "expected pathless/unresolved Unknown evidence"
-        )
-
-    def test_unknown_is_never_upgraded_to_ga(self) -> None:
-        for record in self.model.evidence_records:
-            if record.status is EvidenceStatus.UNKNOWN:
-                self.assertNotIn(record.status, _GA_STATUSES)
-        for assessment in self.model.assessments:
-            if assessment.evidence_status is EvidenceStatus.UNKNOWN:
-                self.assertNotIn(assessment.evidence_status, _GA_STATUSES)
-
-    def test_unknown_summaries_are_hosted_scoped_only(self) -> None:
-        # No OS-substrate domain may be summarised merely as Unknown; the
-        # substrate is strictly Unsupported / 0 (Requirements 4.5, 10.6, 15.5).
-        checked = 0
-        for assessment in self.model.assessments:
-            if assessment.evidence_status is EvidenceStatus.UNKNOWN:
-                checked += 1
-                domain = self.domain_by_id[str(assessment.domain_id)]
-                self.assertIn(
-                    domain.target_level,
-                    _HOSTED_LEVELS,
-                    msg=f"Unknown summary {domain.id} escaped hosted scope",
-                )
-                self.assertNotIn(domain.target_level, _SUBSTRATE_LEVELS)
-        self.assertGreater(checked, 0, "expected Unknown domain summaries")
-
-    def test_unknown_assessments_capped_at_repository_local_two(self) -> None:
-        for assessment in self.model.assessments:
-            if assessment.evidence_status is EvidenceStatus.UNKNOWN:
-                self.assertLessEqual(
-                    int(assessment.effective_score), _REPO_LOCAL_CAP
-                )
-                self.assertLessEqual(int(assessment.raw_score), _REPO_LOCAL_CAP)
-
-
-class PreviewBoundaryTests(unittest.TestCase):
-    """The preview boundary: Installed/Repo preview never upgrades or propagates.
-
-    ``Installed_Preview`` / ``Repo_Preview`` are hosted/language-scoped preview
-    statuses. Wherever they appear -- in evidence records, capability summaries or
-    hard-gate frontiers -- they must never be upgraded to a GA classification and
-    must never sit at (or lift) an OS-substrate level (Requirements 8.4, 8.6,
-    11.6). The current real-repository baseline surfaces no preview evidence, so
-    these assertions also guard against a future regression that would introduce
-    preview evidence and mishandle its scope.
-    """
-
-    def setUp(self) -> None:
-        self.context, self.model = _curated()
-        self.domain_by_id = {str(d.id): d for d in self.model.domains}
-
-    def test_preview_and_ga_statuses_are_disjoint(self) -> None:
-        self.assertEqual(_PREVIEW_STATUSES & _GA_STATUSES, frozenset())
-
-    def test_preview_records_are_never_upgraded_to_ga(self) -> None:
-        for record in self.model.evidence_records:
-            if record.status in _PREVIEW_STATUSES:
-                self.assertNotIn(record.status, _GA_STATUSES)
-
-    def test_preview_summaries_never_sit_on_the_substrate(self) -> None:
-        for assessment in self.model.assessments:
-            if assessment.evidence_status in _PREVIEW_STATUSES:
-                domain = self.domain_by_id[str(assessment.domain_id)]
-                self.assertIn(domain.target_level, _HOSTED_LEVELS)
-                self.assertNotIn(domain.target_level, _SUBSTRATE_LEVELS)
-
-    def test_preview_gates_never_sit_on_the_substrate(self) -> None:
-        for gate in self.model.hard_gates:
-            if gate.status in _PREVIEW_STATUSES:
-                self.assertIn(gate.target_level, _HOSTED_LEVELS)
-                self.assertNotIn(gate.target_level, _SUBSTRATE_LEVELS)
-
-    def test_no_substrate_gate_or_summary_carries_a_preview_status(self) -> None:
-        # The observable substrate contract: substrate frontiers/summaries are
-        # Unsupported, never a preview status.
-        for gate in self.model.hard_gates:
-            if gate.target_level in _SUBSTRATE_LEVELS:
-                self.assertNotIn(gate.status, _PREVIEW_STATUSES)
-        for assessment in self.model.assessments:
-            domain = self.domain_by_id[str(assessment.domain_id)]
-            if domain.target_level in _SUBSTRATE_LEVELS:
-                self.assertNotIn(assessment.evidence_status, _PREVIEW_STATUSES)
-
-
-class ScopedReleaseIsolationTests(unittest.TestCase):
-    """Scoped hosted / release evidence is represented without over-claiming."""
-
-    def setUp(self) -> None:
-        self.context, self.model = _curated()
-        self.claim_by_id = {
-            str(c.evidence_id): c for c in self.context.guarded.claims
-        }
-        self.domain_by_id = {str(d.id): d for d in self.model.domains}
-
-    def test_some_evidence_is_flagged_scoped_from_substrate(self) -> None:
-        blocked = [
-            c
-            for c in self.context.guarded.claims
-            if c.substrate_promotion_blocked
-        ]
-        self.assertTrue(blocked, "expected scoped evidence blocked from substrate")
-
-    def test_hosted_examples_cannot_propagate_into_substrate(self) -> None:
-        # Every hosted-workflow example is flagged so it cannot raise OS-substrate
-        # maturity (Requirements 4.6, 11.6).
-        examples = [
-            r
-            for r in self.model.evidence_records
-            if r.evidence_kind is EvidenceKind.EXAMPLE
-        ]
-        self.assertTrue(examples, "expected hosted example evidence")
-        for record in examples:
-            claim = self.claim_by_id.get(str(record.id))
-            self.assertIsNotNone(claim)
-            self.assertTrue(
-                claim.substrate_promotion_blocked,
-                msg=f"example {record.id} could leak into substrate maturity",
-            )
-
-    def test_scoped_evidence_does_not_lift_substrate_domains(self) -> None:
-        # The observable consequence of scope isolation: no substrate domain is
-        # lifted above 0 by any hosted/scoped-release evidence.
-        for assessment in self.model.assessments:
-            domain = self.domain_by_id[str(assessment.domain_id)]
-            if domain.target_level in _SUBSTRATE_LEVELS:
-                self.assertEqual(int(assessment.effective_score), 0)
+    tests.addTests(loader.loadTestsFromModule(baseline_status_boundary_cases))
+    return tests
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ from unittest import mock
 
 from tools.universe_os_gap_analysis import pipeline
 from tools.universe_os_gap_analysis.model_builder import RenderedArtifact
+from tools.universe_os_gap_analysis.execution import ExecutionPolicy
 from tools.universe_os_gap_analysis.models import AssessmentModel
 from tools.universe_os_gap_analysis.pipeline import (
     EXIT_OK,
@@ -56,6 +57,14 @@ class ExecutionPolicyTests(unittest.TestCase):
         policy = read_only_execution_policy()
         self.assertFalse(policy.enabled)
         self.assertEqual(policy.commands, ())
+
+    def test_enabled_execution_policy_is_rejected_instead_of_silently_ignored(self) -> None:
+        with self.assertRaisesRegex(ValueError, "execution is not supported"):
+            PipelineConfig(
+                repo_root=_real_repo_root(),
+                output_dir=Path("/nonexistent-output"),
+                execution_policy=ExecutionPolicy(enabled=True),
+            )
 
 
 class StageWiringTests(unittest.TestCase):

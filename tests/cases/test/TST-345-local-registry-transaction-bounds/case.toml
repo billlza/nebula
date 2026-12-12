@@ -1,0 +1,32 @@
+id = "TST-345-local-registry-transaction-bounds"
+suite = "test"
+
+[[steps]]
+kind = "shell"
+run = "python3 - <<'PY'\nfrom pathlib import Path\n\nroot = Path('work/local-registry-bounds')\npackage = root / 'large-package'\n(package / 'src').mkdir(parents=True, exist_ok=True)\n(root / 'registry').mkdir(parents=True, exist_ok=True)\n(package / 'nebula.toml').write_text(\n    'schema_version = 1\\n\\n[package]\\nname = \"large-package\"\\nversion = \"1.0.0\"\\nentry = \"src/lib.nb\"\\nsrc_dir = \"src\"\\n',\n    encoding='utf-8',\n)\nwith (package / 'src' / 'lib.nb').open('wb') as output:\n    output.truncate(64 * 1024 * 1024 + 1)\nPY"
+expect_rc = 0
+
+[[steps]]
+kind = "shell"
+run = "NEBULA_REGISTRY_ROOT=\"$PWD/work/local-registry-bounds/registry\" \"$NEBULA_BINARY\" publish work/local-registry-bounds/large-package"
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-PUBLISH-LIMIT", "bounded tree contract"]
+must_not_exist = ["work/local-registry-bounds/registry/large-package/1.0.0"]
+
+[[steps]]
+kind = "shell"
+run = "python3 - <<'PY'\nimport os\nimport subprocess\nfrom pathlib import Path\n\nroot = Path('work/local-registry-bounds')\npackage = root / 'linked-package'\n(package / 'src').mkdir(parents=True, exist_ok=True)\n(package / 'nebula.toml').write_text(\n    'schema_version = 1\\n\\n[package]\\nname = \"linked-package\"\\nversion = \"1.0.0\"\\nentry = \"src/lib.nb\"\\nsrc_dir = \"src\"\\n',\n    encoding='utf-8',\n)\ntarget = root / 'outside.nb'\ntarget.write_text('module lib\\n', encoding='utf-8')\nlink = package / 'src' / 'lib.nb'\ntry:\n    link.symlink_to(target.resolve())\nexcept OSError:\n    print('source-symlink-check-unavailable')\n    raise SystemExit(0)\nenv = dict(os.environ)\nenv['NEBULA_REGISTRY_ROOT'] = str((root / 'registry').resolve())\nresult = subprocess.run(\n    [os.environ['NEBULA_BINARY'], 'publish', str(package)],\n    env=env, text=True, capture_output=True, check=False,\n)\noutput = result.stdout + result.stderr\nif result.returncode == 0 or 'NBL-CLI-PUBLISH-FILE' not in output:\n    raise SystemExit(f'expected explicit source-link rejection, rc={result.returncode}: {output}')\nif (root / 'registry' / 'linked-package' / '1.0.0').exists():\n    raise SystemExit('source-link rejection exposed a package target')\nif list((root / 'registry').glob('.nebula-publish-stage-*')):\n    raise SystemExit('source-link rejection leaked registry staging')\nprint('source-symlink-rejected')\nPY"
+expect_rc = 0
+expect_stdout_contains = ["source-symlink-"]
+
+[[steps]]
+kind = "shell"
+run = "python3 - <<'PY'\nfrom pathlib import Path\n\nroot = Path('work/local-registry-bounds')\npackage = root / 'registry' / 'bounded-dep' / '1.0.0'\nconsumer = root / 'consumer'\n(package / 'src').mkdir(parents=True, exist_ok=True)\n(consumer / 'src').mkdir(parents=True, exist_ok=True)\n(package / 'nebula.toml').write_text(\n    'schema_version = 1\\n\\n[package]\\nname = \"bounded-dep\"\\nversion = \"1.0.0\"\\nentry = \"src/lib.nb\"\\nsrc_dir = \"src\"\\n',\n    encoding='utf-8',\n)\nwith (package / 'src' / 'lib.nb').open('wb') as output:\n    output.truncate(64 * 1024 * 1024 + 1)\n(consumer / 'nebula.toml').write_text(\n    'schema_version = 1\\n\\n[package]\\nname = \"bounded-consumer\"\\nversion = \"1.0.0\"\\nentry = \"src/main.nb\"\\nsrc_dir = \"src\"\\n\\n[dependencies]\\nbounded-dep = \"1.0.0\"\\n',\n    encoding='utf-8',\n)\n(consumer / 'src' / 'main.nb').write_text('module main\\n', encoding='utf-8')\nPY"
+expect_rc = 0
+
+[[steps]]
+kind = "shell"
+run = "NEBULA_REGISTRY_ROOT=\"$PWD/work/local-registry-bounds/registry\" \"$NEBULA_BINARY\" fetch work/local-registry-bounds/consumer"
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-REGISTRY-SNAPSHOT", "bounded"]
+must_not_exist = ["work/local-registry-bounds/consumer/nebula.lock"]

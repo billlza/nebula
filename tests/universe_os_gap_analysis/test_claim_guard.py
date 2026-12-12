@@ -43,6 +43,13 @@ from tools.universe_os_gap_analysis.serialization import stable_json_dumps
 _REVISION_REF = reference("revision-claim-guard-test")
 
 
+def _current_scope() -> EvidenceScope:
+    return EvidenceScope(
+        capability_ids=(reference("capability-test"),),
+        target_levels=(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,),
+    )
+
+
 def _record(
     *,
     claim_key: str,
@@ -89,6 +96,8 @@ class PresentTenseGatingTests(unittest.TestCase):
             status=EvidenceStatus.EXPERIMENTAL,
             evidence_kind=EvidenceKind.SOURCE,
             origin=RevisionOrigin.CURRENT_WORKTREE,
+            scope=_current_scope(),
+            verification_state=VerificationState.VALIDATED,
         )
         claim = guard_evidence(_bundle([record])).claim_for(record.id)
         assert claim is not None
@@ -103,12 +112,50 @@ class PresentTenseGatingTests(unittest.TestCase):
             source_path="executions/exec.stdout",
             evidence_kind=EvidenceKind.TEST_EXECUTION,
             origin=RevisionOrigin.EXECUTION_ARTIFACT,
+            scope=_current_scope(),
             verification_state=VerificationState.VALIDATED,
         )
         claim = guard_evidence(_bundle([record])).claim_for(record.id)
         assert claim is not None
         self.assertTrue(claim.present_tense_permitted)
         self.assertIs(claim.tense, ClaimTense.PRESENT)
+
+    def test_unvalidated_direct_record_never_permits_present_tense(self) -> None:
+        for state in (VerificationState.NOT_RUN, VerificationState.FAILED):
+            record = _record(
+                claim_key=f"cap:unvalidated:{state.value}",
+                status=EvidenceStatus.EXPERIMENTAL,
+                scope=_current_scope(),
+                verification_state=state,
+            )
+            claim = guard_evidence(_bundle([record])).claim_for(record.id)
+            assert claim is not None
+            self.assertFalse(claim.present_tense_permitted)
+            self.assertIs(claim.tense, ClaimTense.NEUTRAL)
+
+    def test_direct_current_evidence_requires_complete_scope(self) -> None:
+        missing_capability = _record(
+            claim_key="cap:missing-capability-scope",
+            status=EvidenceStatus.EXPERIMENTAL,
+            scope=EvidenceScope(
+                target_levels=(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,)
+            ),
+        )
+        missing_target = _record(
+            claim_key="cap:missing-target-scope",
+            status=EvidenceStatus.EXPERIMENTAL,
+            scope=EvidenceScope(
+                capability_ids=(reference("capability-test"),)
+            ),
+        )
+        guarded = guard_evidence(
+            _bundle([missing_capability, missing_target])
+        )
+        for record in (missing_capability, missing_target):
+            claim = guarded.claim_for(record.id)
+            self.assertIsNotNone(claim)
+            self.assertFalse(claim.present_tense_permitted)
+            self.assertIs(claim.tense, ClaimTense.NEUTRAL)
 
     def test_tagged_release_ga_does_not_license_present_tense(self) -> None:
         # A GA release note is release evidence, not current-revision
@@ -333,6 +380,18 @@ class GuardIntegrationTests(unittest.TestCase):
         first = stable_json_dumps(self._guard())
         second = stable_json_dumps(self._guard())
         self.assertEqual(first, second)
+
+    def test_guarded_evidence_rejects_duplicate_evidence_ids(self) -> None:
+        guarded = guard_evidence(
+            _bundle([_record(claim_key="cap:duplicate", status=EvidenceStatus.EXPERIMENTAL)])
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate evidence IDs"):
+            GuardedEvidence(
+                claims=(guarded.claims[0], guarded.claims[0]),
+                non_claims=guarded.non_claims,
+                released_non_claim_topics=guarded.released_non_claim_topics,
+                prerequisite_gate_scope_statement=guarded.prerequisite_gate_scope_statement,
+            )
 
     def test_guard_rejects_non_bundle_input(self) -> None:
         with self.assertRaises(TypeError):

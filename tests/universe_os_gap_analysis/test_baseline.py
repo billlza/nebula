@@ -24,12 +24,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.universe_os_gap_analysis.baseline import build_curated_model
+from tools.universe_os_gap_analysis.hard_gate_graph import build_hard_gate_graph
 from tools.universe_os_gap_analysis.models import MaturityScore, TargetLevel
 from tools.universe_os_gap_analysis.pipeline import (
     EXIT_OK,
     PipelineConfig,
     run_pipeline,
 )
+from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
 from tools.universe_os_gap_analysis.validator import validate_assessment_model
 
 _SUBSTRATE_LEVELS = frozenset(
@@ -98,6 +100,36 @@ class CuratedBaselineValidityTests(unittest.TestCase):
     def test_six_target_levels_present(self) -> None:
         self.assertEqual(set(self.model.target_levels), set(TargetLevel))
 
+    def test_published_graph_is_the_registry_graph_with_real_join(self) -> None:
+        gate_by_id = {str(gate.id): gate for gate in self.model.hard_gates}
+        self.assertEqual(len(gate_by_id), 15)
+        self.assertTrue(all(gate_id.startswith("UOS-") for gate_id in gate_by_id))
+        self.assertEqual(
+            {str(ref) for ref in gate_by_id["UOS-BOOT-003"].dependency_ids},
+            {"UOS-BOOT-001", "UOS-BOOT-002", "UOS-CORE-002"},
+        )
+        graph = build_hard_gate_graph(self.model.hard_gates)
+        self.assertEqual(graph.join_gate_ids, ("UOS-BOOT-003",))
+        self.assertEqual(
+            set(graph.parallel_branches),
+            {"backend-runtime", "boot-toolchain", "primitive-object"},
+        )
+
+    def test_every_domain_retains_an_explicit_registry_gate_binding(self) -> None:
+        for domain in self.model.domains:
+            self.assertTrue(domain.dependency_gate_ids, msg=str(domain.id))
+        assessment_by_domain = {
+            str(assessment.domain_id): assessment
+            for assessment in self.model.assessments
+        }
+        for domain in self.model.domains:
+            assessment = assessment_by_domain[str(domain.id)]
+            self.assertIn(
+                assessment.next_hard_gate_id,
+                domain.dependency_gate_ids,
+                msg=str(domain.id),
+            )
+
 
 class EvidenceDisciplineTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -132,10 +164,8 @@ class EvidenceDisciplineTests(unittest.TestCase):
                 msg=f"{assessment.domain_id} exceeds repository-local cap 2",
             )
 
-    def test_hosted_domains_reflect_evidenced_maturity(self) -> None:
-        # At least one hosted-adjacency / language-platform domain has direct
-        # implementation evidence and therefore a non-zero, evidence-backed score.
-        hosted_scored = [
+    def test_unsatisfied_evaluator_verdict_is_not_recomputed_as_score_two(self) -> None:
+        unsatisfied = [
             assessment
             for assessment in self.model.assessments
             if self.domain_by_id[str(assessment.domain_id)].target_level
@@ -143,14 +173,14 @@ class EvidenceDisciplineTests(unittest.TestCase):
                 TargetLevel.T0_HOSTED_ADJACENCY,
                 TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
             }
-            and int(assessment.effective_score) > 0
+            and "Domain evaluator verdict: unsatisfied" in assessment.rationale
         ]
-        self.assertTrue(hosted_scored, "expected evidenced hosted maturity > 0")
-        for assessment in hosted_scored:
-            # A non-zero score must be backed by credited direct evidence.
-            self.assertTrue(
-                assessment.evidence_ids,
-                msg=f"{assessment.domain_id} scored > 0 without evidence",
+        self.assertTrue(unsatisfied, "expected explicit unsatisfied evaluator verdicts")
+        for assessment in unsatisfied:
+            self.assertLessEqual(
+                int(assessment.raw_score),
+                int(MaturityScore.NARROW_EXPERIMENT),
+                msg=f"{assessment.domain_id} ignored its evaluator verdict",
             )
 
     def test_no_capability_inferred_from_plans(self) -> None:
@@ -181,7 +211,7 @@ class CuratedBaselinePublishTests(unittest.TestCase):
             self.assertEqual(result.exit_code, EXIT_OK, msg=result.findings)
             self.assertTrue(result.published)
             on_disk = {child.name for child in output.iterdir()}
-            self.assertEqual(_PUBLISHED_ARTIFACTS, on_disk)
+            self.assertEqual(_PUBLISHED_ARTIFACTS | {OUTPUT_OWNER_MARKER}, on_disk)
 
     def test_dry_run_publishes_nothing(self) -> None:
         with TemporaryDirectory() as tmp:

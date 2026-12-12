@@ -58,6 +58,7 @@
 #include "artifact_metadata.hpp"
 #include "host_process.hpp"
 #include "hosted_object_workspace.hpp"
+#include "hosted_tool_batch.hpp"
 #include "project.hpp"
 #include "tool_lookup.hpp"
 #include "termination_signal.hpp"
@@ -4311,32 +4312,16 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
       !ensure_directory(out_bin.parent_path(), "hosted artifact output directory")) {
     return 125;
   }
-  constexpr std::uint32_t kHostedCompileTimeoutMilliseconds = 5U * 60U * 1000U;
+  nebula::cli::HostedToolBatchDeadline compile_deadline(
+    nebula::cli::kDefaultHostedToolBatchTimeoutMilliseconds);
 
-  auto execute_resolved_tool = [&](const std::vector<std::string> &command) {
-    std::string identity_detail;
-    if (!toolchain.revalidate(identity_detail)) {
-      std::cerr << "[cmd] infrastructure failure: hosted toolchain changed before execution: "
-                << identity_detail << "\n";
-      return 125;
-    }
-    const nebula::cli::HostProcessResult execution =
-      toolchain.execute(command, kHostedCompileTimeoutMilliseconds);
-    std::string execution_error;
-    const int exit_code =
-      nebula::cli::host_process_compatible_exit_code(execution, execution_error);
-    if (!execution_error.empty()) {
-      std::cerr << "[cmd] infrastructure failure: " << execution_error << "\n";
-    } else if (exit_code != 0) {
-      std::cerr << "[cmd] exit=" << exit_code << "\n";
-    }
-    identity_detail.clear();
-    if (!toolchain.revalidate(identity_detail)) {
-      std::cerr << "[cmd] infrastructure failure: hosted toolchain changed during execution: "
-                << identity_detail << "\n";
-      return 125;
-    }
-    return exit_code;
+  auto execute_resolved_tool = [&](const fs::path &execution_path,
+                                   const std::vector<std::string> &command,
+                                   std::string_view activity) {
+    const auto execution = nebula::cli::execute_hosted_tool_batch_child(
+      toolchain, compile_deadline, execution_path, command, activity);
+    nebula::cli::emit_hosted_tool_batch_execution(std::cerr, execution);
+    return execution.exit_code;
   };
 
   const fs::path object_parent = out_bin.has_parent_path() ? out_bin.parent_path() : fs::path(".");
@@ -4357,6 +4342,19 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
   };
   std::vector<nebula::cli::HostedNativeDependencyUnit> sources = plan_hosted_compile_units(
     opt, toolchain, flavor, cpp_path, extra_sources, native_inputs, artifact_kind);
+  std::string toolchain_detail;
+  if (!toolchain.revalidate(toolchain_detail)) {
+    std::cerr << "[cmd] infrastructure failure: hosted toolchain changed before compilation: "
+              << toolchain_detail << "\n";
+    return finish_object_pipeline(125);
+  }
+  const auto finish_pipeline = [&](int operation_exit) {
+    const auto completion =
+      nebula::cli::complete_hosted_tool_batch(toolchain, compile_deadline, operation_exit);
+    nebula::cli::emit_hosted_tool_batch_completion(std::cerr, completion,
+                                                   "hosted compilation");
+    return finish_object_pipeline(completion.exit_code);
+  };
 
   std::vector<fs::path> objects;
   objects.reserve(sources.size());
@@ -4369,7 +4367,7 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     const fs::path obj =
       obj_dir / (sources[i].source.stem().string() + "_" + std::to_string(i) + ".o");
     std::vector<std::string> compile_cmd;
-    compile_cmd.push_back(toolchain.compiler().executable.string());
+    compile_cmd.push_back(toolchain.compiler_argv0());
     compile_cmd.insert(compile_cmd.end(), sources[i].compiler_arguments.begin(),
                        sources[i].compiler_arguments.end());
     if (compiled_native_dependencies != nullptr) {
@@ -4387,9 +4385,10 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     compile_cmd.push_back(sources[i].source.string());
     compile_cmd.push_back("-o");
     compile_cmd.push_back(obj.string());
-    const int compile_exit = execute_resolved_tool(compile_cmd);
+    const int compile_exit =
+      execute_resolved_tool(toolchain.compiler().executable, compile_cmd, "compilation unit");
     if (compile_exit != 0)
-      return finish_object_pipeline(compile_exit);
+      return finish_pipeline(compile_exit);
     objects.push_back(obj);
   }
 
@@ -4400,7 +4399,7 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     if (!collected.ok()) {
       std::cerr << "[cmd] infrastructure failure: could not bind actual native dependencies: "
                 << collected.detail << "\n";
-      return finish_object_pipeline(collected.exit_code);
+      return finish_pipeline(collected.exit_code);
     }
     *compiled_native_dependencies = std::move(*collected.snapshot);
   }
@@ -4412,11 +4411,12 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     archive_cmd.push_back(out_bin.string());
     for (const auto &obj : objects)
       archive_cmd.push_back(obj.string());
-    return finish_object_pipeline(execute_resolved_tool(archive_cmd));
+    return finish_pipeline(
+      execute_resolved_tool(toolchain.archiver()->executable, archive_cmd, "archive creation"));
   }
 
   std::vector<std::string> cmd;
-  cmd.push_back(toolchain.compiler().executable.string());
+  cmd.push_back(toolchain.compiler_argv0());
   if (artifact_kind == BuildArtifactKind::SharedLib) {
     cmd.push_back(shared_library_link_flag());
 #if defined(__APPLE__)
@@ -4424,7 +4424,7 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     if (install_name.empty()) {
       std::cerr << "[cmd] infrastructure failure: a Darwin shared library requires a stable "
                    "public artifact name\n";
-      return finish_object_pipeline(125);
+      return finish_pipeline(125);
     }
     cmd.push_back("-Xlinker");
     cmd.push_back("-install_name");
@@ -4449,7 +4449,8 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
 #endif
   cmd.push_back("-o");
   cmd.push_back(out_bin.string());
-  return finish_object_pipeline(execute_resolved_tool(cmd));
+  return finish_pipeline(
+    execute_resolved_tool(toolchain.compiler().executable, cmd, "final link"));
 }
 
 bool write_text_file(const fs::path &path, const std::string &text) {

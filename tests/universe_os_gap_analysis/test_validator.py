@@ -1,30 +1,26 @@
-"""Unit tests for the fail-closed publish validator (Task 10.1).
+"""Core tests for the fail-closed assessment publish validator.
 
-These tests exercise Requirements 3.5, 9.6, 9.7, 13.4, and 14.1-14.7 against the
-real :mod:`tools.universe_os_gap_analysis.validator` module and real canonical
-model objects (no mocks). They confirm the validator:
+The fixture represents one supported hosted capability and one absent kernel
+capability. Its positive score is backed by direct, validated, capability- and
+target-scoped evidence; the zero score deliberately has no evidence.
 
-* accepts a complete, internally consistent ``AssessmentModel``;
-* fails closed with an ``EVD-*`` finding when a required ``Evidence_Record`` a
-  domain/assessment/conclusion references does not resolve (Requirement 9.7);
-* fails closed with an ``RPT-*`` finding when the capability-matrix/domain parity
-  breaks, the six-level target model is malformed, or a mandatory section is
-  missing (Requirement 14.1, 14.2);
-* fails closed with an ``INV-*`` finding when a required source category is
-  absent (Requirement 1.3, 14.1);
-* fails closed with a ``GRF-*`` finding when the Hard-Gate graph is not a DAG
-  (Requirement 3.5, 12.7);
-* fails closed with a ``CLM-*`` finding when a trust assumption is unrecorded
-  (Requirement 9.5, 9.6);
-* fails closed with a ``CNF-*`` finding when a conflict references an unknown
-  record (Requirement 1.5, 13.4); and
-* fails closed with ``MAT-*``/``RPT-*`` findings when a domain without direct
-  evidence carries a non-zero maturity score (Requirement 3.6, 10.6, 15.5).
+The cases cover:
+
+* bound revision and inventory completeness;
+* evidence, domain, gate, gap, and conclusion reference resolution;
+* capability-matrix parity and the six target levels;
+* conflict and trust-assumption handling;
+* Hard-Gate graph integrity; and
+* the OS-substrate zero-score contract.
+
+Detailed adversarial evidence-qualification cases live in the dedicated
+``test_validator_evidence_support`` module so this legacy module does not grow
+beyond its reviewed size ceiling.
+All cases exercise canonical model objects without mocks.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import unittest
 from datetime import datetime, timezone
 
@@ -61,16 +57,6 @@ from tools.universe_os_gap_analysis.models import (
 )
 from tools.universe_os_gap_analysis.validator import (
     AssessmentValidator,
-    CNF_UNKNOWN_EVIDENCE,
-    EVD_UNKNOWN_PATH,
-    EVD_UNKNOWN_REFERENCE,
-    INV_MISSING_CATEGORY,
-    MAT_NO_EVIDENCE_NONZERO,
-    RPT_DOMAIN_ASSESSMENT_PARITY,
-    RPT_INITIAL_CONCLUSION,
-    RPT_MISSING_SECTION,
-    RPT_TARGET_LEVELS,
-    RPT_UNKNOWN_DOMAIN,
     validate_assessment_model,
 )
 
@@ -155,10 +141,13 @@ def _record(
         origin=RevisionOrigin.COMMITTED_REVISION,
         evidence_kind=EvidenceKind.SOURCE,
         confidence=ConfidenceRating.HIGH,
-        scope=EvidenceScope(),
+        scope=EvidenceScope(
+            capability_ids=("domain-hosted",),
+            target_levels=(TargetLevel.T0_HOSTED_ADJACENCY,),
+        ),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=VerificationState.VALIDATED,
     )
 
 
@@ -232,7 +221,7 @@ def _hosted_gate() -> HardGate:
         maturity_score=MaturityScore.REPEATABLE_REPOSITORY_IMPLEMENTATION,
         dependency_ids=(),
         blocking_domain_ids=(),
-        evidence_ids=(),
+        evidence_ids=("ev-hosted",),
         acceptance_evidence=("Hosted CLI builds on supported hosts.",),
         non_claims=(),
         owner_area="Tooling",
@@ -347,160 +336,18 @@ class ValidAssessmentModelTests(unittest.TestCase):
             validate_assessment_model(object())  # type: ignore[arg-type]
 
 
-class FailClosedReferenceTests(unittest.TestCase):
-    def test_missing_referenced_evidence_record_fails_closed(self) -> None:
-        # Property 16 spirit: removing a required Evidence_Record that other
-        # objects reference must fail with the affected object IDs (Req 9.7).
-        model = build_valid_model()
-        broken = dataclasses.replace(model, evidence_records=())
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        self.assertIn(EVD_UNKNOWN_REFERENCE, _codes(result))
-        # The offending references are surfaced with the missing record id.
-        offending = {
-            ref
-            for finding in result.findings
-            if finding.code == EVD_UNKNOWN_REFERENCE
-            for ref in finding.object_refs
-        }
-        self.assertIn("ev-hosted", offending)
+def load_tests(
+    loader: unittest.TestLoader,
+    tests: unittest.TestSuite,
+    pattern: str | None,
+) -> unittest.TestSuite:
+    """Include split fail-closed cases in direct and discovery-based runs."""
 
-    def test_assessment_for_unknown_domain_fails_closed(self) -> None:
-        model = build_valid_model()
-        stray = dataclasses.replace(
-            _kernel_assessment(), domain_id="domain-missing"
-        )
-        broken = dataclasses.replace(
-            model, assessments=(_hosted_assessment(), stray)
-        )
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        codes = _codes(result)
-        self.assertIn(RPT_UNKNOWN_DOMAIN, codes)
-        # The real kernel domain now has no assessment -> parity failure.
-        self.assertIn(RPT_DOMAIN_ASSESSMENT_PARITY, codes)
+    del pattern
+    from . import validator_fail_closed_cases
 
-    def test_conflict_referencing_unknown_evidence_fails_closed(self) -> None:
-        model = build_valid_model()
-        bad_conflict = EvidenceConflict(
-            id=StableId("conflict-bad"),
-            claim_key="dangling",
-            evidence_ids=("ev-hosted", "ev-ghost"),
-            incompatible_values=("a", "b"),
-            locations=(
-                SourceLocation(kind=LocationKind.HEADING, value=_README_ANCHOR),
-                SourceLocation(kind=LocationKind.HEADING, value=_SPEC_ANCHOR),
-            ),
-            blocking=True,
-        )
-        broken = dataclasses.replace(model, conflicts=(bad_conflict,))
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        self.assertIn(CNF_UNKNOWN_EVIDENCE, _codes(result))
-
-    def test_evidence_path_absent_from_inventory_fails_closed(self) -> None:
-        model = build_valid_model()
-        stray = _record(
-            record_id="ev-stray",
-            source_path="not/in/inventory.md",
-            anchor="Ghost",
-        )
-        broken = dataclasses.replace(
-            model, evidence_records=(*model.evidence_records, stray)
-        )
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        self.assertIn(EVD_UNKNOWN_PATH, _codes(result))
-
-
-class FailClosedCoverageTests(unittest.TestCase):
-    def test_missing_required_source_category_fails_closed(self) -> None:
-        model = build_valid_model()
-        # Drop every README inventory entry to remove that required category.
-        trimmed = tuple(
-            entry
-            for entry in model.source_inventory
-            if entry.category is not SourceCategory.RUNTIME
-        )
-        broken = dataclasses.replace(model, source_inventory=trimmed)
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        self.assertIn(INV_MISSING_CATEGORY, _codes(result))
-
-    def test_incomplete_target_model_fails_closed(self) -> None:
-        model = build_valid_model()
-        broken = dataclasses.replace(
-            model,
-            target_levels=(
-                TargetLevel.T0_HOSTED_ADJACENCY,
-                TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
-            ),
-        )
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        self.assertIn(RPT_TARGET_LEVELS, _codes(result))
-
-    def test_missing_mandatory_section_fails_closed(self) -> None:
-        model = build_valid_model()
-        broken = dataclasses.replace(model, non_claims=())
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        self.assertIn(RPT_MISSING_SECTION, _codes(result))
-
-
-class FailClosedGraphTests(unittest.TestCase):
-    def test_cyclic_hard_gate_graph_fails_closed(self) -> None:
-        model = build_valid_model()
-        hosted_gate = dataclasses.replace(
-            _hosted_gate(), dependency_ids=("gate-kernel",)
-        )
-        broken = dataclasses.replace(
-            model, hard_gates=(hosted_gate, _kernel_gate())
-        )
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        self.assertTrue(
-            any(code.startswith("GRF-") for code in _codes(result)),
-            msg=f"expected a GRF-* finding, got {_codes(result)}",
-        )
-
-
-class FailClosedTrustTests(unittest.TestCase):
-    def test_unrecorded_trust_assumption_fails_closed(self) -> None:
-        model = build_valid_model()
-        risky = _record(
-            record_id="ev-hosted",
-            source_path=_README_PATH,
-            anchor=_README_ANCHOR,
-            claim="The build relies on a trusted toolchain to link artifacts.",
-        )
-        broken = dataclasses.replace(
-            model, evidence_records=(risky, model.evidence_records[1])
-        )
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        self.assertTrue(
-            any(code.startswith("CLM-") for code in _codes(result)),
-            msg=f"expected a CLM-* finding, got {_codes(result)}",
-        )
-
-
-class FailClosedMaturityTests(unittest.TestCase):
-    def test_substrate_domain_without_evidence_cannot_score_nonzero(self) -> None:
-        model = build_valid_model()
-        nonzero_kernel = _kernel_assessment(
-            raw=MaturityScore.REPEATABLE_REPOSITORY_IMPLEMENTATION,
-            effective=MaturityScore.REPEATABLE_REPOSITORY_IMPLEMENTATION,
-            evidence_ids=(),
-        )
-        broken = dataclasses.replace(
-            model, assessments=(_hosted_assessment(), nonzero_kernel)
-        )
-        result = validate_assessment_model(broken)
-        self.assertFalse(result.valid)
-        codes = _codes(result)
-        self.assertIn(MAT_NO_EVIDENCE_NONZERO, codes)
-        self.assertIn(RPT_INITIAL_CONCLUSION, codes)
+    tests.addTests(loader.loadTestsFromModule(validator_fail_closed_cases))
+    return tests
 
 
 if __name__ == "__main__":

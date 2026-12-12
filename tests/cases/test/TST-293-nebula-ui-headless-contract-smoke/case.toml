@@ -30,7 +30,6 @@ src_dir = "src"
 [dependencies]
 ui = {{ path = "{repo_root / 'official' / 'nebula-ui'}" }}
 ''', encoding="utf-8")
-subprocess.run([binary, "update", str(app)], check=True)
 
 source_template = r'''module main
 import std::json
@@ -124,8 +123,8 @@ fn emit_fast_action_index() -> Void {
   }
 }
 
-fn main() -> Int {
-  match parse(__JSON_LITERAL__) {
+fn run_tree(json_text: String) -> Void {
+  match parse(json_text) {
     Ok(tree) => {
       emit_bool(validate(tree))
       emit_string(render(tree))
@@ -136,30 +135,121 @@ fn main() -> Int {
       emit_layout_pipeline(tree)
       emit_patch(tree)
       emit_fast_action_index()
-      return 0
     }
     Err(msg) => {
       print(msg)
-      return 1
     }
   }
 }
-'''
 
-def run_tree(name, json_text):
-    patched = source_template.replace("__JSON_LITERAL__", json.dumps(json_text)).replace("__PATCH_JSON_LITERAL__", json.dumps(valid_next))
-    (app / "src" / "main.nb").write_text(patched, encoding="utf-8")
-    subprocess.run([binary, "update", str(app)], check=True, capture_output=True, text=True)
-    subprocess.run([binary, "check", str(app)], check=True, capture_output=True, text=True)
-    run = subprocess.run([binary, "run", str(app), "--run-gate", "none"], capture_output=True, text=True, check=True)
-    if "warning:" in run.stdout or "warning:" in run.stderr:
-        raise SystemExit(f"{name} emitted warning:\\nSTDOUT={run.stdout}\\nSTDERR={run.stderr}")
-    return run.stdout
+fn main() -> Int {
+__CASE_CALLS__
+  return 0
+}
+'''
 
 valid = '{"schema":"nebula-ui.tree.v1","component":"Window","props":{"title":"Local Ops"},"children":[{"schema":"nebula-ui.tree.v1","component":"Column","props":{"spacing":12},"children":[{"schema":"nebula-ui.tree.v1","component":"Text","props":{"text":"Local Ops"},"children":[]},{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","action":"targets.filter","accessibility_label":"Filter targets"},"children":[]},{"schema":"nebula-ui.tree.v1","component":"Button","props":{"text":"Refresh","action":"targets.refresh"},"children":[]}]}]}'
 valid_next = '{"schema":"nebula-ui.tree.v1","component":"Window","props":{"title":"Local Ops"},"children":[{"schema":"nebula-ui.tree.v1","component":"Column","props":{"spacing":12},"children":[{"schema":"nebula-ui.tree.v1","component":"Text","props":{"text":"Local Ops"},"children":[]},{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"prod","action":"targets.filter","accessibility_label":"Filter targets"},"children":[]},{"schema":"nebula-ui.tree.v1","component":"Button","props":{"text":"Refresh","action":"targets.refresh"},"children":[]}]}]}'
 valid_unknown_fields = '{"schema":"nebula-ui.tree.v1","component":"Window","props":{"title":"Local Ops","unknown":"ignored"},"children":[{"schema":"nebula-ui.tree.v1","component":"Column","props":{"spacing":12,"extra":true},"children":[{"schema":"nebula-ui.tree.v1","component":"Text","props":{"text":"Local Ops"},"children":[]},{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","action":"targets.filter","accessibility_label":"Filter targets","ignored":1},"children":[]},{"schema":"nebula-ui.tree.v1","component":"Button","props":{"text":"Refresh","action":"targets.refresh","ignored":false},"children":[]}],"unknown_child_field":1}],"x1":1,"x2":2,"x3":3,"x4":4,"x5":5,"x6":6}'
-valid_out = run_tree("valid", valid)
+bad_cases = [
+    ("bad-schema", '{"schema":"wrong","component":"Window","props":{},"children":[]}', "expected nebula-ui.tree.v1 root-view schema"),
+    ("missing-component", '{"schema":"nebula-ui.tree.v1","props":{},"children":[]}', "expected UI node component string"),
+    ("unknown-component", '{"schema":"nebula-ui.tree.v1","component":"Stack","props":{},"children":[]}', "unsupported UI component: Stack"),
+    ("missing-children", '{"schema":"nebula-ui.tree.v1","component":"Window","props":{}}', "expected UI node children array"),
+    ("children-not-array", '{"schema":"nebula-ui.tree.v1","component":"Window","props":{},"children":{}}', "expected UI node children array"),
+    ("button-missing-action", '{"schema":"nebula-ui.tree.v1","component":"Button","props":{"text":"Refresh"},"children":[]}', "Button node requires non-empty action string"),
+    ("button-empty-action", '{"schema":"nebula-ui.tree.v1","component":"Button","props":{"text":"Refresh","action":""},"children":[]}', "Button node requires non-empty action string"),
+    ("input-missing-action", '{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","accessibility_label":"Filter targets"},"children":[]}', "Input node requires non-empty action string"),
+    ("input-empty-action", '{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","action":"","accessibility_label":"Filter targets"},"children":[]}', "Input node requires non-empty action string"),
+    ("input-missing-accessibility", '{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","action":"targets.filter"},"children":[]}', "Input node requires non-empty accessibility_label string"),
+    ("input-empty-accessibility", '{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","action":"targets.filter","accessibility_label":""},"children":[]}', "Input node requires non-empty accessibility_label string"),
+]
+
+case_inputs = [
+    ("valid", valid),
+    ("valid-unknown-fields", valid_unknown_fields),
+    (
+        "props-not-object",
+        '{"schema":"nebula-ui.tree.v1","component":"Window","props":[],"children":[]}',
+    ),
+]
+case_inputs.extend((name, json_text) for name, json_text, _ in bad_cases)
+case_calls = []
+for name, json_text in case_inputs:
+    case_calls.extend(
+        (
+            f'  print("case-begin:{name}")',
+            f"  run_tree({json.dumps(json_text)})",
+            f'  print("case-end:{name}")',
+        )
+    )
+source = source_template.replace(
+    "__PATCH_JSON_LITERAL__", json.dumps(valid_next)
+).replace("__CASE_CALLS__", "\\n".join(case_calls))
+(app / "src" / "main.nb").write_text(source, encoding="utf-8")
+
+print("headless-contract-phase:update", flush=True)
+update = subprocess.run(
+    [binary, "update", str(app)], capture_output=True, text=True
+)
+if update.returncode != 0:
+    raise SystemExit(
+        f"headless contract update failed:\\nSTDOUT={update.stdout}\\nSTDERR={update.stderr}"
+    )
+
+artifact_dir = root / "build"
+artifact = artifact_dir / "headless-contract.out"
+print("headless-contract-phase:build", flush=True)
+build = subprocess.run(
+    [binary, "build", str(app), "--out-dir", str(artifact_dir), "-o", str(artifact)],
+    capture_output=True,
+    text=True,
+)
+if build.returncode != 0:
+    raise SystemExit(
+        f"headless contract build failed:\\nSTDOUT={build.stdout}\\nSTDERR={build.stderr}"
+    )
+
+print("headless-contract-phase:run", flush=True)
+run = subprocess.run(
+    [
+        binary,
+        "run",
+        str(app),
+        "--no-build",
+        "-o",
+        str(artifact),
+        "--run-gate",
+        "none",
+    ],
+    capture_output=True,
+    text=True,
+)
+if run.returncode != 0:
+    raise SystemExit(
+        f"headless contract run failed:\\nSTDOUT={run.stdout}\\nSTDERR={run.stderr}"
+    )
+combined_output = (
+    update.stdout
+    + update.stderr
+    + build.stdout
+    + build.stderr
+    + run.stdout
+    + run.stderr
+)
+if "warning:" in combined_output:
+    raise SystemExit(f"headless contract emitted warning: {combined_output}")
+
+def case_output(name):
+    begin = f"case-begin:{name}\\n"
+    end = f"case-end:{name}\\n"
+    start = run.stdout.find(begin)
+    finish = run.stdout.find(end, start + len(begin))
+    if start < 0 or finish < 0:
+        raise SystemExit(f"missing output boundary for {name!r}: {run.stdout!r}")
+    return run.stdout[start + len(begin):finish]
+
+valid_out = case_output("valid")
 for marker in (
     "validate-ok",
     "Window title=Local Ops",
@@ -183,7 +273,7 @@ for marker in (
     if marker not in valid_out:
         raise SystemExit(f"valid tree missing marker {marker!r}: {valid_out!r}")
 
-valid_unknown_out = run_tree("valid-unknown-fields", valid_unknown_fields)
+valid_unknown_out = case_output("valid-unknown-fields")
 for marker in (
     "validate-ok",
     "nebula-ui-action-dispatched=targets.refresh",
@@ -192,27 +282,19 @@ for marker in (
     '"first_input_action":"targets.filter"',
 ):
     if marker not in valid_unknown_out:
-        raise SystemExit(f"valid unknown-field tree missing marker {marker!r}: {valid_unknown_out!r}")
+        raise SystemExit(
+            f"valid unknown-field tree missing marker {marker!r}: {valid_unknown_out!r}"
+        )
 
-props_not_object_out = run_tree("props-not-object", '{"schema":"nebula-ui.tree.v1","component":"Window","props":[],"children":[]}')
+props_not_object_out = case_output("props-not-object")
 if props_not_object_out.count("expected UI node props object") < 3:
-    raise SystemExit(f"props-not-object did not reject through action wire paths: {props_not_object_out!r}")
+    raise SystemExit(
+        "props-not-object did not reject through action wire paths: "
+        f"{props_not_object_out!r}"
+    )
 
-bad_cases = [
-    ("bad-schema", '{"schema":"wrong","component":"Window","props":{},"children":[]}', "expected nebula-ui.tree.v1 root-view schema"),
-    ("missing-component", '{"schema":"nebula-ui.tree.v1","props":{},"children":[]}', "expected UI node component string"),
-    ("unknown-component", '{"schema":"nebula-ui.tree.v1","component":"Stack","props":{},"children":[]}', "unsupported UI component: Stack"),
-    ("missing-children", '{"schema":"nebula-ui.tree.v1","component":"Window","props":{}}', "expected UI node children array"),
-    ("children-not-array", '{"schema":"nebula-ui.tree.v1","component":"Window","props":{},"children":{}}', "expected UI node children array"),
-    ("button-missing-action", '{"schema":"nebula-ui.tree.v1","component":"Button","props":{"text":"Refresh"},"children":[]}', "Button node requires non-empty action string"),
-    ("button-empty-action", '{"schema":"nebula-ui.tree.v1","component":"Button","props":{"text":"Refresh","action":""},"children":[]}', "Button node requires non-empty action string"),
-    ("input-missing-action", '{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","accessibility_label":"Filter targets"},"children":[]}', "Input node requires non-empty action string"),
-    ("input-empty-action", '{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","action":"","accessibility_label":"Filter targets"},"children":[]}', "Input node requires non-empty action string"),
-    ("input-missing-accessibility", '{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","action":"targets.filter"},"children":[]}', "Input node requires non-empty accessibility_label string"),
-    ("input-empty-accessibility", '{"schema":"nebula-ui.tree.v1","component":"Input","props":{"value":"targets","action":"targets.filter","accessibility_label":""},"children":[]}', "Input node requires non-empty accessibility_label string"),
-]
 for name, json_text, expected in bad_cases:
-    out = run_tree(name, json_text)
+    out = case_output(name)
     if out.count(expected) != 8:
         raise SystemExit(f"{name} expected eight validation-first errors {expected!r}, got: {out!r}")
 

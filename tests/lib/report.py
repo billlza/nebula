@@ -7,20 +7,69 @@ from xml.etree import ElementTree as ET
 from typing import Any
 
 
+_RESULT_STATUSES = ("passed", "failed", "skipped", "infrastructure_error")
+
+
+def _validate_results(results: list[dict[str, Any]]) -> None:
+    for result in results:
+        status = result.get("status")
+        if status not in _RESULT_STATUSES:
+            raise ValueError(
+                f"unknown result status for {result.get('id', '<unknown>')}: {status!r}"
+            )
+        if status == "skipped":
+            skip_reason = result.get("skip_reason")
+            if type(skip_reason) is not str or not skip_reason.strip():
+                raise ValueError(
+                    "skipped result requires a non-empty reason: "
+                    f"{result.get('id', '<unknown>')}"
+                )
+        if status == "infrastructure_error":
+            rc = result.get("rc")
+            if type(rc) is not int or rc == 0:
+                raise ValueError(
+                    "infrastructure_error result requires a nonzero integer rc: "
+                    f"{result.get('id', '<unknown>')}"
+                )
+            infrastructure_error = result.get("infrastructure_error")
+            if type(infrastructure_error) is not str or not infrastructure_error.strip():
+                raise ValueError(
+                    "infrastructure_error result requires diagnostic context: "
+                    f"{result.get('id', '<unknown>')}"
+                )
+
+
+def _status_counts(results: list[dict[str, Any]]) -> dict[str, int]:
+    _validate_results(results)
+    return {
+        status: sum(1 for result in results if result["status"] == status)
+        for status in _RESULT_STATUSES
+    }
+
+
 def render_text(results: list[dict[str, Any]]) -> str:
     total = len(results)
-    passed = sum(1 for r in results if r["status"] == "passed")
-    failed = total - passed
+    counts = _status_counts(results)
     budget_warn_total = sum(int(r.get("budget_warning_count", 0)) for r in results)
 
     lines: list[str] = []
     lines.append(
-        f"cases: {total} passed: {passed} failed: {failed} budget_warnings: {budget_warn_total}"
+        f"cases: {total} passed: {counts['passed']} failed: {counts['failed']} "
+        f"skipped: {counts['skipped']} infrastructure_error: "
+        f"{counts['infrastructure_error']} budget_warnings: {budget_warn_total}"
     )
+    prefixes = {
+        "passed": "PASS",
+        "failed": "FAIL",
+        "skipped": "SKIP",
+        "infrastructure_error": "ERROR",
+    }
     for r in results:
-        prefix = "PASS" if r["status"] == "passed" else "FAIL"
+        prefix = prefixes[r["status"]]
         msg = f"{prefix} {r['id']} ({r['duration_ms']}ms)"
-        if r.get("fail_reason"):
+        if r["status"] == "skipped":
+            msg += f" :: {r['skip_reason']}"
+        elif r.get("fail_reason"):
             msg += f" :: {r['fail_reason']}"
         if r.get("budget_warning_count"):
             msg += f" :: budget_warnings={r['budget_warning_count']}"
@@ -31,23 +80,37 @@ def render_text(results: list[dict[str, Any]]) -> str:
 
 
 def render_json(results: list[dict[str, Any]]) -> str:
+    _validate_results(results)
     return json.dumps(results, indent=2, ensure_ascii=True)
 
 
 def render_junit(results: list[dict[str, Any]]) -> str:
+    counts = _status_counts(results)
     suite = ET.Element("testsuite")
     suite.set("name", "nebula-contract-tests")
     suite.set("tests", str(len(results)))
-    suite.set("failures", str(sum(1 for r in results if r["status"] != "passed")))
+    suite.set("failures", str(counts["failed"]))
+    suite.set("errors", str(counts["infrastructure_error"]))
+    suite.set("skipped", str(counts["skipped"]))
 
     for r in results:
         tc = ET.SubElement(suite, "testcase")
         tc.set("name", r["id"])
         tc.set("time", f"{r['duration_ms'] / 1000.0:.3f}")
-        if r["status"] != "passed":
+        if r["status"] == "failed":
             fail = ET.SubElement(tc, "failure")
             fail.set("message", r.get("fail_reason") or "assertion failed")
             fail.text = r.get("output", "")
+        elif r["status"] == "infrastructure_error":
+            error = ET.SubElement(tc, "error")
+            error.set(
+                "message",
+                r.get("fail_reason") or r["infrastructure_error"],
+            )
+            error.text = r.get("output", "")
+        elif r["status"] == "skipped":
+            skipped = ET.SubElement(tc, "skipped")
+            skipped.set("message", r["skip_reason"])
 
     return ET.tostring(suite, encoding="unicode")
 
@@ -127,8 +190,7 @@ def _extract_grouping_reports(output: str) -> list[dict[str, Any]]:
 
 def render_perf_json(results: list[dict[str, Any]], top_n: int = 10) -> str:
     total = len(results)
-    passed = sum(1 for r in results if r.get("status") == "passed")
-    failed = total - passed
+    counts = _status_counts(results)
     total_duration_ms = sum(_to_int(r.get("duration_ms")) for r in results)
     mean_duration_ms = round(total_duration_ms / total, 3) if total else 0.0
 
@@ -142,14 +204,13 @@ def render_perf_json(results: list[dict[str, Any]], top_n: int = 10) -> str:
                 "cases": 0,
                 "passed": 0,
                 "failed": 0,
+                "skipped": 0,
+                "infrastructure_error": 0,
                 "total_duration_ms": 0,
             },
         )
         bucket["cases"] += 1
-        if r.get("status") == "passed":
-            bucket["passed"] += 1
-        else:
-            bucket["failed"] += 1
+        bucket[r["status"]] += 1
         bucket["total_duration_ms"] += _to_int(r.get("duration_ms"))
 
     by_suite: list[dict[str, Any]] = []
@@ -255,8 +316,10 @@ def render_perf_json(results: list[dict[str, Any]], top_n: int = 10) -> str:
         "non_gating": True,
         "summary": {
             "cases": total,
-            "passed": passed,
-            "failed": failed,
+            "passed": counts["passed"],
+            "failed": counts["failed"],
+            "skipped": counts["skipped"],
+            "infrastructure_error": counts["infrastructure_error"],
             "total_duration_ms": total_duration_ms,
             "mean_duration_ms": mean_duration_ms,
         },

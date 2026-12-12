@@ -1,0 +1,59 @@
+id = "TST-391-universeos-input-architecture-docs-contract"
+suite = "test"
+description = "UniverseOS input architecture keeps desktop, mobile, debug-control, compositor, and physical performance claims separated"
+
+[[steps]]
+kind = "shell"
+run = """
+python3 - <<'PY'
+import os
+import re
+from pathlib import Path
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+text = (repo / "docs" / "universeos" / "input_architecture.md").read_text(encoding="utf-8")
+normalized = " ".join(text.split())
+
+required = (
+    "Status: design contract.",
+    "Profiles Are Separate Products",
+    "Desktop Keyboard and Command Layer",
+    "Mobile Touch and Gesture Layer",
+    "Development Computer Control of a Mobile Target",
+    "Bounded Queues and Backpressure",
+    "Performance Evidence",
+    "UOS-INPUT-001",
+    "UOS-DESKTOP-001",
+    "UOS-TOUCH-001",
+    "UOS-DEBUG-001",
+    "UOS-LATENCY-001",
+    "predicted samples used only for temporary presentation",
+    "platform-supplied semantic key map",
+    "Physical-device evidence is required for a fluidity claim.",
+    "must not be marked implemented merely because identifiers appear in a registry",
+)
+for marker in required:
+    if marker not in normalized:
+        raise SystemExit(f"UniverseOS input architecture marker missing: {marker!r}")
+
+documented_gate_ids = set(re.findall(r"\bUOS-[A-Z-]+-[0-9]{3}\b", text))
+invalid_gate_ids = sorted(
+    gate_id for gate_id in documented_gate_ids
+    if re.fullmatch(r"UOS-[A-Z]+-[0-9]{3}", gate_id) is None
+)
+if invalid_gate_ids:
+    raise SystemExit(f"UniverseOS input architecture has invalid gate IDs: {invalid_gate_ids!r}")
+
+for forbidden in (
+    "Status: implemented",
+    "simulator input proves physical",
+    "debug control is a production remote-access feature",
+):
+    if forbidden in text:
+        raise SystemExit(f"UniverseOS input architecture overclaim present: {forbidden!r}")
+
+print("universeos-input-architecture-docs-contract-ok")
+PY
+"""
+expect_rc = 0
+expect_stdout_contains = ["universeos-input-architecture-docs-contract-ok"]

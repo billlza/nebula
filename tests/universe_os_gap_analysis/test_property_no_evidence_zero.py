@@ -117,6 +117,7 @@ def _record(
     kind: EvidenceKind,
     status: EvidenceStatus,
     source_path: str,
+    verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
         id=stable_id("evidence", key, kind.value, status.value),
@@ -132,7 +133,7 @@ def _record(
         scope=EvidenceScope(),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -247,6 +248,7 @@ def _genuine_implementation_record(unique: str) -> EvidenceRecord:
         kind=EvidenceKind.SOURCE,
         status=EvidenceStatus.EXPERIMENTAL,
         source_path="src/real_feature.nb",
+        verification_state=VerificationState.VALIDATED,
     )
 
 

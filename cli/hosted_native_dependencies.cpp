@@ -1,6 +1,6 @@
 #include "hosted_native_dependencies.hpp"
 
-#include "host_process.hpp"
+#include "hosted_tool_batch.hpp"
 #include "path_security.hpp"
 
 #include <algorithm>
@@ -331,9 +331,28 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
                                              const std::vector<HostedNativeDependencyUnit> &units,
                                              const fs::path &scratch_directory, unsigned pass,
                                              const HostedNativeDependencyLimits &limits,
-                                             std::uint32_t timeout_milliseconds) {
+                                             HostedToolBatchDeadline &deadline) {
   DependencyPathPass result;
   std::size_t encoded_path_bytes = 0U;
+  std::string toolchain_detail;
+  if (!toolchain.revalidate(toolchain_detail)) {
+    result.exit_code = 125;
+    result.detail = "hosted toolchain changed before dependency discovery: " + toolchain_detail;
+    return result;
+  }
+  const auto finish = [&](DependencyPathPass pass) {
+    const auto completion = complete_hosted_tool_batch(toolchain, deadline, pass.exit_code);
+    pass.exit_code = completion.exit_code;
+    if (completion.operation_budget_exhausted) {
+      pass.detail = "host compiler dependency discovery exhausted its " +
+                    std::to_string(deadline.total_milliseconds()) +
+                    "ms aggregate operation budget";
+    }
+    if (!completion.toolchain_unchanged)
+      pass.detail = describe_hosted_tool_batch_drift(completion, "dependency discovery",
+                                                     std::move(pass.detail));
+    return pass;
+  };
 
   for (std::size_t unit_index = 0U; unit_index < units.size(); ++unit_index) {
     const HostedNativeDependencyUnit &unit = units[unit_index];
@@ -345,7 +364,7 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
       if (!excluded_source.has_value()) {
         result.exit_code = 125;
         result.detail = "could not bind excluded generated dependency source: " + excluded_detail;
-        return result;
+        return finish(std::move(result));
       }
     }
     const std::string target =
@@ -363,17 +382,17 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
       result.detail =
         inspect_error ? "could not inspect dependency-file destination: " + inspect_error.message()
                       : "dependency-file destination already exists";
-      return result;
+      return finish(std::move(result));
     }
 
     std::vector<std::string> command;
     command.reserve(unit.compiler_arguments.size() + 8U);
-    command.push_back(toolchain.compiler().executable.string());
+    command.push_back(toolchain.compiler_argv0());
     for (const std::string &argument : unit.compiler_arguments) {
       if (argument.find('\0') != std::string::npos || is_forbidden_discovery_argument(argument)) {
         result.exit_code = 125;
         result.detail = "dependency discovery received a conflicting or unsafe compiler argument";
-        return result;
+        return finish(std::move(result));
       }
       command.push_back(argument);
     }
@@ -384,15 +403,11 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
     command.push_back(target);
     command.push_back(unit.source.string());
 
-    std::string toolchain_detail;
-    if (!toolchain.revalidate(toolchain_detail)) {
-      result.exit_code = 125;
-      result.detail = "hosted toolchain changed before dependency discovery: " + toolchain_detail;
-      return result;
-    }
-    const HostProcessResult execution = toolchain.execute(command, timeout_milliseconds);
-    std::string execution_error;
-    const int execution_exit = host_process_compatible_exit_code(execution, execution_error);
+    const std::string activity = "host compiler dependency discovery at pass " +
+      std::to_string(pass) + " unit " + std::to_string(unit_index) + " (" +
+      unit.source.filename().string() + ")";
+    const HostedToolBatchExecution execution = execute_hosted_tool_batch_child(
+      toolchain, deadline, toolchain.compiler().executable, command, activity);
 
     std::error_code existence_error;
     const fs::file_status depfile_status = fs::symlink_status(depfile, existence_error);
@@ -416,40 +431,20 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
       return {};
     };
 
-    if (execution_exit != 0) {
+    if (!execution.ok()) {
       const std::string cleanup_detail = remove_depfile();
-      result.exit_code = cleanup_detail.empty() ? execution_exit : 125;
-      result.detail = execution_error.empty()
-                        ? "host compiler dependency discovery exited with status " +
-                            std::to_string(execution_exit)
-                        : execution_error;
+      result.exit_code = cleanup_detail.empty() ? execution.exit_code : 125;
+      result.detail = execution.detail;
       if (!cleanup_detail.empty())
         result.detail += "; " + cleanup_detail;
-      return result;
-    }
-    if (!execution_error.empty()) {
-      const std::string cleanup_detail = remove_depfile();
-      result.exit_code = 125;
-      result.detail = execution_error;
-      if (!cleanup_detail.empty())
-        result.detail += "; " + cleanup_detail;
-      return result;
-    }
-    toolchain_detail.clear();
-    if (!toolchain.revalidate(toolchain_detail)) {
-      const std::string cleanup_detail = remove_depfile();
-      result.exit_code = 125;
-      result.detail = "hosted toolchain changed during dependency discovery: " + toolchain_detail;
-      if (!cleanup_detail.empty())
-        result.detail += "; " + cleanup_detail;
-      return result;
+      return finish(std::move(result));
     }
     if (existence_error || !depfile_exists) {
       result.exit_code = 125;
       result.detail = existence_error
                         ? "could not inspect compiler dependency file: " + existence_error.message()
                         : "host compiler reported success without producing its dependency file";
-      return result;
+      return finish(std::move(result));
     }
 
     DepfileReadResult read = read_stable_depfile(depfile, limits.max_depfile_bytes);
@@ -459,13 +454,13 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
       result.detail = read.ok() ? cleanup_detail : std::move(read.detail);
       if (!read.ok() && !cleanup_detail.empty())
         result.detail += "; " + cleanup_detail;
-      return result;
+      return finish(std::move(result));
     }
     if (result.depfile_bytes > limits.max_total_depfile_bytes ||
         read.size > limits.max_total_depfile_bytes - result.depfile_bytes) {
       result.exit_code = 125;
       result.detail = "compiler dependency files exceed the bounded aggregate size";
-      return result;
+      return finish(std::move(result));
     }
     result.depfile_bytes += read.size;
 
@@ -474,7 +469,7 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
     if (!parsed.ok()) {
       result.exit_code = 125;
       result.detail = "could not parse compiler dependency file: " + parsed.detail;
-      return result;
+      return finish(std::move(result));
     }
     for (const std::string &dependency : parsed.dependencies) {
       std::string canonical_detail;
@@ -483,7 +478,7 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
       if (!canonical.has_value()) {
         result.exit_code = 125;
         result.detail = std::move(canonical_detail);
-        return result;
+        return finish(std::move(result));
       }
       if (excluded_source.has_value() && *canonical == *excluded_source)
         continue;
@@ -493,7 +488,7 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
           encoded.size() > limits.max_encoded_path_bytes - encoded_path_bytes) {
         result.exit_code = 125;
         result.detail = "compiler dependency closure exceeds the bounded path count or size";
-        return result;
+        return finish(std::move(result));
       }
       encoded_path_bytes += encoded.size();
       result.paths.push_back(*canonical);
@@ -505,7 +500,7 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
               return left.generic_string() < right.generic_string();
             });
   result.paths.erase(std::unique(result.paths.begin(), result.paths.end()), result.paths.end());
-  return result;
+  return finish(std::move(result));
 }
 
 HostedNativeDependencyDiscoveryResult snapshot_paths(const std::vector<fs::path> &paths,
@@ -540,11 +535,11 @@ HostedNativeDependencyDiscoveryResult snapshot_paths(const std::vector<fs::path>
 HostedNativeDependencyDiscoveryResult discover_dependency_snapshot_pass(
   const ResolvedHostedToolchain &toolchain, const std::vector<HostedNativeDependencyUnit> &units,
   const fs::path &scratch_directory, const HostedNativeDependencyLimits &limits,
-  std::uint32_t timeout_milliseconds, unsigned pass) {
+  HostedToolBatchDeadline &deadline, unsigned pass) {
   if (units.size() > limits.max_translation_units) {
     return failure(125, "hosted dependency discovery exceeds the translation-unit limit");
   }
-  if (timeout_milliseconds == 0U) {
+  if (deadline.total_milliseconds() == 0U) {
     return failure(125, "hosted dependency discovery requires a bounded timeout");
   }
   if (units.empty())
@@ -563,10 +558,14 @@ HostedNativeDependencyDiscoveryResult discover_dependency_snapshot_pass(
   }
 
   const DependencyPathPass paths = discover_dependency_paths(toolchain, units, *canonical_scratch,
-                                                             pass, limits, timeout_milliseconds);
+                                                             pass, limits, deadline);
   if (!paths.ok())
     return failure(paths.exit_code, paths.detail);
-  return snapshot_paths(paths.paths, limits);
+  HostedNativeDependencyDiscoveryResult snapshot = snapshot_paths(paths.paths, limits);
+  if (snapshot.ok() && !deadline.remaining_milliseconds().has_value()) {
+    return failure(124, "host compiler dependency hashing exhausted its aggregate budget");
+  }
+  return snapshot;
 }
 
 std::string cleanup_depfiles(const std::vector<HostedNativeDependencyDepfile> &depfiles) {
@@ -713,14 +712,15 @@ MakeDependencyParseResult parse_make_dependency_rule(std::string_view depfile,
 HostedNativeDependencyDiscoveryResult discover_hosted_native_dependencies(
   const ResolvedHostedToolchain &toolchain, const std::vector<HostedNativeDependencyUnit> &units,
   const fs::path &scratch_directory, const HostedNativeDependencyLimits &limits,
-  std::uint32_t timeout_milliseconds) {
+  std::uint32_t batch_timeout_milliseconds) {
+  HostedToolBatchDeadline deadline(batch_timeout_milliseconds);
   HostedNativeDependencyDiscoveryResult first = discover_dependency_snapshot_pass(
-    toolchain, units, scratch_directory, limits, timeout_milliseconds, 0U);
+    toolchain, units, scratch_directory, limits, deadline, 0U);
   if (!first.ok())
     return first;
 
   HostedNativeDependencyDiscoveryResult second = discover_dependency_snapshot_pass(
-    toolchain, units, scratch_directory, limits, timeout_milliseconds, 1U);
+    toolchain, units, scratch_directory, limits, deadline, 1U);
   if (!second.ok())
     return second;
 
@@ -733,9 +733,10 @@ HostedNativeDependencyDiscoveryResult discover_hosted_native_dependencies(
 HostedNativeDependencyDiscoveryResult discover_hosted_native_dependencies_once(
   const ResolvedHostedToolchain &toolchain, const std::vector<HostedNativeDependencyUnit> &units,
   const fs::path &scratch_directory, const HostedNativeDependencyLimits &limits,
-  std::uint32_t timeout_milliseconds) {
-  return discover_dependency_snapshot_pass(toolchain, units, scratch_directory, limits,
-                                           timeout_milliseconds, 0U);
+  std::uint32_t batch_timeout_milliseconds) {
+  HostedToolBatchDeadline deadline(batch_timeout_milliseconds);
+  return discover_dependency_snapshot_pass(toolchain, units, scratch_directory, limits, deadline,
+                                           0U);
 }
 
 HostedNativeDependencyDiscoveryResult collect_compiled_hosted_native_dependencies(

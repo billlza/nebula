@@ -20,8 +20,11 @@ whole artifact set into a throwaway temporary directory and mutates the copy.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import time
 import unittest
+from unittest import mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -37,6 +40,7 @@ from tools.universe_os_gap_analysis.final_validation import (
     REQUIRED_ARTIFACTS,
     validate_final_report,
 )
+from tools.universe_os_gap_analysis import final_validation_artifacts as final_artifacts
 from tools.universe_os_gap_analysis.manifest import MANIFEST_ARTIFACT_NAME
 from tools.universe_os_gap_analysis.json_renderer import ASSESSMENT_JSON_ARTIFACT_NAME
 from tools.universe_os_gap_analysis.markdown_renderer import (
@@ -232,6 +236,91 @@ class TamperedArtifactSetTests(unittest.TestCase):
             result = validate_final_report(directory)
             self.assertFalse(result.valid)
             self.assertIn(FV_SCHEMA_VALIDATION, _codes(result))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX FIFO semantics required")
+    def test_fifo_artifact_fails_closed_without_blocking(self) -> None:
+        with TemporaryDirectory() as tmp:
+            directory = _copy_artifacts(Path(tmp) / "artifacts")
+            artifact = directory / ASSESSMENT_JSON_ARTIFACT_NAME
+            artifact.unlink()
+            os.mkfifo(artifact, mode=0o600)
+            started = time.monotonic()
+
+            result = validate_final_report(directory)
+
+            self.assertLess(time.monotonic() - started, 1.0)
+            self.assertFalse(result.valid)
+            self.assertIn(FV_ARTIFACT_CORRUPT, _codes(result))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX no-follow semantics required")
+    def test_symlink_artifact_fails_closed_without_reading_target(self) -> None:
+        with TemporaryDirectory() as tmp:
+            directory = _copy_artifacts(Path(tmp) / "artifacts")
+            artifact = directory / ASSESSMENT_JSON_ARTIFACT_NAME
+            artifact.unlink()
+            artifact.symlink_to("/dev/zero")
+            started = time.monotonic()
+
+            result = validate_final_report(directory)
+
+            self.assertLess(time.monotonic() - started, 1.0)
+            self.assertFalse(result.valid)
+            self.assertIn(FV_ARTIFACT_CORRUPT, _codes(result))
+
+    def test_oversized_artifact_fails_closed_before_reading(self) -> None:
+        with TemporaryDirectory() as tmp:
+            directory = _copy_artifacts(Path(tmp) / "artifacts")
+            artifact = directory / ASSESSMENT_JSON_ARTIFACT_NAME
+            with artifact.open("wb") as stream:
+                stream.truncate(final_artifacts.MAX_FINAL_ARTIFACT_BYTES + 1)
+
+            result = validate_final_report(directory)
+
+            self.assertFalse(result.valid)
+            self.assertIn(FV_ARTIFACT_CORRUPT, _codes(result))
+
+    def test_artifact_set_exact_limit_is_allowed_and_plus_one_fails(self) -> None:
+        with TemporaryDirectory() as tmp:
+            directory = _copy_artifacts(Path(tmp) / "artifacts")
+            total = sum((directory / name).stat().st_size for name in REQUIRED_ARTIFACTS)
+            with mock.patch.object(
+                final_artifacts, "MAX_FINAL_ARTIFACT_SET_BYTES", total
+            ):
+                exact = validate_final_report(directory)
+            with mock.patch.object(
+                final_artifacts, "MAX_FINAL_ARTIFACT_SET_BYTES", total - 1
+            ):
+                oversized = validate_final_report(directory)
+
+            self.assertTrue(exact.valid)
+            self.assertFalse(oversized.valid)
+            self.assertIn(FV_ARTIFACT_CORRUPT, _codes(oversized))
+
+    def test_artifact_growth_during_read_fails_closed(self) -> None:
+        with TemporaryDirectory() as tmp:
+            directory = _copy_artifacts(Path(tmp) / "artifacts")
+            artifact = directory / ASSESSMENT_JSON_ARTIFACT_NAME
+            real_read = final_artifacts.os.read
+            changed = False
+
+            def read_then_truncate(descriptor: int, size: int) -> bytes:
+                nonlocal changed
+                chunk = real_read(descriptor, size)
+                if chunk and not changed:
+                    changed = True
+                    artifact.write_bytes(b"{}")
+                return chunk
+
+            with mock.patch.object(
+                final_artifacts.os,
+                "read",
+                side_effect=read_then_truncate,
+            ):
+                result = validate_final_report(directory)
+
+            self.assertTrue(changed)
+            self.assertFalse(result.valid)
+            self.assertIn(FV_ARTIFACT_CORRUPT, _codes(result))
 
 
 def _rehash_manifest(directory: Path) -> None:

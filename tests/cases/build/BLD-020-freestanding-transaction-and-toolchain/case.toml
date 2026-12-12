@@ -1,5 +1,6 @@
 id = "BLD-020-freestanding-transaction-and-toolchain"
 suite = "build"
+tags = ["freestanding-toolchain"]
 timeout = 180
 
 [[steps]]
@@ -216,9 +217,7 @@ def run_failure(name: str, body: str, expected: str) -> None:
     log = result.stdout + result.stderr
     (root / f"{name}.log").write_text(log, encoding="utf-8")
     if result.returncode != 125 or expected not in log:
-        raise AssertionError(
-            f"{name} did not fail closed as expected: rc={result.returncode} log={log!r}"
-        )
+        raise AssertionError(f"{name} did not fail closed: rc={result.returncode} log={log!r}")
     if output.exists() or Path(str(output) + ".nebmeta").exists():
         raise AssertionError(f"{name} published an output")
     leaked_snapshots = list((fixture / "bin").glob(".nebula-exec-*"))

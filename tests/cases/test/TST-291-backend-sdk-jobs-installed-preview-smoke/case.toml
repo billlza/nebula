@@ -16,6 +16,7 @@ from pathlib import Path
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "scripts"))
 from package_release import package_backend_sdk
+from reproducible_archive import archive_epoch
 from release_lib import backend_sdk_stage_name
 
 binary = os.environ["NEBULA_BINARY"]
@@ -25,7 +26,7 @@ shutil.rmtree(root, ignore_errors=True)
 root.mkdir(parents=True, exist_ok=True)
 
 sdk_dist = root / "sdk-dist"
-package_backend_sdk(repo_root, version, sdk_dist)
+package_backend_sdk(repo_root, version, sdk_dist, archive_epoch())
 backend_sdk_root = sdk_dist / backend_sdk_stage_name(version) / "share" / "nebula" / "sdk" / "backend"
 jobs_manifest = backend_sdk_root / "nebula-jobs" / "nebula.toml"
 sqlite_manifest = backend_sdk_root / "nebula-db-sqlite" / "nebula.toml"

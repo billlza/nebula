@@ -16,7 +16,7 @@ cat > work/bad_gate_registry_missing_support_matrix_mapping.md <<'MD'
 
 ```json
 {
-  "gate_registry_version": 1,
+  "gate_registry_version": 4,
   "gate_naming": {
     "UOS-DOC": "documentation and language/specification gates",
     "UOS-CLI": "CLI and system-profile gates",
@@ -103,7 +103,7 @@ cat > work/bad_gate_registry_missing_library_layers_mapping.md <<'MD'
 
 ```json
 {
-  "gate_registry_version": 1,
+  "gate_registry_version": 4,
   "gate_naming": {
     "UOS-DOC": "documentation and language/specification gates",
     "UOS-CLI": "CLI and system-profile gates",
@@ -156,7 +156,7 @@ cat > work/bad_gate_registry_missing_abi_layout_mapping.md <<'MD'
 
 ```json
 {
-  "gate_registry_version": 1,
+  "gate_registry_version": 4,
   "gate_naming": {
     "UOS-DOC": "documentation and language/specification gates",
     "UOS-CLI": "CLI and system-profile gates",
@@ -204,7 +204,7 @@ cat > work/bad_gate_registry_missing_non_claim.md <<'MD'
 
 ```json
 {
-  "gate_registry_version": 1,
+  "gate_registry_version": 4,
   "gate_naming": {
     "UOS-DOC": "documentation and language/specification gates",
     "UOS-CLI": "CLI and system-profile gates",
@@ -251,7 +251,7 @@ cat > work/bad_gate_registry.md <<'MD'
 
 ```json
 {
-  "gate_registry_version": 1,
+  "gate_registry_version": 4,
   "gate_naming": {
     "UOS-DOC": "documentation and language/specification gates",
     "UOS-CLI": "CLI and system-profile gates",
@@ -297,7 +297,7 @@ cat > work/bad_gate_registry_duplicate.md <<'MD'
 
 ```json
 {
-  "gate_registry_version": 1,
+  "gate_registry_version": 4,
   "gate_naming": {
     "UOS-DOC": "documentation and language/specification gates",
     "UOS-CLI": "CLI and system-profile gates",
@@ -346,7 +346,7 @@ cat > work/bad_gate_registry_path.md <<'MD'
 
 ```json
 {
-  "gate_registry_version": 3,
+  "gate_registry_version": 5,
   "gate_naming": {
     "UOS-DOC": "documentation and language/specification gates",
     "UOS-CLI": "CLI and system-profile gates",
@@ -387,7 +387,104 @@ MD
 python3 "$NEBULA_REPO_ROOT/scripts/check_universeos_gate_docs.py" --repo-root "$NEBULA_REPO_ROOT" --registry work/bad_gate_registry_path.md
 '''
 expect_rc = 1
-expect_stdout_contains = ["gate_registry_version must be integer 2", "title is required", "path must be a safe repo-relative docs/spec/rfcs path"]
+expect_stdout_contains = ["gate_registry_version must be integer 4", "title is required", "path must be a safe repo-relative docs/spec/rfcs path"]
+
+[[steps]]
+kind = "shell"
+run = '''
+mkdir -p work
+python3 - <<'PY'
+import os
+from pathlib import Path
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+source = (repo / "docs" / "universeos" / "gate_registry.md").read_text(encoding="utf-8")
+needle = '"target_level": "T1_Independent_Language_Platform"'
+if needle not in source:
+    raise SystemExit("expected a T1 target-level declaration")
+Path("work/bad_gate_registry_target_level.md").write_text(
+    source.replace(needle, '"target_level": "T9_Guessed"', 1),
+    encoding="utf-8",
+)
+PY
+python3 "$NEBULA_REPO_ROOT/scripts/check_universeos_gate_docs.py" --repo-root "$NEBULA_REPO_ROOT" --registry work/bad_gate_registry_target_level.md
+'''
+expect_rc = 1
+expect_stdout_contains = ["unknown target_level: T9_Guessed"]
+
+[[steps]]
+kind = "shell"
+run = '''
+mkdir -p work
+python3 - <<'PY'
+import os
+from pathlib import Path
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+source = (repo / "docs" / "universeos" / "gate_registry.md").read_text(encoding="utf-8")
+needle = '"next_hard_gate_id": "UOS-ABI-002"'
+if needle not in source:
+    raise SystemExit("expected a domain mapping to UOS-ABI-002")
+Path("work/bad_gate_registry_domain_mapping.md").write_text(
+    source.replace(needle, '"next_hard_gate_id": "UOS-ABI-999"', 1),
+    encoding="utf-8",
+)
+PY
+python3 "$NEBULA_REPO_ROOT/scripts/check_universeos_gate_docs.py" --repo-root "$NEBULA_REPO_ROOT" --registry work/bad_gate_registry_domain_mapping.md
+'''
+expect_rc = 1
+expect_stdout_contains = ["domain capability-boot-abi references unknown gate UOS-ABI-999"]
+
+[[steps]]
+kind = "shell"
+run = '''
+mkdir -p work
+python3 - <<'PY'
+import os
+from pathlib import Path
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+source = (repo / "docs" / "universeos" / "gate_registry.md").read_text(encoding="utf-8")
+owned = '"gate-b9092ad9b679998e3f02"'
+duplicate = '"gate-298ae9986da718c41fe0"'
+if source.count(owned) != 1 or source.count(duplicate) != 1:
+    raise SystemExit("expected unique evaluator gate bindings")
+Path("work/bad_gate_registry_duplicate_evaluator_binding.md").write_text(
+    source.replace(owned, duplicate, 1),
+    encoding="utf-8",
+)
+PY
+python3 "$NEBULA_REPO_ROOT/scripts/check_universeos_gate_docs.py" --repo-root "$NEBULA_REPO_ROOT" --registry work/bad_gate_registry_duplicate_evaluator_binding.md
+'''
+expect_rc = 1
+expect_stdout_contains = ["evaluator gate gate-298ae9986da718c41fe0 is bound by both UOS-LANG-001 and UOS-ABI-002"]
+
+[[steps]]
+kind = "shell"
+run = '''
+mkdir -p work
+python3 - <<'PY'
+import os
+from pathlib import Path
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+source = (repo / "docs" / "universeos" / "gate_registry.md").read_text(encoding="utf-8")
+needle = '      "join_gate_ids": [\n        "UOS-BOOT-003"\n      ],'
+if source.count(needle) != 3:
+    raise SystemExit(f"expected three BOOT-003 join declarations, found {source.count(needle)}")
+Path("work/bad_gate_registry_join.md").write_text(
+    source.replace(
+        needle,
+        '      "join_gate_ids": [\n        "UOS-BOOT-004"\n      ],',
+        1,
+    ),
+    encoding="utf-8",
+)
+PY
+python3 "$NEBULA_REPO_ROOT/scripts/check_universeos_gate_docs.py" --repo-root "$NEBULA_REPO_ROOT" --registry work/bad_gate_registry_join.md
+'''
+expect_rc = 1
+expect_stdout_contains = ["join gate UOS-BOOT-004 does not depend on UOS-CORE-002"]
 
 [[steps]]
 kind = "shell"
@@ -443,13 +540,13 @@ from pathlib import Path
 
 repo = Path(os.environ["NEBULA_REPO_ROOT"])
 source = (repo / "docs" / "universeos" / "gate_registry.md").read_text(encoding="utf-8")
-needle = '"depends_on": ["UOS-DOC-001"],'
+needle = '      "depends_on": [\n        "UOS-DOC-001"\n      ],'
 if source.count(needle) < 1:
     raise SystemExit("expected a documentation dependency")
 Path("work/bad_gate_registry_duplicate_dependency.md").write_text(
     source.replace(
         needle,
-        '"depends_on": ["UOS-DOC-001", "UOS-DOC-001"],',
+        '      "depends_on": [\n        "UOS-DOC-001",\n        "UOS-DOC-001"\n      ],',
         1,
     ),
     encoding="utf-8",

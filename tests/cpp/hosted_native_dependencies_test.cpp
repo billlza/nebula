@@ -115,7 +115,7 @@ void discovery_contract(const fs::path &self) {
   const fs::path compiled_object = root / "compiled.o";
   const std::string compiled_target = "nebula_compiled_dependency_target";
   const std::vector<std::string> compile_command = {
-    resolved.value->compiler().executable.string(),
+    resolved.value->compiler_argv0(),
     resolved.value->cxx_standard_flag(),
     "-I" + require_canonical(root).string(),
     "-MD",
@@ -128,7 +128,8 @@ void discovery_contract(const fs::path &self) {
     "-o",
     compiled_object.string(),
   };
-  const nebula::cli::HostProcessResult compiled = resolved.value->execute(compile_command, 30'000U);
+  const nebula::cli::HostProcessResult compiled =
+    resolved.value->execute(resolved.value->compiler().executable, compile_command, 30'000U);
   std::string compile_error;
   const int compile_exit = nebula::cli::host_process_compatible_exit_code(compiled, compile_error);
   expect(compile_exit == 0 && compile_error.empty(),

@@ -41,16 +41,10 @@ from tools.universe_os_gap_analysis.models import (
     VerificationState,
 )
 from tools.universe_os_gap_analysis.target_achievement import (
-    NON_AGGREGATE_STATEMENT,
-    TGT_DUPLICATE_REQUIREMENT,
-    TGT_UNKNOWN_DOMAIN,
     ConflictImpact,
     MandatoryDomainRequirement,
-    ScopedBlocker,
-    TargetAchievementError,
     TargetAchievementReport,
     evaluate_target_achievement,
-    production_backend_blocker,
 )
 
 
@@ -104,7 +98,7 @@ def _record(
         scope=EvidenceScope(),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=VerificationState.VALIDATED,
     )
 
 
@@ -379,194 +373,18 @@ class HostedAdjacencyIsolationTests(unittest.TestCase):
         self.assertIn("porting", t0.rationale.lower())
 
 
-class ProductionBackendBlockerTests(unittest.TestCase):
-    """A generated-C++/host-tooling blocker keeps T1 unachieved (Req 7.4/7.5/15.2)."""
+def load_tests(
+    loader: unittest.TestLoader,
+    tests: unittest.TestSuite,
+    pattern: str | None,
+) -> unittest.TestSuite:
+    """Include the split reporting cases in direct and discovery-based runs."""
 
-    def _all_satisfied_t1(self):
-        gate = _gate("t1", level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM, score=MaturityScore.SUPPORTED_PRODUCTION_CAPABILITY)
-        graph = build_hard_gate_graph((gate,))
-        assessment = assess_domains((_domain_input("d1", "t1", 4),), graph)
-        requirements = (
-            MandatoryDomainRequirement(
-                domain_id=_did("d1"),
-                target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
-                minimum_maturity=MaturityScore.SUPPORTED_PRODUCTION_CAPABILITY,
-            ),
-        )
-        return assessment, graph, requirements
+    del pattern
+    from . import target_achievement_reporting_cases
 
-    def test_active_blocker_keeps_t1_unachieved(self) -> None:
-        assessment, graph, requirements = self._all_satisfied_t1()
-        blocker = production_backend_blocker()
-        report = evaluate_target_achievement(
-            assessment=assessment,
-            graph=graph,
-            mandatory_requirements=requirements,
-            gate_threshold=MaturityScore.SUPPORTED_PRODUCTION_CAPABILITY,
-            scoped_blockers=(blocker,),
-        )
-        result = report.result_for(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM)
-        # Every other condition is met, but the scoped blocker holds T1 down.
-        self.assertEqual(result.unmet_mandatory_domains, ())
-        self.assertEqual(result.unsatisfied_gate_ids, ())
-        self.assertFalse(result.achieved)
-        self.assertEqual(len(result.active_blockers), 1)
-        self.assertEqual(result.active_blockers[0].requirement_refs, ("7.4", "7.5", "15.2"))
-        self.assertTrue(any("7.4" in lim for lim in result.limitations))
-
-    def test_blocker_is_scoped_to_t1_only(self) -> None:
-        assessment, graph, requirements = self._all_satisfied_t1()
-        report = evaluate_target_achievement(
-            assessment=assessment,
-            graph=graph,
-            mandatory_requirements=requirements,
-            gate_threshold=MaturityScore.SUPPORTED_PRODUCTION_CAPABILITY,
-            scoped_blockers=(production_backend_blocker(),),
-        )
-        for result in report.results:
-            if result.level is TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM:
-                self.assertEqual(len(result.active_blockers), 1)
-            else:
-                self.assertEqual(result.active_blockers, ())
-
-    def test_inactive_blocker_does_not_block(self) -> None:
-        assessment, graph, requirements = self._all_satisfied_t1()
-        report = evaluate_target_achievement(
-            assessment=assessment,
-            graph=graph,
-            mandatory_requirements=requirements,
-            gate_threshold=MaturityScore.SUPPORTED_PRODUCTION_CAPABILITY,
-            scoped_blockers=(production_backend_blocker(active=False),),
-        )
-        result = report.result_for(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM)
-        self.assertTrue(result.achieved)
-        self.assertEqual(result.active_blockers, ())
-
-
-class ReportingAndOrdinalTests(unittest.TestCase):
-    """Reports next gate / blocking deps / limitations, and never aggregates."""
-
-    def test_reports_next_gate_and_blocking_dependencies(self) -> None:
-        # t2 depends on an unsatisfied t1 gate; T2's blocking dependency is t1
-        # and its next actionable gate is t1 (t2's own prereq is unmet).
-        gates = (
-            _gate("t1", level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM, score=MaturityScore.ABSENT),
-            _gate("t2", level=TargetLevel.T2_FREESTANDING_SUBSTRATE, dependencies=("t1",), score=MaturityScore.ABSENT),
-        )
-        graph = build_hard_gate_graph(gates)
-        assessment = assess_domains(
-            (_domain_input("d_t2", "t2", 0),), graph
-        )
-        requirements = (
-            MandatoryDomainRequirement(
-                domain_id=_did("d_t2"),
-                target_level=TargetLevel.T2_FREESTANDING_SUBSTRATE,
-                minimum_maturity=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT,
-            ),
-        )
-        report = evaluate_target_achievement(
-            assessment=assessment,
-            graph=graph,
-            mandatory_requirements=requirements,
-            gate_threshold=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT,
-        )
-        t2 = report.result_for(TargetLevel.T2_FREESTANDING_SUBSTRATE)
-        self.assertFalse(t2.achieved)
-        # t1 is a lower-level prerequisite gate, so it is a blocking dependency.
-        self.assertIn(_gid("t1"), (str(g) for g in t2.blocking_dependency_ids))
-        # The frontier next gate is the root prerequisite t1.
-        self.assertEqual(str(t2.next_hard_gate_id), _gid("t1"))
-
-    def test_no_total_score_average_percentage_or_schedule(self) -> None:
-        gate = _gate("t1", level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM, score=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT)
-        graph = build_hard_gate_graph((gate,))
-        assessment = assess_domains((_domain_input("d1", "t1", 3),), graph)
-        report = evaluate_target_achievement(
-            assessment=assessment,
-            graph=graph,
-            mandatory_requirements=(
-                MandatoryDomainRequirement(
-                    domain_id=_did("d1"),
-                    target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
-                    minimum_maturity=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT,
-                ),
-            ),
-            gate_threshold=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT,
-        )
-        result = report.result_for(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM)
-        # No aggregate numeric fields exist on the per-level result.
-        forbidden = {"total", "score", "average", "percent", "percentage", "schedule", "duration"}
-        for name in forbidden:
-            self.assertFalse(hasattr(result, name), f"unexpected aggregate field {name!r}")
-        # Achievement is a boolean gate; the rationale states non-aggregation.
-        self.assertIsInstance(result.achieved, bool)
-        self.assertIn(NON_AGGREGATE_STATEMENT, result.rationale)
-        for word in ("%", "average", "schedule", "percent"):
-            self.assertNotIn(word, result.rationale.replace(NON_AGGREGATE_STATEMENT, "").lower())
-
-    def test_helper_accessors(self) -> None:
-        gate = _gate("t1", level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM, score=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT)
-        graph = build_hard_gate_graph((gate,))
-        assessment = assess_domains((_domain_input("d1", "t1", 3),), graph)
-        report = evaluate_target_achievement(
-            assessment=assessment,
-            graph=graph,
-            mandatory_requirements=(
-                MandatoryDomainRequirement(
-                    domain_id=_did("d1"),
-                    target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
-                    minimum_maturity=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT,
-                ),
-            ),
-            gate_threshold=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT,
-        )
-        self.assertIn(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM, report.achieved_levels())
-        # Every level resolves through result_for and is_achieved agrees with it.
-        for level in TargetLevel:
-            result = report.result_for(level)
-            self.assertEqual(report.is_achieved(level), result.achieved)
-
-
-class FailClosedTests(unittest.TestCase):
-    def _graph_and_assessment(self):
-        gate = _gate("t1", level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM, score=MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT)
-        graph = build_hard_gate_graph((gate,))
-        assessment = assess_domains((_domain_input("d1", "t1", 3),), graph)
-        return graph, assessment
-
-    def test_unknown_domain_fails_closed(self) -> None:
-        graph, assessment = self._graph_and_assessment()
-        with self.assertRaises(TargetAchievementError) as ctx:
-            evaluate_target_achievement(
-                assessment=assessment,
-                graph=graph,
-                mandatory_requirements=(
-                    MandatoryDomainRequirement(
-                        domain_id=_did("missing"),
-                        target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
-                    ),
-                ),
-            )
-        self.assertEqual(ctx.exception.code, TGT_UNKNOWN_DOMAIN)
-
-    def test_duplicate_requirement_fails_closed(self) -> None:
-        graph, assessment = self._graph_and_assessment()
-        with self.assertRaises(TargetAchievementError) as ctx:
-            evaluate_target_achievement(
-                assessment=assessment,
-                graph=graph,
-                mandatory_requirements=(
-                    MandatoryDomainRequirement(
-                        domain_id=_did("d1"),
-                        target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
-                    ),
-                    MandatoryDomainRequirement(
-                        domain_id=_did("d1"),
-                        target_level=TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,
-                    ),
-                ),
-            )
-        self.assertEqual(ctx.exception.code, TGT_DUPLICATE_REQUIREMENT)
+    tests.addTests(loader.loadTestsFromModule(target_achievement_reporting_cases))
+    return tests
 
 
 if __name__ == "__main__":

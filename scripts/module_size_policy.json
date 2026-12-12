@@ -1,0 +1,424 @@
+{
+  "schema_version": 1,
+  "maximum_logical_lines": 400,
+  "excluded_paths": [
+    {
+      "path": "boot/uos-x86_64-limine-v1/protocol/limine.h",
+      "reason": "third-party Limine protocol header; maintained and updated from upstream"
+    },
+    {
+      "path": "official/nebula-crypto/native/vendor",
+      "reason": "third-party cryptography sources; maintained and updated from upstream"
+    },
+    {
+      "path": "official/nebula-tls/native/include/nebula_tls_default_roots.hpp",
+      "reason": "generated CA bundle header; source data is validated by its dedicated sync gate"
+    },
+    {
+      "path": "official/nebula-tls/native/vendor",
+      "reason": "third-party TLS sources; maintained and updated from upstream"
+    }
+  ],
+  "legacy_files": [
+    {
+      "path": ".github/workflows/release.yml",
+      "maximum_logical_lines": 769
+    },
+    {
+      "path": "benchmarks/app_platform/nebula/service_json_db_crud/src/main.nb",
+      "maximum_logical_lines": 720
+    },
+    {
+      "path": "benchmarks/app_platform/reference/cpp/common/service_json_db_crud_model.hpp",
+      "maximum_logical_lines": 767
+    },
+    {
+      "path": "benchmarks/app_platform/reference/cpp/common/ui_model.hpp",
+      "maximum_logical_lines": 760
+    },
+    {
+      "path": "boot/protocol_abi_contract.cpp",
+      "maximum_logical_lines": 816
+    },
+    {
+      "path": "boot/protocol_asset_install_verify.cmake.in",
+      "maximum_logical_lines": 670
+    },
+    {
+      "path": "cli/artifact_digest.cpp",
+      "maximum_logical_lines": 890
+    },
+    {
+      "path": "cli/artifact_metadata.cpp",
+      "maximum_logical_lines": 836
+    },
+    {
+      "path": "cli/build_run.cpp",
+      "maximum_logical_lines": 1470
+    },
+    {
+      "path": "cli/compiler_process.cpp",
+      "maximum_logical_lines": 544
+    },
+    {
+      "path": "cli/elf_object.cpp",
+      "maximum_logical_lines": 598
+    },
+    {
+      "path": "cli/freestanding_object.cpp",
+      "maximum_logical_lines": 1530
+    },
+    {
+      "path": "cli/freestanding_toolchain.cpp",
+      "maximum_logical_lines": 707
+    },
+    {
+      "path": "cli/host_process.cpp",
+      "maximum_logical_lines": 2155
+    },
+    {
+      "path": "cli/hosted_artifact_transaction.cpp",
+      "maximum_logical_lines": 3173
+    },
+    {
+      "path": "cli/hosted_native_dependencies.cpp",
+      "maximum_logical_lines": 827
+    },
+    {
+      "path": "cli/hosted_object_workspace.cpp",
+      "maximum_logical_lines": 721
+    },
+    {
+      "path": "cli/hosted_toolchain.cpp",
+      "maximum_logical_lines": 972
+    },
+    {
+      "path": "cli/json.cpp",
+      "maximum_logical_lines": 415
+    },
+    {
+      "path": "cli/main.cpp",
+      "maximum_logical_lines": 4815
+    },
+    {
+      "path": "cli/parse.cpp",
+      "maximum_logical_lines": 805
+    },
+    {
+      "path": "cli/project.cpp",
+      "maximum_logical_lines": 3252
+    },
+    {
+      "path": "cli/tooling.cpp",
+      "maximum_logical_lines": 7019
+    },
+    {
+      "path": "cli/verified_executable_lease.cpp",
+      "maximum_logical_lines": 1700
+    },
+    {
+      "path": "codegen/cpp_backend.cpp",
+      "maximum_logical_lines": 2691
+    },
+    {
+      "path": "codegen/freestanding_cpp_emitter.cpp",
+      "maximum_logical_lines": 908
+    },
+    {
+      "path": "examples/cli_service_workspace/apps/ctl/src/args.nb",
+      "maximum_logical_lines": 526
+    },
+    {
+      "path": "examples/cli_service_workspace/apps/service/host.cpp",
+      "maximum_logical_lines": 803
+    },
+    {
+      "path": "examples/cli_service_workspace/apps/service/src/config.nb",
+      "maximum_logical_lines": 492
+    },
+    {
+      "path": "examples/cli_service_workspace/packages/core/src/contracts.nb",
+      "maximum_logical_lines": 661
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/ctl/src/args.nb",
+      "maximum_logical_lines": 917
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/ctl/src/broker.nb",
+      "maximum_logical_lines": 452
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/ctl/src/client.nb",
+      "maximum_logical_lines": 526
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/ctl/src/config.nb",
+      "maximum_logical_lines": 437
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/ctl/src/deploy.nb",
+      "maximum_logical_lines": 512
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/ctl/src/schedule.nb",
+      "maximum_logical_lines": 562
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/ctl/src/shell.nb",
+      "maximum_logical_lines": 523
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/ctl/src/workflow.nb",
+      "maximum_logical_lines": 849
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/service/src/auth.nb",
+      "maximum_logical_lines": 644
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/service/src/broker_outbox_store.nb",
+      "maximum_logical_lines": 617
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/service/src/config_server.nb",
+      "maximum_logical_lines": 532
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/service/src/config_store.nb",
+      "maximum_logical_lines": 536
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/service/src/server.nb",
+      "maximum_logical_lines": 760
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/service/src/store.nb",
+      "maximum_logical_lines": 978
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/service/src/workflow_server.nb",
+      "maximum_logical_lines": 754
+    },
+    {
+      "path": "examples/release_control_plane_workspace/apps/service/src/workflow_store.nb",
+      "maximum_logical_lines": 2443
+    },
+    {
+      "path": "examples/release_control_plane_workspace/packages/core/src/contracts.nb",
+      "maximum_logical_lines": 692
+    },
+    {
+      "path": "examples/release_control_plane_workspace/packages/core/src/policy.nb",
+      "maximum_logical_lines": 551
+    },
+    {
+      "path": "examples/release_control_plane_workspace/packages/core/src/workflow_contracts.nb",
+      "maximum_logical_lines": 768
+    },
+    {
+      "path": "examples/release_control_plane_workspace/packages/core/src/workflow_validate.nb",
+      "maximum_logical_lines": 783
+    },
+    {
+      "path": "examples/thin_host_media_player/src/main.nb",
+      "maximum_logical_lines": 1333
+    },
+    {
+      "path": "frontend/lexer.cpp",
+      "maximum_logical_lines": 416
+    },
+    {
+      "path": "frontend/parser.cpp",
+      "maximum_logical_lines": 1060
+    },
+    {
+      "path": "frontend/typecheck.cpp",
+      "maximum_logical_lines": 4087
+    },
+    {
+      "path": "nir/cfg_ir.cpp",
+      "maximum_logical_lines": 714
+    },
+    {
+      "path": "nir/lower.cpp",
+      "maximum_logical_lines": 573
+    },
+    {
+      "path": "official/nebula-app-local/src/substrate.nb",
+      "maximum_logical_lines": 1856
+    },
+    {
+      "path": "official/nebula-auth/native/bridge.cpp",
+      "maximum_logical_lines": 591
+    },
+    {
+      "path": "official/nebula-crypto/native/bridge.cpp",
+      "maximum_logical_lines": 812
+    },
+    {
+      "path": "official/nebula-db-postgres/native/bridge.cpp",
+      "maximum_logical_lines": 911
+    },
+    {
+      "path": "official/nebula-db-sqlite/native/bridge.cpp",
+      "maximum_logical_lines": 1025
+    },
+    {
+      "path": "official/nebula-jobs/src/sqlite.nb",
+      "maximum_logical_lines": 1235
+    },
+    {
+      "path": "official/nebula-pqc-protocols/src/channel.nb",
+      "maximum_logical_lines": 643
+    },
+    {
+      "path": "official/nebula-service/src/config.nb",
+      "maximum_logical_lines": 481
+    },
+    {
+      "path": "official/nebula-service/src/server.nb",
+      "maximum_logical_lines": 1748
+    },
+    {
+      "path": "official/nebula-service/src/tls.nb",
+      "maximum_logical_lines": 1243
+    },
+    {
+      "path": "official/nebula-thin-host-bridge/native/bridge.cpp",
+      "maximum_logical_lines": 536
+    },
+    {
+      "path": "official/nebula-tls/native/bridge.cpp",
+      "maximum_logical_lines": 3766
+    },
+    {
+      "path": "official/nebula-ui/src/headless.nb",
+      "maximum_logical_lines": 1152
+    },
+    {
+      "path": "passes/borrow_xstmt.cpp",
+      "maximum_logical_lines": 547
+    },
+    {
+      "path": "passes/epistemic_lint.cpp",
+      "maximum_logical_lines": 490
+    },
+    {
+      "path": "passes/escape_analysis.cpp",
+      "maximum_logical_lines": 734
+    },
+    {
+      "path": "passes/rep_owner_infer.cpp",
+      "maximum_logical_lines": 955
+    },
+    {
+      "path": "runtime/nebula_runtime.hpp",
+      "maximum_logical_lines": 6271
+    },
+    {
+      "path": "scripts/app_platform_bench.py",
+      "maximum_logical_lines": 909
+    },
+    {
+      "path": "scripts/competitive_bench.py",
+      "maximum_logical_lines": 761
+    },
+    {
+      "path": "scripts/perf_baseline_diff.py",
+      "maximum_logical_lines": 746
+    },
+    {
+      "path": "scripts/release_signoff.py",
+      "maximum_logical_lines": 421
+    },
+    {
+      "path": "scripts/verify_release_control_plane_standard.py",
+      "maximum_logical_lines": 482
+    },
+    {
+      "path": "std/http.nb",
+      "maximum_logical_lines": 564
+    },
+    {
+      "path": "tests/cases/build/BLD-020-freestanding-transaction-and-toolchain/case.toml",
+      "maximum_logical_lines": 1212
+    },
+    {
+      "path": "tests/cases/test/TST-224-example-release-control-plane-workspace-approval-runner-smoke/case.toml",
+      "maximum_logical_lines": 508
+    },
+    {
+      "path": "tests/cases/test/TST-312-app-local-startup-recovery-policy-smoke/case.toml",
+      "maximum_logical_lines": 428
+    },
+    {
+      "path": "tests/cases/test/TST-329-universeos-gate-registry-docs-contract/case.toml",
+      "maximum_logical_lines": 649
+    },
+    {
+      "path": "tests/cmake/protocol_install_snapshot_test.cmake",
+      "maximum_logical_lines": 981
+    },
+    {
+      "path": "tests/cpp/artifact_metadata_test.cpp",
+      "maximum_logical_lines": 496
+    },
+    {
+      "path": "tests/cpp/compiler_process_containment_test.cpp",
+      "maximum_logical_lines": 479
+    },
+    {
+      "path": "tests/cpp/freestanding_toolchain_signal_test.cpp",
+      "maximum_logical_lines": 1287
+    },
+    {
+      "path": "tests/cpp/freestanding_transaction_test.cpp",
+      "maximum_logical_lines": 840
+    },
+    {
+      "path": "tests/cpp/host_process_test.cpp",
+      "maximum_logical_lines": 903
+    },
+    {
+      "path": "tests/cpp/hosted_artifact_transaction_test.cpp",
+      "maximum_logical_lines": 1129
+    },
+    {
+      "path": "tests/cpp/hosted_toolchain_test.cpp",
+      "maximum_logical_lines": 441
+    },
+    {
+      "path": "tests/cpp/protocol_abi_contract_test.cpp",
+      "maximum_logical_lines": 497
+    },
+    {
+      "path": "tests/cpp/verified_executable_lease_test.cpp",
+      "maximum_logical_lines": 481
+    },
+    {
+      "path": "tests/fixtures/runner_process_tree_probe.py",
+      "maximum_logical_lines": 1714
+    },
+    {
+      "path": "tests/fixtures/service_probe_file_probe.py",
+      "maximum_logical_lines": 1418
+    },
+    {
+      "path": "tests/lib/pqc_secure_service_smoke.py",
+      "maximum_logical_lines": 485
+    },
+    {
+      "path": "tests/lib/process_containment.py",
+      "maximum_logical_lines": 3280
+    },
+    {
+      "path": "tests/lib/release_control_plane_workspace.py",
+      "maximum_logical_lines": 589
+    },
+    {
+      "path": "tests/lib/service_probe.py",
+      "maximum_logical_lines": 744
+    }
+  ]
+}

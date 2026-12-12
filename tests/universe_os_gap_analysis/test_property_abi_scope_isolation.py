@@ -17,7 +17,7 @@ from tools.universe_os_gap_analysis.evaluators.abi_backend import (
     evaluate_abi_backend,
 )
 from tools.universe_os_gap_analysis.evidence import EvidenceBundle
-from tools.universe_os_gap_analysis.identifiers import stable_id
+from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
     EvidenceKind,
@@ -53,6 +53,7 @@ _FREESTANDING_ABI_CAPABILITIES: tuple[str, ...] = (
 
 _HOSTED_CAPABILITY = "capability-hosted-c-abi"
 _T1_CAPABILITY = "capability-t1-language-platform"
+_PIPELINE_BOOTSTRAP_CAPABILITY = "capability-pipeline-bootstrap"
 
 # Requirement 7.4/7.5: a "current implementation" backing requires an
 # implemented status, a direct implementation/executable evidence kind, and a
@@ -109,6 +110,8 @@ def _make_record(
     kind: EvidenceKind,
     origin: RevisionOrigin,
     unique: str,
+    scope: EvidenceScope = EvidenceScope(),
+    verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, unique),
@@ -121,10 +124,10 @@ def _make_record(
         origin=origin,
         evidence_kind=kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=scope,
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -253,6 +256,19 @@ def _signal_records(draw: st.DrawFn) -> tuple[str, EvidenceRecord]:
         kind=kind,
         origin=origin,
         unique=unique,
+        scope=(
+            EvidenceScope(
+                capability_ids=(reference(_PIPELINE_BOOTSTRAP_CAPABILITY),),
+                target_levels=(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,),
+            )
+            if flavor in {_FLAVOR_INVENTORY_COMPLETE, _FLAVOR_ACCEPTED_BOOTSTRAP}
+            else EvidenceScope()
+        ),
+        verification_state=(
+            VerificationState.VALIDATED
+            if flavor in {_FLAVOR_INVENTORY_COMPLETE, _FLAVOR_ACCEPTED_BOOTSTRAP}
+            else VerificationState.NOT_RUN
+        ),
     )
     return flavor, record
 

@@ -21,6 +21,9 @@ from typing import Sequence
 
 from . import pipeline
 from .pipeline import PipelineConfig, PipelineResult, read_only_execution_policy, run_pipeline
+from .publication_ownership import (
+    validate_repository_output_boundary as _validate_repository_output_boundary,
+)
 
 # Explicit, read-only default policy surfaced at the CLI boundary.
 NETWORK_ENABLED = pipeline.NETWORK_ENABLED
@@ -58,8 +61,7 @@ def validated_paths(repo_root: Path, output_dir: Path) -> tuple[Path, Path]:
     if not repo.is_dir():
         raise ValueError(f"repository root is not a directory: {repo}")
     output = output_dir.expanduser().resolve(strict=False)
-    if output == repo:
-        raise ValueError("output directory must not be the repository root")
+    _validate_repository_output_boundary(repo, output)
     return repo, output
 
 

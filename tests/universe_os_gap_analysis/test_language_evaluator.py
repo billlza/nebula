@@ -42,7 +42,12 @@ def _record(
     evidence_kind: EvidenceKind = EvidenceKind.SPECIFICATION,
     status: EvidenceStatus = EvidenceStatus.EXPERIMENTAL,
     claim: str | None = None,
+    capability_id: str | None = None,
+    target_level: TargetLevel | None = None,
+    verification_state: VerificationState = VerificationState.VALIDATED,
 ) -> EvidenceRecord:
+    if (capability_id is None) != (target_level is None):
+        raise ValueError("capability_id and target_level must be supplied together")
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, source_path, evidence_kind.value, status.value),
         claim_key=claim_key,
@@ -54,10 +59,13 @@ def _record(
         origin=RevisionOrigin.CURRENT_WORKTREE,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=EvidenceScope(
+            capability_ids=(reference(capability_id),) if capability_id else (),
+            target_levels=(target_level,) if target_level else (),
+        ),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -165,6 +173,8 @@ class LanguageGapTests(unittest.TestCase):
                 claim_key="source:frontend/parser.cpp",
                 source_path="frontend/parser.cpp",
                 evidence_kind=EvidenceKind.SOURCE,
+                capability_id=str(LANGUAGE_TYPE_SYSTEM_CHECKLIST.domain_id),
+                target_level=LANGUAGE_TYPE_SYSTEM_CHECKLIST.target_level,
             ),
         ]
         draft = evaluate_language_type_system(_bundle(records))
@@ -202,6 +212,8 @@ class VerificationGapTests(unittest.TestCase):
                 claim_key="source:frontend/parser.cpp",
                 source_path="frontend/parser.cpp",
                 evidence_kind=EvidenceKind.SOURCE,
+                capability_id=str(LANGUAGE_TYPE_SYSTEM_CHECKLIST.domain_id),
+                target_level=LANGUAGE_TYPE_SYSTEM_CHECKLIST.target_level,
             ),
         ]
         draft = evaluate_language_type_system(_bundle(records))
@@ -221,6 +233,8 @@ class VerificationGapTests(unittest.TestCase):
                 claim_key="source:frontend/lexer.cpp",
                 source_path="frontend/lexer.cpp",
                 evidence_kind=EvidenceKind.SOURCE,
+                capability_id=str(LANGUAGE_TYPE_SYSTEM_CHECKLIST.domain_id),
+                target_level=LANGUAGE_TYPE_SYSTEM_CHECKLIST.target_level,
             ),
             _record(
                 claim_key="source:docs/stability_policy.md",
@@ -250,7 +264,6 @@ class VerificationGapTests(unittest.TestCase):
             [gap for gap in draft.gaps if "Reflection" in gap.title and gap.primary_category is GapCategory.VERIFICATION],
             [],
         )
-
 
 class CurrentStatusTests(unittest.TestCase):
     def test_status_is_unknown_without_matching_evidence(self) -> None:
@@ -322,6 +335,8 @@ class SharedFrameworkReuseTests(unittest.TestCase):
                 claim_key="source:nir/lower.cpp",
                 source_path="nir/lower.cpp",
                 evidence_kind=EvidenceKind.SOURCE,
+                capability_id=str(checklist.domain_id),
+                target_level=checklist.target_level,
             ),
         ]
         draft = ChecklistEvaluator().evaluate(checklist, _bundle(records))

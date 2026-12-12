@@ -48,8 +48,19 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Iterable, Mapping
 
+from .evidence_policy import (
+    is_direct_implementation,
+    is_repeatable_implementation,
+)
 from .hard_gate_graph import HardGateGraph
 from .identifiers import ReferenceId, reference
+from .maturity_types import (
+    CapStep,
+    DomainClass,
+    DomainMaturityInput,
+    DomainMaturityResult,
+    MaturityAssessment,
+)
 from .models import (
     CapabilityAssessment,
     ConfidenceRating,
@@ -66,41 +77,6 @@ MAT_UNKNOWN_GATE = "MAT-UNKNOWN-GATE"
 MAT_DUPLICATE_DOMAIN = "MAT-DUPLICATE-DOMAIN"
 MAT_MISSING_NEXT_GATE = "MAT-MISSING-NEXT-GATE"
 
-# Evidence kinds that count as *direct implementation* of a current capability.
-# Specification, RFC, release, workflow, example, and non-claim kinds never do.
-_DIRECT_IMPLEMENTATION_KINDS: frozenset[EvidenceKind] = frozenset(
-    {EvidenceKind.SOURCE, EvidenceKind.TEST_EXECUTION, EvidenceKind.ARTIFACT}
-)
-
-# Statuses that assert a present-tense/current implementation to some degree.
-# Planned/Unsupported/Unknown are never implementation evidence.
-_IMPLEMENTED_STATUSES: frozenset[EvidenceStatus] = frozenset(
-    {
-        EvidenceStatus.COMPILER_TOOLING_GA,
-        EvidenceStatus.BACKEND_SDK_GA,
-        EvidenceStatus.INSTALLED_PREVIEW,
-        EvidenceStatus.REPO_PREVIEW,
-        EvidenceStatus.EXPERIMENTAL,
-    }
-)
-
-# Statuses whose evidence, when directly implemented, demonstrates a repeatable
-# repository-local implementation (rung 2) rather than a narrow experiment.
-_REPEATABLE_STATUSES: frozenset[EvidenceStatus] = frozenset(
-    {
-        EvidenceStatus.COMPILER_TOOLING_GA,
-        EvidenceStatus.BACKEND_SDK_GA,
-        EvidenceStatus.INSTALLED_PREVIEW,
-        EvidenceStatus.REPO_PREVIEW,
-    }
-)
-
-# Evidence kinds that, on their own, show a capability is reproducible (rung 2).
-_REPEATABLE_KINDS: frozenset[EvidenceKind] = frozenset(
-    {EvidenceKind.TEST_EXECUTION, EvidenceKind.ARTIFACT}
-)
-
-
 class MaturityAssessmentError(ValueError):
     """A fail-closed maturity error carrying a ``MAT-*`` code and object refs."""
 
@@ -110,202 +86,6 @@ class MaturityAssessmentError(ValueError):
         detail = ", ".join(self.object_refs)
         suffix = f" [{detail}]" if detail else ""
         super().__init__(f"{code}: {message}{suffix}")
-
-
-class DomainClass(str, Enum):
-    """Whether a domain is subject to the named language/tooling maturity cap.
-
-    Both classes are capped at 2 without score-3 evidence (Requirement 3.2);
-    ``LANGUAGE_TOOLING`` additionally records the Requirement 15.4 limitation
-    when that cap binds so the report can cite it explicitly.
-    """
-
-    LANGUAGE_TOOLING = "language_tooling"
-    GENERAL = "general"
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class DomainMaturityInput:
-    """The direct-evidence inputs the assessor needs for one capability domain.
-
-    ``direct_evidence`` are the records the evaluator attributed to *this* domain;
-    only direct implementation records (source/test-execution/artifact with an
-    implemented status) can lift the raw score above 0. ``gate_id`` ties the
-    domain to its representative node in the validated Hard-Gate graph; the
-    *blocking* dependencies of that gate cap the domain's effective score.
-
-    The score-3+ signals (``cross_host_candidate_contract``, ``migration_rollback``,
-    ``release_review``, ``supported_production``, ``mature_ecosystem``) are the
-    evaluator's judgement about evidence that is not reducible to a single record
-    kind; they default to ``False`` so a domain stays capped at 2 until every
-    score-3 condition is demonstrated.
-    """
-
-    domain_id: str
-    gate_id: str
-    direct_evidence: tuple[EvidenceRecord, ...] = ()
-    domain_class: DomainClass = DomainClass.GENERAL
-    confidence: ConfidenceRating = ConfidenceRating.LOW
-    evidence_status: EvidenceStatus = EvidenceStatus.UNKNOWN
-    limitations: tuple[str, ...] = ()
-    rationale_note: str = ""
-    next_hard_gate_id: str | None = None
-    cross_host_candidate_contract: bool = False
-    migration_rollback: bool = False
-    release_review: bool = False
-    supported_production: bool = False
-    mature_ecosystem: bool = False
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.domain_id, str) or not self.domain_id.strip():
-            raise ValueError("domain_id must be a non-empty string")
-        if not isinstance(self.gate_id, str) or not self.gate_id.strip():
-            raise ValueError("gate_id must be a non-empty string")
-        evidence = tuple(self.direct_evidence)
-        if not all(isinstance(item, EvidenceRecord) for item in evidence):
-            raise TypeError("direct_evidence must contain EvidenceRecord values")
-        object.__setattr__(self, "direct_evidence", evidence)
-        if not isinstance(self.domain_class, DomainClass):
-            raise TypeError("domain_class must be a DomainClass")
-        if not isinstance(self.confidence, ConfidenceRating):
-            raise TypeError("confidence must be a ConfidenceRating")
-        if not isinstance(self.evidence_status, EvidenceStatus):
-            raise TypeError("evidence_status must be an EvidenceStatus")
-        limitations = tuple(self.limitations)
-        if not all(isinstance(item, str) and item.strip() for item in limitations):
-            raise ValueError("limitations must be non-empty strings")
-        object.__setattr__(self, "limitations", limitations)
-        for name in (
-            "cross_host_candidate_contract",
-            "migration_rollback",
-            "release_review",
-            "supported_production",
-            "mature_ecosystem",
-        ):
-            if not isinstance(getattr(self, name), bool):
-                raise TypeError(f"{name} must be a bool")
-        if self.next_hard_gate_id is not None and (
-            not isinstance(self.next_hard_gate_id, str) or not self.next_hard_gate_id.strip()
-        ):
-            raise ValueError("next_hard_gate_id must be a non-empty string or None")
-
-    @property
-    def score_three_ready(self) -> bool:
-        """Whether the three score-3 conditions are all demonstrated."""
-
-        return (
-            self.cross_host_candidate_contract
-            and self.migration_rollback
-            and self.release_review
-        )
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class CapStep:
-    """One blocking-dependency cap applied (or considered) for a domain.
-
-    ``binding`` is ``True`` when this dependency's effective score is what holds
-    the domain below its raw score (i.e., it is the tightest active cap).
-    """
-
-    dependency_gate_id: ReferenceId
-    dependency_effective_score: MaturityScore
-    cap_rationale: str
-    binding: bool
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "dependency_gate_id", reference(self.dependency_gate_id))
-        if not isinstance(self.dependency_effective_score, MaturityScore):
-            raise TypeError("dependency_effective_score must be a MaturityScore")
-        if not isinstance(self.cap_rationale, str) or not self.cap_rationale.strip():
-            raise ValueError("cap_rationale must be a non-empty string")
-        if not isinstance(self.binding, bool):
-            raise TypeError("binding must be a bool")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class DomainMaturityResult:
-    """A domain's assessment plus the raw/effective trace for Task 8.3."""
-
-    assessment: CapabilityAssessment
-    raw_score: MaturityScore
-    effective_score: MaturityScore
-    cap_trace: tuple[CapStep, ...]
-    language_tooling_capped: bool
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.assessment, CapabilityAssessment):
-            raise TypeError("assessment must be a CapabilityAssessment")
-        for name in ("raw_score", "effective_score"):
-            if not isinstance(getattr(self, name), MaturityScore):
-                raise TypeError(f"{name} must be a MaturityScore")
-        if self.effective_score > self.raw_score:
-            raise ValueError("effective_score must not exceed raw_score")
-        cap_trace = tuple(self.cap_trace)
-        if not all(isinstance(step, CapStep) for step in cap_trace):
-            raise TypeError("cap_trace must contain CapStep values")
-        object.__setattr__(
-            self,
-            "cap_trace",
-            tuple(sorted(cap_trace, key=lambda step: str(step.dependency_gate_id))),
-        )
-        if not isinstance(self.language_tooling_capped, bool):
-            raise TypeError("language_tooling_capped must be a bool")
-
-    @property
-    def domain_id(self) -> ReferenceId:
-        return self.assessment.domain_id
-
-
-@dataclass(frozen=True, slots=True)
-class MaturityAssessment:
-    """All per-domain results plus the propagated per-gate effective scores.
-
-    This is the boundary the target-achievement stage (Task 8.3) consumes: it
-    exposes each domain's effective score and capping trace, and every gate's
-    effective score, without itself deciding whether any target level is met.
-    """
-
-    results: tuple[DomainMaturityResult, ...]
-    gate_effective_scores: Mapping[str, MaturityScore]
-
-    def __post_init__(self) -> None:
-        results = tuple(self.results)
-        if not all(isinstance(item, DomainMaturityResult) for item in results):
-            raise TypeError("results must contain DomainMaturityResult values")
-        object.__setattr__(
-            self,
-            "results",
-            tuple(sorted(results, key=lambda item: str(item.domain_id))),
-        )
-        object.__setattr__(
-            self,
-            "gate_effective_scores",
-            {str(k): v for k, v in dict(self.gate_effective_scores).items()},
-        )
-
-    @property
-    def assessments(self) -> tuple[CapabilityAssessment, ...]:
-        return tuple(result.assessment for result in self.results)
-
-    def result_for(self, domain_id: str) -> DomainMaturityResult | None:
-        target = str(domain_id)
-        for result in self.results:
-            if str(result.domain_id) == target:
-                return result
-        return None
-
-    def effective_score_of(self, domain_id: str) -> MaturityScore:
-        result = self.result_for(domain_id)
-        if result is None:
-            raise KeyError(f"unknown domain id: {domain_id!r}")
-        return result.effective_score
-
-    def gate_effective_score_of(self, gate_id: str) -> MaturityScore:
-        key = str(gate_id)
-        if key not in self.gate_effective_scores:
-            raise KeyError(f"unknown gate id: {gate_id!r}")
-        return self.gate_effective_scores[key]
 
 
 # --------------------------------------------------------------------------- #
@@ -319,18 +99,28 @@ def _direct_implementation_records(
     return tuple(
         record
         for record in records
-        if record.evidence_kind in _DIRECT_IMPLEMENTATION_KINDS
-        and record.status in _IMPLEMENTED_STATUSES
+        if is_direct_implementation(record)
     )
 
 
 def _is_repeatable(records: Iterable[EvidenceRecord]) -> bool:
     for record in records:
-        if record.evidence_kind in _REPEATABLE_KINDS:
-            return True
-        if record.status in _REPEATABLE_STATUSES:
+        if is_repeatable_implementation(record):
             return True
     return False
+
+
+def compute_direct_evidence_score(
+    records: Iterable[EvidenceRecord],
+) -> MaturityScore:
+    """Score direct current evidence on the repository-local 0..2 rungs."""
+
+    direct = _direct_implementation_records(records)
+    if not direct:
+        return MaturityScore.ABSENT
+    if _is_repeatable(direct):
+        return MaturityScore.REPEATABLE_REPOSITORY_IMPLEMENTATION
+    return MaturityScore.NARROW_EXPERIMENT
 
 
 def compute_raw_score(inp: DomainMaturityInput) -> MaturityScore:
@@ -343,13 +133,11 @@ def compute_raw_score(inp: DomainMaturityInput) -> MaturityScore:
     (Requirement 15.4).
     """
 
-    direct = _direct_implementation_records(inp.direct_evidence)
-    if not direct:
+    direct_score = compute_direct_evidence_score(inp.direct_evidence)
+    if direct_score is MaturityScore.ABSENT:
         return MaturityScore.ABSENT
 
-    score = MaturityScore.NARROW_EXPERIMENT
-    if _is_repeatable(direct):
-        score = MaturityScore.REPEATABLE_REPOSITORY_IMPLEMENTATION
+    score = direct_score
 
     # Rung 3+ is gated on the three score-3 conditions. Without them, a domain
     # cannot exceed a repeatable repository-local implementation (rung 2).
@@ -359,6 +147,13 @@ def compute_raw_score(inp: DomainMaturityInput) -> MaturityScore:
             score = MaturityScore.SUPPORTED_PRODUCTION_CAPABILITY
             if inp.mature_ecosystem:
                 score = MaturityScore.MATURE_INDEPENDENT_ECOSYSTEM
+
+    # Domain evaluators may know that a matched evidence set proves only a
+    # narrower slice (or proves no current capability at all).  Their explicit
+    # verdict is a cap, never an upgrade: the generic evidence rubric remains the
+    # upper bound and missing direct implementation evidence still forces zero.
+    if inp.evaluator_score_cap is not None:
+        score = MaturityScore(min(int(score), int(inp.evaluator_score_cap)))
 
     return score
 
@@ -507,6 +302,12 @@ def _build_limitations(
             "fixed at 0 regardless of plans, prerequisites, examples, or adjacent "
             "capabilities."
         )
+    if inp.evaluator_score_cap is not None:
+        limitations.append(
+            "The domain evaluator capped maturity at "
+            f"{int(inp.evaluator_score_cap)}; generic evidence classification cannot "
+            "override that domain-specific verdict."
+        )
     elif not inp.score_three_ready and int(raw) == int(
         MaturityScore.REPEATABLE_REPOSITORY_IMPLEMENTATION
     ):
@@ -545,6 +346,11 @@ def _build_rationale(
         f"effective ordinal maturity {int(effective)} after topological capping "
         "by blocking Hard-Gate dependencies."
     )
+    if inp.evaluator_score_cap is not None:
+        parts.append(
+            "The domain evaluator supplied an explicit score cap of "
+            f"{int(inp.evaluator_score_cap)}, applied only as a downward bound."
+        )
     binding = [step for step in cap_steps if step.binding]
     if binding:
         tightest = min(binding, key=lambda step: int(step.dependency_effective_score))

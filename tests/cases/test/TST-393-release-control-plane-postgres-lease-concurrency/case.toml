@@ -1,0 +1,33 @@
+id = "TST-393-release-control-plane-postgres-lease-concurrency"
+suite = "test"
+description = "the live PostgreSQL release control plane keeps lease claims and completions compare-and-swap safe under concurrent workers"
+
+[preconditions]
+env = ["NEBULA_TEST_POSTGRES_DSN"]
+reason = "requires a live PostgreSQL DSN for release control-plane lease concurrency validation"
+
+[[steps]]
+kind = "shell"
+timeout = 900
+run = """
+python3 - <<'PY'
+import os
+import sys
+from pathlib import Path
+
+repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
+sys.path.insert(0, str(repo_root / "tests" / "lib"))
+from release_control_plane_lease_scenario import run_lease_concurrency_case
+
+run_lease_concurrency_case(
+    repo_root,
+    os.environ["NEBULA_BINARY"],
+    Path("work/release_control_plane_lease_concurrency_postgres"),
+    backend="postgres",
+    postgres_dsn=os.environ["NEBULA_TEST_POSTGRES_DSN"],
+)
+print("release-control-plane-lease-concurrency-postgres-ok")
+PY
+"""
+expect_rc = 0
+expect_stdout_contains = ["release-control-plane-lease-concurrency-postgres-ok"]

@@ -21,6 +21,14 @@ class CliTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "must not be the repository root"):
                 cli.validated_paths(root, root)
 
+    def test_validated_paths_rejects_a_repository_ancestor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            repo.mkdir()
+            with self.assertRaisesRegex(ValueError, "root or an ancestor"):
+                cli.validated_paths(repo, root)
+
     def test_dry_run_reports_policy_without_creating_output(self) -> None:
         # Under Task 12.1 a dry run drives the full pipeline; a bare temporary
         # directory is not a Git repository, so the run fails closed. In every

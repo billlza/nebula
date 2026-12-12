@@ -3,7 +3,7 @@
 This thin, additive module runs the *completed* read-only assessment pipeline
 against the real Nebula repository using the curated repository baseline (the
 Task 14.2 default assembler) and commits the versioned artifact set into a
-durable, committed output directory (``tools/universe_os_gap_analysis/artifacts/``
+durable, committed output directory (``<resolved-repo-root>/.universe-os-assessment``
 by default). It produces the full deliverable set from the single canonical
 :class:`~tools.universe_os_gap_analysis.models.AssessmentModel`:
 
@@ -14,9 +14,10 @@ by default). It produces the full deliverable set from the single canonical
 * ``assessment.manifest.json`` (the digest-bound artifact manifest).
 
 It never modifies product code, the compiler/runtime/kernel, or any spec/test;
-it only *reads* the repository and *writes* the explicit output directory. The
-revision binder already excludes the output directory from the worktree
-fingerprint, so committing the artifacts there does not create a self-reference.
+it only *reads* the repository and *writes* the selected dedicated output
+directory. The revision binder excludes that output and its exact transaction
+workspace from the worktree fingerprint, so committing the artifacts there does
+not create a self-reference.
 
 Because the live worktree can carry untracked churn (``__pycache__``,
 ``.pytest_cache``, ``.hypothesis``) that drifts mid-bind, generation retries only
@@ -39,11 +40,15 @@ from .pipeline import (
     read_only_execution_policy,
     run_pipeline,
 )
+from .publication_ownership import (
+    validate_repository_output_boundary as _validate_repository_output_boundary,
+)
 
-# The default durable output directory for the committed deliverable. It lives
-# inside the tool's own area (not scattered across the repo) and is excluded from
-# the worktree fingerprint by the revision binder.
-DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent / "artifacts"
+# The CLI default is deliberately repository-relative.  The tracked
+# ``tools/universe_os_gap_analysis/artifacts`` tree is a frozen snapshot, not a
+# safe live output exclusion; using a separate untracked path preserves the
+# fingerprint rule that refuses to hide any tracked repository content.
+DEFAULT_OUTPUT_DIR = Path(".universe-os-assessment")
 
 
 # Transient revision-drift codes: the live repository can mutate untracked
@@ -124,9 +129,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=DEFAULT_OUTPUT_DIR,
+        default=None,
         help="Durable directory for the committed assessment artifacts "
-        f"(default: {DEFAULT_OUTPUT_DIR}).",
+        f"(default: <resolved-repo-root>/{DEFAULT_OUTPUT_DIR}).",
     )
     parser.add_argument(
         "--dry-run",
@@ -136,7 +141,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     repo = args.repo_root.expanduser().resolve()
-    output = args.output_dir.expanduser().resolve()
+    output = (
+        repo / DEFAULT_OUTPUT_DIR
+        if args.output_dir is None
+        else args.output_dir.expanduser().resolve()
+    )
+    try:
+        _validate_repository_output_boundary(repo, output)
+    except ValueError as error:
+        parser.error(str(error))
     result = generate_assessment(repo, output, dry_run=args.dry_run)
     print(json.dumps(_summary(repo, output, result), sort_keys=True, separators=(",", ":")))
     return result.exit_code

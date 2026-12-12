@@ -18,6 +18,7 @@ repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "scripts"))
 sys.path.insert(0, str(repo_root / "tests" / "lib"))
 from package_release import package_backend_sdk
+from reproducible_archive import archive_epoch
 from release_lib import backend_sdk_stage_name
 from release_control_plane_jwt_fixtures import write_jwt_fixture_files
 from release_control_plane_workspace import (
@@ -37,7 +38,7 @@ shutil.rmtree(root, ignore_errors=True)
 root.mkdir(parents=True, exist_ok=True)
 
 sdk_dist = root / "sdk-dist"
-package_backend_sdk(repo_root, version, sdk_dist)
+package_backend_sdk(repo_root, version, sdk_dist, archive_epoch())
 backend_sdk_root = sdk_dist / backend_sdk_stage_name(version) / "share" / "nebula" / "sdk" / "backend"
 for package in ("nebula-auth", "nebula-config", "nebula-db-sqlite", "nebula-jobs", "nebula-service", "nebula-observe"):
     manifest = backend_sdk_root / package / "nebula.toml"

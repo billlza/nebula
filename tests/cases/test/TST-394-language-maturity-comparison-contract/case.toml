@@ -1,0 +1,47 @@
+id = "TST-394-language-maturity-comparison-contract"
+suite = "test"
+description = "the C++, Rust, Swift, and UniverseOS comparison remains evidence-based and rejects percentage or hosted-to-OS overclaims"
+
+[[steps]]
+kind = "shell"
+timeout = 30
+run = """
+python3 - <<'PY'
+from pathlib import Path
+import os
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+text = (repo / "docs" / "language_maturity_comparison.md").read_text(encoding="utf-8")
+required = (
+    "Reference date: 2026-09-05.",
+    "Rust 1.98.1",
+    "stable Swift 6.3.x",
+    "General-purpose language parity: no-go",
+    "Standalone UniverseOS release: no-go",
+    "Region inference alone is not a memory-safety proof.",
+    "Generated C++ speed cannot be attributed to Nebula",
+    "describe simulator behavior as physical",
+    "149 of 151 domains score 0",
+    "`capability-pipeline-frontend` and `capability-release-sbom` score 1",
+    "All 93 T2-T5 OS-substrate domains remain at score 0.",
+    "180 open gaps (26 Critical, 73 High, 81 Medium)",
+    "The reviewed legacy baseline still contains 100",
+    "oversized files; the largest include",
+)
+for marker in required:
+    if marker not in text:
+        raise SystemExit(f"language maturity comparison marker missing: {marker!r}")
+
+for forbidden in (
+    "overall completion percentage",
+    "hosted reference model proves a standalone OS",
+    "preview LSP establishes toolchain parity",
+):
+    if forbidden in text:
+        raise SystemExit(f"language maturity comparison overclaim present: {forbidden!r}")
+
+print("language-maturity-comparison-contract-ok")
+PY
+"""
+expect_rc = 0
+expect_stdout_contains = ["language-maturity-comparison-contract-ok"]

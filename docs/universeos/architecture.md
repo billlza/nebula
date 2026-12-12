@@ -15,6 +15,10 @@ backend-independent object backend.
 - `docs/system_profile.md`: experimental system/no-std CLI gate and explicit non-goals
 - `docs/universeos_convergence.md`: staged UniverseOS positioning and parity gaps
 - `docs/universeos/gate_registry.md`: machine-checkable claim gates
+- `docs/universeos/input_architecture.md`: separate desktop keyboard, mobile touch, development
+  control, compositor-input, and input-performance boundaries; design contract only
+- `docs/language_maturity_comparison.md`: evidence-based distance from C++, Rust, and Swift and the
+  separate no-go decision for a standalone UniverseOS release
 - `boot/uos-x86_64-limine-v1/contract.manifest`: canonical Limine v12.3.2 protocol/ABI candidate;
   it is not a complete toolchain or boot gate
 

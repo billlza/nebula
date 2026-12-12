@@ -1,5 +1,6 @@
 id = "BLD-017-freestanding-object-elf-contract"
 suite = "build"
+tags = ["freestanding-toolchain"]
 
 [[steps]]
 kind = "shell"

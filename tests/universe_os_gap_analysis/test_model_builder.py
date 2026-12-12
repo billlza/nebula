@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import dataclasses
 import unittest
+from unittest import mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -35,6 +36,8 @@ from tools.universe_os_gap_analysis.model_builder import (
     canonical_reference_ids,
     publish_assessment,
 )
+from tools.universe_os_gap_analysis import artifact_profile
+from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
 from tools.universe_os_gap_analysis.models import AssessmentModel, TargetLevel
 
 # Reuse the fully-populated, internally consistent model the validator tests
@@ -161,6 +164,34 @@ class PublishValidationGateTests(unittest.TestCase):
             {"assessment.json", "capability_matrix.csv"},
         )
 
+    def test_dry_run_calls_pre_commit_check_after_rendering(self) -> None:
+        model = build_valid_model()
+        calls: list[tuple[str, ...]] = []
+
+        def check() -> None:
+            calls.append(("checked",))
+
+        result = publish_assessment(
+            model,
+            (_json_renderer, _matrix_renderer),
+            pre_commit_check=check,
+        )
+
+        self.assertTrue(result.published)
+        self.assertEqual(calls, [("checked",)])
+
+    def test_dry_run_pre_commit_failure_propagates_without_success(self) -> None:
+        model = build_valid_model()
+        sentinel = RuntimeError("revision changed before dry-run completion")
+
+        def reject() -> None:
+            raise sentinel
+
+        with self.assertRaises(RuntimeError) as captured:
+            publish_assessment(model, (_json_renderer,), pre_commit_check=reject)
+
+        self.assertIs(captured.exception, sentinel)
+
 
 class PublishRenderFailureTests(unittest.TestCase):
     def test_renderer_that_raises_fails_closed(self) -> None:
@@ -182,6 +213,38 @@ class PublishRenderFailureTests(unittest.TestCase):
         result = publish_assessment(model, (_json_renderer, _json_renderer))
         self.assertFalse(result.published)
         self.assertIn(RPT_DUPLICATE_ARTIFACT, _codes(result))
+
+    def test_oversized_artifact_profile_fails_before_commit(self) -> None:
+        def oversized(_model: AssessmentModel) -> RenderedArtifact:
+            return RenderedArtifact(name="large.bin", content=b"xx")
+
+        model = build_valid_model()
+        with (
+            TemporaryDirectory() as tmp,
+            mock.patch.object(artifact_profile, "MAX_FINAL_ARTIFACT_BYTES", 1),
+        ):
+            result = publish_assessment(model, (oversized,), output_dir=tmp)
+            self.assertFalse(result.published)
+            self.assertIn("RPT-ARTIFACT-TOO-LARGE", _codes(result))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_oversized_artifact_set_fails_before_commit(self) -> None:
+        def first(_model: AssessmentModel) -> RenderedArtifact:
+            return RenderedArtifact(name="first.bin", content=b"xx")
+
+        def second(_model: AssessmentModel) -> RenderedArtifact:
+            return RenderedArtifact(name="second.bin", content=b"xx")
+
+        model = build_valid_model()
+        with (
+            TemporaryDirectory() as tmp,
+            mock.patch.object(artifact_profile, "MAX_FINAL_ARTIFACT_BYTES", 2),
+            mock.patch.object(artifact_profile, "MAX_FINAL_ARTIFACT_SET_BYTES", 3),
+        ):
+            result = publish_assessment(model, (first, second), output_dir=tmp)
+            self.assertFalse(result.published)
+            self.assertIn("RPT-ARTIFACT-SET-TOO-LARGE", _codes(result))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
 
 class PublishParityTests(unittest.TestCase):
@@ -229,10 +292,37 @@ class PublishAtomicCommitTests(unittest.TestCase):
             written = {Path(path).name for path in result.written_paths}
             self.assertEqual(written, {"assessment.json", "capability_matrix.csv"})
             on_disk = {child.name for child in Path(tmp).iterdir()}
-            self.assertEqual(on_disk, {"assessment.json", "capability_matrix.csv"})
+            self.assertEqual(
+                on_disk,
+                {"assessment.json", "capability_matrix.csv", OUTPUT_OWNER_MARKER},
+            )
             self.assertEqual(
                 (Path(tmp) / "assessment.json").read_bytes(), b"{}"
             )
+
+    def test_pre_commit_failure_preserves_prior_generation(self) -> None:
+        model = build_valid_model()
+        with TemporaryDirectory() as tmp:
+            first = publish_assessment(model, (_json_renderer,), output_dir=tmp)
+            self.assertTrue(first.published)
+            prior = (Path(tmp) / "assessment.json").read_bytes()
+            sentinel = RuntimeError("revision changed before commit")
+
+            def reject() -> None:
+                self.assertEqual((Path(tmp) / "assessment.json").read_bytes(), prior)
+                raise sentinel
+
+            with self.assertRaises(RuntimeError) as captured:
+                publish_assessment(
+                    model,
+                    (_matrix_renderer,),
+                    output_dir=tmp,
+                    pre_commit_check=reject,
+                )
+
+            self.assertIs(captured.exception, sentinel)
+            self.assertEqual((Path(tmp) / "assessment.json").read_bytes(), prior)
+            self.assertFalse((Path(tmp) / "capability_matrix.csv").exists())
 
     def test_failed_publish_preserves_prior_valid_assessment(self) -> None:
         model = build_valid_model()

@@ -108,6 +108,8 @@ def _make_record(
     origin: RevisionOrigin,
     source_path: str,
     unique: str,
+    scope: EvidenceScope = EvidenceScope(),
+    verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value, unique),
@@ -120,10 +122,10 @@ def _make_record(
         origin=origin,
         evidence_kind=kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=scope,
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -406,6 +408,11 @@ def test_hosted_evidence_is_observed_but_quarantined() -> None:
         origin=RevisionOrigin.CURRENT_WORKTREE,
         source_path="kernel/observe.nb",
         unique="d4e5f6",
+        scope=EvidenceScope(
+            capability_ids=(kernel_obs,),
+            target_levels=(TargetLevel.T3_BOOT_AND_KERNEL_FOUNDATION,),
+        ),
+        verification_state=VerificationState.VALIDATED,
     )
     genuine_result = evaluate_observability_security_reliability(_bundle([genuine]))
     assert (

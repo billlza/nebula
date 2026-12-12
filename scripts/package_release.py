@@ -5,10 +5,9 @@ import argparse
 import shutil
 import stat
 import subprocess
-import tarfile
-import zipfile
 from pathlib import Path
 
+from reproducible_archive import archive_epoch, write_reproducible_tar_gz, write_reproducible_zip
 from release_lib import (
     archive_name,
     backend_sdk_archive_name,
@@ -135,7 +134,7 @@ Prometheus exporter.
 """
 
 
-def package_backend_sdk(repo_root: Path, version: str, output_dir: Path) -> Path:
+def package_backend_sdk(repo_root: Path, version: str, output_dir: Path, epoch: int) -> Path:
     stage_root = output_dir / backend_sdk_stage_name(version)
     if stage_root.exists():
         shutil.rmtree(stage_root)
@@ -201,10 +200,7 @@ def package_backend_sdk(repo_root: Path, version: str, output_dir: Path) -> Path
         shutil.copy2(src, dest)
 
     archive_path = output_dir / backend_sdk_archive_name(version)
-    if archive_path.exists():
-        archive_path.unlink()
-    with tarfile.open(archive_path, "w:gz") as tf:
-        tf.add(stage_root, arcname=stage_root.name)
+    write_reproducible_tar_gz(stage_root, archive_path, epoch)
     return archive_path
 
 
@@ -214,6 +210,10 @@ def main() -> int:
     repo_root = repo_root_from(script_path)
     version = read_repo_version(repo_root)
     target = ensure_supported_target(args.target)
+    try:
+        epoch = archive_epoch()
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     binary = Path(args.binary).resolve()
     build_dir = find_cmake_build_dir(binary)
     output_dir = Path(args.output_dir).resolve()
@@ -234,24 +234,16 @@ def main() -> int:
         bundle_windows_runtime_deps(binary, stage_root / "bin")
 
     archive_path = output_dir / archive_name(version, target)
-    if archive_path.exists():
-        archive_path.unlink()
-
     if target.archive_kind == "tar.gz":
-        with tarfile.open(archive_path, "w:gz") as tf:
-            tf.add(stage_root, arcname=stage_root.name)
+        write_reproducible_tar_gz(stage_root, archive_path, epoch)
     else:
-        with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for path in sorted(stage_root.rglob("*")):
-                if path.is_dir():
-                    continue
-                zf.write(path, arcname=str(path.relative_to(output_dir)))
+        write_reproducible_zip(stage_root, archive_path, epoch)
 
     print(str(archive_path))
     if args.include_backend_sdk:
         if target.target != "linux-x86_64":
             raise SystemExit("--include-backend-sdk is only supported for the linux-x86_64 release target")
-        backend_sdk_archive = package_backend_sdk(repo_root, version, output_dir)
+        backend_sdk_archive = package_backend_sdk(repo_root, version, output_dir, epoch)
         print(str(backend_sdk_archive))
     return 0
 

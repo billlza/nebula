@@ -30,6 +30,10 @@ struct HostedToolchainRequest {
 // code runs.
 struct ResolvedHostedToolPaths {
   std::filesystem::path compiler;
+  // Exact logical argv[0] selected by the request/CXX/default contract. The
+  // executable path above is canonical and may resolve a clang++ symlink to a
+  // shared clang driver binary, so the two values are intentionally distinct.
+  std::string compiler_argv0;
   std::optional<std::filesystem::path> archiver;
   std::filesystem::path nebula_executable;
 };
@@ -64,6 +68,7 @@ public:
   ResolvedHostedToolchain &operator=(ResolvedHostedToolchain &&) noexcept = default;
 
   [[nodiscard]] const ResolvedToolIdentity &compiler() const noexcept { return compiler_; }
+  [[nodiscard]] const std::string &compiler_argv0() const noexcept { return compiler_argv0_; }
   [[nodiscard]] const std::optional<ResolvedToolIdentity> &archiver() const noexcept {
     return archiver_;
   }
@@ -81,13 +86,17 @@ public:
   [[nodiscard]] const std::vector<ResolvedToolDependency> &compiler_dependencies() const noexcept {
     return compiler_dependencies_;
   }
-  // Runs a resolved compiler/archiver command with the exact bounded,
-  // non-inherited environment snapshot bound into provenance.
-  [[nodiscard]] HostProcessResult execute(const std::vector<std::string> &arguments,
+  // Runs one explicit compiler/archiver execution path with the exact bounded,
+  // non-inherited environment snapshot bound into provenance. Compiler
+  // arguments[0] must match compiler_argv0(); the canonical execution path is
+  // deliberately independent from that logical driver name.
+  [[nodiscard]] HostProcessResult execute(const std::filesystem::path &execution_path,
+                                          const std::vector<std::string> &arguments,
                                           std::uint32_t timeout_milliseconds) const;
 
   // Re-hashes every explicitly resolved executable and re-captures the compilation-affecting
-  // environment. Callers use this immediately before and after compilation.
+  // environment. Callers use this at both boundaries of one bounded compiler/archiver batch;
+  // successful artifact publication separately revalidates protected tool inputs.
   [[nodiscard]] bool revalidate(std::string &detail) const;
 
   // Stable, length-delimited identity text suitable for inclusion in a
@@ -101,7 +110,7 @@ private:
   friend HostedToolchainResolutionResult
   resolve_hosted_toolchain(const HostedToolchainRequest &request);
 
-  ResolvedHostedToolchain(ResolvedToolIdentity compiler,
+  ResolvedHostedToolchain(ResolvedToolIdentity compiler, std::string compiler_argv0,
                           std::optional<ResolvedToolIdentity> archiver,
                           ResolvedToolIdentity nebula_executable, std::string target_triple,
                           std::string cxx_standard_flag, std::filesystem::path working_directory,
@@ -111,6 +120,7 @@ private:
                           CompilerTerminationSignalScope *termination_signals);
 
   ResolvedToolIdentity compiler_;
+  std::string compiler_argv0_;
   std::optional<ResolvedToolIdentity> archiver_;
   ResolvedToolIdentity nebula_executable_;
   std::string target_triple_;

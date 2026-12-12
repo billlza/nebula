@@ -212,6 +212,12 @@ int main(int argc, char **argv) {
   std::filesystem::permissions(fake_compiler, std::filesystem::perms::owner_exec,
                                std::filesystem::perm_options::add, error);
   expect(!error, "make fake compiler executable", failures);
+  std::filesystem::path compiler_command = fake_compiler;
+#if !defined(_WIN32)
+  compiler_command = temporary / "clang++";
+  std::filesystem::create_symlink(fake_compiler.filename(), compiler_command, error);
+  expect(!error, "create logical clang++ compiler alias", failures);
+#endif
   const std::filesystem::path fake_archiver = temporary / "fake-archiver";
   std::filesystem::copy_file(self, fake_archiver, std::filesystem::copy_options::overwrite_existing,
                              error);
@@ -226,10 +232,12 @@ int main(int argc, char **argv) {
 
   nebula::cli::HostedToolchainRequest request;
   request.self_executable = self;
-  request.compiler_command = fake_compiler.string();
+  request.compiler_command = compiler_command.string();
   request.require_archiver = true;
   request.archiver_command = fake_archiver.string();
-  const std::filesystem::path compiler_query_marker = fake_compiler.string() + ".query-ran";
+  const std::filesystem::path compiler_query_marker = compiler_command.string() + ".query-ran";
+  const std::filesystem::path canonical_compiler_query_marker =
+    fake_compiler.string() + ".query-ran";
   const std::filesystem::path archiver_query_marker = fake_archiver.string() + ".query-ran";
   const nebula::cli::HostedToolPathResolutionResult path_resolution =
     nebula::cli::resolve_hosted_tool_paths(request);
@@ -260,6 +268,7 @@ int main(int argc, char **argv) {
 
   if (path_resolution.ok()) {
     expect(path_resolution.value->compiler == std::filesystem::canonical(fake_compiler) &&
+             path_resolution.value->compiler_argv0 == compiler_command.string() &&
              path_resolution.value->archiver ==
                std::optional<std::filesystem::path>(std::filesystem::canonical(fake_archiver)) &&
              path_resolution.value->nebula_executable == self,
@@ -274,6 +283,18 @@ int main(int argc, char **argv) {
     expect(!std::filesystem::exists(compiler_query_marker) &&
              !std::filesystem::exists(archiver_query_marker),
            "path-preview mismatch must fail before compiler queries", failures);
+
+    mismatched_paths = *path_resolution.value;
+    mismatched_paths.compiler_argv0 += ".changed";
+    const nebula::cli::HostedToolchainResolutionResult argv0_mismatch =
+      nebula::cli::resolve_hosted_toolchain(request, mismatched_paths);
+    expect(!argv0_mismatch.ok() &&
+             argv0_mismatch.detail.find("changed after output-conflict preflight") !=
+               std::string::npos,
+           "full resolver must reject a mismatched compiler logical argv[0]", failures);
+    expect(!std::filesystem::exists(compiler_query_marker) &&
+             !std::filesystem::exists(archiver_query_marker),
+           "logical argv[0] preview mismatch must fail before compiler queries", failures);
   }
   ReadableStdinScope readable_stdin;
   const nebula::cli::HostedToolchainResolutionResult resolution =
@@ -284,11 +305,17 @@ int main(int argc, char **argv) {
   expect(std::filesystem::exists(compiler_query_marker) &&
            std::filesystem::exists(archiver_query_marker),
          "full toolchain resolution must perform bounded identity queries", failures);
+#if !defined(_WIN32)
+  expect(!std::filesystem::exists(canonical_compiler_query_marker),
+         "compiler queries must preserve the clang++ alias as logical argv[0]", failures);
+#endif
 
   if (resolution.ok()) {
     const nebula::cli::ResolvedHostedToolchain &toolchain = *resolution.value;
     expect(toolchain.compiler().executable == std::filesystem::canonical(fake_compiler),
            "compiler path must be canonical and absolute", failures);
+    expect(toolchain.compiler_argv0() == compiler_command.string(),
+           "compiler logical argv[0] must preserve the selected C++ driver alias", failures);
     expect(toolchain.compiler().sha256.size() == 64U, "compiler binary SHA-256", failures);
     expect(toolchain.nebula_executable().sha256.size() == 64U, "Nebula executable SHA-256",
            failures);
@@ -305,7 +332,8 @@ int main(int argc, char **argv) {
              toolchain.compiler_dependencies().front().role == "ld",
            "Clang linker dependency identity", failures);
     const std::string provenance = toolchain.provenance_identity();
-    expect(provenance.starts_with("resolved-hosted-toolchain-v3\n") &&
+    expect(provenance.starts_with("resolved-hosted-toolchain-v4\n") &&
+             provenance.find("compiler_argv0=") != std::string::npos &&
              provenance.find("archiver_identity_evidence=") != std::string::npos &&
              provenance.find("nebula_executable_sha256=") != std::string::npos &&
              provenance.find("working_directory_size=") != std::string::npos &&
@@ -332,9 +360,16 @@ int main(int argc, char **argv) {
     expect(toolchain.revalidate(detail),
            "external environment changes cannot mutate the immutable snapshot", failures);
     const nebula::cli::HostProcessResult snapshot_execution =
-      toolchain.execute({toolchain.compiler().executable.string(), "--verify-epoch"}, 1000U);
+      toolchain.execute(toolchain.compiler().executable,
+                        {toolchain.compiler_argv0(), "--verify-epoch"}, 1000U);
     expect(snapshot_execution.succeeded(),
            "compiler execution must receive the resolved environment snapshot", failures);
+    const nebula::cli::HostProcessResult argv0_drift = toolchain.execute(
+      toolchain.compiler().executable,
+      {toolchain.compiler().executable.string(), "--verify-epoch"}, 1000U);
+    expect(!argv0_drift.started &&
+             argv0_drift.infrastructure_error.find("bound logical argv[0]") != std::string::npos,
+           "compiler execution must reject logical argv[0] drift", failures);
     expect(set_environment("SOURCE_DATE_EPOCH", std::string("1")),
            "restore compiler environment marker", failures);
 

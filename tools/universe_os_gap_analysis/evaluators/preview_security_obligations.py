@@ -64,6 +64,12 @@ from ..models import (
     Severity,
     TargetLevel,
 )
+from .preview_security_specs import (
+    OBLIGATION_SPECS,
+    ObligationSpec,
+    SecurityObligation,
+    SubjectKind,
+)
 from .application_ecosystem_release import (
     ApplicationEcosystemReleaseEvaluation,
     ApplicationResponsibilityDraft,
@@ -90,111 +96,6 @@ _GA_STATUSES: frozenset[EvidenceStatus] = frozenset(
         EvidenceStatus.COMPILER_TOOLING_GA,
         EvidenceStatus.BACKEND_SDK_GA,
     }
-)
-
-
-class SecurityObligation(ClosedStrEnum):
-    """The four Requirement 9.8 obligations a preview security subject accrues."""
-
-    MAINTENANCE = "maintenance"
-    CERTIFICATION = "certification"
-    DEPLOYMENT = "deployment"
-    VULNERABILITY_RESPONSE = "vulnerability-response"
-
-
-class SubjectKind(ClosedStrEnum):
-    """Whether a subject is an ecosystem/release capability or a responsibility."""
-
-    CAPABILITY = "capability"
-    RESPONSIBILITY = "responsibility"
-
-
-@dataclass(frozen=True, slots=True)
-class ObligationSpec:
-    """A single Requirement 9.8 obligation with its detection markers and template."""
-
-    obligation: SecurityObligation
-    label: str
-    markers: tuple[str, ...]
-    acceptance_evidence: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.obligation, SecurityObligation):
-            raise TypeError("obligation must be a SecurityObligation")
-        if not self.label.strip():
-            raise ValueError("label must not be empty")
-        markers = tuple(self.markers)
-        if not markers:
-            raise ValueError("markers must not be empty")
-        object.__setattr__(self, "markers", markers)
-        if not self.acceptance_evidence.strip():
-            raise ValueError("acceptance_evidence must not be empty")
-
-
-#: The four obligations, in a fixed, deterministic order.
-OBLIGATION_SPECS: tuple[ObligationSpec, ...] = (
-    ObligationSpec(
-        obligation=SecurityObligation.MAINTENANCE,
-        label="maintenance",
-        markers=(
-            "security maintenance",
-            "actively maintained",
-            "maintenance process",
-            "maintenance lifecycle",
-            "maintained package",
-            "ongoing maintenance",
-        ),
-        acceptance_evidence=(
-            "Direct GA-tier evidence of a sustained security-maintenance process "
-            "for the preview security-sensitive subject."
-        ),
-    ),
-    ObligationSpec(
-        obligation=SecurityObligation.CERTIFICATION,
-        label="certification",
-        markers=(
-            "certification",
-            "certified",
-            "compliance certification",
-            "security certification",
-            "attested compliance",
-        ),
-        acceptance_evidence=(
-            "Direct GA-tier evidence of security certification/compliance for the "
-            "preview security-sensitive subject."
-        ),
-    ),
-    ObligationSpec(
-        obligation=SecurityObligation.DEPLOYMENT,
-        label="deployment",
-        markers=(
-            "production deployment",
-            "deployment process",
-            "deployment pipeline",
-            "supported deployment",
-            "deployed in production",
-        ),
-        acceptance_evidence=(
-            "Direct GA-tier evidence of a supported production deployment path for "
-            "the preview security-sensitive subject."
-        ),
-    ),
-    ObligationSpec(
-        obligation=SecurityObligation.VULNERABILITY_RESPONSE,
-        label="vulnerability response",
-        markers=(
-            "vulnerability response",
-            "vulnerability-response",
-            "cve response",
-            "security advisory",
-            "incident response",
-            "coordinated disclosure",
-        ),
-        acceptance_evidence=(
-            "Direct GA-tier evidence of a vulnerability-response/incident-response "
-            "process for the preview security-sensitive subject."
-        ),
-    ),
 )
 
 

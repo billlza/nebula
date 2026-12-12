@@ -12,7 +12,7 @@ from typing import Iterable, Sequence
 
 from .identifiers import RepositoryPath
 from .models import ExcludedPath
-from .revision import FingerprintCapture, RevisionBindingError
+from .revision_types import FingerprintCapture, RevisionBindingError
 
 FINGERPRINT_ALGORITHM = "sha256-length-prefixed-worktree-v1"
 OUTPUT_EXCLUSION_RULE_VERSION = "assessment-output-exclusion-v1"

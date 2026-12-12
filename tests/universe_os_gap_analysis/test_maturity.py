@@ -27,12 +27,7 @@ from tools.universe_os_gap_analysis.hard_gate_graph import (
 )
 from tools.universe_os_gap_analysis.identifiers import stable_id
 from tools.universe_os_gap_analysis.maturity import (
-    MAT_DUPLICATE_DOMAIN,
-    MAT_UNKNOWN_GATE,
-    CapabilityAssessment,
-    DomainClass,
     DomainMaturityInput,
-    MaturityAssessmentError,
     assess_domains,
     compute_raw_score,
 )
@@ -101,7 +96,7 @@ def _record(
         scope=EvidenceScope(),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=VerificationState.VALIDATED,
     )
 
 
@@ -239,6 +234,26 @@ class RawScoreTests(unittest.TestCase):
             compute_raw_score(inp), MaturityScore.CROSS_HOST_CANDIDATE_CONTRACT
         )
 
+    def test_evaluator_score_cap_can_only_lower_generic_evidence_score(self) -> None:
+        repeatable = _record(
+            "t", kind=EvidenceKind.TEST_EXECUTION, status=EvidenceStatus.REPO_PREVIEW
+        )
+        capped = DomainMaturityInput(
+            domain_id=_did("d"),
+            gate_id=_gid("g"),
+            direct_evidence=(repeatable,),
+            evaluator_score_cap=MaturityScore.NARROW_EXPERIMENT,
+        )
+        absent = DomainMaturityInput(
+            domain_id=_did("absent"),
+            gate_id=_gid("g"),
+            evaluator_score_cap=MaturityScore.MATURE_INDEPENDENT_ECOSYSTEM,
+        )
+        self.assertEqual(
+            compute_raw_score(capped), MaturityScore.NARROW_EXPERIMENT
+        )
+        self.assertEqual(compute_raw_score(absent), MaturityScore.ABSENT)
+
 
 class EffectiveScoreTests(unittest.TestCase):
     def test_no_implementation_fixes_effective_at_zero(self) -> None:
@@ -323,77 +338,18 @@ class EffectiveScoreTests(unittest.TestCase):
         self.assertEqual(result.effective_score, MaturityScore.ABSENT)
 
 
-class AssessmentShapeTests(unittest.TestCase):
-    def test_one_ordinal_assessment_per_domain_with_all_fields(self) -> None:
-        gates = (_gate("g1"), _gate("g2"))
-        graph = build_hard_gate_graph(gates)
-        inputs = (
-            DomainMaturityInput(
-                domain_id=_did("d1"),
-                gate_id=_gid("g1"),
-                direct_evidence=(_record("a", status=EvidenceStatus.EXPERIMENTAL),),
-                confidence=ConfidenceRating.MEDIUM,
-                evidence_status=EvidenceStatus.EXPERIMENTAL,
-            ),
-            DomainMaturityInput(domain_id=_did("d2"), gate_id=_gid("g2")),
-        )
-        assessment = assess_domains(inputs, graph)
-        self.assertEqual(len(assessment.assessments), 2)
-        for capability in assessment.assessments:
-            self.assertIsInstance(capability, CapabilityAssessment)
-            self.assertIn(int(capability.raw_score), range(0, 6))
-            self.assertIn(int(capability.effective_score), range(0, 6))
-            self.assertLessEqual(int(capability.effective_score), int(capability.raw_score))
-            self.assertTrue(capability.rationale.strip())
-            self.assertTrue(str(capability.next_hard_gate_id).strip())
-        # Non-additive / no-percentage statement is present in the rationale.
-        self.assertIn(
-            "non-additive", assessment.assessments[0].rationale.lower()
-        )
+def load_tests(
+    loader: unittest.TestLoader,
+    tests: unittest.TestSuite,
+    pattern: str | None,
+) -> unittest.TestSuite:
+    """Include the split shape/fail-closed cases in direct and discovery runs."""
 
-    def test_language_tooling_cap_recorded_in_limitations(self) -> None:
-        graph = build_hard_gate_graph((_gate("g"),))
-        inp = DomainMaturityInput(
-            domain_id=_did("d"),
-            gate_id=_gid("g"),
-            domain_class=DomainClass.LANGUAGE_TOOLING,
-            direct_evidence=(
-                _record("s", kind=EvidenceKind.SOURCE, status=EvidenceStatus.REPO_PREVIEW),
-            ),
-        )
-        result = assess_domains((inp,), graph).result_for(_did("d"))
-        assert result is not None
-        self.assertTrue(result.language_tooling_capped)
-        self.assertEqual(result.effective_score, MaturityScore.REPEATABLE_REPOSITORY_IMPLEMENTATION)
-        self.assertTrue(
-            any("15.4" in limitation for limitation in result.assessment.limitations)
-        )
+    del pattern
+    from . import maturity_assessment_cases
 
-    def test_next_hard_gate_defaults_to_domain_gate(self) -> None:
-        graph = build_hard_gate_graph((_gate("g"),))
-        inp = DomainMaturityInput(domain_id=_did("d"), gate_id=_gid("g"))
-        result = assess_domains((inp,), graph).result_for(_did("d"))
-        assert result is not None
-        self.assertEqual(str(result.assessment.next_hard_gate_id), _gid("g"))
-
-
-class FailClosedTests(unittest.TestCase):
-    def test_unknown_gate_fails_closed(self) -> None:
-        graph = build_hard_gate_graph((_gate("g"),))
-        inp = DomainMaturityInput(domain_id=_did("d"), gate_id=_gid("missing"))
-        with self.assertRaises(MaturityAssessmentError) as ctx:
-            assess_domains((inp,), graph)
-        self.assertEqual(ctx.exception.code, MAT_UNKNOWN_GATE)
-
-    def test_duplicate_domain_fails_closed(self) -> None:
-        graph = build_hard_gate_graph((_gate("g"),))
-        inputs = (
-            DomainMaturityInput(domain_id=_did("d"), gate_id=_gid("g")),
-            DomainMaturityInput(domain_id=_did("d"), gate_id=_gid("g")),
-        )
-        with self.assertRaises(MaturityAssessmentError) as ctx:
-            assess_domains(inputs, graph)
-        self.assertEqual(ctx.exception.code, MAT_DUPLICATE_DOMAIN)
+    tests.addTests(loader.loadTestsFromModule(maturity_assessment_cases))
+    return tests
 
 
 class MaturityPropertyTests(unittest.TestCase):

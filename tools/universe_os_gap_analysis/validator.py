@@ -1,45 +1,6 @@
-"""Cross-reference, schema, coverage, and fail-closed publish validator (Task 10.1).
-
-This module is the single publish gate for a canonical
-:class:`~tools.universe_os_gap_analysis.models.AssessmentModel`. It *inspects* an
-already-assembled model (the assembly/publish transaction is Task 10.2's job) and
-emits a deterministic :class:`~tools.universe_os_gap_analysis.models.ValidationResult`.
-It never mutates evidence, upgrades a status, or edits any evaluator/product code.
-
-The validator fails closed: it produces an ``Error`` finding for every violation
-and marks the result invalid whenever any error is present, so a corrupt or
-incomplete model can never be published as a "valid report" (Requirement 9.7,
-Property 16). Every finding carries the offending object identifiers and the
-governing requirement references.
-
-Findings use the design's fail-closed error-code families, each carrying object
-IDs and requirement refs:
-
-* ``REV-*`` -- the bound revision / worktree fingerprint is missing or corrupt.
-* ``INV-*`` -- the source inventory is empty or misses a required category.
-* ``EVD-*`` -- an ``Evidence_Record`` is missing, duplicated, references a source
-  path/anchor that is not in the inventory, or a required record referenced by a
-  domain/assessment/conflict/conclusion does not resolve (fail closed).
-* ``CLM-*`` -- an evidence record leaves a detected exclusion/trust assumption
-  unrecorded (delegated to the Task 4.4 trust auditor).
-* ``CNF-*`` -- an evidence conflict is malformed (unknown record, a non-``Low``
-  confidence, or an inferred winner).
-* ``GRF-*`` -- the Hard-Gate dependency graph is not a validated DAG (unknown,
-  duplicate, self, or cyclic edge, or an illegal branch/join), or a domain
-  references an unknown gate.
-* ``MAT-*`` -- a maturity score is out of range, an effective score exceeds its
-  raw score, a domain with no direct evidence carries a non-zero score, or an
-  assessment references an unknown gate.
-* ``RPT-*`` -- a mandatory report section is missing, the six-level target model
-  is malformed, the capability-matrix/domain parity is broken, a gap's primary
-  category is malformed, a reference to a domain/gap does not resolve, or the
-  initial evidence-backed conclusion contract is violated.
-
-The public entry point is :func:`validate_assessment_model`, which returns a
-``ValidationResult``; :class:`AssessmentValidator` exposes the same behaviour for
-callers that want to reuse a configured instance. Neither ever raises on a model
-problem -- every problem becomes a finding so the caller sees the *complete* set
-of reasons a model is unpublishable in one pass.
+"""Fail-closed assessment cross-reference and evidence validation.
+Every violation is reported as a deterministic finding; validation never
+upgrades evidence or mutates the assembled model.
 """
 
 from __future__ import annotations
@@ -48,11 +9,7 @@ from dataclasses import dataclass, field
 from typing import Iterable
 
 from . import catalog
-from .hard_gate_graph import (
-    GRF_UNKNOWN_NODE,
-    HardGateGraphError,
-    build_hard_gate_graph,
-)
+from .hard_gate_graph import GRF_UNKNOWN_NODE, HardGateGraphError, build_hard_gate_graph
 from .identifiers import StableId, reference
 from .inventory import REQUIRED_SOURCE_CATEGORIES
 from .maturity import MAT_UNKNOWN_GATE
@@ -61,6 +18,7 @@ from .models import (
     CapabilityAssessment,
     CapabilityDomain,
     ConfidenceRating,
+    EvidenceRecord,
     FindingSeverity,
     GapCategory,
     LocationKind,
@@ -70,6 +28,12 @@ from .models import (
     ValidationResult,
 )
 from .trust_audit import TrustAssumptionAuditor
+from .validator_evidence import (
+    EVD_INVALID_ASSESSMENT_SUPPORT,
+    EVD_INVALID_GATE_SUPPORT,
+    check_assessment_evidence,
+    check_hard_gate_evidence,
+)
 
 # --------------------------------------------------------------------------- #
 # REV-* : bound revision and worktree fingerprint integrity.                   #
@@ -134,23 +98,11 @@ _MAX_SCORE = int(MaturityScore.MATURE_INDEPENDENT_ECOSYSTEM)
 
 # The OS-substrate target levels whose domains must stay at maturity 0 without
 # direct implementation evidence (Requirements 3.6, 10.6, 15.5).
-_SUBSTRATE_LEVELS: frozenset[TargetLevel] = frozenset(
-    {
-        TargetLevel.T2_FREESTANDING_SUBSTRATE,
-        TargetLevel.T3_BOOT_AND_KERNEL_FOUNDATION,
-        TargetLevel.T4_ISOLATED_USERSPACE_PLATFORM,
-        TargetLevel.T5_OPERABLE_UNIVERSE_OS,
-    }
-)
+_SUBSTRATE_LEVELS: frozenset[TargetLevel] = frozenset(tuple(TargetLevel)[2:])
 
 
 def _safe_object_refs(refs: Iterable[object]) -> tuple[str, ...]:
-    """Return only the parts of ``refs`` that are valid stable identifiers.
-
-    Graph errors sometimes phrase an edge as ``"dependent->dependency"``; those
-    are split so both endpoints surface as valid object references. Anything that
-    is not a valid identifier is dropped rather than crashing the validator.
-    """
+    """Return valid stable IDs, splitting graph edge references."""
 
     collected: set[str] = set()
     for raw in refs:
@@ -173,9 +125,7 @@ class _FindingSink:
     findings: list[ValidationFinding] = field(default_factory=list)
 
     def error(
-        self,
-        code: str,
-        requirement_refs: Iterable[str],
+        self, code: str, requirement_refs: Iterable[str],
         object_refs: Iterable[object] = (),
     ) -> None:
         self.findings.append(
@@ -188,20 +138,12 @@ class _FindingSink:
         )
 
     def result(self) -> ValidationResult:
-        has_error = any(
-            finding.severity is FindingSeverity.ERROR for finding in self.findings
-        )
+        has_error = any(f.severity is FindingSeverity.ERROR for f in self.findings)
         return ValidationResult(valid=not has_error, findings=tuple(self.findings))
 
 
 class AssessmentValidator:
-    """The publish gate that cross-checks an assembled ``AssessmentModel``.
-
-    Every check appends a fail-closed ``Error`` finding rather than raising, so a
-    single :meth:`validate` pass reports the *complete* set of reasons a model is
-    unpublishable. The returned :class:`ValidationResult` is ``valid`` only when
-    no error finding was produced.
-    """
+    """Cross-check an assembled model and report every publish-gate error."""
 
     def validate(self, model: AssessmentModel) -> ValidationResult:
         if not isinstance(model, AssessmentModel):
@@ -210,7 +152,8 @@ class AssessmentValidator:
         sink = _FindingSink()
 
         # Index the model's objects once for fast reference resolution.
-        evidence_ids = {str(record.id) for record in model.evidence_records}
+        evidence_by_id = {str(record.id): record for record in model.evidence_records}
+        evidence_ids = set(evidence_by_id)
         domain_by_id = {str(domain.id): domain for domain in model.domains}
         gate_ids = {str(gate.id) for gate in model.hard_gates}
         gap_ids = {str(gap.id) for gap in model.gaps}
@@ -230,10 +173,17 @@ class AssessmentValidator:
         )
         self._check_conflicts(model, sink, evidence_ids)
         self._check_domains(model, sink, evidence_ids, gate_ids, gap_ids)
-        self._check_assessments(model, sink, evidence_ids, domain_by_id, gate_ids)
+        self._check_assessments(model, sink, evidence_by_id, domain_by_id, gate_ids)
         self._check_gaps(model, sink, domain_by_id)
         self._check_recommendations(model, sink, gap_ids)
         self._check_observed_conclusions(model, sink, evidence_ids)
+        check_hard_gate_evidence(
+            model.hard_gates,
+            report_error=sink.error,
+            evidence_by_id=evidence_by_id,
+            domain_by_id=domain_by_id,
+            unknown_reference_code=EVD_UNKNOWN_REFERENCE,
+        )
         self._check_hard_gate_graph(model, sink)
         self._check_trust_assumptions(model, sink)
         self._check_initial_conclusion_contract(model, sink, domain_by_id)
@@ -269,9 +219,7 @@ class AssessmentValidator:
 
     # -- RPT: mandatory report sections (Requirement 14.1) --------------- #
 
-    def _check_report_sections(
-        self, model: AssessmentModel, sink: _FindingSink
-    ) -> None:
+    def _check_report_sections(self, model: AssessmentModel, sink: _FindingSink) -> None:
         # Requirement 14.1 enumerates the mandatory report sections. Conflicts,
         # assumptions, and gaps may legitimately be empty; the sections below
         # must be present for a publishable report.
@@ -292,9 +240,7 @@ class AssessmentValidator:
 
     # -- RPT: six-level target model (Requirement 2.2, 14.1) ------------- #
 
-    def _check_target_levels(
-        self, model: AssessmentModel, sink: _FindingSink
-    ) -> None:
+    def _check_target_levels(self, model: AssessmentModel, sink: _FindingSink) -> None:
         levels = set(model.target_levels)
         if levels != set(TargetLevel) or len(model.target_levels) != len(TargetLevel):
             sink.error(RPT_TARGET_LEVELS, ("2.2", "14.1"))
@@ -393,7 +339,7 @@ class AssessmentValidator:
         self,
         model: AssessmentModel,
         sink: _FindingSink,
-        evidence_ids: set[str],
+        evidence_by_id: dict[str, EvidenceRecord],
         domain_by_id: dict[str, CapabilityDomain],
         gate_ids: set[str],
     ) -> None:
@@ -410,9 +356,15 @@ class AssessmentValidator:
                 sink.error(RPT_UNKNOWN_DOMAIN, ("14.2",), (domain_id,))
 
             self._check_assessment_scores(assessment, sink)
+            check_assessment_evidence(
+                assessment,
+                report_error=sink.error,
+                evidence_by_id=evidence_by_id,
+                domain_by_id=domain_by_id,
+            )
 
             for evidence_ref in assessment.evidence_ids:
-                if str(evidence_ref) not in evidence_ids:
+                if str(evidence_ref) not in evidence_by_id:
                     sink.error(
                         EVD_UNKNOWN_REFERENCE, ("9.7",), (domain_id, evidence_ref)
                     )
@@ -502,9 +454,7 @@ class AssessmentValidator:
 
     # -- GRF: Hard-Gate dependency DAG ----------------------------------- #
 
-    def _check_hard_gate_graph(
-        self, model: AssessmentModel, sink: _FindingSink
-    ) -> None:
+    def _check_hard_gate_graph(self, model: AssessmentModel, sink: _FindingSink) -> None:
         if not model.hard_gates:
             # Missing section already reported by _check_report_sections.
             return
@@ -522,9 +472,7 @@ class AssessmentValidator:
 
     # -- CLM: unrecorded exclusion / trust assumption -------------------- #
 
-    def _check_trust_assumptions(
-        self, model: AssessmentModel, sink: _FindingSink
-    ) -> None:
+    def _check_trust_assumptions(self, model: AssessmentModel, sink: _FindingSink) -> None:
         report = TrustAssumptionAuditor().audit(model.evidence_records)
         for finding in report.validation_findings():
             sink.findings.append(finding)
@@ -564,12 +512,6 @@ class AssessmentValidator:
 
 
 def validate_assessment_model(model: AssessmentModel) -> ValidationResult:
-    """Validate an assembled ``AssessmentModel`` and return a ``ValidationResult``.
-
-    This is the single publish gate (Task 10.1): it inspects the model, emits a
-    fail-closed finding for every violation, and returns a result that is
-    ``valid`` only when no error was found (Requirement 9.7, Property 16). It
-    never mutates the model and never raises on a model problem.
-    """
+    """Validate an assembled model without mutating it."""
 
     return AssessmentValidator().validate(model)

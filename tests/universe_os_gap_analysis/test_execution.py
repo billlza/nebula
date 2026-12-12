@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import platform
 import subprocess
 import sys
@@ -238,8 +239,35 @@ class LocalExecutionIntegrationTests(unittest.TestCase):
         self.assertIs(evidence.execution_state, ExecutionState.FAILED)
         self.assertFalse(evidence.gate_pass)
         self.assertNotEqual(evidence.before_revision, evidence.after_revision)
-        assert evidence.stdout_artifact is not None
-        self.assertEqual(self._artifact(evidence.stdout_artifact.path), b"ran\n")
+        self.assertIsNone(evidence.stdout_artifact)
+        self.assertIsNone(evidence.stderr_artifact)
+        self.assertFalse(self.output.exists())
+
+    @unittest.skipUnless(os.name == "posix", "descriptor-relative path semantics required")
+    def test_post_snapshot_path_failure_persists_no_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as outside_directory:
+            outside = Path(outside_directory)
+            command = _command(
+                "TST-output-path-drift",
+                (
+                    "from pathlib import Path; "
+                    f"Path({str(self.output)!r}).symlink_to("
+                    f"Path({str(outside)!r}), target_is_directory=True); "
+                    "print('must-not-persist')"
+                ),
+            )
+            evidence = self.runner.execute(
+                self._policy(command), command.command_id
+            )
+
+            self.assertIs(evidence.outcome, ExecutionOutcome.SNAPSHOT_FAILED)
+            self.assertIs(
+                evidence.validation_state, ExecutionValidationState.INVALIDATED
+            )
+            self.assertIn("REV-PATH-ESCAPE", evidence.detail)
+            self.assertIsNone(evidence.stdout_artifact)
+            self.assertIsNone(evidence.stderr_artifact)
+            self.assertEqual(list(outside.iterdir()), [])
 
 
 if __name__ == "__main__":

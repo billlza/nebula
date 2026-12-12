@@ -257,9 +257,28 @@ def valid_models(draw: st.DrawFn) -> AssessmentModel:
     keep_conflict = draw(st.booleans())
     conflicts = base.conflicts if keep_conflict else ()
 
+    # The shared base evidence is intentionally reused by the generated hosted
+    # domains. Keep its explicit capability scope aligned with every domain it
+    # supports so each non-zero assessment remains valid under the publish
+    # validator's exact-scope contract.
+    extra_domain_ids = tuple(str(domain.id) for domain in extra_domains)
+    evidence_records = tuple(
+        dataclasses.replace(
+            record,
+            scope=dataclasses.replace(
+                record.scope,
+                capability_ids=tuple(record.scope.capability_ids) + extra_domain_ids,
+            ),
+        )
+        if str(record.id) == _BASE_EVIDENCE
+        else record
+        for record in base.evidence_records
+    )
+
     return dataclasses.replace(
         base,
         conflicts=conflicts,
+        evidence_records=evidence_records,
         domains=tuple(base.domains) + tuple(extra_domains),
         assessments=tuple(base.assessments) + tuple(extra_assessments),
         gaps=tuple(base.gaps) + tuple(extra_gaps),

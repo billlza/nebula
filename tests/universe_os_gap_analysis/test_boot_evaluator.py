@@ -57,6 +57,12 @@ _BOOT_STAGES = (
     "boot-media",
     "qemu-execution",
 )
+_PRIMITIVE_DOMAIN = str(
+    next(spec.domain_id for spec in BOOT_CHAIN_SPECS if spec.key == "primitive-et-rel-object")
+)
+_BOOT_MEDIA_DOMAIN = str(
+    next(spec.domain_id for spec in BOOT_CHAIN_SPECS if spec.key == "boot-media")
+)
 
 
 def _record(
@@ -67,7 +73,12 @@ def _record(
     evidence_kind: EvidenceKind = EvidenceKind.SOURCE,
     origin: RevisionOrigin = RevisionOrigin.CURRENT_WORKTREE,
     source_path: str = "boot/boot.md",
+    capability_id: str | None = None,
+    target_level: TargetLevel | None = None,
+    verification_state: VerificationState = VerificationState.VALIDATED,
 ) -> EvidenceRecord:
+    if (capability_id is None) != (target_level is None):
+        raise ValueError("capability_id and target_level must be supplied together")
     return EvidenceRecord(
         id=stable_id("evidence", claim_key, claim, status.value),
         claim_key=claim_key,
@@ -79,10 +90,13 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=EvidenceScope(
+            capability_ids=(reference(capability_id),) if capability_id else (),
+            target_levels=(target_level,) if target_level else (),
+        ),
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -235,6 +249,8 @@ class PrimitiveObjectIsolationTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.SOURCE,
                 origin=RevisionOrigin.CURRENT_WORKTREE,
                 source_path="codegen/freestanding_cpp_emitter.cpp",
+                capability_id=_PRIMITIVE_DOMAIN,
+                target_level=TargetLevel.T2_FREESTANDING_SUBSTRATE,
             )
         )
         result = evaluate_boot(bundle)
@@ -294,6 +310,8 @@ class StageSatisfactionTests(unittest.TestCase):
                 evidence_kind=EvidenceKind.SOURCE,
                 origin=RevisionOrigin.CURRENT_WORKTREE,
                 source_path="boot/media.py",
+                capability_id=_BOOT_MEDIA_DOMAIN,
+                target_level=TargetLevel.T3_BOOT_AND_KERNEL_FOUNDATION,
             )
         )
         result = evaluate_boot(bundle)

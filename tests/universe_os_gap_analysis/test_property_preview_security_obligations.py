@@ -39,6 +39,7 @@ from tools.universe_os_gap_analysis.models import (
     RevisionOrigin,
     Severity,
     SourceLocation,
+    TargetLevel,
     VerificationState,
 )
 
@@ -106,6 +107,8 @@ def _record(
     evidence_kind: EvidenceKind = EvidenceKind.SOURCE,
     origin: RevisionOrigin = RevisionOrigin.COMMITTED_REVISION,
     source_path: str = "docs/official_package_tiering.md",
+    scope: EvidenceScope = EvidenceScope(),
+    verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
         id=stable_id(
@@ -120,10 +123,10 @@ def _record(
         origin=origin,
         evidence_kind=evidence_kind,
         confidence=ConfidenceRating.MEDIUM,
-        scope=EvidenceScope(),
+        scope=scope,
         limitations=(),
         trust_assumptions=(),
-        verification_state=VerificationState.NOT_RUN,
+        verification_state=verification_state,
     )
 
 
@@ -357,6 +360,11 @@ def test_direct_ga_evidence_closes_every_obligation(
                 evidence_kind=EvidenceKind.ARTIFACT,
                 origin=RevisionOrigin.COMMITTED_REVISION,
                 source_path=".github/workflows/release.yml",
+                scope=EvidenceScope(
+                    capability_ids=(reference("capability-security-obligations"),),
+                    target_levels=(TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM,),
+                ),
+                verification_state=VerificationState.VALIDATED,
             )
         )
 
