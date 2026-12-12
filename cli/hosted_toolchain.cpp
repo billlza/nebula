@@ -719,29 +719,23 @@ std::vector<std::string> ResolvedHostedToolchain::cxx_link_command() const {
 
 HostProcessResult ResolvedHostedToolchain::execute(const std::filesystem::path &execution_path,
                                                    const std::vector<std::string> &arguments,
-                                                   std::uint32_t timeout_milliseconds) const {
-  HostProcessResult failure;
-  if (arguments.empty()) {
-    failure.infrastructure_error = "resolved hosted tool execution requires logical argv[0]";
-    return failure;
-  }
+                                                   std::uint32_t timeout_milliseconds,
+                                                   const std::atomic_bool *cancellation) const {
+  const auto failure = [](std::string message) {
+    HostProcessResult result;
+    result.infrastructure_error = std::move(message);
+    return result;
+  };
+  if (arguments.empty())
+    return failure("resolved hosted tool execution requires logical argv[0]");
   const bool is_compiler = execution_path == compiler_.executable;
   const bool is_archiver = archiver_.has_value() && execution_path == archiver_->executable;
-  if (!is_compiler && !is_archiver) {
-    failure.infrastructure_error =
-      "resolved hosted tool execution rejected an executable outside its bounded snapshot";
-    return failure;
-  }
-  if (is_compiler && arguments.front() != compiler_argv0_) {
-    failure.infrastructure_error =
-      "resolved hosted compiler execution requires its bound logical argv[0]";
-    return failure;
-  }
-  if (is_archiver && arguments.front() != archiver_->executable.string()) {
-    failure.infrastructure_error =
-      "resolved hosted archiver execution requires its canonical logical argv[0]";
-    return failure;
-  }
+  if (!is_compiler && !is_archiver)
+    return failure("resolved hosted tool execution rejected an executable outside its bounded snapshot");
+  if (is_compiler && arguments.front() != compiler_argv0_)
+    return failure("resolved hosted compiler execution requires its bound logical argv[0]");
+  if (is_archiver && arguments.front() != archiver_->executable.string())
+    return failure("resolved hosted archiver execution requires its canonical logical argv[0]");
   HostProcessRequest request;
   request.executable_path = execution_path;
   request.arguments = arguments;
@@ -750,8 +744,10 @@ HostProcessResult ResolvedHostedToolchain::execute(const std::filesystem::path &
   request.stdin_mode = HostProcessInputMode::Discard;
   request.timeout_milliseconds = timeout_milliseconds;
   request.termination_signals = termination_signals_;
+  request.cancellation = cancellation;
   HostProcessResult result = run_host_process(request);
-  if (termination_signals_ != nullptr && result.parent_interruption_signal != 0 &&
+  if (termination_signals_ &&
+      (result.parent_interruption_signal != 0 || (result.cancelled && result.started)) &&
       result.containment != HostProcessContainment::Confirmed) {
     termination_signals_->suppress_emergency_redelivery();
   }

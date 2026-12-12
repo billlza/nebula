@@ -517,19 +517,7 @@ int main(int argc, char **argv) {
 
   const std::string self = std::filesystem::absolute(argv[0]).lexically_normal().string();
 
-  HostProcessRequest containment_request;
-  containment_request.executable_path = self;
-  containment_request.arguments = {self, "containment-report"};
-  containment_request.stdout_mode = HostProcessStreamMode::Capture;
-  containment_request.stderr_mode = HostProcessStreamMode::Capture;
-  containment_request.max_stdout_bytes = 1024U;
-  containment_request.max_stderr_bytes = 1024U;
-  containment_request.timeout_milliseconds = 1000U;
-  const HostProcessResult containment = nebula::cli::run_host_process(containment_request);
-  expect(containment.succeeded() && containment.stdout_data == "contained\n",
-         "bounded child must start inside its containment domain", failures);
-  expect(containment.containment == HostProcessContainment::Confirmed,
-         "successful bounded process containment must be confirmed", failures);
+  nebula::test::check_containment_report(self, expect, failures);
 
   HostProcessRequest logical_argv0_request;
   logical_argv0_request.executable_path = self;
@@ -753,8 +741,10 @@ int main(int argc, char **argv) {
   const HostProcessResult capture = nebula::cli::run_host_process(capture_request);
   expect(capture.completed(), "captured host process must complete", failures);
   expect(capture.exit_code == 23U, "captured host process exit code", failures);
-  expect(capture.stdout_data == "stdout-record\n", "captured stdout", failures);
-  expect(capture.stderr_data == "stderr-record\n", "captured stderr", failures);
+  expect(capture.stdout_data == nebula::test::captured_line("stdout-record"),
+         "captured stdout", failures);
+  expect(capture.stderr_data == nebula::test::captured_line("stderr-record"),
+         "captured stderr", failures);
 
   const char *parent_path = std::getenv("PATH");
 #if defined(_WIN32)
@@ -779,7 +769,7 @@ int main(int argc, char **argv) {
     expect(isolated_environment.succeeded(), "isolated environment process", failures);
   }
 
-  nebula::test::check_capture_limits(self, expect, failures);
+  nebula::test::check_capture_and_cancellation(self, expect, failures);
 
   HostProcessRequest discard_request;
   discard_request.executable_path = self;

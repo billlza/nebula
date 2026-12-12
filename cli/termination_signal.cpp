@@ -49,12 +49,16 @@ constexpr std::array<int, 4U> kCompilerTerminationSignals = {
   SIGTERM,
 };
 
-static volatile sig_atomic_t compiler_termination_signal = 0;
+// Only the owner arms/freezes/restores the scope. Workers may observe the
+// first signal concurrently, and the handler can run on any unblocked thread.
+static_assert(std::atomic<sig_atomic_t>::is_always_lock_free);
+static std::atomic<sig_atomic_t> compiler_termination_signal{0};
 static volatile sig_atomic_t compiler_termination_scope_active = 0;
 
 void record_compiler_termination_signal(int signal_number) {
-  if (compiler_termination_signal == 0)
-    compiler_termination_signal = signal_number;
+  sig_atomic_t unset = 0;
+  compiler_termination_signal.compare_exchange_strong(unset, signal_number,
+                                                     std::memory_order_relaxed);
 }
 
 void append_detail(std::string &detail, std::string_view additional) {

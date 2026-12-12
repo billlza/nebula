@@ -7,6 +7,7 @@ cases=(
   nebula-freestanding-toolchain-signal-tests
   nebula-freestanding-transaction-tests
   nebula-host-process-tests
+  nebula-hosted-tool-batch-tests
   nebula-compiler-process-containment-tests
   nebula-termination-signal-tests
   nebula-verified-executable-lease-tests

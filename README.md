@@ -291,6 +291,9 @@ Host compiler requirement:
 - `nebula build`, `nebula run`, `nebula test`, and `nebula bench` lower Nebula code to C++ and
   require a working host C++23 compiler.
 - Nebula uses `$CXX` when it is set; otherwise it defaults to `clang++`.
+- For hosted builds, Nebula compiles up to four independent translation units at a time,
+  limited by the available hardware threads. Set `NEBULA_BUILD_JOBS` to an integer from 1
+  to 8 to control the limit. Use `NEBULA_BUILD_JOBS=1` for serial builds on small machines.
 - Official release tooling supports `clang++` as the default host compiler contract; Nebula does
   not silently fall back to `g++`.
 - If the compiler is missing, Nebula now reports a dedicated CLI diagnostic instead of only a raw

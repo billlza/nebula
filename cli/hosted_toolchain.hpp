@@ -95,7 +95,8 @@ public:
   // deliberately independent from that logical driver name.
   [[nodiscard]] HostProcessResult execute(const std::filesystem::path &execution_path,
                                           const std::vector<std::string> &arguments,
-                                          std::uint32_t timeout_milliseconds) const;
+                                          std::uint32_t timeout_milliseconds,
+                                          const std::atomic_bool *cancellation = nullptr) const;
 
   // Re-hashes every explicitly resolved executable and re-captures the compilation-affecting
   // environment. Callers use this at both boundaries of one bounded compiler/archiver batch;

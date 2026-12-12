@@ -3,6 +3,7 @@
 #include "cli/host_process.hpp"
 #include "private_fixture_directory.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,17 @@
 #include <thread>
 
 namespace nebula::test {
+
+// HostProcess captures raw bytes. The child writes through the native CRT
+// in text mode, so the pipe contains CRLF on Windows and LF on POSIX.
+inline std::string captured_line(std::string text) {
+#if defined(_WIN32)
+  text += "\r\n";
+#else
+  text += '\n';
+#endif
+  return text;
+}
 
 // Both pipes must already exceed their caps before the parent starts reading.
 // Otherwise killing a child on its first overflow may preempt the second write.
@@ -45,7 +57,57 @@ inline int write_capture_fixture(std::string_view mode, int argc, char **argv) {
 
 using CaptureExpectation = void (*)(bool, std::string_view, int &);
 
-inline void check_capture_limits(const std::string &self, CaptureExpectation expect, int &failures) {
+inline void check_containment_report(const std::string &self, CaptureExpectation expect, int &failures) {
+  cli::HostProcessRequest request;
+  request.executable_path = self;
+  request.arguments = {self, "containment-report"};
+  request.stdout_mode = cli::HostProcessStreamMode::Capture;
+  request.stderr_mode = cli::HostProcessStreamMode::Capture;
+  request.max_stdout_bytes = 1024U;
+  request.max_stderr_bytes = 1024U;
+  request.timeout_milliseconds = 1000U;
+  const cli::HostProcessResult containment = cli::run_host_process(request);
+  expect(containment.succeeded() && containment.stdout_data == captured_line("contained"),
+         "bounded child must start inside its containment domain", failures);
+  expect(containment.containment == cli::HostProcessContainment::Confirmed,
+         "successful bounded process containment must be confirmed", failures);
+}
+
+inline void check_cancellation(const std::string &self, CaptureExpectation expect, int &failures) {
+  PrivateFixtureDirectory temporary("cancel");
+  const auto marker = temporary.path() / "should-not-exist";
+  std::atomic_bool stop{true};
+  cli::HostProcessRequest request;
+  request.executable_path = self;
+  request.arguments = {self, "delayed-marker", marker.string()};
+  request.cancellation = &stop;
+  const auto invalid = cli::run_host_process(request);
+  expect(!invalid.started && !invalid.infrastructure_error.empty(),
+         "unbounded cancellation must fail validation", failures);
+
+  request.timeout_milliseconds = 4000;
+  const auto not_started = cli::run_host_process(request);
+  expect(not_started.cancelled && !not_started.started && !not_started.completed(),
+         "a cancelled request must not start a child", failures);
+
+  stop = false;
+  request.before_capture = [&] { stop = true; };
+  const auto cancelled = cli::run_host_process(request);
+  expect(cancelled.started && cancelled.cancelled && !cancelled.completed() && !cancelled.timed_out,
+         "cancellation after spawn must be separate from success and timeout", failures);
+  expect(cancelled.containment == cli::HostProcessContainment::Confirmed &&
+           cancelled.infrastructure_error.empty(),
+         "cancelled child must be reaped with confirmed cleanup", failures);
+  std::string error;
+  expect(cli::host_process_compatible_exit_code(cancelled, error) == 125 &&
+           error.find("cancelled") != std::string::npos,
+         "cancelled processes must retain the cancellation diagnosis", failures);
+  expect(!std::filesystem::exists(marker), "cancelled child reached its delayed write", failures);
+}
+
+inline void check_capture_and_cancellation(const std::string &self, CaptureExpectation expect,
+                                           int &failures) {
+  check_cancellation(self, expect, failures);
   using cli::HostProcessRequest;
   using cli::HostProcessResult;
   using cli::HostProcessStreamMode;

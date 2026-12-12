@@ -4277,6 +4277,8 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     return finish_object_pipeline(completion.exit_code);
   };
 
+  std::vector<std::vector<std::string>> commands;
+  commands.reserve(sources.size());
   std::vector<fs::path> objects;
   objects.reserve(sources.size());
   std::vector<nebula::cli::HostedNativeDependencyDepfile> compiled_depfiles;
@@ -4287,10 +4289,8 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
   for (std::size_t i = 0; i < sources.size(); ++i) {
     const fs::path obj =
       obj_dir / (sources[i].source.stem().string() + "_" + std::to_string(i) + ".o");
-    std::vector<std::string> compile_cmd;
-    compile_cmd.push_back(toolchain.compiler_argv0());
-    compile_cmd.insert(compile_cmd.end(), sources[i].compiler_arguments.begin(),
-                       sources[i].compiler_arguments.end());
+    auto &compile_cmd = commands.emplace_back(std::move(sources[i].compiler_arguments));
+    compile_cmd.insert(compile_cmd.begin(), toolchain.compiler_argv0());
     if (compiled_native_dependencies != nullptr) {
       const fs::path depfile = obj_dir / ("native_" + std::to_string(i) + ".d");
       const std::string target = "nebula_compiled_native_" + std::to_string(i);
@@ -4306,12 +4306,12 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     compile_cmd.push_back(sources[i].source.string());
     compile_cmd.push_back("-o");
     compile_cmd.push_back(obj.string());
-    const int compile_exit =
-      execute_resolved_tool(toolchain.compiler().executable, compile_cmd, "compilation unit");
-    if (compile_exit != 0)
-      return finish_pipeline(compile_exit);
     objects.push_back(obj);
   }
+  const int compile_exit =
+    nebula::cli::execute_hosted_compile_batch(toolchain, compile_deadline, commands, std::cerr);
+  if (compile_exit != 0)
+    return finish_pipeline(compile_exit);
 
   if (compiled_native_dependencies != nullptr) {
     nebula::cli::HostedNativeDependencyDiscoveryResult collected =

@@ -74,7 +74,7 @@
     },
     {
       "path": "cli/host_process.cpp",
-      "maximum_logical_lines": 2153
+      "maximum_logical_lines": 2150
     },
     {
       "path": "cli/hosted_artifact_transaction.cpp",
@@ -90,7 +90,7 @@
     },
     {
       "path": "cli/hosted_toolchain.cpp",
-      "maximum_logical_lines": 970
+      "maximum_logical_lines": 966
     },
     {
       "path": "cli/json.cpp",
@@ -378,7 +378,7 @@
     },
     {
       "path": "tests/cpp/host_process_test.cpp",
-      "maximum_logical_lines": 884
+      "maximum_logical_lines": 874
     },
     {
       "path": "tests/cpp/hosted_artifact_transaction_test.cpp",

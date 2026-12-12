@@ -2,6 +2,7 @@
 
 #include "hosted_toolchain.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -26,6 +27,7 @@ struct HostedToolBatchCompletion {
 enum class HostedToolBatchExecutionKind {
   Succeeded,
   BudgetExhausted,
+  Cancelled,
   TimedOut,
   ChildFailed,
   InfrastructureFailed,
@@ -42,6 +44,9 @@ struct HostedToolBatchExecution {
 };
 
 namespace detail {
+
+[[nodiscard]] std::optional<std::size_t> hosted_compile_jobs(const char *configured,
+                                                              unsigned hardware_threads);
 
 [[nodiscard]] std::optional<std::uint32_t>
 remaining_hosted_tool_batch_timeout(std::uint32_t total_milliseconds,
@@ -89,7 +94,13 @@ complete_hosted_tool_batch(const ResolvedHostedToolchain &toolchain,
 [[nodiscard]] HostedToolBatchExecution execute_hosted_tool_batch_child(
   const ResolvedHostedToolchain &toolchain, const HostedToolBatchDeadline &deadline,
   const std::filesystem::path &execution_path, const std::vector<std::string> &arguments,
-  std::string_view activity);
+  std::string_view activity, const std::atomic_bool *cancellation = nullptr);
+
+// Stops scheduling work on failure, cancels running siblings, and joins all
+// workers before the caller can inspect depfiles, link or remove the workspace.
+[[nodiscard]] int execute_hosted_compile_batch(
+  const ResolvedHostedToolchain &toolchain, const HostedToolBatchDeadline &deadline,
+  const std::vector<std::vector<std::string>> &commands, std::ostream &diagnostics);
 
 void emit_hosted_tool_batch_execution(std::ostream &stream,
                                       const HostedToolBatchExecution &execution);

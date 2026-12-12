@@ -31,7 +31,9 @@ Nebula CLI is defined by three orthogonal axes:
 - async `@test fn` is supported; the generated harness `block_on`s each async test case
 - `nebula bench`: run `@bench`, emit latency/throughput summary plus stable
   `clock/platform/perf_capability/perf_reason` fields; `--dir` may name a raw source dir or a
-  project/workspace target
+  project/workspace target. At least one benchmark must run. The command atomically replaces
+  `benchmark_results/latency.csv` only after all benchmarks produce complete, valid results.
+  Missing or incomplete results fail the command and preserve the previous report.
 - async `@bench fn` is supported; the generated harness `block_on`s each async benchmark
 - `nebula new <path>`: scaffold a project root or repo-preview workspace starter depending on the
   selected template
@@ -141,6 +143,12 @@ Current 1.0 GA scope:
   C++23 compiler; Nebula uses `CXX` when set and otherwise defaults to `clang++`. `run --no-build`
   resolves an existing artifact without resolving a compiler, but still acquires a private verified
   execution copy instead of executing the public pathname directly
+- During hosted compilation, `NEBULA_BUILD_JOBS` limits concurrent compilation units to an
+  integer from 1 through 8. The default is the reported hardware concurrency clamped to 1 through
+  4, with 1 for an unknown count. Invalid values fail before compiling objects. A worker failure
+  requests cancellation of sibling compilers. The caller waits for cleanup and validates the
+  toolchain before returning. Linking requires all objects and preserves input order. All workers
+  share the same compile/link deadline.
 - experimental hosted `build` and build-enabled `run` publish generated source, artifact, metadata,
   optional C ABI header, and optional import library through one process-level transaction. Public
   destinations are locked in canonical owner-controlled parents; staged files are private, exact

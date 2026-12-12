@@ -315,7 +315,6 @@ if(UNIX)
   )
 endif()
 
-find_package(Threads REQUIRED)
 add_executable(nebula-cpp-backend-tests tests/cpp/cpp_backend_test.cpp)
 target_link_libraries(nebula-cpp-backend-tests PRIVATE nebula-cpp-backend Threads::Threads)
 nebula_enable_project_warnings(nebula-cpp-backend-tests)

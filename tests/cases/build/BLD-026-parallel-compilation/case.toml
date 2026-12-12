@@ -1,0 +1,17 @@
+id = "BLD-026-parallel-compilation"
+suite = "build"
+description = "Parallel native compilation preserves artifact atomicity and signal cleanup"
+
+[preconditions]
+platforms = ["linux", "macos"]
+reason = "the instrumented host compiler uses a POSIX shell and SIGINT"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+umask 077
+python3 -W error "$NEBULA_TESTS_ROOT/cases/build/BLD-026-parallel-compilation/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["bounded parallel compilation and cleanup ok"]

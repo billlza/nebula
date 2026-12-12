@@ -177,6 +177,7 @@ add_library(nebula-digests OBJECT
 )
 target_include_directories(nebula-digests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
 
+find_package(Threads REQUIRED)
 add_library(nebula-cli-support STATIC
   $<TARGET_OBJECTS:nebula-digests>
   cli/artifact_metadata.cpp
@@ -202,6 +203,7 @@ if(WIN32)
     cli/windows_private_security.cpp
   )
 endif()
+target_link_libraries(nebula-cli-support PUBLIC Threads::Threads)
 target_include_directories(nebula-cli-support PRIVATE
   ${NEBULA_GENERATED_INCLUDE_DIR}
 )

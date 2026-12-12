@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -63,6 +64,9 @@ struct HostProcessRequest {
   // termination signal cancels and audits the contained process group before
   // returning control to the artifact transaction for cleanup/redelivery.
   const CompilerTerminationSignalScope *termination_signals = nullptr;
+  // Optional stop request from the owner of a bounded group of sibling
+  // processes. The owner retains the flag until run_host_process returns.
+  const std::atomic_bool *cancellation = nullptr;
 #if defined(NEBULA_HOST_PROCESS_TESTING)
   // Runs only in the dedicated test executable, after a successful spawn.
   std::function<void()> before_capture;
@@ -80,11 +84,17 @@ struct HostProcessResult {
   bool stdout_limit_exceeded = false;
   bool stderr_limit_exceeded = false;
   bool timed_out = false;
+  bool cancelled = false;
   HostProcessContainment containment = HostProcessContainment::NotRequested;
   std::string infrastructure_error;
 
+  [[nodiscard]] bool observe_cancellation(const HostProcessRequest &request) noexcept {
+    cancelled = request.cancellation && request.cancellation->load(std::memory_order_relaxed);
+    return cancelled;
+  }
+
   [[nodiscard]] bool completed() const noexcept {
-    return started && exited && !timed_out && infrastructure_error.empty() &&
+    return started && exited && !timed_out && !cancelled && infrastructure_error.empty() &&
            !stdout_limit_exceeded && !stderr_limit_exceeded &&
            containment != HostProcessContainment::Unconfirmed;
   }

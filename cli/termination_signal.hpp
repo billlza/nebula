@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <string>
 
@@ -37,6 +38,6 @@ private:
   int pending_signal_ = 0;
   bool armed_ = false;
   bool frozen_ = false;
-  bool emergency_redelivery_enabled_ = true;
+  std::atomic_bool emergency_redelivery_enabled_{true};
 #endif
 };

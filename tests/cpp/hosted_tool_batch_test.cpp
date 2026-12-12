@@ -17,6 +17,15 @@ void expect(bool condition, std::string_view message, int &failures) {
 
 int main() {
   int failures = 0;
+  using nebula::cli::detail::hosted_compile_jobs;
+  expect(hosted_compile_jobs(nullptr, 0) == 1, "unknown hardware uses one worker", failures);
+  expect(hosted_compile_jobs(nullptr, 3) == 3, "respect small hosts", failures);
+  expect(hosted_compile_jobs(nullptr, 128) == 4, "limit automatic concurrency", failures);
+  expect(hosted_compile_jobs("1", 16) == 1, "explicit serial compilation", failures);
+  expect(hosted_compile_jobs("8", 16) == 8, "maximum requested concurrency", failures);
+  for (const char *bad : {"", "0", "-1", "9", "2x", " 2", "999999999999999999"}) {
+    expect(!hosted_compile_jobs(bad, 2), "invalid job limit was accepted", failures);
+  }
   const auto full_budget =
     nebula::cli::detail::remaining_hosted_tool_batch_timeout(300'000U, 0U);
   expect(full_budget == 300'000U, "fresh batch retains its complete budget", failures);

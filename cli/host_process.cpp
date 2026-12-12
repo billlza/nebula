@@ -206,6 +206,8 @@ void append_captured_bytes(std::string &output, const char *bytes, std::size_t b
 std::string validate_request(const HostProcessRequest &request) {
   if (request.arguments.empty())
     return "host process requires a nonempty argument vector";
+  if (request.cancellation && request.timeout_milliseconds == 0U)
+    return "host process cancellation requires a positive timeout";
   const std::string executable = request.executable_path.string();
   if (executable.empty() || contains_nul(executable) || !request.executable_path.is_absolute()) {
     return "host process executable must be an absolute NUL-free path";
@@ -988,6 +990,10 @@ HostProcessResult run_windows_host_process(const HostProcessRequest &request) {
   const auto deadline =
     std::chrono::steady_clock::now() + std::chrono::milliseconds(request.timeout_milliseconds);
   while (!process_exited) {
+    if (result.observe_cancellation(request)) {
+      post_spawn_failure = true;
+      break;
+    }
     std::string capture_error;
     if (!read_available_windows_pipe(stdout_stream.parent_read, result.stdout_data,
                                      request.max_stdout_bytes, result.stdout_limit_exceeded,
@@ -1904,6 +1910,10 @@ HostProcessResult run_posix_host_process(const HostProcessRequest &request) {
           break;
         }
       }
+      if (result.observe_cancellation(request)) {
+        post_spawn_failure = true;
+        break;
+      }
       std::string capture_error;
       if (!read_available_posix_pipe(stdout_stream.parent_read, result.stdout_data,
                                      request.max_stdout_bytes, result.stdout_limit_exceeded,
@@ -2266,7 +2276,7 @@ WindowsEnvironmentBlockResult build_windows_environment_block(
 HostProcessResult run_host_process(const HostProcessRequest &request) {
   HostProcessResult result;
   result.infrastructure_error = validate_request(request);
-  if (!result.infrastructure_error.empty())
+  if (!result.infrastructure_error.empty() || result.observe_cancellation(request))
     return result;
 #if defined(_WIN32)
   return run_windows_host_process(request);
@@ -2277,46 +2287,33 @@ HostProcessResult run_host_process(const HostProcessRequest &request) {
 
 int host_process_compatible_exit_code(const HostProcessResult &result, std::string &error) {
   error.clear();
-  if (result.parent_interruption_signal != 0) {
-    if (result.parent_interruption_signal > INT_MAX - 128) {
-      error = "host process observed an unsupported caller interruption signal";
-      return 125;
-    }
-    if (result.containment != HostProcessContainment::Confirmed ||
-        !result.infrastructure_error.empty()) {
-      error = result.infrastructure_error.empty()
-                ? "caller interruption occurred without confirmed process-group cleanup"
-                : result.infrastructure_error;
-      return 125;
-    }
-    return 128 + result.parent_interruption_signal;
-  }
-  if (result.timed_out) {
-    if (result.containment == HostProcessContainment::Confirmed &&
-        result.infrastructure_error.empty()) {
-      return 124;
-    }
-    error = result.infrastructure_error.empty()
-              ? "host process timed out and containment-domain cleanup was not confirmed"
-              : result.infrastructure_error;
+  const auto failure = [&](std::string_view reason) {
+    error = reason;
     return 125;
+  };
+  if (result.parent_interruption_signal > INT_MAX - 128)
+    return failure("host process observed an unsupported caller interruption signal");
+  if (!result.infrastructure_error.empty())
+    return failure(result.infrastructure_error);
+  if (result.cancelled)
+    return failure(result.started && result.containment != HostProcessContainment::Confirmed
+                     ? "host process cancellation cleanup was not confirmed"
+                     : "host process was cancelled");
+  if (result.parent_interruption_signal != 0 || result.timed_out) {
+    if (result.containment == HostProcessContainment::Confirmed)
+      return result.parent_interruption_signal != 0 ? 128 + result.parent_interruption_signal : 124;
+    return failure(result.parent_interruption_signal != 0
+                     ? "caller interruption occurred without confirmed process-group cleanup"
+                     : "host process timed out and containment-domain cleanup was not confirmed");
   }
-  if (!result.completed()) {
-    error = result.infrastructure_error.empty() ? "host process did not complete"
-                                                : result.infrastructure_error;
-    return 125;
-  }
-  if (result.termination_signal != 0) {
-    if (result.termination_signal > INT_MAX - 128) {
-      error = "host process returned an unsupported termination signal";
-      return 125;
-    }
+  if (!result.completed())
+    return failure("host process did not complete");
+  if (result.termination_signal > INT_MAX - 128)
+    return failure("host process returned an unsupported termination signal");
+  if (result.termination_signal != 0)
     return 128 + result.termination_signal;
-  }
-  if (result.exit_code > static_cast<std::uint32_t>(INT_MAX)) {
-    error = "host process returned an unsupported exit status";
-    return 125;
-  }
+  if (result.exit_code > static_cast<std::uint32_t>(INT_MAX))
+    return failure("host process returned an unsupported exit status");
   return static_cast<int>(result.exit_code);
 }
 
