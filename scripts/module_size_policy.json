@@ -254,7 +254,7 @@
     },
     {
       "path": "official/nebula-crypto/native/bridge.cpp",
-      "maximum_logical_lines": 799
+      "maximum_logical_lines": 785
     },
     {
       "path": "official/nebula-db-postgres/native/bridge.cpp",
@@ -322,7 +322,7 @@
     },
     {
       "path": "scripts/competitive_bench.py",
-      "maximum_logical_lines": 691
+      "maximum_logical_lines": 689
     },
     {
       "path": "scripts/perf_baseline_diff.py",

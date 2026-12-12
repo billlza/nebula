@@ -52,7 +52,11 @@ Current non-goals for this package revision:
 
 - TLS / HTTPS
 - PKI / certificates
-- Windows host support
+- general Windows host support
+
+The repository also exercises an experimental Windows x64 build with Clang and
+MinGW. It uses Windows CNG for system randomness and winpthreads for SHA-3
+initialization. Cross-linking alone does not qualify a Windows release.
 
 Design notes for this wave:
 

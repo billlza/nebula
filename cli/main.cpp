@@ -4365,7 +4365,7 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     cmd.push_back(obj.string());
   append_test_executable_link_flags(cmd, flavor, artifact_kind);
 #if defined(_WIN32)
-  cmd.push_back("-lws2_32");
+  cmd.insert(cmd.end(), {"-lws2_32", "-lbcrypt", "-pthread"});
 #endif
   cmd.push_back("-o");
   cmd.push_back(out_bin.string());

@@ -14,7 +14,9 @@ includes the TF-PSA-Crypto sources and generated headers used by this package.
 The files under `native/vendor/mbedtls` preserve the release paths and bytes,
 except for a final blank line removed from `library/ssl_debug_helpers_generated.c`.
 The native manifest selects the TLS and X.509 sources, PSA core and required drivers,
-including both upstream configuration checks. A generated dispatch header includes
+including both upstream configuration checks. The experimental Windows build
+enables `MBEDTLS_PLATFORM_C` and compiles the upstream
+`tf-psa-crypto/platform/platform.c` for platform functions. A generated dispatch header includes
 `drivers/pqcp/include/tf-psa-crypto/private/mldsa.h` unconditionally. This profile
 does not compile the ML-DSA driver.
 

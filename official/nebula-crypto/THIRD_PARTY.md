@@ -45,6 +45,13 @@ sets in `native/include/mlkem_native_config.h` and
 `native/include/mldsa_native_config.h`. Compile-time checks keep the public
 key, secret key, shared secret, ciphertext and signature sizes in sync.
 
+The native bridge and the liboqs adapter share
+`native/include/nebula_crypto_system_random.h`. It uses `arc4random_buf` on
+macOS, `getrandom` on Linux and the system-preferred `BCryptGenRandom` provider
+for the experimental Windows build. A provider failure ends the request.
+The liboqs callback cannot return an error and terminates the process on
+failure. Windows aligned allocations use the matching CRT deallocator.
+
 The `notices/` directory preserves the notices for the previous liboqs 0.13.0
 algorithm sources. The current providers carry their own SPDX declarations.
 

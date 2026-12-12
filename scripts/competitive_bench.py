@@ -332,6 +332,8 @@ def compile_cpp_reference(source_path: Path, out_path: Path, needs_crypto_suppor
     cmd = [clangxx, cxx_standard_flag(clangxx), "-O2", "-DNDEBUG", *include_flags, str(source_path), "-o", str(out_path)]
     if needs_crypto_support and lib_path is not None:
         cmd.append(str(lib_path))
+        if os.name == "nt":
+            cmd.extend(["-lbcrypt", "-pthread"])
     return run_command(cmd, repo_root())
 
 
@@ -341,6 +343,8 @@ def compile_rust_reference(source_path: Path, out_path: Path, needs_crypto_suppo
     cmd = [rustc, str(source_path), "--edition=2021", "-C", "opt-level=2", "-C", "debuginfo=0", "-o", str(out_path)]
     if needs_crypto_support and lib_path is not None:
         cmd.extend(["-L", f"native={lib_path.parent}", "-l", "static=backend_crypto_refsupport"])
+        if os.name == "nt":
+            cmd.extend(["-l", "bcrypt", "-l", "pthread"])
     return run_command(cmd, repo_root())
 
 
@@ -750,14 +754,8 @@ def command_run_matrix(args: argparse.Namespace) -> int:
     if args.json_out:
         write_json(args.json_out, out)
     print(json.dumps(out, indent=2, sort_keys=True))
-    failures = []
-    for workload in workload_reports:
-        for result in workload["results"].values():
-            status = result["status"]
-            if status == "ok" or status.startswith("skipped_"):
-                continue
-            failures.append((workload["id"], result["language"], status))
-    return 1 if failures else 0
+    statuses = (result["status"] for row in workload_reports for result in row["results"].values())
+    return int(any(status != "ok" and not status.startswith("skipped_") for status in statuses))
 
 
 def build_parser() -> argparse.ArgumentParser:

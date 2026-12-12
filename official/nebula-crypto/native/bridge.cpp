@@ -15,14 +15,7 @@
 #include <string_view>
 #include <utility>
 
-#if defined(__APPLE__)
-#include <stdlib.h>
-#elif defined(__linux__)
-#include <cerrno>
-#include <sys/random.h>
-#else
-#error "nebula-crypto currently supports only macOS and Linux hosts"
-#endif
+#include "nebula_crypto_system_random.h"
 
 namespace {
 
@@ -164,25 +157,17 @@ RtResult<RtBytes> system_random_bytes(std::int64_t len) {
   } catch (const std::exception& ex) {
     return make_err<RtBytes>("random_bytes allocation failed: " + std::string(ex.what()));
   }
-  if (bytes.empty()) return make_ok(RtBytes{std::move(bytes)});
-
-#if defined(__APPLE__)
-  arc4random_buf(bytes.data(), bytes.size());
-  return make_ok(RtBytes{std::move(bytes)});
+  const int error = nebula_crypto_system_random(
+      reinterpret_cast<unsigned char*>(bytes.data()), bytes.size());
+  if (error != 0) {
+    secure_zeroize(bytes);
+#if defined(_WIN32)
+    return make_err<RtBytes>("BCryptGenRandom failed with status " + std::to_string(error));
 #else
-  std::size_t filled = 0;
-  while (filled < bytes.size()) {
-    const ssize_t rc = getrandom(bytes.data() + filled, bytes.size() - filled, 0);
-    if (rc > 0) {
-      filled += static_cast<std::size_t>(rc);
-      continue;
-    }
-    if (rc < 0 && errno == EINTR) continue;
-    const int err = (rc < 0) ? errno : 0;
-    return make_err<RtBytes>("getrandom failed: " + std::string(std::strerror(err)));
+    return make_err<RtBytes>("system random generation failed: " + std::string(std::strerror(error)));
+#endif
   }
   return make_ok(RtBytes{std::move(bytes)});
-#endif
 }
 
 std::string bytes_to_hex(const RtBytes& bytes) {

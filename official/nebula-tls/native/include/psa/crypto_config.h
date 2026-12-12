@@ -4,6 +4,9 @@
 #define TF_PSA_CRYPTO_CONFIG_VERSION 0x01000000
 
 /* PSA's random generator and key store are shared by all TLS streams. */
+#if defined(_WIN32)
+#define MBEDTLS_PLATFORM_C
+#endif
 #define MBEDTLS_PSA_CRYPTO_C
 #define MBEDTLS_PSA_KEY_STORE_DYNAMIC
 #define MBEDTLS_PSA_BUILTIN_GET_ENTROPY
