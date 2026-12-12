@@ -398,11 +398,11 @@
     },
     {
       "path": "tests/fixtures/runner_process_tree_probe.py",
-      "maximum_logical_lines": 1714
+      "maximum_logical_lines": 1710
     },
     {
       "path": "tests/fixtures/service_probe_file_probe.py",
-      "maximum_logical_lines": 1418
+      "maximum_logical_lines": 1407
     },
     {
       "path": "tests/lib/pqc_secure_service_smoke.py",

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import os
 import json
+import os
 import signal
 import socket
 import subprocess
@@ -11,6 +11,7 @@ import time
 import tracemalloc
 from pathlib import Path
 
+import process_probe_checks as checks
 
 BOUNDED_STREAM_BYTES = 16 * 1024 * 1024
 BOUNDED_CAPTURE_BYTES = 4096
@@ -839,32 +840,17 @@ def _run_pipe_probe() -> int:
             raise RuntimeError(f"invalid process-tree {label}: {tree_payload!r}")
     assert isinstance(parent_port, int)
     assert isinstance(descendant_port, int)
-    for port in (parent_port, descendant_port):
-        with socket.create_connection(("127.0.0.1", port), timeout=1.0):
-            pass
-    probe_module.terminate_process(tree_proc, tree_output)
-
-    def process_exists(pid: int) -> bool:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        return True
-
     assert isinstance(descendant_pid, int)
-    disappearance_deadline = time.monotonic() + 5.0
-    while (
-        process_exists(parent_pid)
-        or process_exists(descendant_pid)
-    ) and time.monotonic() < disappearance_deadline:
-        time.sleep(0.05)
-    if process_exists(parent_pid) or process_exists(descendant_pid):
-        raise RuntimeError(
-            "contained process tree retained leader or descendant: "
-            f"parent={parent_pid} descendant={descendant_pid}"
-        )
+    try:
+        for pid in (parent_pid, descendant_pid):
+            if not checks.process_alive(pid):
+                raise RuntimeError(f"listener process was not alive before cleanup: {pid}")
+        for port in (parent_port, descendant_port):
+            with socket.create_connection(("127.0.0.1", port), timeout=1.0):
+                pass
+    finally:
+        probe_module.terminate_process(tree_proc, tree_output)
+    checks.assert_stopped(parent_pid, descendant_pid)
     for port in (parent_port, descendant_port):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as rebound:
             rebound.bind(("127.0.0.1", port))
@@ -884,12 +870,12 @@ def _run_pipe_probe() -> int:
 
 
 def _run_signal_owner_probe() -> int:
-    if os.name == "nt":
-        print("service-probe-signal-owner-skip-windows")
-        return 0
-
     repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
     sys.path.insert(0, str(repo_root / "tests" / "lib"))
+    if os.name == "nt":
+        checks.verify_windows_service_owner(Path(__file__).resolve())
+        print("service-probe-signal-owner-ok")
+        return 0
     import service_probe as probe_module
 
     fixture_path = str(Path(__file__).resolve())
@@ -903,7 +889,7 @@ def _run_signal_owner_probe() -> int:
                 [sys.executable, fixture_path, "write-partial-pipe"],
                 "listener_bound",
             )
-        except BaseException as exc:
+        except probe_module.ServiceProbeSetupError as exc:
             worker_errors.append(exc)
 
     worker = threading.Thread(target=launch_from_worker)
@@ -930,7 +916,7 @@ def _run_signal_owner_probe() -> int:
     def cleanup_from_worker() -> None:
         try:
             worker_cleanup_output.finish()
-        except BaseException as exc:
+        except probe_module.ServiceProbeSetupError as exc:
             worker_cleanup_errors.append(exc)
 
     cleanup_worker = threading.Thread(target=cleanup_from_worker)

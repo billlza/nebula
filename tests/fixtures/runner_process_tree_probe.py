@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import NoReturn
 
+import process_probe_checks as checks
 
 HEARTBEAT_INTERVAL_SECONDS = 0.05
 READY_TIMEOUT_SECONDS = 4.0
@@ -37,6 +38,10 @@ def _heartbeat_child(prefix: str) -> NoReturn:
     heartbeat = _path(prefix, "heartbeat")
     ready = _path(prefix, "ready")
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if os.name == "nt":
+        _path(prefix, "domain").write_text(
+            json.dumps({"child_pid": os.getpid(), "parent_pid": os.getppid()}), encoding="utf-8"
+        )
     heartbeat.write_text("0", encoding="utf-8")
     ready.write_text("ready", encoding="utf-8")
     counter = 1
@@ -69,7 +74,6 @@ def _contained_heartbeat_child(prefix: str) -> NoReturn:
 
 
 def _nested_session_parent(prefix: str) -> NoReturn:
-    heartbeat = _path(prefix, "heartbeat")
     ready = _path(prefix, "ready")
     child = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "heartbeat-child", prefix],
@@ -332,33 +336,9 @@ def _prepare_immediate_probe(prefix: str) -> None:
 
 
 def _assert_immediate_probe_stopped(prefix: str) -> None:
-    domain_path = _path(prefix, "domain")
-    heartbeat = _path(prefix, "heartbeat")
-    if not domain_path.is_file() or not heartbeat.is_file():
-        raise RuntimeError(f"{prefix} detached child did not publish its proof files")
-    domain = json.loads(domain_path.read_text(encoding="utf-8"))
-    child_pid = domain.get("child_pid")
-    child_pgid = domain.get("child_pgid")
-    child_sid = domain.get("child_sid")
-    parent_sid = domain.get("parent_sid")
-    if (
-        type(child_pid) is not int
-        or child_pid <= 1
-        or child_pgid != child_pid
-        or child_sid != child_pid
-        or type(parent_sid) is not int
-        or parent_sid <= 1
-        or parent_sid == child_sid
-    ):
-        raise RuntimeError(f"{prefix} detached-session proof drifted: {domain!r}")
-    first = heartbeat.read_text(encoding="utf-8")
-    time.sleep(VERIFY_INTERVAL_SECONDS)
-    second = heartbeat.read_text(encoding="utf-8")
-    if first != second:
-        raise RuntimeError(
-            f"{prefix} detached child survived containment cleanup: "
-            f"{first!r} -> {second!r}"
-        )
+    checks.assert_detached_child(
+        _path(prefix, "domain"), _path(prefix, "heartbeat"), VERIFY_INTERVAL_SECONDS
+    )
 
 
 def _run_immediate_detached_oracle() -> int:
@@ -478,7 +458,7 @@ def _run_native_anchor_oracle() -> int:
             observed["identity"] = record.identity
             observed["process_group_id"] = record.process_group_id
             ack_path.write_text("ack", encoding="ascii")
-        except BaseException as exc:
+        except (OSError, ValueError, RuntimeError, containment_module.InvocationError) as exc:
             observed["error"] = exc
 
     observer = threading.Thread(
@@ -536,7 +516,7 @@ def _run_native_anchor_oracle() -> int:
         raise RuntimeError(f"native anchor containment result drifted: {result!r}")
     identity = observed.get("identity")
     if not isinstance(identity, containment_module._PosixProcessIdentity):
-        raise RuntimeError("native anchor identity was not retained")
+        raise TypeError("native anchor identity was not retained")
     current = containment_module._read_posix_process_record(identity.pid)
     if current is not None and current.identity == identity:
         raise RuntimeError(
@@ -604,6 +584,10 @@ def _run_long_lived_retry_oracle() -> int:
         env=dict(os.environ),
         thread_name_prefix="long-lived-retry",
     )
+    if os.name == "nt":
+        checks.verify_windows_job_retry(owner)
+        print("long-lived-containment-retry-ok")
+        return 0
     if owner.wait(timeout=5.0) != 0 or owner._proc.returncode is not None:
         raise RuntimeError(
             "long-lived retry probe reaped its normally exited leader early"
@@ -721,6 +705,11 @@ def _run_sigterm_late_spawn_oracle() -> int:
 
     prefix = "sigterm-late-spawn"
     _prepare_immediate_probe(prefix)
+    if os.name == "nt":
+        checks.verify_windows_late_spawn(Path(__file__).resolve(), prefix, READY_TIMEOUT_SECONDS)
+        _assert_immediate_probe_stopped(prefix)
+        print("windows-job-late-spawn-containment-ok")
+        return 0
     result = run_contained_command(
         [
             sys.executable,
@@ -787,6 +776,7 @@ def _start(prefix: str, *, sleep_after_ready: bool, return_code: int) -> int:
     subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "heartbeat-child", prefix],
         stdin=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         pass_fds=_cooperative_spawn_pass_fds(),
     )
     deadline = time.monotonic() + READY_TIMEOUT_SECONDS
@@ -1303,8 +1293,8 @@ def _verify_structured_infrastructure_failure() -> int:
     from lib import fs_sandbox as fs_sandbox_module
     from lib import nebula_invoker as invoker_module
     from lib import process_containment as containment_module
-    from lib.fs_sandbox import cleanup_case_sandbox
     from lib import runner as runner_module
+    from lib.fs_sandbox import cleanup_case_sandbox
     from lib.process_containment import InvocationError
 
     calls: list[str] = []
@@ -1728,7 +1718,7 @@ def _verify_windows_shell_adapter() -> int:
     def fail_contained_command(*args: object, **kwargs: object) -> object:
         command = args[0]
         if not isinstance(command, list):
-            raise RuntimeError("failing Windows shell command was not an argv")
+            raise TypeError("failing Windows shell command was not an argv")
         observed_scripts.append(Path(command[-1]))
         raise InvocationError(
             "simulated Windows containment failure",
@@ -1829,7 +1819,10 @@ def main() -> int:
     if mode == "long-lived-retry-oracle":
         return _run_long_lived_retry_oracle()
     if mode == "sigterm-late-spawn-oracle":
-        return _run_sigterm_late_spawn_oracle()
+        status = _run_sigterm_late_spawn_oracle()
+        if status == 0:
+            print("confirmed-late-spawn-cleanup")
+        return status
     if mode == "pid-reuse-guard":
         return _verify_pid_reuse_guard()
     if mode == "service-timeout-start":
@@ -1852,6 +1845,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "windows-late-spawn-target":
+        checks.wait_for_spawn_gate(_path(sys.argv[2], "spawn"), READY_TIMEOUT_SECONDS)
+        raise SystemExit(_start(sys.argv[2], sleep_after_ready=True, return_code=0))
     if len(sys.argv) == 3 and sys.argv[1] == "heartbeat-child":
         raise SystemExit(_heartbeat_child(sys.argv[2]))
     if len(sys.argv) == 3 and sys.argv[1] == "contained-heartbeat-child":

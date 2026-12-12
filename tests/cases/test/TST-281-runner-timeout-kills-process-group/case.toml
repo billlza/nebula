@@ -92,7 +92,7 @@ expect_stdout_contains = ["long-lived-containment-retry-ok"]
 kind = "shell"
 timeout = 20
 run = "python3 fixtures/runner_process_tree_probe.py sigterm-late-spawn-oracle"
-expect_stdout_contains = ["sigterm-late-spawn-containment-ok"]
+expect_stdout_contains = ["confirmed-late-spawn-cleanup"]
 
 [[steps]]
 kind = "shell"
