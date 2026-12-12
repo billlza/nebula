@@ -3,6 +3,7 @@
 #include "local_registry_lock.hpp"
 #include "local_registry_transaction.hpp"
 #include "package_identity.hpp"
+#include "project_fingerprints_internal.hpp"
 #include "project_git_dependencies_internal.hpp"
 #include "project_package_sources_internal.hpp"
 #include "project_path_identity_internal.hpp"
@@ -15,9 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <optional>
 #include <set>
 #include <span>
@@ -34,11 +33,15 @@ using nebula::cli::project_detail::acquire_registry_read_lease;
 using nebula::cli::project_detail::collect_package_source_files;
 using nebula::cli::project_detail::ensure_git_checkout;
 using nebula::cli::project_detail::git_head_revision;
+using nebula::cli::project_detail::hash_project_text;
+using nebula::cli::project_detail::local_package_fingerprints;
 using nebula::cli::project_detail::lockfile_cache_root;
 using nebula::cli::project_detail::normalize_path_key;
 using nebula::cli::project_detail::path_is_within;
+using nebula::cli::project_detail::read_text_file;
 using nebula::cli::project_detail::registry_root_for_manifest;
 using nebula::cli::project_detail::restore_missing_locked_git_checkouts;
+using nebula::cli::project_detail::stable_hash_string;
 using nebula::cli::project_detail::validate_git_manifest_value;
 using nebula::cli::project_detail::validate_registry_identity_path;
 using nebula::frontend::Diagnostic;
@@ -76,13 +79,6 @@ std::string strip_inline_comment(std::string_view text) {
     if (!in_string && ch == '#') return trim(text.substr(0, i));
   }
   return trim(text);
-}
-
-bool read_text_file(const fs::path& path, std::string& out) {
-  std::ifstream in(path);
-  if (!in) return false;
-  out.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  return true;
 }
 
 bool manifest_is_workspace_container(const PackageManifest& manifest) {
@@ -212,17 +208,6 @@ std::optional<std::unordered_map<std::string, std::string>> parse_inline_table(s
     start = end + 1;
   }
   return out;
-}
-
-std::string stable_hash_string(const std::string& text) {
-  std::uint64_t h = 1469598103934665603ULL;
-  for (unsigned char c : text) {
-    h ^= static_cast<std::uint64_t>(c);
-    h *= 1099511628211ULL;
-  }
-  std::ostringstream os;
-  os << std::hex << h;
-  return os.str();
 }
 
 std::optional<fs::path> resolve_root_manifest(const fs::path& input) {
@@ -406,26 +391,6 @@ std::string manifest_fingerprint(const PackageManifest& manifest) {
   return stable_hash_string(os.str());
 }
 
-std::string package_source_fingerprint(const LockedPackage& pkg, const PackageManifest& manifest) {
-  std::ostringstream os;
-  for (const auto& file : collect_package_source_files(pkg, manifest)) {
-    std::error_code rel_ec;
-    fs::path fingerprint_path = fs::relative(file, pkg.root, rel_ec);
-    if (rel_ec || fingerprint_path.empty()) {
-      rel_ec.clear();
-      fingerprint_path = file.filename();
-    }
-    std::string text;
-    if (!read_text_file(file, text)) {
-      os << "missing=" << fingerprint_path.generic_string() << "\n";
-      continue;
-    }
-    os << "path=" << fingerprint_path.generic_string() << "\n";
-    os << "hash=" << stable_hash_string(text) << "\n";
-  }
-  return stable_hash_string(os.str());
-}
-
 struct BoundedRegistryPackageFingerprint {
   std::optional<nebula::cli::DirectoryTreeSnapshot> snapshot;
   std::string source_fingerprint;
@@ -449,36 +414,9 @@ stable_text_file_hash(const fs::path& path, const nebula::cli::FileDigest& expec
     detail = "registry file exceeds the bounded per-file limit: " + path.string();
     return std::nullopt;
   }
-  std::ifstream input(path);
-  if (!input) {
-    detail = "failed to open bounded registry file: " + path.string();
+  auto hash = hash_project_text(path, limits.max_file_bytes, detail);
+  if (!hash)
     return std::nullopt;
-  }
-  std::uint64_t hash = 1469598103934665603ULL;
-  std::uintmax_t bytes = 0U;
-  std::array<char, 64U * 1024U> buffer{};
-  while (input) {
-    input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    const std::streamsize count = input.gcount();
-    if (count <= 0)
-      break;
-    if (bytes > limits.max_file_bytes ||
-        static_cast<std::uintmax_t>(count) > limits.max_file_bytes - bytes) {
-      detail = "registry file grew beyond the bounded per-file limit while being read: " +
-               path.string();
-      return std::nullopt;
-    }
-    bytes += static_cast<std::uintmax_t>(count);
-    for (std::streamsize index = 0; index < count; ++index) {
-      hash ^= static_cast<std::uint64_t>(static_cast<unsigned char>(
-        buffer[static_cast<std::size_t>(index)]));
-      hash *= 1099511628211ULL;
-    }
-  }
-  if (!input.eof()) {
-    detail = "failed while reading bounded registry file: " + path.string();
-    return std::nullopt;
-  }
   const nebula::cli::FileDigestResult observed =
       nebula::cli::sha256_file(path, limits.max_file_bytes);
   if (!observed.ok() || *observed.value != expected) {
@@ -487,10 +425,7 @@ stable_text_file_hash(const fs::path& path, const nebula::cli::FileDigest& expec
                            : observed.detail;
     return std::nullopt;
   }
-  std::ostringstream encoded;
-  encoded << std::hex << hash;
-  detail.clear();
-  return encoded.str();
+  return hash;
 }
 
 bool registry_integrity_file(const fs::path& relative) {
@@ -578,40 +513,20 @@ bounded_registry_package_fingerprint(const LockedPackage& pkg,
   return result;
 }
 
-std::string package_integrity_fingerprint(const LockedPackage& pkg, const PackageManifest& manifest) {
-  if (pkg.source_kind == "workspace") {
-    return stable_hash_string("workspace\n" + manifest_fingerprint(manifest));
+bool assign_local_fingerprints(LockedPackage& pkg, const PackageManifest& manifest,
+                               std::vector<Diagnostic>& diags, DiagnosticStage stage) {
+  std::string detail;
+  auto fingerprints = local_package_fingerprints(pkg, manifest, detail);
+  if (!fingerprints) {
+    diags.push_back(make_cli_diag(
+        Severity::Error, "NBL-CLI-PROJ-IO",
+        "cannot fingerprint package: " + pkg.name, stage, DiagnosticRisk::High, detail,
+        "lockfile generation requires readable package inputs"));
+    return false;
   }
-  if (pkg.source_kind == "registry") {
-    const BoundedRegistryPackageFingerprint bounded =
-        bounded_registry_package_fingerprint(pkg, manifest);
-    return bounded.ok() ? bounded.integrity_fingerprint : std::string{};
-  }
-
-  std::ostringstream os;
-  os << "name=" << pkg.name << "\n";
-  os << "version=" << pkg.version << "\n";
-  os << "source_kind=" << pkg.source_kind << "\n";
-  if (pkg.source_kind != "path" && pkg.source_kind != "implicit") {
-    os << "source_hint=" << pkg.source_hint << "\n";
-  }
-  os << "resolved_rev=" << pkg.resolved_rev << "\n";
-  os << "manifest_hash=" << manifest_fingerprint(manifest) << "\n";
-  os << "source_fingerprint=" << package_source_fingerprint(pkg, manifest) << "\n";
-
-  return stable_hash_string(os.str());
-}
-
-std::string package_lock_source_fingerprint(const LockedPackage& pkg, const PackageManifest& manifest) {
-  if (pkg.source_kind == "workspace") {
-    return stable_hash_string("workspace-source\n" + manifest_fingerprint(manifest));
-  }
-  if (pkg.source_kind == "registry") {
-    const BoundedRegistryPackageFingerprint bounded =
-        bounded_registry_package_fingerprint(pkg, manifest);
-    return bounded.ok() ? bounded.source_fingerprint : std::string{};
-  }
-  return package_source_fingerprint(pkg, manifest);
+  pkg.source_fingerprint = std::move(fingerprints->source);
+  pkg.integrity_fingerprint = std::move(fingerprints->integrity);
+  return true;
 }
 
 std::string render_manifest_text(const PackageManifest& manifest) {
@@ -987,7 +902,7 @@ std::optional<fs::path> default_workspace_member_manifest(const fs::path& worksp
   return std::nullopt;
 }
 
-bool lockfile_is_stale(const fs::path& lock_path,
+bool lockfile_is_stale(std::string& read_error,
                        const ProjectLock& lock,
                        const fs::path& root_manifest_path,
                        BoundedRegistryPackageFingerprintMap* observed_registry = nullptr) {
@@ -1020,12 +935,13 @@ bool lockfile_is_stale(const fs::path& lock_path,
         observed_registry->insert_or_assign(pkg.name + "@" + pkg.version, bounded);
       }
     } else {
-      if (pkg.source_fingerprint != package_lock_source_fingerprint(pkg, manifest)) return true;
-      if (pkg.integrity_fingerprint != package_integrity_fingerprint(pkg, manifest)) return true;
+      const auto observed = local_package_fingerprints(pkg, manifest, read_error);
+      if (!observed || pkg.source_fingerprint != observed->source ||
+          pkg.integrity_fingerprint != observed->integrity)
+        return true;
     }
   }
 
-  (void)lock_path;
   return false;
 }
 
@@ -1333,13 +1249,6 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
               }
               dep_it->second.locked.source_fingerprint = bounded.source_fingerprint;
               dep_it->second.locked.integrity_fingerprint = bounded.integrity_fingerprint;
-            } else {
-              dep_it->second.locked.source_fingerprint =
-                  package_lock_source_fingerprint(dep_it->second.locked,
-                                                  dep_it->second.manifest);
-              dep_it->second.locked.integrity_fingerprint =
-                  package_integrity_fingerprint(dep_it->second.locked,
-                                                dep_it->second.manifest);
             }
           }
           node.locked.dependencies.push_back({dep.alias, *dep_name});
@@ -1366,9 +1275,6 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
           }
           node.locked.resolved_rev = *revision;
         }
-        node.locked.source_fingerprint = package_lock_source_fingerprint(node.locked, node.manifest);
-        node.locked.integrity_fingerprint = package_integrity_fingerprint(node.locked, node.manifest);
-
         state.manifest_to_name[manifest_key] = manifest.name;
         state.by_name[manifest.name] = std::move(node);
         state.visiting.erase(manifest_key);
@@ -1406,11 +1312,6 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
     for (const auto& member_name : member_names) {
       workspace_node.locked.dependencies.push_back({member_name, member_name});
     }
-    workspace_node.locked.source_fingerprint =
-        package_lock_source_fingerprint(workspace_node.locked, workspace_node.manifest);
-    workspace_node.locked.integrity_fingerprint =
-        package_integrity_fingerprint(workspace_node.locked, workspace_node.manifest);
-
     root_name = workspace_node.locked.name;
     state.manifest_to_name[root_manifest_key] = workspace_node.locked.name;
     state.by_name[workspace_node.locked.name] = std::move(workspace_node);
@@ -1422,6 +1323,11 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
   out.root_manifest_hash = manifest_fingerprint(root_manifest);
   out.packages.reserve(state.by_name.size());
   for (auto& [_, node] : state.by_name) {
+    // Resolve dependency kinds and revisions before hashing. In particular,
+    // never walk a registry package as an unconstrained path dependency.
+    if (node.locked.source_kind != "registry" &&
+        !assign_local_fingerprints(node.locked, node.manifest, diags, stage))
+      return false;
     out.packages.push_back(std::move(node.locked));
   }
   std::sort(out.packages.begin(), out.packages.end(), [](const LockedPackage& lhs, const LockedPackage& rhs) {
@@ -1466,8 +1372,7 @@ bool synthesize_root_lock(const fs::path& input,
   manifest.entry = root.entry;
   manifest.src_dir = root.src_dir;
   root.manifest_hash = manifest_fingerprint(manifest);
-  root.source_fingerprint = package_lock_source_fingerprint(root, manifest);
-  root.integrity_fingerprint = package_integrity_fingerprint(root, manifest);
+  if (!assign_local_fingerprints(root, manifest, diags, stage)) return false;
   out = ProjectLock{};
   out.schema_version = kProjectLockSchemaVersion;
   out.toolchain_schema_version = kLockToolchainSchemaVersion;
@@ -2293,8 +2198,16 @@ bool publish_package_to_local_registry(const fs::path& input,
   metadata_pkg.source_kind = "registry";
   metadata_pkg.source_hint = published_manifest.name + "@" + published_manifest.version;
   metadata_pkg.manifest_hash = manifest_fingerprint(published_manifest);
-  metadata_pkg.source_fingerprint =
-      package_lock_source_fingerprint(metadata_pkg, published_manifest);
+  const auto metadata = bounded_registry_package_fingerprint(metadata_pkg, published_manifest);
+  if (!metadata.ok()) {
+    diags.push_back(make_cli_diag(
+        Severity::Error, "NBL-CLI-PUBLISH-FILE",
+        "cannot fingerprint publication inputs for " + published_manifest.name,
+        stage, DiagnosticRisk::High, metadata.detail,
+        "local registry metadata requires a complete source fingerprint"));
+    return false;
+  }
+  metadata_pkg.source_fingerprint = metadata.source_fingerprint;
   plan.generated_files.push_back({"nebula.toml", render_manifest_text(published_manifest)});
   plan.generated_files.push_back(
       {"nebula-package.toml",
@@ -2407,8 +2320,15 @@ bool load_project_input(const fs::path& input,
       if (!acquire_locked_registry_read_leases(lock, registry_read_leases, diags, stage)) {
         return false;
       }
-      if (lockfile_is_stale(lock_path, lock, root_manifest_path,
-                            &observed_registry_packages)) {
+      std::string read_error;
+      if (lockfile_is_stale(read_error, lock, root_manifest_path, &observed_registry_packages)) {
+        if (!read_error.empty()) {
+          diags.push_back(make_cli_diag(
+              Severity::Error, "NBL-CLI-PROJ-IO", "cannot verify locked project inputs",
+              stage, DiagnosticRisk::High, read_error,
+              "dependency verification requires readable package inputs"));
+          return false;
+        }
         diags.push_back(make_cli_diag(
             Severity::Error, "NBL-CLI-LOCK-STALE",
             "dependency lockfile is stale: " + lock_path.string(), stage, DiagnosticRisk::High,

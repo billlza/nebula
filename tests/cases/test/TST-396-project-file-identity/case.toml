@@ -1,0 +1,13 @@
+id = "TST-396-project-file-identity"
+suite = "test"
+description = "verify project text diagnostics, lock v2 fingerprints and source drift at read boundaries"
+
+[[steps]]
+kind = "shell"
+run = 'python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-396-project-file-identity/verify.py"'
+expect_rc = 0
+expect_stdout_contains = [
+  "lock v2 content and integrity match",
+  "source and integrity drift rejected",
+  "unreadable project inputs diagnosed",
+]

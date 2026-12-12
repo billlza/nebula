@@ -82,6 +82,7 @@ set(NEBULA_CLI_SOURCES
   cli/local_registry_transaction.cpp
   cli/local_registry_tree.cpp
   cli/package_identity.cpp
+  cli/project_fingerprints.cpp
   cli/project_git_dependencies.cpp
   cli/project_package_sources.cpp
   cli/project_path_identity.cpp

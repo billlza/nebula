@@ -106,7 +106,7 @@
     },
     {
       "path": "cli/project.cpp",
-      "maximum_logical_lines": 3245
+      "maximum_logical_lines": 3171
     },
     {
       "path": "cli/tooling.cpp",
