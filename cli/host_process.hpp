@@ -3,6 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#if defined(NEBULA_HOST_PROCESS_TESTING)
+#include <functional>
+#endif
 #include <string>
 #include <string_view>
 #include <utility>
@@ -60,6 +63,10 @@ struct HostProcessRequest {
   // termination signal cancels and audits the contained process group before
   // returning control to the artifact transaction for cleanup/redelivery.
   const CompilerTerminationSignalScope *termination_signals = nullptr;
+#if defined(NEBULA_HOST_PROCESS_TESTING)
+  // Runs only in the dedicated test executable, after a successful spawn.
+  std::function<void()> before_capture;
+#endif
 };
 
 struct HostProcessResult {

@@ -91,40 +91,31 @@ bool parent_stdin_endpoint_close_error_pending() noexcept {
 std::uint64_t last_injected_process_id() noexcept { return injected_process_id; }
 
 bool take_post_spawn_exception(std::uint64_t process_id) noexcept {
-  if (!inject_post_spawn_exception)
+  if (!std::exchange(inject_post_spawn_exception, false))
     return false;
-  inject_post_spawn_exception = false;
   injected_process_id = process_id;
   return true;
 }
 
 bool take_unbounded_post_spawn_termination_failure(std::uint64_t process_id) noexcept {
-  if (!inject_unbounded_post_spawn_termination_failure)
+  if (!std::exchange(inject_unbounded_post_spawn_termination_failure, false))
     return false;
-  inject_unbounded_post_spawn_termination_failure = false;
   fail_next_cleanup_termination = true;
   injected_process_id = process_id;
   return true;
 }
 
 bool take_cleanup_termination_failure() noexcept {
-  if (!fail_next_cleanup_termination)
-    return false;
-  fail_next_cleanup_termination = false;
-  return true;
+  return std::exchange(fail_next_cleanup_termination, false);
 }
 
 bool take_post_cleanup_diagnostic_exception() noexcept {
-  if (!inject_post_cleanup_diagnostic_exception)
-    return false;
-  inject_post_cleanup_diagnostic_exception = false;
-  return true;
+  return std::exchange(inject_post_cleanup_diagnostic_exception, false);
 }
 
 bool take_parent_stdin_endpoint_close_error(std::uint64_t process_id) noexcept {
-  if (!inject_parent_stdin_endpoint_close_error)
+  if (!std::exchange(inject_parent_stdin_endpoint_close_error, false))
     return false;
-  inject_parent_stdin_endpoint_close_error = false;
   injected_process_id = process_id;
   return true;
 }
@@ -988,6 +979,10 @@ HostProcessResult run_windows_host_process(const HostProcessRequest &request) {
   }
   primary_thread.reset();
 
+#if defined(NEBULA_HOST_PROCESS_TESTING)
+  if (request.before_capture)
+    request.before_capture();
+#endif
   bool process_exited = false;
   bool post_spawn_failure = false;
   const auto deadline =
@@ -1884,6 +1879,10 @@ HostProcessResult run_posix_host_process(const HostProcessRequest &request) {
     return result;
   }
 
+#if defined(NEBULA_HOST_PROCESS_TESTING)
+  if (request.before_capture)
+    request.before_capture();
+#endif
   int status = 0;
   bool child_reaped = false;
   bool post_spawn_failure = !result.infrastructure_error.empty();

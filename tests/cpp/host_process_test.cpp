@@ -1,6 +1,7 @@
 #include "cli/host_process.hpp"
 #include "cli/host_process_test_hooks.hpp"
 #include "cli/termination_signal.hpp"
+#include "host_process_capture.hpp"
 
 #include <cerrno>
 #include <chrono>
@@ -185,11 +186,8 @@ int child_main(int argc, char **argv) {
              ? 0
              : 93;
   }
-  if (mode == "overflow") {
-    std::cout << std::string(8192U, 'o');
-    std::cerr << std::string(8192U, 'e');
-    return 0;
-  }
+  if (mode == "overflow" || mode == "stdout-overflow" || mode == "stderr-overflow")
+    return nebula::test::write_capture_fixture(mode, argc, argv);
   if (mode == "discard") {
     std::cout << "discarded stdout\n";
     std::cerr << "discarded stderr\n";
@@ -781,24 +779,7 @@ int main(int argc, char **argv) {
     expect(isolated_environment.succeeded(), "isolated environment process", failures);
   }
 
-  HostProcessRequest overflow_request;
-  overflow_request.executable_path = self;
-  overflow_request.arguments = {self, "overflow"};
-  overflow_request.stdout_mode = HostProcessStreamMode::Capture;
-  overflow_request.stderr_mode = HostProcessStreamMode::Capture;
-  overflow_request.max_stdout_bytes = 17U;
-  overflow_request.max_stderr_bytes = 19U;
-  const HostProcessResult overflow = nebula::cli::run_host_process(overflow_request);
-  expect(overflow.exited, "overflowing child must still be reaped", failures);
-  expect(!overflow.completed(), "capture overflow must fail explicitly", failures);
-  expect(overflow.stdout_limit_exceeded && overflow.stderr_limit_exceeded,
-         "both capture overflow flags", failures);
-  expect(overflow.stdout_data.size() == overflow_request.max_stdout_bytes &&
-           overflow.stderr_data.size() == overflow_request.max_stderr_bytes,
-         "capture data must remain strictly bounded", failures);
-  expect(overflow.infrastructure_error.find("stdout capture exceeded") != std::string::npos &&
-           overflow.infrastructure_error.find("stderr capture exceeded") != std::string::npos,
-         "capture overflow diagnostics", failures);
+  nebula::test::check_capture_limits(self, expect, failures);
 
   HostProcessRequest discard_request;
   discard_request.executable_path = self;
