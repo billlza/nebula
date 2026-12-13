@@ -7,6 +7,7 @@
 #include "lsp_reference_sites.hpp"
 #include "lsp_symbols.hpp"
 #include "project.hpp"
+#include "staged_file.hpp"
 #include "tool_lookup.hpp"
 
 #include "json.hpp"
@@ -5191,12 +5192,6 @@ int cmd_new(const std::vector<std::string>& args, const CliOptions& opt) {
     print_new_usage(std::cout);
     return 0;
   }
-  if (args.size() < 3) {
-    std::cerr << "error: ";
-    print_new_usage(std::cerr);
-    return 2;
-  }
-
   std::optional<fs::path> root_input;
   NewProjectTemplateKind template_kind = NewProjectTemplateKind::Basic;
   for (std::size_t i = 2; i < args.size(); ++i) {
@@ -5275,8 +5270,10 @@ int cmd_new(const std::vector<std::string>& args, const CliOptions& opt) {
   }
 
   for (const auto& file : project.files) {
-    if (write_text_file(root / file.path, file.text)) continue;
-    std::cerr << "error: failed to scaffold project under " << root.string() << "\n";
+    const auto path = root / file.path;
+    std::string detail;
+    if (nebula::cli::write_new_project_file(path, file.text, detail)) continue;
+    std::cerr << "error: failed to scaffold " << path.string() << ": " << detail << "\n";
     return 1;
   }
 

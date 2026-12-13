@@ -63,6 +63,7 @@
 #include "hosted_tool_batch.hpp"
 #include "project.hpp"
 #include "project_fingerprints_internal.hpp"
+#include "staged_file.hpp"
 #include "tool_lookup.hpp"
 #include "termination_signal.hpp"
 
@@ -3802,20 +3803,12 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     return 1;
   }
 
-  auto ensure_directory = [](const fs::path &directory, std::string_view role) {
-    if (directory.empty())
-      return true;
-    std::error_code error;
-    fs::create_directories(directory, error);
-    if (!error)
-      return true;
-    std::cerr << "[cmd] infrastructure failure: could not create " << role << ": "
-              << error.message() << "\n";
-    return false;
-  };
-  if (out_bin.has_parent_path() &&
-      !ensure_directory(out_bin.parent_path(), "hosted artifact output directory")) {
-    return 125;
+  if (out_bin.has_parent_path()) {
+    if (const auto error = nebula::cli::create_output_directories(out_bin.parent_path())) {
+      std::cerr << "[cmd] infrastructure failure: could not create hosted artifact output directory: "
+                << error.message() << "\n";
+      return 125;
+    }
   }
   nebula::cli::HostedToolBatchDeadline compile_deadline(
     nebula::cli::kDefaultHostedToolBatchTimeoutMilliseconds);
@@ -3960,12 +3953,8 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
 }
 
 bool write_text_file(const fs::path &path, const std::string &text) {
-  if (path.has_parent_path()) {
-    std::error_code directory_error;
-    fs::create_directories(path.parent_path(), directory_error);
-    if (directory_error)
-      return false;
-  }
+  if (path.has_parent_path() && nebula::cli::create_output_directories(path.parent_path()))
+    return false;
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out)
     return false;

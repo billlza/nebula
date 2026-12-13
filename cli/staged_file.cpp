@@ -40,6 +40,52 @@ bool finish_failed_write(ExclusiveStagedFileWriter &output, std::string &detail)
 
 } // namespace
 
+std::error_code create_output_directories(const fs::path &path) {
+  std::error_code error;
+#if defined(_WIN32)
+  fs::create_directories(path, error);
+  return error;
+#else
+  if (path.empty())
+    return std::make_error_code(std::errc::no_such_file_or_directory);
+  if (fs::is_directory(path, error))
+    return {};
+  if (!error)
+    return std::make_error_code(std::errc::not_a_directory);
+  if (error != std::errc::no_such_file_or_directory)
+    return error;
+
+  // create_directories uses 0777 on POSIX. A permissive umask would let
+  // another user write a new component before the transaction checks it.
+  fs::path current;
+  for (const auto &part : path) {
+    current /= part;
+    const auto state = fs::status(current, error);
+    if (fs::is_directory(state))
+      continue;
+    if (state.type() != fs::file_type::not_found)
+      return error ? error : std::make_error_code(std::errc::not_a_directory);
+    if (::mkdir(current.c_str(), 0755) == 0)
+      continue;
+    const int cause = errno;
+    if (cause == EEXIST && fs::is_directory(current, error))
+      continue; // A concurrent creator won. The same trust checks still apply.
+    return {cause, std::generic_category()};
+  }
+  return {};
+#endif
+}
+
+bool write_new_project_file(const fs::path &path, std::string_view contents, std::string &detail) {
+  if (path.has_parent_path()) {
+    if (const auto error = create_output_directories(path.parent_path())) {
+      detail = "failed to prepare project directory: " + error.message();
+      return false;
+    }
+  }
+  return write_new_regular_file(path, contents, detail, StagedFileKind::GeneratedSource);
+}
+
 #if !defined(_WIN32)
 int open_staged_for_sealing(const fs::path &path, std::uint64_t directory_device,
                             std::uint64_t directory_file, std::string &detail) {

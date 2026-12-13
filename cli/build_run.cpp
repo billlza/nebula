@@ -211,8 +211,7 @@ static bool ensure_output_parents(const std::vector<fs::path> &outputs, const Cl
                                   nebula::frontend::DiagnosticStage stage) {
   for (const fs::path &output : outputs) {
     const fs::path parent = output.has_parent_path() ? output.parent_path() : fs::path(".");
-    std::error_code error;
-    fs::create_directories(parent, error);
+    const auto error = nebula::cli::create_output_directories(parent);
     if (!error)
       continue;
     auto diagnostic = make_cli_diag(

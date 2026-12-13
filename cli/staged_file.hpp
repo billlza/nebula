@@ -5,8 +5,18 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace nebula::cli {
+
+// As with generated source files, the process mask may restrict access
+// further. Never change permissions on an existing path. Callers still need
+// to validate the resulting directory chain before publishing artifacts.
+[[nodiscard]] std::error_code create_output_directories(const std::filesystem::path &path);
+
+// Scaffolded files need both missing parents and an exclusive final create.
+[[nodiscard]] bool write_new_project_file(const std::filesystem::path &path,
+                                          std::string_view contents, std::string &detail);
 
 // Windows inherits the staging directory ACL. On POSIX, generated source
 // files keep the usual read permissions (subject to umask), never shared write.
