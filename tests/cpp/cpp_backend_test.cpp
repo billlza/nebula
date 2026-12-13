@@ -69,7 +69,17 @@ bool check_harness_linkage() {
     if (mode == MainMode::RunTests && cpp.find(test + "();") == std::string::npos) return false;
     if (mode == MainMode::RunBench && cpp.find(bench + "();") == std::string::npos) return false;
   }
-  return true;
+  auto app = EmitOptions::for_executable();
+  const auto cpp = nebula::codegen::emit_cpp23(program, {}, app);
+  if (app.main_mode != MainMode::CallMainIfPresent ||
+      cpp.find("\ninline auto " + helper + "() -> void;") == std::string::npos ||
+      cpp.find("\ninline auto " + helper + "() -> void {") == std::string::npos ||
+      cpp.find("\nauto " + exported + "() -> void {") == std::string::npos ||
+      cpp.find("\nvoid " + imported + "();") == std::string::npos) return false;
+
+  app.main_mode = MainMode::None;
+  const auto library = nebula::codegen::emit_cpp23(program, {}, app);
+  return library.find("\nauto " + helper + "() -> void {") != std::string::npos;
 }
 
 bool check_hash_parameter_abi() {

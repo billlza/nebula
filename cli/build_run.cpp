@@ -848,9 +848,8 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
     return finish_freestanding_session({0, 0});
   }
 
-  nebula::codegen::EmitOptions eopt;
-  eopt.main_mode =
-    library_mode ? nebula::codegen::MainMode::None : nebula::codegen::MainMode::CallMainIfPresent;
+  auto eopt = library_mode ? nebula::codegen::EmitOptions{}
+                           : nebula::codegen::EmitOptions::for_executable();
   eopt.strict_region = effective_strict_region(opt.runtime_profile, opt.strict_region, opt.no_std);
   eopt.runtime_profile = opt.runtime_profile;
   eopt.target = opt.target;
@@ -1378,8 +1377,7 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
   if (analysis.has_cached_cpp) {
     cpp = analysis.cached_cpp;
   } else if (analysis.nir_prog && analysis.rep_owner) {
-    nebula::codegen::EmitOptions eopt;
-    eopt.main_mode = nebula::codegen::MainMode::CallMainIfPresent;
+    auto eopt = nebula::codegen::EmitOptions::for_executable();
     eopt.strict_region =
       effective_strict_region(opt.runtime_profile, opt.strict_region, opt.no_std);
     eopt.runtime_profile = opt.runtime_profile;

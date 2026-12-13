@@ -16,6 +16,7 @@ grep -F 'nebula-codegen-profile runtime_profile=hosted target=host panic_policy=
 grep -F 'NEBULA_RUNTIME_PROFILE = "hosted"' work/backend-default-cpp23/main_exit_code_7.cpp
 grep -F 'NEBULA_TARGET = "host"' work/backend-default-cpp23/main_exit_code_7.cpp
 grep -F 'NEBULA_PANIC_POLICY = "abort"' work/backend-default-cpp23/main_exit_code_7.cpp
+grep -E '^inline auto __nebula_fn_[[:xdigit:]]+_main[(]' work/backend-default-cpp23/main_exit_code_7.cpp
 grep -F 'runtime_profile=hosted' work/backend-default-cpp23/main_exit_code_7.out.nebmeta
 grep -F 'target=host' work/backend-default-cpp23/main_exit_code_7.out.nebmeta
 grep -F 'panic_policy=abort' work/backend-default-cpp23/main_exit_code_7.out.nebmeta

@@ -1983,9 +1983,8 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
     out.indent--;
     out.line("}");
   }
-  // Single-translation-unit drivers need no out-of-line copies of unused helpers.
-  const bool driver = opt.main_mode == MainMode::RunTests || opt.main_mode == MainMode::RunBench;
-  const bool internal = driver && !has_annotation(fn.annotations, "export");
+  const bool internal = opt.may_elide_unused_definitions() &&
+                        !has_annotation(fn.annotations, "export");
   std::string sig = (internal ? "inline auto " : "auto ") + name + "(";
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     if (i) sig += ", ";

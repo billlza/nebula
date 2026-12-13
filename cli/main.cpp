@@ -3313,8 +3313,7 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
     summarize_diag_levels(out);
     if (opt.disk_cache_compiler_sha256 && opt.stage == nebula::frontend::DiagnosticStage::Build &&
         !out.has_error && !out.has_cached_cpp && out.nir_prog && out.rep_owner) {
-      nebula::codegen::EmitOptions eopt;
-      eopt.main_mode = nebula::codegen::MainMode::CallMainIfPresent;
+      auto eopt = nebula::codegen::EmitOptions::for_executable();
       eopt.strict_region = opt.strict_region;
       eopt.runtime_profile = opt.runtime_profile;
       eopt.target = opt.target;

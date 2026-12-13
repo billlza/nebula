@@ -26,6 +26,22 @@ struct EmitOptions {
   std::string target = "host";
   bool emit_c_abi_wrappers = false;
   std::optional<std::string> c_abi_export_package;
+  // The CLI compiles all Nebula definitions into one executable unit. Keep
+  // strong definitions by default for embedders and separate library builds.
+  bool single_unit_executable = false;
+
+  static EmitOptions for_executable() {
+    EmitOptions opt;
+    opt.main_mode = MainMode::CallMainIfPresent;
+    opt.single_unit_executable = true;
+    return opt;
+  }
+
+  bool may_elide_unused_definitions() const {
+    return !emit_c_abi_wrappers &&
+           (main_mode == MainMode::RunTests || main_mode == MainMode::RunBench ||
+            (single_unit_executable && main_mode == MainMode::CallMainIfPresent));
+  }
 };
 
 struct CAbiFunction {
