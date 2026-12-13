@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -23,6 +24,85 @@ TOOL = "tool.exe" if os.name == "nt" else "tool"
 
 
 class ReproducibleArchiveTests(unittest.TestCase):
+    def test_zip_sorts_final_directory_names_alongside_prefixed_files(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            parent = Path(folder)
+            stage = parent / "bundle"
+            (stage / "bin").mkdir(parents=True)
+            (stage / "bin.txt").write_bytes(b"index")
+            (stage / "bin" / "app").write_bytes(b"tool")
+            output = parent / "out.zip"
+            write_reproducible_zip(stage, output, 0)
+            with zipfile.ZipFile(output) as archive:
+                self.assertEqual(
+                    archive.namelist(),
+                    ["bundle/", "bundle/bin.txt", "bundle/bin/", "bundle/bin/app"],
+                )
+
+    def test_source_changes_abort_before_replacing_prior_archive(self) -> None:
+        # A fresh interpreter scopes each audit hook to one real archive write.
+        program = """
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from reproducible_archive import write_reproducible_tar_gz, write_reproducible_zip
+
+root = Path(sys.argv[2]).resolve()
+stage = root / "bundle"
+stage.mkdir()
+early = stage / "a.txt"
+late = stage / "z.txt"
+early.write_bytes(b"first")
+late.write_bytes(b"second")
+output = root / "release"
+output.write_bytes(b"prior")
+changed = False
+
+def save_during_packaging(event, args):
+    global changed
+    if changed or event != "open" or args[0] != os.fspath(late):
+        return
+    changed = True
+    if sys.argv[4] == "replace":
+        replacement = root / "replacement"
+        replacement.write_bytes(b"other")
+        os.replace(replacement, early)
+    elif sys.argv[4] == "grow":
+        late.write_bytes(b"a larger file")
+    else:
+        (stage / "new.txt").write_bytes(b"new")
+
+sys.addaudithook(save_during_packaging)
+writer = write_reproducible_zip if sys.argv[3] == "zip" else write_reproducible_tar_gz
+try:
+    writer(stage, output, 0)
+except ValueError as error:
+    if "changed" not in str(error):
+        raise
+else:
+    if not changed:
+        raise AssertionError("source was never saved during packaging")
+    raise AssertionError("archive published despite a changed input")
+if not changed or output.read_bytes() != b"prior" or set(root.iterdir()) != {stage, output}:
+    raise AssertionError("missing save, overwritten output or leftover temporary file")
+"""
+        for kind in ("tar", "zip"):
+            for change in ("replace", "grow", "add"):
+                with self.subTest(kind=kind, change=change), tempfile.TemporaryDirectory() as root:
+                    result = subprocess.run(
+                        [
+                            sys.executable, "-B", "-W", "error", "-c", program,
+                            str(REPO_ROOT / "scripts"), root, kind, change,
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=30,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def _make_tree(self, parent: Path, reverse_order: bool, mtime: int) -> Path:
         root = parent / "bundle"
         root.mkdir(parents=True)
