@@ -403,6 +403,12 @@ across the same four workers. Plain `--shard INDEX/TOTAL` retains round-robin as
 Both modes apply suite, name and tag filters before sharding and preserve case order.
 Use the same options and revision to reproduce a CI shard locally.
 
+The CI runner also uses `--progress`. It flushes a start line to stderr before
+each case, then records its final status and duration after cleanup. If a job
+ends before the reports are written, a start line without a matching result
+identifies the interrupted case. Progress never includes the command, captured
+output or environment. The selected report on stdout is unchanged.
+
 `lib/ci_shards.py` tracks estimates for cases taking at least 20 seconds. For each case,
 take the median of successful runs on each reference host, then the median across hosts.
 Use the rounded mean of the other cases in each suite for new and shorter cases.

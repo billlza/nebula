@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
 import os
 import platform as host_platform
 import shutil
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from .assertions import evaluate_step_assertions
 from .fs_sandbox import SandboxCreationError, cleanup_case_sandbox, make_case_sandbox
@@ -36,6 +37,7 @@ class RunnerConfig:
         timeout_sec: int = 120,
         case_execution_overrides: tuple[CaseExecutionOverride, ...] = (),
         removed_step_environment: tuple[str, ...] = (),
+        progress: TextIO | None = None,
     ):
         self.binary = binary
         self.tests_root = tests_root
@@ -43,6 +45,7 @@ class RunnerConfig:
         self.timeout_sec = timeout_sec
         self.case_execution_overrides = case_execution_overrides
         self.removed_step_environment = removed_step_environment
+        self.progress = progress
 
 
 def _case_execution(
@@ -136,8 +139,15 @@ def _precondition_skip_reason(case: dict[str, Any]) -> str:
 def run_cases(cases: list[dict[str, Any]], cfg: RunnerConfig) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     abort_suite = False
+    progress = cfg.progress
 
-    for case in cases:
+    for position, case in enumerate(cases, start=1):
+        # A hard job deadline can interrupt the suite before reports are written.
+        # Keep each marker on one line and exclude commands, output and paths.
+        if progress is not None:
+            label = f"[case {position}/{len(cases)}]"
+            name = json.dumps(case["id"], ensure_ascii=True)
+            print(label, "start", name, file=progress, flush=True)
         t0 = time.perf_counter()
         sandbox: Path | None = None
         status = STATUS_PASSED
@@ -306,6 +316,15 @@ def run_cases(cases: list[dict[str, Any]], cfg: RunnerConfig) -> list[dict[str, 
                 abort_suite = True
 
         results.append(result)
+        if progress is not None:
+            print(
+                label,
+                result["status"],
+                name,
+                f"{duration_ms}ms",
+                file=progress,
+                flush=True,
+            )
         if abort_suite:
             break
 

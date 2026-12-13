@@ -13,7 +13,9 @@ TESTS_ROOT = REPO_ROOT / "tests"
 
 
 class FailOnSkipCliTests(unittest.TestCase):
-    def _run(self, *, fail_on_skip: bool) -> subprocess.CompletedProcess[str]:
+    def _run(
+        self, *, fail_on_skip: bool, progress: bool = False
+    ) -> subprocess.CompletedProcess[str]:
         command = [
             sys.executable,
             str(TESTS_ROOT / "run.py"),
@@ -28,6 +30,8 @@ class FailOnSkipCliTests(unittest.TestCase):
         ]
         if fail_on_skip:
             command.append("--fail-on-skip")
+        if progress:
+            command.append("--progress")
         environment = os.environ.copy()
         environment.pop("NEBULA_TEST_POSTGRES_DSN", None)
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -44,6 +48,7 @@ class FailOnSkipCliTests(unittest.TestCase):
     def test_fail_on_skip_is_opt_in_and_does_not_change_status(self) -> None:
         default = self._run(fail_on_skip=False)
         self.assertEqual(0, default.returncode, default.stderr)
+        self.assertNotIn("[case ", default.stderr)
         default_payload = json.loads(default.stdout)
         self.assertEqual("skipped", default_payload[0]["status"])
         self.assertTrue(default_payload[0]["skip_reason"])
@@ -55,6 +60,20 @@ class FailOnSkipCliTests(unittest.TestCase):
         self.assertEqual(
             default_payload[0]["skip_reason"],
             gating_payload[0]["skip_reason"],
+        )
+
+    def test_progress_keeps_json_and_skip_exit_status_intact(self) -> None:
+        result = self._run(fail_on_skip=True, progress=True)
+        self.assertEqual(1, result.returncode, result.stderr)
+        (case,) = json.loads(result.stdout)
+        self.assertEqual("skipped", case["status"])
+        name = json.dumps(case["id"])
+        self.assertEqual(
+            [
+                f"[case 1/1] start {name}",
+                f"[case 1/1] skipped {name} {case['duration_ms']}ms",
+            ],
+            result.stderr.splitlines(),
         )
 
     def test_nonpositive_global_timeout_is_rejected_before_execution(self) -> None:

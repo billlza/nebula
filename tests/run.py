@@ -84,6 +84,11 @@ def parse_args() -> argparse.Namespace:
         help="use the CI cost estimates and account for CTest on shard one",
     )
     p.add_argument(
+        "--progress",
+        action="store_true",
+        help="flush each case name and final status to stderr during execution",
+    )
+    p.add_argument(
         "--report",
         choices=["text", "json", "junit"],
         default="text",
@@ -193,6 +198,7 @@ def main() -> int:
                 timeout_sec=args.timeout,
                 case_execution_overrides=overrides,
                 removed_step_environment=("NEBULA_FREESTANDING_TOOLCHAIN_ROOT",),
+                progress=sys.stderr if args.progress else None,
             )
             results = run_cases(cases, cfg)
     except (FreestandingToolchainFixtureError, OSError) as exc:

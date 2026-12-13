@@ -98,6 +98,7 @@ class WorkflowQualityGateTests(unittest.TestCase):
         )
         self.assertEqual(2, contract_job.count("--timeout 600"))
         self.assertEqual(2, contract_job.count("--balance-shards"))
+        self.assertEqual(2, contract_job.count("--balance-shards --progress"))
 
     def test_python_runner_and_unittest_entries_reject_warnings(self) -> None:
         self.assertEqual(

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -45,6 +47,28 @@ def _step_result(
 
 
 class RunnerStatusTests(unittest.TestCase):
+    def test_progress_is_line_delimited_and_excludes_step_data(self) -> None:
+        progress = io.StringIO()
+        cfg = self._config(Path(__file__).resolve().parents[1])
+        cfg.progress = progress
+        name = "TST-line\r\n::warning::\x1b[0m"
+        case = _case(
+            name,
+            preconditions={
+                "tools": ["nebula-missing-progress-tool"],
+                "reason": "runtime-specific detail",
+            },
+        )
+        (result,) = runner.run_cases([case], cfg)
+        self.assertEqual("skipped", result["status"])
+        self.assertEqual(
+            [
+                f"[case 1/1] start {json.dumps(name)}",
+                f"[case 1/1] skipped {json.dumps(name)} {result['duration_ms']}ms",
+            ],
+            progress.getvalue().splitlines(),
+        )
+
     def _config(self, tests_root: Path) -> runner.RunnerConfig:
         return runner.RunnerConfig(
             binary=Path(sys.executable),
