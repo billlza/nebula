@@ -13,7 +13,9 @@ models (no mocks):
 
 from __future__ import annotations
 
+import sys
 import unittest
+from dataclasses import replace
 
 from tools.universe_os_gap_analysis.evaluators.boot import JOIN_GATE_KEY, evaluate_boot
 from tools.universe_os_gap_analysis.evidence import EvidenceBundle
@@ -33,6 +35,7 @@ from tools.universe_os_gap_analysis.hard_gate_graph import (
     build_hard_gate_graph,
 )
 from tools.universe_os_gap_analysis.identifiers import stable_id
+from tools.universe_os_gap_analysis.markdown_formatting import _dependency_ordered_gates
 from tools.universe_os_gap_analysis.models import (
     EvidenceStatus,
     HardGate,
@@ -72,6 +75,30 @@ def _gid(key: str) -> str:
 
 
 class BuildValidGraphTests(unittest.TestCase):
+    def test_newly_ready_gate_can_precede_an_existing_ready_gate(self) -> None:
+        gate = _gate("template")
+        gates = (
+            replace(gate, id="gate-z"),
+            replace(gate, id="gate-a", dependency_ids=("gate-b",)),
+            replace(gate, id="gate-b"),
+        )
+        expected = ("gate-b", "gate-a", "gate-z")
+        self.assertEqual(build_hard_gate_graph(gates).dependency_ordered_path(), expected)
+        self.assertEqual(tuple(g.id for g in _dependency_ordered_gates(gates)), expected)
+
+    def test_renderer_orders_known_dependencies_and_keeps_unresolved_gates(self) -> None:
+        gate = _gate("template")
+        gates = (
+            replace(gate, id="gate-b", dependency_ids=("gate-a",)),
+            replace(gate, id="gate-z", dependency_ids=("external",)),
+            replace(gate, id="gate-a", dependency_ids=("gate-b",)),
+            replace(gate, id="gate-c", dependency_ids=("gate-a",)),
+        )
+        self.assertEqual(
+            tuple(g.id for g in _dependency_ordered_gates(gates)),
+            ("gate-z", "gate-a", "gate-b", "gate-c"),
+        )
+
     def _linear_gates(self) -> tuple[HardGate, ...]:
         return (
             _gate("a", score=MaturityScore.REPEATABLE_REPOSITORY_IMPLEMENTATION),
@@ -222,6 +249,21 @@ class EdgeValidationTests(unittest.TestCase):
 
 
 class CycleValidationTests(unittest.TestCase):
+    def test_deep_graph_preserves_order_and_cycle_diagnostics(self) -> None:
+        gate = _gate("template")
+        ids = [f"gate-{i:06}" for i in range(sys.getrecursionlimit() + 64)]
+        gates = [
+            replace(gate, id=name, dependency_ids=tuple(ids[i + 1:i + 2]))
+            for i, name in enumerate(ids)
+        ]
+        graph = build_hard_gate_graph(gates)
+        self.assertEqual(graph.dependency_ordered_path(), tuple(reversed(ids)))
+        gates[-1] = replace(gates[-1], dependency_ids=(ids[-2],))
+        with self.assertRaises(HardGateGraphError) as ctx:
+            build_hard_gate_graph(gates)
+        self.assertEqual(ctx.exception.code, GRF_CYCLE)
+        self.assertEqual(ctx.exception.object_refs, tuple(ids[-2:]))
+
     def test_two_node_cycle_fails_closed(self) -> None:
         gates = (_gate("a"), _gate("b"))
         edges = (

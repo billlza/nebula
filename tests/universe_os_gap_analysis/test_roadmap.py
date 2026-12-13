@@ -19,10 +19,11 @@ These tests exercise, against the real
 
 from __future__ import annotations
 
+import sys
 import unittest
 
 from tools.universe_os_gap_analysis.gap_register import build_gap_register
-from tools.universe_os_gap_analysis.identifiers import StableId
+from tools.universe_os_gap_analysis.identifiers import StableId, reference
 from tools.universe_os_gap_analysis.models import (
     EvidenceStatus,
     GapCategory,
@@ -269,16 +270,32 @@ class ParallelRoadmapStructureTests(unittest.TestCase):
 
 
 class RoadmapFailClosedTests(unittest.TestCase):
-    def _ws(self, wid: str, **kw: object) -> RoadmapWorkstream:
-        defaults: dict[str, object] = dict(
-            id=wid,
+    def test_deep_roadmap_retains_dependency_order_and_cycle_refs(self) -> None:
+        ids = [f"gate-{i:06}" for i in range(sys.getrecursionlimit() + 64)]
+        streams = [
+            self._ws(name, depends_on=tuple(ids[i + 1:i + 2]))
+            for i, name in enumerate(ids)
+        ]
+        roadmap = build_parallel_roadmap([self._ws("gate-z"), *reversed(streams)])
+        self.assertEqual(roadmap.dependency_ordered_path(), (*reversed(ids), "gate-z"))
+        streams[-1] = self._ws(ids[-1], depends_on=(ids[-3],))
+        with self.assertRaises(RoadmapError) as ctx:
+            build_parallel_roadmap(streams)
+        self.assertEqual(ctx.exception.code, RMP_CYCLE)
+        self.assertEqual(ctx.exception.object_refs, tuple(ids[-3:]))
+
+    def _ws(
+        self, wid: str, *, depends_on: tuple[str, ...] = (), is_join: bool = False
+    ) -> RoadmapWorkstream:
+        return RoadmapWorkstream(
+            id=StableId(wid),
             title=f"Gate {wid}",
             lane=RoadmapLane.PRE_KERNEL,
+            depends_on=tuple(reference(item) for item in depends_on),
+            is_join=is_join,
             observed_fact="Observed current state.",
             recommendation="Recommended action.",
         )
-        defaults.update(kw)
-        return RoadmapWorkstream(**defaults)  # type: ignore[arg-type]
 
     def test_duplicate_workstream_fails_closed(self) -> None:
         with self.assertRaises(RoadmapError) as ctx:

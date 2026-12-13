@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Iterable
 
 from .catalog import NON_ADDITIVE_MATURITY_STATEMENT
+from .dependency_graph import _dependency_order
 from .models import (
     CapabilityDomain,
     EvidenceRecord,
@@ -13,7 +14,6 @@ from .models import (
     LocationKind,
     SourceLocation,
 )
-
 
 ARTIFACT_NAME = "assessment.md"
 
@@ -61,22 +61,9 @@ def _dependency_ordered_gates(gates: Iterable[HardGate]) -> tuple[HardGate, ...]
                 indegree[gid] += 1
                 dependents[dep_id].append(gid)
 
-    ready = sorted(gid for gid, degree in indegree.items() if degree == 0)
-    order: list[str] = []
-    while ready:
-        current = ready.pop(0)
-        order.append(current)
-        newly_ready: list[str] = []
-        for dependent in sorted(dependents.get(current, ())):
-            indegree[dependent] -= 1
-            if indegree[dependent] == 0:
-                newly_ready.append(dependent)
-        if newly_ready:
-            ready = sorted(ready + newly_ready)
-    # Append any gates not emitted (defensive; a validated graph is acyclic).
-    for gid in sorted(nodes):
-        if gid not in order:
-            order.append(gid)
+    order = _dependency_order(indegree, dependents)
+    if len(order) != len(nodes):
+        order.extend(sorted(gid for gid, degree in indegree.items() if degree > 0))
     return tuple(nodes[gid] for gid in order)
 
 

@@ -32,6 +32,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
+from .dependency_graph import dependency_cycle as _dependency_cycle
 from .hard_gate_graph_types import (
     GRF_CYCLE,
     GRF_DUPLICATE_EDGE,
@@ -239,14 +240,19 @@ def build_hard_gate_graph(
     _validate_branches_and_joins(nodes, edge_by_key)
 
     # 5) Cycle detection (must precede any capping).
-    _reject_cycles(nodes, dependencies)
+    ordered_dependencies = {
+        gid: tuple(sorted(values)) for gid, values in dependencies.items()
+    }
+    cycle = _dependency_cycle(ordered_dependencies)
+    if cycle:
+        raise HardGateGraphError(GRF_CYCLE, "dependency cycle detected", cycle)
 
     return HardGateGraph(
         nodes=dict(nodes),
         edges=tuple(sorted(validated_edges, key=lambda item: item.key)),
         scores=dict(scores),
         _dependents={gid: tuple(sorted(vals)) for gid, vals in dependents.items()},
-        _dependencies={gid: tuple(sorted(vals)) for gid, vals in dependencies.items()},
+        _dependencies=ordered_dependencies,
         _edge_by_key=dict(edge_by_key),
     )
 
@@ -306,30 +312,3 @@ def _validate_branches_and_joins(
                 f"parallel branch {label!r} declares no explicit join gate",
                 members,
             )
-
-
-def _reject_cycles(
-    nodes: Mapping[str, HardGate], dependencies: Mapping[str, list[str]]
-) -> None:
-    """Fail closed with ``GRF-CYCLE`` if the dependency graph is not a DAG."""
-
-    WHITE, GRAY, BLACK = 0, 1, 2
-    color: dict[str, int] = {gid: WHITE for gid in nodes}
-
-    def visit(node_id: str, stack: list[str]) -> None:
-        color[node_id] = GRAY
-        stack.append(node_id)
-        for dependency in sorted(dependencies.get(node_id, ())):
-            if color[dependency] == GRAY:
-                cycle = stack[stack.index(dependency):] + [dependency]
-                raise HardGateGraphError(
-                    GRF_CYCLE, "dependency cycle detected", cycle
-                )
-            if color[dependency] == WHITE:
-                visit(dependency, stack)
-        stack.pop()
-        color[node_id] = BLACK
-
-    for gate_id in sorted(nodes):
-        if color[gate_id] == WHITE:
-            visit(gate_id, [])

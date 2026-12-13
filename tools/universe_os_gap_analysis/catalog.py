@@ -16,6 +16,7 @@ from .catalog_types import (
     MaturityRubricEntry,
     TargetLevelDefinition,
 )
+from .dependency_graph import dependency_cycle as _dependency_cycle
 from .identifiers import StableId
 from .models import MaturityScore, TargetLevel
 
@@ -305,23 +306,11 @@ def validate_catalog() -> None:
         if unknown:
             raise ValueError(f"evidence-path node {item.id} has unknown dependencies")
 
-    visiting: set[StableId] = set()
-    visited: set[StableId] = set()
-    by_id = {item.id: item for item in SHORTEST_EVIDENCE_PATH_TEMPLATE}
-
-    def visit(node_id: StableId) -> None:
-        if node_id in visiting:
-            raise ValueError("shortest evidence path must be acyclic")
-        if node_id in visited:
-            return
-        visiting.add(node_id)
-        for dependency_id in by_id[node_id].dependency_ids:
-            visit(dependency_id)
-        visiting.remove(node_id)
-        visited.add(node_id)
-
-    for node_id in node_ids:
-        visit(node_id)
+    dependencies = {
+        str(item.id): item.dependency_ids for item in SHORTEST_EVIDENCE_PATH_TEMPLATE
+    }
+    if _dependency_cycle(dependencies):
+        raise ValueError("shortest evidence path must be acyclic")
 
 
 validate_catalog()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..catalog import SHORTEST_EVIDENCE_PATH_TEMPLATE
+from ..dependency_graph import dependency_cycle as _dependency_cycle
 from ..identifiers import StableId
 from .boot_specs import BOOT_CHAIN_SPECS
 
@@ -52,23 +53,8 @@ def _validate_specs() -> None:
         if spec.key in spec.dependency_keys:
             raise ValueError(f"gate {spec.key} cannot depend on itself")
 
-    by_key = {spec.key: spec for spec in BOOT_CHAIN_SPECS}
-    visiting: set[str] = set()
-    visited: set[str] = set()
-
-    def visit(key: str) -> None:
-        if key in visiting:
-            raise ValueError("boot candidate chain must be acyclic")
-        if key in visited:
-            return
-        visiting.add(key)
-        for dependency in by_key[key].dependency_keys:
-            visit(dependency)
-        visiting.remove(key)
-        visited.add(key)
-
-    for key in known:
-        visit(key)
+    if _dependency_cycle({spec.key: spec.dependency_keys for spec in BOOT_CHAIN_SPECS}):
+        raise ValueError("boot candidate chain must be acyclic")
 
 
 def _validate_boot_contracts() -> None:

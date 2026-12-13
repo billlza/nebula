@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from .dependency_graph import _dependency_order
+from .dependency_graph import dependency_cycle as _dependency_cycle
 from .identifiers import ReferenceId, reference
 from .public_api_compat import bind_public_function, bind_public_type
 from .roadmap_catalog import CANONICAL_WORKSTREAMS
@@ -88,23 +90,7 @@ class ParallelRoadmap:
         indegree = {
             str(item.id): len(item.depends_on) for item in self.workstreams
         }
-        ready = sorted(
-            workstream_id
-            for workstream_id, degree in indegree.items()
-            if degree == 0
-        )
-        order: list[str] = []
-        while ready:
-            current = ready.pop(0)
-            order.append(current)
-            newly_ready: list[str] = []
-            for dependent in self._dependents.get(current, ()):
-                indegree[dependent] -= 1
-                if indegree[dependent] == 0:
-                    newly_ready.append(dependent)
-            if newly_ready:
-                ready = sorted(ready + newly_ready)
-        return tuple(order)
+        return tuple(_dependency_order(indegree, self._dependents))
 
     def gate_frontier(
         self, satisfied: Iterable[str] = ()
@@ -196,7 +182,10 @@ def build_parallel_roadmap(
                 (str(item.id),),
             )
 
-    _reject_cycles(by_id, {key: item.depends_on for key, item in by_id.items()})
+    # RoadmapWorkstream normalizes depends_on to sorted, unique references.
+    cycle = _dependency_cycle({key: item.depends_on for key, item in by_id.items()})
+    if cycle:
+        raise RoadmapError(RMP_CYCLE, "dependency cycle detected", cycle)
     return ParallelRoadmap(
         workstreams=streams,
         _by_id=dict(by_id),
@@ -204,34 +193,6 @@ def build_parallel_roadmap(
             key: tuple(sorted(values)) for key, values in dependents.items()
         },
     )
-
-
-def _reject_cycles(
-    nodes: Mapping[str, RoadmapWorkstream],
-    dependencies: Mapping[str, tuple[ReferenceId, ...]],
-) -> None:
-    white, gray, black = 0, 1, 2
-    color: dict[str, int] = {workstream_id: white for workstream_id in nodes}
-
-    def visit(node_id: str, stack: list[str]) -> None:
-        color[node_id] = gray
-        stack.append(node_id)
-        for dependency in sorted(
-            str(item) for item in dependencies.get(node_id, ())
-        ):
-            if color[dependency] == gray:
-                cycle = stack[stack.index(dependency):] + [dependency]
-                raise RoadmapError(
-                    RMP_CYCLE, "dependency cycle detected", cycle
-                )
-            if color[dependency] == white:
-                visit(dependency, stack)
-        stack.pop()
-        color[node_id] = black
-
-    for workstream_id in sorted(nodes):
-        if color[workstream_id] == white:
-            visit(workstream_id, [])
 
 
 _FACADE_MODULE = "tools.universe_os_gap_analysis.roadmap"

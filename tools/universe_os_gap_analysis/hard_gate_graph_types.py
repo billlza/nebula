@@ -11,10 +11,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
+from .dependency_graph import _dependency_order
 from .identifiers import ReferenceId, reference
 from .models import HardGate, MaturityScore
 from .public_api_compat import bind_public_type
-
 
 _PUBLIC_MODULE = f"{__package__}.hard_gate_graph"
 
@@ -37,7 +37,7 @@ class HardGateGraphError(ValueError):
     def __init__(self, code: str, message: str, object_refs: Iterable[str] = ()) -> None:
         self.code = code
         self.object_refs = tuple(sorted({str(ref) for ref in object_refs}))
-        detail = f", ".join(self.object_refs)
+        detail = ", ".join(self.object_refs)
         suffix = f" [{detail}]" if detail else ""
         super().__init__(f"{code}: {message}{suffix}")
 
@@ -173,19 +173,7 @@ class HardGateGraph:
             gate_id: len(self._dependencies.get(gate_id, ()))
             for gate_id in self.nodes
         }
-        ready = sorted(gate_id for gate_id, degree in indegree.items() if degree == 0)
-        order: list[str] = []
-        while ready:
-            current = ready.pop(0)
-            order.append(current)
-            newly_ready: list[str] = []
-            for dependent in self._dependents.get(current, ()):
-                indegree[dependent] -= 1
-                if indegree[dependent] == 0:
-                    newly_ready.append(dependent)
-            if newly_ready:
-                ready = sorted(ready + newly_ready)
-        return tuple(order)
+        return tuple(_dependency_order(indegree, self._dependents))
 
     def unmet_gate_frontier(
         self, satisfied: Iterable[str] = ()
