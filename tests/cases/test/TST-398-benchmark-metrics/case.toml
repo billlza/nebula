@@ -63,6 +63,29 @@ for samples in ([], [0], [-1]):
             raise SystemExit("missing resident-memory diagnostic")
     else:
         raise SystemExit(f"accepted invalid resident memory samples: {samples!r}")
+
+def timed(language, mean_ms):
+    return dict(language=language, status="ok", metrics=dict(mean_ms=mean_ms, throughput_ops_s=1000 / mean_ms))
+
+
+thresholds = competitive_bench.load_matrix()["victory_thresholds"]
+for mean_ms, latency_delta, throughput_delta, status in (
+    (5, 50, 100, "hard_win"), (10, 0, 0, "within_band"), (20, -100, -50, "hard_trail"),
+):
+    nebula = timed("nebula", mean_ms)
+    for best, slower in (("cpp", "rust"), ("rust", "cpp")):
+        reference = timed(best, 10)
+        single = competitive_bench.compute_language_comparison(nebula, reference, thresholds)
+        combined = competitive_bench.aggregate_cpp_rust(
+            {"nebula": nebula, best: reference, slower: timed(slower, 40)}, thresholds,
+        )
+        if combined.get("best_reference_language") != best:
+            raise SystemExit(f"incorrect reference selection: {combined!r}")
+        for delta in (single, combined):
+            if delta.get("status") != status or delta.get("throughput_delta_pct") != throughput_delta:
+                raise SystemExit(f"incorrect throughput comparison: {delta!r}")
+            if delta.get("mean_latency_delta_pct") != latency_delta:
+                raise SystemExit(f"expected {latency_delta}% less time relative to the reference: {delta!r}")
 print("benchmark-validation-ok")
 PY
 '''

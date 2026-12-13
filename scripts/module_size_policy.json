@@ -322,7 +322,7 @@
     },
     {
       "path": "scripts/competitive_bench.py",
-      "maximum_logical_lines": 689
+      "maximum_logical_lines": 683
     },
     {
       "path": "scripts/perf_baseline_diff.py",

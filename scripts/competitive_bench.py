@@ -502,10 +502,11 @@ def run_nebula_workload(binary: Path, workload: dict[str, Any], build_root: Path
     }
 
 
-def delta_pct(current: float, baseline: float) -> float | None:
+def delta_pct(current: float, baseline: float, *, lower_is_better: bool = False) -> float | None:
     if baseline <= 0.0:
         return None
-    return ((current - baseline) / baseline) * 100.0
+    difference = baseline - current if lower_is_better else current - baseline
+    return (difference / baseline) * 100.0
 
 
 def classify_delta(delta: float | None, thresholds: dict[str, Any]) -> str:
@@ -531,7 +532,7 @@ def compute_language_comparison(nebula_result: dict[str, Any],
         float(nebula_metrics["throughput_ops_s"]), float(ref_metrics["throughput_ops_s"])
     )
     mean_latency_delta = delta_pct(
-        float(ref_metrics["mean_ms"]), float(nebula_metrics["mean_ms"])
+        float(nebula_metrics["mean_ms"]), float(ref_metrics["mean_ms"]), lower_is_better=True
     )
     return {
         "status": classify_delta(throughput_delta, thresholds),
@@ -556,19 +557,12 @@ def aggregate_cpp_rust(workload_results: dict[str, dict[str, Any]], thresholds: 
     if not available:
         return {"status": "reference_missing"}
     best = max(available, key=lambda result: float(result["metrics"]["throughput_ops_s"]))
-    throughput_delta = delta_pct(
-        float(nebula_result["metrics"]["throughput_ops_s"]),
-        float(best["metrics"]["throughput_ops_s"]),
-    )
-    mean_latency_delta = delta_pct(
-        float(best["metrics"]["mean_ms"]),
-        float(nebula_result["metrics"]["mean_ms"]),
-    )
+    comparison = compute_language_comparison(nebula_result, best, thresholds)
     return {
-        "status": classify_delta(throughput_delta, thresholds),
+        "status": comparison["status"],
         "best_reference_language": best["language"],
-        "throughput_delta_pct": throughput_delta,
-        "mean_latency_delta_pct": mean_latency_delta,
+        "throughput_delta_pct": comparison["throughput_delta_pct"],
+        "mean_latency_delta_pct": comparison["mean_latency_delta_pct"],
     }
 
 

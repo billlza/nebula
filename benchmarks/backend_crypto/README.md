@@ -37,8 +37,14 @@ hard-win story on specific hot paths that matter to Nebula's current product lan
 - the runner emits a neutral machine-readable result schema:
   - `schema_version = 1`
   - `kind = backend_crypto_nebula_results | backend_crypto_reference_results | backend_crypto_competitive_results`
-- C++/Rust/Swift reference slots are fixed by manifest and toolchain detection, but hard-win claims
-  stay blocked until those reference implementations are filled in and measured
+- the matrix compares Nebula with the fastest available C++ or Rust reference by throughput.
+  Check that both references completed for all five workloads before making a claim.
+
+Both comparison percentages use the reference as the denominator. Positive values favor Nebula.
+Throughput determines the score. The field `mean_latency_delta_pct` measures the percentage
+of reference time saved. For example, taking 5 ms instead of 10 ms saves 50% of the time
+and doubles throughput. Older reports used the Nebula time as the latency denominator.
+Recompute that field from the two raw means before comparing with older runs.
 
 ## Useful Commands
 
