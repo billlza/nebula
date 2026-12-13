@@ -1,6 +1,7 @@
 #include "cli_shared.hpp"
 #include "host_process.hpp"
 #include "lsp_reference_sites.hpp"
+#include "lsp_symbols.hpp"
 #include "project.hpp"
 #include "tool_lookup.hpp"
 
@@ -29,7 +30,11 @@
 
 namespace {
 
+using nebula::cli::lsp::DocumentSymbols;
+using nebula::cli::lsp::named_symbols;
 using nebula::cli::lsp::ReferenceSite;
+using nebula::cli::lsp::SymbolDefinition;
+using nebula::cli::lsp::SymbolKind;
 using nebula::cli::lsp::TokenReferences;
 using nebula::cli::lsp::visit_reference_sites;
 using nebula::cli::lsp::visit_source_block_exprs;
@@ -1915,8 +1920,6 @@ int lsp_severity_for(const Diagnostic& d) {
   return std::nullopt;
 }
 
-enum class SymbolKind : std::uint8_t { Function, Struct, Enum, EnumVariant, Ui, Local };
-
 std::string render_source_type(const Type& ty) {
   if (ty.callable_ret) {
     std::ostringstream s;
@@ -1984,20 +1987,6 @@ std::string ui_symbol_detail(const Ui& ui) {
   sig << ")";
   return sig.str();
 }
-
-struct SymbolDefinition {
-  std::string name;
-  std::string detail;
-  std::string package_name;
-  std::string module_name;
-  nebula::frontend::Span span;
-  nebula::frontend::Span visibility;
-  SymbolKind kind = SymbolKind::Local;
-  std::optional<QualifiedName> qualified_name;
-  std::optional<QualifiedName> owner_qualified_name;
-  std::optional<std::uint32_t> variant_index;
-  bool local = false;
-};
 
 QualifiedName qualify_symbol(const SourceFile& source, std::string local_name) {
   return QualifiedName{source.package_name, source.module_name, std::move(local_name)};
@@ -2968,98 +2957,14 @@ const LspDocumentState* find_document_state(
   return &it->second;
 }
 
-const SymbolDefinition* find_symbol_by_qualified_name(const std::vector<SymbolDefinition>& symbols,
-                                                      const QualifiedName& qualified_name) {
-  for (const auto& symbol : symbols) {
-    if (!symbol.qualified_name.has_value()) continue;
-    if (*symbol.qualified_name == qualified_name) return &symbol;
-  }
-  return nullptr;
-}
-
-const SymbolDefinition* find_variant_symbol_definition(
-    const std::vector<SymbolDefinition>& symbols,
-    const QualifiedName& owner_type,
-    std::string_view variant_name,
-    std::optional<std::uint32_t> variant_index = std::nullopt) {
-  for (const auto& symbol : symbols) {
-    if (symbol.kind != SymbolKind::EnumVariant) continue;
-    if (symbol.name != variant_name) continue;
-    if (!symbol.owner_qualified_name.has_value() || *symbol.owner_qualified_name != owner_type) continue;
-    if (variant_index.has_value() && symbol.variant_index.has_value() &&
-        *symbol.variant_index != *variant_index) {
-      continue;
-    }
-    return &symbol;
-  }
-  return nullptr;
-}
-
 const SymbolDefinition* resolve_symbol_definition(const std::vector<SymbolDefinition>& symbols,
                                                   const std::vector<nebula::frontend::SourceFile>& sources,
                                                   const std::string& ident,
                                                   const std::string& path,
                                                   int line_zero_based,
                                                   int char_zero_based) {
-  // The LSP input and its lexer spans already share normalized paths.
-  const int line = line_zero_based + 1;
-  const int col = char_zero_based + 1;
-
-  const SymbolDefinition* best_local = nullptr;
-  for (const auto& symbol : symbols) {
-    if (symbol.name != ident || !symbol.local) continue;
-    if (symbol.span.source_path != path) continue;
-    if (!lsp_position_matches(symbol.visibility, line_zero_based, char_zero_based)) continue;
-    if (symbol.span.start.line > line) continue;
-    if (symbol.span.start.line == line && symbol.span.start.col > col) continue;
-    if (best_local == nullptr || best_local->span.start.line < symbol.span.start.line ||
-        (best_local->span.start.line == symbol.span.start.line &&
-         best_local->span.start.col < symbol.span.start.col)) {
-      best_local = &symbol;
-    }
-  }
-  if (best_local != nullptr) return best_local;
-
-  const auto* current_source = find_source_by_path(sources, path);
-  if (current_source != nullptr) {
-    const auto is_same_module = [&](const SymbolDefinition& symbol) {
-      return !symbol.local && symbol.package_name == current_source->package_name &&
-             symbol.module_name == current_source->module_name;
-    };
-    for (const auto& symbol : symbols) {
-      if (symbol.name != ident) continue;
-      if (is_same_module(symbol)) return &symbol;
-    }
-
-    for (const auto& import_name : current_source->resolved_imports) {
-      const std::size_t sep = import_name.find("::");
-      if (sep == std::string::npos) continue;
-      const std::string package_name = import_name.substr(0, sep);
-      const std::string module_name = import_name.substr(sep + 2);
-      const SymbolDefinition* imported_match = nullptr;
-      for (const auto& symbol : symbols) {
-        if (symbol.name != ident || symbol.local) continue;
-        if (symbol.package_name != package_name || symbol.module_name != module_name) continue;
-        if (imported_match != nullptr) return nullptr;
-        imported_match = &symbol;
-      }
-      if (imported_match != nullptr) return imported_match;
-    }
-  }
-
-  for (const auto& symbol : symbols) {
-    if (symbol.name != ident || symbol.local) continue;
-    if (symbol.span.source_path != path) continue;
-    return &symbol;
-  }
-
-  const SymbolDefinition* unique_global = nullptr;
-  for (const auto& symbol : symbols) {
-    if (symbol.name != ident || symbol.local) continue;
-    if (unique_global != nullptr) return nullptr;
-    unique_global = &symbol;
-  }
-  return unique_global;
+  return named_symbols(symbols, ident, path).resolve(find_source_by_path(sources, path), path,
+                                                   line_zero_based, char_zero_based);
 }
 
 bool spans_equal(const nebula::frontend::Span& lhs, const nebula::frontend::Span& rhs) {
@@ -4093,14 +3998,15 @@ std::optional<SemanticTarget> resolve_semantic_reference(const TExpr& expr,
 }
 
 const SymbolDefinition* symbol_for_reference(const TExpr& expr, ReferenceSite::Kind kind,
-                                               const std::vector<SymbolDefinition>& symbols,
+                                               const auto& symbols,
                                                const std::string& ident) {
   const auto target = resolve_semantic_reference(expr, kind, ident);
   if (!target.has_value()) return nullptr;
   if (target->kind == SemanticTarget::Kind::Symbol) {
-    return find_symbol_by_qualified_name(symbols, target->symbol);
+    return named_symbols(symbols, target->symbol.local_name).qualified(target->symbol);
   }
-  return find_variant_symbol_definition(symbols, target->symbol, target->variant_name, target->variant_index);
+  return named_symbols(symbols, target->variant_name)
+      .variant(target->symbol, target->variant_index);
 }
 
 const SymbolDefinition* resolve_semantic_symbol_definition(
@@ -4983,8 +4889,8 @@ void append_semantic_token(std::vector<SemanticTokenEntry>& out,
 }
 
 const SymbolDefinition* symbol_at_identifier_token(
-    const std::vector<SourceFile>& sources,
-    const std::vector<SymbolDefinition>& symbols,
+    const SourceFile* current,
+    const DocumentSymbols& symbols,
     const std::string& path,
     const std::optional<TokenReferences>& references,
     const nebula::frontend::Token& token, std::size_t index) {
@@ -4995,8 +4901,8 @@ const SymbolDefinition* symbol_at_identifier_token(
         return semantic;
     }
   }
-  return resolve_symbol_definition(symbols, sources, token.lexeme, path,
-                                   token.span.start.line - 1, token.span.start.col - 1);
+  return symbols.lookup(token.lexeme).resolve(current, path, token.span.start.line - 1,
+                                               token.span.start.col - 1);
 }
 
 std::optional<cli_json::Value> semantic_tokens_result_json(
@@ -5043,6 +4949,8 @@ std::optional<cli_json::Value> semantic_tokens_result_json(
       }
     }
   }
+  const DocumentSymbols index(symbols, path);
+  const auto* current = find_source_by_path(sources, path);
   SemanticTokenColumns columns(text);
   std::vector<SemanticTokenEntry> entries;
   entries.reserve(tokens.size());
@@ -5068,7 +4976,7 @@ std::optional<cli_json::Value> semantic_tokens_result_json(
       continue;
     }
 
-    if (const auto* symbol = symbol_at_identifier_token(sources, symbols, path, references, token, i)) {
+    if (const auto* symbol = symbol_at_identifier_token(current, index, path, references, token, i)) {
       switch (symbol->kind) {
       case SymbolKind::Function:
         append_semantic_token(entries,

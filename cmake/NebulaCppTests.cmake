@@ -236,6 +236,11 @@ add_test(
   COMMAND nebula-hosted-object-workspace-tests
 )
 
+add_executable(nebula-lsp-symbol-tests tests/cpp/lsp_symbols_test.cpp)
+target_include_directories(nebula-lsp-symbol-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+nebula_enable_project_warnings(nebula-lsp-symbol-tests)
+add_test(NAME nebula-lsp-symbol-tests COMMAND nebula-lsp-symbol-tests)
+
 add_executable(nebula-staged-file-tests tests/cpp/staged_file_test.cpp)
 target_include_directories(nebula-staged-file-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
 nebula_enable_project_warnings(nebula-staged-file-tests)

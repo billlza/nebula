@@ -1,0 +1,182 @@
+#pragma once
+
+#include "frontend/source.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace nebula::cli::lsp {
+
+using frontend::QualifiedName;
+using frontend::SourceFile;
+
+enum class SymbolKind : std::uint8_t { Function, Struct, Enum, EnumVariant, Ui, Local };
+
+struct SymbolDefinition {
+  std::string name;
+  std::string detail;
+  std::string package_name;
+  std::string module_name;
+  nebula::frontend::Span span;
+  nebula::frontend::Span visibility;
+  SymbolKind kind = SymbolKind::Local;
+  std::optional<QualifiedName> qualified_name;
+  std::optional<QualifiedName> owner_qualified_name;
+  std::optional<std::uint32_t> variant_index;
+  bool local = false;
+};
+
+// All pointers and string views borrow the request's completed symbol list.
+// Each group holds one spelling, with locals from the requested file only.
+class NamedSymbols {
+  friend class DocumentSymbols;
+  friend NamedSymbols named_symbols(std::span<const SymbolDefinition>, std::string_view,
+                                    std::string_view);
+  using Position = std::pair<int, int>;
+
+  static Position position(const frontend::SourcePos &point) { return {point.line, point.col}; }
+
+  struct Local {
+    const SymbolDefinition *symbol;
+    Position maximum_end;
+  };
+
+  void add(const SymbolDefinition &symbol, std::string_view path) {
+    if (!symbol.local) {
+      globals_.push_back(&symbol);
+    } else if (symbol.span.source_path == path) {
+      locals_.push_back({&symbol, position(symbol.visibility.end)});
+    }
+  }
+
+  void prepare() {
+    // Newer declarations shadow older ones only inside their visibility
+    // interval. Stable sorting preserves the first declaration on a tie.
+    if (locals_.size() < 2)
+      return;
+    std::stable_sort(locals_.begin(), locals_.end(), [](const Local &a, const Local &b) {
+      return position(a.symbol->span.start) > position(b.symbol->span.start);
+    });
+    Position end{};
+    for (auto it = locals_.rbegin(); it != locals_.rend(); ++it) {
+      end = std::max(end, it->maximum_end);
+      it->maximum_end = end;
+    }
+  }
+
+public:
+  const SymbolDefinition *qualified(const QualifiedName &name) const {
+    for (const auto *symbol : globals_) {
+      if (symbol->qualified_name == name)
+        return symbol;
+    }
+    return nullptr;
+  }
+
+  const SymbolDefinition *variant(const QualifiedName &owner,
+                                  std::optional<std::uint32_t> index) const {
+    for (const auto *symbol : globals_) {
+      if (symbol->kind != SymbolKind::EnumVariant || symbol->owner_qualified_name != owner)
+        continue;
+      if (index && symbol->variant_index && index != symbol->variant_index)
+        continue;
+      return symbol;
+    }
+    return nullptr;
+  }
+
+  const SymbolDefinition *resolve(const SourceFile *source, std::string_view path,
+                                  int line_zero_based, int column_zero_based) const {
+    const Position cursor{line_zero_based + 1, column_zero_based + 1};
+    auto it = std::lower_bound(locals_.begin(), locals_.end(), cursor,
+                               [](const Local &binding, Position point) {
+                                 return position(binding.symbol->span.start) > point;
+                               });
+    // maximum_end bounds every remaining interval, including an outer scope
+    // whose declaration precedes a nested binding that is no longer visible.
+    for (; it != locals_.end() && cursor < it->maximum_end; ++it) {
+      const auto &visible = it->symbol->visibility;
+      if (position(visible.start) <= cursor && cursor < position(visible.end))
+        return it->symbol;
+    }
+    if (globals_.empty())
+      return nullptr;
+    if (source) {
+      for (const auto *symbol : globals_) {
+        if (symbol->package_name == source->package_name &&
+            symbol->module_name == source->module_name)
+          return symbol;
+      }
+      for (const std::string_view import_name : source->resolved_imports) {
+        const auto sep = import_name.find("::");
+        if (sep == std::string_view::npos)
+          continue;
+        const SymbolDefinition *match = nullptr;
+        for (const auto *symbol : globals_) {
+          if (symbol->package_name != import_name.substr(0, sep) ||
+              symbol->module_name != import_name.substr(sep + 2))
+            continue;
+          if (match)
+            return nullptr;
+          match = symbol;
+        }
+        if (match)
+          return match;
+      }
+    }
+    for (const auto *symbol : globals_) {
+      if (symbol->span.source_path == path)
+        return symbol;
+    }
+    return globals_.size() == 1 ? globals_.front() : nullptr;
+  }
+
+private:
+  std::vector<const SymbolDefinition *> globals_;
+  std::vector<Local> locals_;
+};
+
+// A point request needs a single bucket. Full-document highlighting reuses
+// the same lookup rules after grouping every name in one pass.
+inline NamedSymbols named_symbols(std::span<const SymbolDefinition> symbols, std::string_view name,
+                                  std::string_view path = {}) {
+  NamedSymbols group;
+  for (const auto &symbol : symbols) {
+    if (symbol.name == name)
+      group.add(symbol, path);
+  }
+  group.prepare();
+  return group;
+}
+
+class DocumentSymbols {
+public:
+  DocumentSymbols(std::span<const SymbolDefinition> symbols, std::string_view path) {
+    for (const auto &symbol : symbols)
+      by_name_[symbol.name].add(symbol, path);
+    for (auto &entry : by_name_)
+      entry.second.prepare();
+  }
+
+  const NamedSymbols &lookup(std::string_view name) const {
+    const auto it = by_name_.find(name);
+    return it == by_name_.end() ? empty_ : it->second;
+  }
+
+private:
+  std::unordered_map<std::string_view, NamedSymbols> by_name_;
+  NamedSymbols empty_;
+};
+
+inline const NamedSymbols &named_symbols(const DocumentSymbols &symbols, std::string_view name) {
+  return symbols.lookup(name);
+}
+
+} // namespace nebula::cli::lsp
