@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import io
 import os
+import socket
 import sys
 import tarfile
 import tempfile
 import unittest
 from email.message import Message
 from pathlib import Path
-
 
 REGISTRY_DIR = Path(__file__).resolve().parents[2] / "tooling" / "registry"
 sys.path.insert(0, str(REGISTRY_DIR))
@@ -25,9 +25,12 @@ from registry_contract import (
     validate_package_root,
 )
 from registry_resources import (
+    IO_CHUNK_BYTES,
     RegistryArchiveError,
     RegistryLimitError,
     RegistryResourceError,
+    copy_bounded,
+    optional_content_length,
     parse_content_length,
     read_bounded,
 )
@@ -55,7 +58,84 @@ def write_package(root: Path, identity: PackageIdentity, value: str = "one") -> 
     )
 
 
+class FragmentedBuffer(io.BytesIO):
+    """A finite sink accepting at most one fragment per write."""
+
+    def __init__(self, capacity: int, fragment: int):
+        super().__init__()
+        self.capacity = capacity
+        self.fragment = fragment
+
+    def write(self, data: bytes | memoryview) -> int:
+        count = min(self.capacity - self.tell(), self.fragment)
+        return super().write(data[:count])
+
+
 class BoundedResourceTests(unittest.TestCase):
+    def test_copy_completes_short_writes_and_preserves_next_frame(self) -> None:
+        payload = bytes(range(256)) * (IO_CHUNK_BYTES // 256 + 1)
+        source = io.BytesIO(payload + b"next")
+        destination = FragmentedBuffer(len(payload), 127)
+        count = copy_bounded(
+            source, destination, maximum=len(payload), expected_length=len(payload)
+        )
+        self.assertEqual(count, len(payload))
+        self.assertEqual(destination.getvalue(), payload)
+        self.assertEqual(source.read(), b"next")
+
+    def test_copy_stops_on_zero_progress(self) -> None:
+        destination = FragmentedBuffer(5, 3)
+        with self.assertRaises(RegistryResourceError):
+            copy_bounded(io.BytesIO(b"1234567"), destination, maximum=7)
+        self.assertEqual(destination.getvalue(), b"12345")
+
+    def test_unavailable_input_is_not_end_of_stream(self) -> None:
+        reader, writer = socket.socketpair()
+        with reader, writer:
+            reader.setblocking(False)
+            with (
+                reader.makefile("rb", buffering=0) as source,
+                self.assertRaises(RegistryResourceError),
+            ):
+                read_bounded(source, maximum=4)
+            with (
+                reader.makefile("rb", buffering=0) as source,
+                self.assertRaises(RegistryResourceError),
+            ):
+                copy_bounded(source, io.BytesIO(), maximum=4)
+
+    def test_stream_limits_are_checked_before_reading(self) -> None:
+        for maximum, expected in ((-2, None), (3, -1), (3, 4)):
+            with self.subTest(maximum=maximum, expected=expected):
+                source = io.BytesIO(b"1234next")
+                destination = io.BytesIO()
+                with self.assertRaises(RegistryResourceError):
+                    copy_bounded(
+                        source, destination, maximum=maximum, expected_length=expected
+                    )
+                self.assertEqual((source.tell(), destination.getvalue()), (0, b""))
+                with self.assertRaises(RegistryResourceError):
+                    read_bounded(source, maximum=maximum, expected_length=expected)
+                self.assertEqual(source.tell(), 0)
+
+    def test_unframed_stream_stops_at_the_first_excess_byte(self) -> None:
+        source = io.BytesIO(b"12345next")
+        with self.assertRaises(RegistryLimitError):
+            copy_bounded(source, io.BytesIO(), maximum=4)
+        self.assertEqual(source.read(), b"next")
+        with self.assertRaises(RegistryResourceError):
+            read_bounded(io.BytesIO(b"12345"), maximum=6, expected_length=4)
+
+    def test_content_length_exceeds_python_integer_conversion_limit(self) -> None:
+        for parse in (parse_content_length, optional_content_length):
+            with self.subTest(parser=parse.__name__):
+                headers = Message()
+                headers.add_header("Content-Length", "0" * 5000 + "4")
+                self.assertEqual(parse(headers, maximum=4), 4)
+                headers.replace_header("Content-Length", "9" * 5000)
+                with self.assertRaises(RegistryLimitError):
+                    parse(headers, maximum=4)
+
     def test_bounded_read_and_content_length_are_strict(self) -> None:
         with self.assertRaises(RegistryLimitError):
             read_bounded(io.BytesIO(b"12345"), maximum=4)
