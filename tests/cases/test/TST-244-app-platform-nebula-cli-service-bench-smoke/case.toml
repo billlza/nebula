@@ -3,6 +3,64 @@ suite = "test"
 
 [[steps]]
 kind = "shell"
-run = "python3 - <<'PY'\nimport json\nimport os\nimport subprocess\nfrom pathlib import Path\n\nrepo_root = Path(os.environ['NEBULA_REPO_ROOT'])\nout_path = Path('work/app_platform_nebula_cli_service.json')\nout_path.parent.mkdir(parents=True, exist_ok=True)\nresult = subprocess.run([\n    'python3',\n    str(repo_root / 'scripts' / 'app_platform_bench.py'),\n    'run-nebula',\n    '--binary',\n    os.environ['NEBULA_BINARY'],\n    '--workload',\n    'cli_cold_start',\n    '--workload',\n    'service_json_db_crud',\n    '--json-out',\n    str(out_path),\n], capture_output=True, text=True, check=False)\nprint(result.stdout, end='')\nprint(result.stderr, end='')\nif result.returncode != 0:\n    raise SystemExit(result.returncode)\npayload = json.loads(out_path.read_text(encoding='utf-8'))\nif payload.get('kind') != 'app_platform_nebula_results':\n    raise SystemExit(f'unexpected payload kind: {payload!r}')\nresults = {item['workload']: item for item in payload.get('results', [])}\nfor workload in ('cli_cold_start', 'service_json_db_crud'):\n    if workload not in results:\n        raise SystemExit(f'missing workload result: {payload!r}')\n    item = results[workload]\n    if item.get('status') != 'ok':\n        raise SystemExit(f'workload did not run successfully: {item!r}')\n    if item.get('benchmark_name') != f'bench_{workload}':\n        raise SystemExit(f'wrong benchmark selected: {item!r}')\n    metrics = item.get('metrics', {})\n    if 'mean_ms' not in metrics or 'throughput_ops_s' not in metrics:\n        raise SystemExit(f'workload metrics missing expected fields: {item!r}')\n    if abs(metrics['mean_ms'] * metrics['throughput_ops_s'] - 1000) > 0.01:\n        raise SystemExit(f'unexpected calls per iteration: {metrics!r}')\nprint('app-platform-nebula-cli-service-bench-ok')\nPY"
+run = '''
+python3 - <<'PY'
+import json
+import os
+import subprocess
+from pathlib import Path
+
+repo_root = Path(os.environ['NEBULA_REPO_ROOT'])
+out_path = Path('work/app_platform_nebula_cli_service.json')
+out_path.parent.mkdir(parents=True, exist_ok=True)
+result = subprocess.run([
+    'python3',
+    str(repo_root / 'scripts' / 'app_platform_bench.py'),
+    'run-nebula',
+    '--binary',
+    os.environ['NEBULA_BINARY'],
+    '--workload',
+    'cli_cold_start',
+    '--workload',
+    'service_json_db_crud',
+    '--json-out',
+    str(out_path),
+], capture_output=True, text=True, check=False)
+print(result.stdout, end='')
+print(result.stderr, end='')
+if result.returncode != 0:
+    raise SystemExit(result.returncode)
+payload = json.loads(out_path.read_text(encoding='utf-8'))
+if payload.get('kind') != 'app_platform_nebula_results':
+    raise SystemExit(f'unexpected payload kind: {payload!r}')
+results = {item['workload']: item for item in payload.get('results', [])}
+for workload in ('cli_cold_start', 'service_json_db_crud'):
+    if workload not in results:
+        raise SystemExit(f'missing workload result: {payload!r}')
+    item = results[workload]
+    if item.get('status') != 'ok':
+        raise SystemExit(f'workload did not run successfully: {item!r}')
+    if item.get('benchmark_name') != f'bench_{workload}':
+        raise SystemExit(f'wrong benchmark selected: {item!r}')
+    metrics = item.get('metrics', {})
+    if 'mean_ms' not in metrics or 'throughput_ops_s' not in metrics:
+        raise SystemExit(f'workload metrics missing expected fields: {item!r}')
+    if abs(metrics['mean_ms'] * metrics['throughput_ops_s'] - 1000) > 0.01:
+        raise SystemExit(f'unexpected calls per iteration: {metrics!r}')
+# A runner must fail visibly when it cannot acquire a private database directory.
+blocked = Path("work/not-a-directory").resolve()
+blocked.write_bytes(b"retain fixture")
+driver = repo_root / "build/app_platform_bench/service_json_db_crud/generated_cpp/main_bench.out"
+probe = subprocess.run(
+    [str(driver)], env=dict(os.environ, TMPDIR=str(blocked), TMP=str(blocked), TEMP=str(blocked)),
+    capture_output=True, text=True, timeout=30, check=False,
+)
+if probe.returncode == 0 or "cannot create database fixture" not in probe.stderr:
+    raise SystemExit(f"invalid temporary directory was not reported: {probe!r}")
+if "NEBULA_BENCH" in probe.stdout + probe.stderr or blocked.read_bytes() != b"retain fixture":
+    raise SystemExit("failed database setup changed its parent or published measurements")
+print('app-platform-nebula-cli-service-bench-ok')
+PY
+'''
 expect_rc = 0
 expect_stdout_contains = ["app-platform-nebula-cli-service-bench-ok"]

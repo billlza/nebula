@@ -1,23 +1,17 @@
 #pragma once
 
+#include "../../../database_fixture.hpp"
 #include "bench.hpp"
 
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
-#include <filesystem>
 #include <optional>
 #include <sqlite3.h>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#if defined(_WIN32)
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
 
 namespace app_platform_cpp::service_json_db_crud {
 
@@ -194,32 +188,9 @@ class Statement {
   sqlite3_stmt* stmt_ = nullptr;
 };
 
-inline std::filesystem::path db_path() {
-#if defined(_WIN32)
-  const int pid = _getpid();
-#else
-  const int pid = getpid();
-#endif
-  return std::filesystem::temp_directory_path() /
-         ("nebula-app-platform-service-json-db-crud-cpp-" + std::to_string(pid) + ".sqlite");
-}
-
-inline void ignore_remove(const std::filesystem::path& path) {
-  std::error_code error;
-  std::filesystem::remove(path, error);
-}
-
-inline void cleanup_db_files() {
-  const std::filesystem::path path = db_path();
-  ignore_remove(path);
-  ignore_remove(std::filesystem::path(path.string() + "-wal"));
-  ignore_remove(std::filesystem::path(path.string() + "-shm"));
-}
-
 inline SqliteDb open_catalog() {
-  cleanup_db_files();
   sqlite3* raw = nullptr;
-  const std::string path = db_path().string();
+  const std::string path = app_platform::database_path().string();
   const int rc =
       sqlite3_open_v2(path.c_str(), &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
   if (rc != SQLITE_OK) {
@@ -845,12 +816,11 @@ inline std::uint64_t run_catalog_lifecycle(SqliteDb& db,
 
 inline std::uint64_t run_workload_once() {
   std::uint64_t checksum = 0;
-  cleanup_db_files();
   {
     SqliteDb db = open_catalog();
     checksum = run_catalog_lifecycle(db, "control-plane", "prod", "feature-flag");
   }
-  cleanup_db_files();
+  app_platform::remove_closed_database();
   return checksum;
 }
 

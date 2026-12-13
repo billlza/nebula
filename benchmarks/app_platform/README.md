@@ -105,6 +105,10 @@ pure Nebula runtime behavior.
   baseline plus single-file STL app-core/UI IR baselines, not Qt/asio/beast/renderer parity
 - the backend CRUD C++ reference uses SQLite `FULLMUTEX` so the comparison keeps the same
   thread-safety posture as Nebula's default SQLite data plane
+- both CRUD runners allocate a private temporary directory per process. They close and
+  remove the on-disk database after each iteration. A setup or cleanup error fails the run.
+  The SQLite settings are implementation-specific: Nebula requests WAL and NORMAL, while
+  the reference uses the linked SQLite library's default journal and sync settings.
 - thin-host timed workloads validate canonical event/snapshot wire text in the timed loop, matching
   the C++ reference lane; broader malformed/schema-mismatch parsing remains covered by bridge
   contract tests rather than repeated inside the microbenchmark

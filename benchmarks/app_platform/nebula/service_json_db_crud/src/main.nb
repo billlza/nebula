@@ -4,7 +4,6 @@ import core::validate
 import db_sqlite::sqlite
 import service::context
 import std::bytes
-import std::fs
 import std::http
 import std::http_json
 import std::json
@@ -22,23 +21,8 @@ fn config_history_pattern() -> String {
   return "/v1/configs/:project/:environment/:key/history"
 }
 
-fn bench_db_path() -> String {
-  return "/tmp/nebula-app-platform-service-json-db-crud.sqlite"
-}
-
-fn ignore_remove(path: String) -> Void {
-  match remove_file(path) {
-    Ok(_) => {}
-    Err(_) => {}
-  }
-}
-
-fn cleanup_db_files() -> Void {
-  let db_path = bench_db_path()
-  ignore_remove(db_path)
-  ignore_remove(text_concat(db_path, "-wal"))
-  ignore_remove(text_concat(db_path, "-shm"))
-}
+extern fn bench_db_path() -> String
+extern fn cleanup_db_files() -> Void
 
 fn create_entries_sql() -> String {
   return "CREATE TABLE IF NOT EXISTS config_entries (project TEXT NOT NULL, environment TEXT NOT NULL, key TEXT NOT NULL, description TEXT NOT NULL, kind TEXT NOT NULL, string_value TEXT NOT NULL, bool_value INTEGER NOT NULL, int_value INTEGER NOT NULL, revision_id INTEGER NOT NULL, updated_by TEXT NOT NULL, updated_unix_ms INTEGER NOT NULL, PRIMARY KEY (project, environment, key))"
@@ -149,7 +133,6 @@ fn benchmark_context() -> RequestContext {
 }
 
 fn open_catalog() -> Result<Connection, String> {
-  cleanup_db_files()
   let conn = open(bench_db_path())?
   conn.execute0(create_entries_sql())?
   conn.execute0(create_revisions_sql())?
@@ -783,10 +766,10 @@ fn run_catalog_lifecycle(conn: Connection,
 fn run_service_json_db_crud() -> Result<Bool, String> {
   let conn = open_catalog()?
   let ctx = benchmark_context()
-  run_catalog_lifecycle(conn, ctx, "control-plane", "prod", "feature-flag")?
+  let outcome = run_catalog_lifecycle(conn, ctx, "control-plane", "prod", "feature-flag")
   conn.close()?
   cleanup_db_files()
-  return Ok(true)
+  return outcome
 }
 
 @bench

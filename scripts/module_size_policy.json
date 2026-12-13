@@ -26,11 +26,11 @@
     },
     {
       "path": "benchmarks/app_platform/nebula/service_json_db_crud/src/main.nb",
-      "maximum_logical_lines": 720
+      "maximum_logical_lines": 705
     },
     {
       "path": "benchmarks/app_platform/reference/cpp/common/service_json_db_crud_model.hpp",
-      "maximum_logical_lines": 767
+      "maximum_logical_lines": 741
     },
     {
       "path": "benchmarks/app_platform/reference/cpp/common/ui_model.hpp",
