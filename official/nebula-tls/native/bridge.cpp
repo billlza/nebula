@@ -1267,63 +1267,19 @@ Future<Result<HttpClientResponse, std::string>> tls_read_http_response_async(
     co_return err_result<HttpClientResponse>(protocol_error);
   }
 
-  std::string buffer;
-  buffer.reserve(std::min<std::size_t>(static_cast<std::size_t>(max_header_bytes) +
-                                           static_cast<std::size_t>(max_body_bytes),
-                                       16384));
-
+  nebula::rt::HttpClientResponseReader reader(static_cast<std::size_t>(max_header_bytes),
+                                              static_cast<std::size_t>(max_body_bytes), request_method);
   while (true) {
-    auto parsed = nebula::rt::try_read_http_client_response_from_buffer(buffer,
-                                                                        false,
-                                                                        static_cast<std::size_t>(max_header_bytes),
-                                                                        static_cast<std::size_t>(max_body_bytes),
-                                                                        request_method);
-    if (result_is_err(parsed)) {
-      co_return err_result<HttpClientResponse>(
-          result_err_move(parsed));
-    }
-    auto parsed_result =
-        result_ok_move(parsed);
-    if (parsed_result.action == nebula::rt::HttpClientResponseReadAction::ReturnResponse) {
-      co_return nebula::rt::ok_result(std::move(parsed_result.response));
-    }
-    if (parsed_result.action == nebula::rt::HttpClientResponseReadAction::SkipInterim) {
-      buffer.erase(0, parsed_result.consume_prefix);
-      continue;
-    }
-
     char chunk[4096];
     const int rc =
         mbedtls_ssl_read(&self.state->ssl, reinterpret_cast<unsigned char*>(chunk), sizeof(chunk));
-    if (rc > 0) {
-      buffer.append(chunk, static_cast<std::size_t>(rc));
+    if (rc >= 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+      const auto bytes = rc > 0 ? std::string_view(chunk, static_cast<std::size_t>(rc)) : std::string_view{};
+      auto parsed = reader.consume(bytes, rc <= 0);
+      if (result_is_err(parsed)) co_return err_result<HttpClientResponse>(result_err_move(parsed));
+      auto& ready = nebula::rt::result_ok_ref(parsed);
+      if (ready) co_return nebula::rt::ok_result(std::move(*ready));
       continue;
-    }
-    if (rc == 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
-      while (true) {
-        auto final = nebula::rt::try_read_http_client_response_from_buffer(buffer,
-                                                                           true,
-                                                                           static_cast<std::size_t>(max_header_bytes),
-                                                                           static_cast<std::size_t>(max_body_bytes),
-                                                                           request_method);
-        if (result_is_err(final)) {
-          co_return err_result<HttpClientResponse>(
-              result_err_move(final));
-        }
-        auto final_result =
-            result_ok_move(final);
-        if (final_result.action == nebula::rt::HttpClientResponseReadAction::ReturnResponse) {
-          co_return nebula::rt::ok_result(std::move(final_result.response));
-        }
-        if (final_result.action == nebula::rt::HttpClientResponseReadAction::SkipInterim) {
-          buffer.erase(0, final_result.consume_prefix);
-          if (buffer.empty()) {
-            co_return err_result<HttpClientResponse>("unexpected EOF after interim HTTP response");
-          }
-          continue;
-        }
-        co_return err_result<HttpClientResponse>("unexpected EOF while reading HTTP response");
-      }
     }
     if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
       co_await IoAwaitable{self.state->handle->fd, Reactor::Interest::Read};

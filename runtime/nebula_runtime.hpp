@@ -4447,7 +4447,7 @@ inline Result<std::vector<std::string>, std::string> parse_http_transfer_codings
     if (line_end == std::string_view::npos) break;
     cursor = line_end + 2;
   }
-  return ok_result(codings);
+  return ok_result(std::move(codings));
 }
 
 inline Result<std::vector<std::string>, std::string> parse_http_connection_tokens(std::string_view headers) {
@@ -4478,7 +4478,7 @@ inline Result<std::vector<std::string>, std::string> parse_http_connection_token
     if (line_end == std::string_view::npos) break;
     cursor = line_end + 2;
   }
-  return ok_result(tokens);
+  return ok_result(std::move(tokens));
 }
 
 // Advance past each examined line. The returned view is valid while the
@@ -5220,6 +5220,8 @@ struct HttpChunkedDecodeState {
   std::size_t cursor = 0;
   std::size_t current_chunk_size = 0;
   std::string decoded_body;
+  std::size_t line_scanned = 0;
+  std::size_t trailer_bytes = 0;
 };
 
 enum class HttpClientResponseReadAction {
@@ -5499,7 +5501,7 @@ inline Result<HttpClientResponseHead, std::string> parse_http_client_response_he
       (request_method.has_value() && http_method_is_head(*request_method))) {
     out.body_mode = HttpClientBodyMode::NoBody;
     out.content_length = 0;
-    return ok_result(out);
+    return ok_result(std::move(out));
   }
 
   if (!transfer_codings.empty()) {
@@ -5515,7 +5517,7 @@ inline Result<HttpClientResponseHead, std::string> parse_http_client_response_he
       out.body_mode = HttpClientBodyMode::UntilEof;
     }
   }
-  return ok_result(out);
+  return ok_result(std::move(out));
 }
 
 inline Result<std::size_t, std::string> parse_http_chunk_size_token(std::string_view size_text) {
@@ -5537,11 +5539,27 @@ inline Result<std::size_t, std::string> parse_http_chunk_size_token(std::string_
 inline Result<HttpChunkedDecodeProgress, std::string> advance_http_chunked_body_decode(
     HttpChunkedDecodeState& state,
     std::string_view wire_body,
-    std::size_t max_body_bytes) {
+    std::size_t max_body_bytes,
+    std::size_t max_header_bytes = std::numeric_limits<std::size_t>::max()) {
+  using Progress = HttpChunkedDecodeProgress;
+  if (state.cursor > wire_body.size() || state.line_scanned > wire_body.size() - state.cursor) {
+    return err_result<Progress>("HTTP chunk decoder lost its input prefix");
+  }
+  auto line_end_from_cursor = [&] {
+    const auto end = wire_body.find("\r\n", state.cursor + state.line_scanned);
+    const auto available = wire_body.size() - state.cursor;
+    // Leave a possible final CR for the next call.
+    state.line_scanned = end == std::string_view::npos && available ? available - 1 : 0;
+    return end;
+  };
   while (true) {
     switch (state.phase) {
     case HttpChunkedDecodePhase::SizeLine: {
-      const std::size_t line_end = wire_body.find("\r\n", state.cursor);
+      const auto line_end = line_end_from_cursor();
+      const auto limit = line_end == std::string_view::npos ? wire_body.size() : line_end + 2;
+      if (limit - state.cursor > max_header_bytes) {
+        return err_result<Progress>("HTTP chunk header exceeds configured limit");
+      }
       if (line_end == std::string_view::npos) {
         return ok_result(HttpChunkedDecodeProgress{});
       }
@@ -5565,16 +5583,17 @@ inline Result<HttpChunkedDecodeProgress, std::string> advance_http_chunked_body_
                                                   : HttpChunkedDecodePhase::Data;
       break;
     }
-    case HttpChunkedDecodePhase::Data:
-      if (wire_body.size() < state.cursor + state.current_chunk_size) {
-        return ok_result(HttpChunkedDecodeProgress{});
-      }
-      state.decoded_body.append(wire_body.substr(state.cursor, state.current_chunk_size));
-      state.cursor += state.current_chunk_size;
+    case HttpChunkedDecodePhase::Data: {
+      const auto available = std::min(state.current_chunk_size, wire_body.size() - state.cursor);
+      state.decoded_body.append(wire_body.substr(state.cursor, available));
+      state.cursor += available;
+      state.current_chunk_size -= available;
+      if (state.current_chunk_size != 0) return ok_result(Progress{});
       state.phase = HttpChunkedDecodePhase::DataCrlf;
       break;
+    }
     case HttpChunkedDecodePhase::DataCrlf:
-      if (wire_body.size() < state.cursor + 2) {
+      if (wire_body.size() - state.cursor < 2) {
         return ok_result(HttpChunkedDecodeProgress{});
       }
       if (wire_body.substr(state.cursor, 2) != "\r\n") {
@@ -5585,11 +5604,16 @@ inline Result<HttpChunkedDecodeProgress, std::string> advance_http_chunked_body_
       state.phase = HttpChunkedDecodePhase::SizeLine;
       break;
     case HttpChunkedDecodePhase::Trailers: {
-      const std::size_t trailer_end = wire_body.find("\r\n", state.cursor);
+      const auto trailer_end = line_end_from_cursor();
+      const auto limit = trailer_end == std::string_view::npos ? wire_body.size() : trailer_end + 2;
+      if (state.trailer_bytes > max_header_bytes || limit - state.cursor > max_header_bytes - state.trailer_bytes) {
+        return err_result<Progress>("HTTP trailers exceed configured limit");
+      }
       if (trailer_end == std::string_view::npos) {
         return ok_result(HttpChunkedDecodeProgress{});
       }
       const std::string_view trailer = wire_body.substr(state.cursor, trailer_end - state.cursor);
+      state.trailer_bytes += trailer_end + 2 - state.cursor;
       state.cursor = trailer_end + 2;
       if (trailer.empty()) {
         HttpChunkedDecodeProgress out;
@@ -5650,136 +5674,163 @@ inline Result<HttpClientResponse, std::string> build_http_client_response(
   });
 }
 
+struct HttpClientResponseProgress {
+  std::size_t header_search_from = 0;
+  std::size_t body_offset = 0;
+  std::optional<HttpClientResponseHead> head;
+  HttpChunkedDecodeState chunks;
+};
+
+template <typename Buffer>
+  requires std::is_same_v<std::remove_const_t<Buffer>, std::string>
+inline Result<HttpClientResponseReadResult, std::string> advance_http_client_response(
+    HttpClientResponseProgress& progress,
+    Buffer& storage,
+    bool eof,
+    std::size_t max_header_bytes,
+    std::size_t max_body_bytes,
+    const std::optional<HttpMethod>& request_method) {
+  using Step = HttpClientResponseReadResult;
+  const std::string_view buffer = storage;
+  if (!progress.head) {
+    const auto end = buffer.find("\r\n\r\n", progress.header_search_from);
+    if (end == std::string_view::npos) {
+      if (buffer.size() > max_header_bytes) return err_result<Step>("HTTP headers exceed configured limit");
+      if (eof) return err_result<Step>("unexpected EOF while reading HTTP response");
+      // A separator may start up to three bytes before the next fragment.
+      progress.header_search_from = buffer.size() > 3 ? buffer.size() - 3 : 0;
+      return ok_result(Step{});
+    }
+    progress.body_offset = end + 4;
+    if (progress.body_offset > max_header_bytes) return err_result<Step>("HTTP headers exceed configured limit");
+    auto parsed = parse_http_client_response_head(buffer.substr(0, end), max_body_bytes, request_method);
+    if (result_is_err(parsed)) return err_result<Step>(result_err_move(parsed));
+    progress.head = result_ok_move(parsed);
+    if (progress.head->status == 101) return err_result<Step>("HTTP upgrade responses are unsupported");
+    if (http_response_status_is_informational(progress.head->status)) {
+      Step out;
+      out.action = HttpClientResponseReadAction::SkipInterim;
+      out.consume_prefix = progress.body_offset;
+      return ok_result(std::move(out));
+    }
+  }
+
+  const auto body = buffer.substr(progress.body_offset);
+  auto& head = *progress.head;
+  auto complete = [&](auto data) -> Result<Step, std::string> {
+    auto response = build_http_client_response(std::move(head), std::move(data), max_body_bytes);
+    if (result_is_err(response)) return err_result<Step>(result_err_move(response));
+    Step out;
+    out.action = HttpClientResponseReadAction::ReturnResponse;
+    out.response = result_ok_move(response);
+    return ok_result(std::move(out));
+  };
+
+  auto complete_text = [&](std::size_t length) {
+    // The streaming reader owns its receive storage. Once the header has
+    // been removed, the response can take the entire contiguous body.
+    if constexpr (!std::is_const_v<Buffer>) {
+      if (progress.body_offset == 0) {
+        storage.resize(length);
+        return complete(std::move(storage));
+      }
+    }
+    return complete(body.substr(0, length));
+  };
+
+  switch (head.body_mode) {
+  case HttpClientBodyMode::NoBody:
+    return complete(std::string_view{});
+  case HttpClientBodyMode::ContentLength:
+    if (body.size() >= head.content_length) return complete_text(head.content_length);
+    break;
+  case HttpClientBodyMode::Chunked: {
+    auto decoded = advance_http_chunked_body_decode(progress.chunks, body, max_body_bytes, max_header_bytes);
+    if (result_is_err(decoded)) return err_result<Step>(result_err_move(decoded));
+    if (result_ok_ref(decoded).action == HttpChunkedDecodeAction::Complete) {
+      return complete(std::move(progress.chunks.decoded_body));
+    }
+    break;
+  }
+  case HttpClientBodyMode::UntilEof:
+    if (body.size() > max_body_bytes) return err_result<Step>("HTTP response body exceeds configured limit");
+    if (eof) return complete_text(body.size());
+    break;
+  }
+  if (eof) return err_result<Step>("unexpected EOF while reading HTTP response");
+  return ok_result(Step{});
+}
+
+// Preserve the one-buffer API for native callers that manage the input themselves.
 inline Result<HttpClientResponseReadResult, std::string> try_read_http_client_response_from_buffer(
     const std::string& buffer,
     bool eof,
     std::size_t max_header_bytes,
     std::size_t max_body_bytes,
     const std::optional<HttpMethod>& request_method) {
-  const std::size_t header_end = buffer.find("\r\n\r\n");
-  if (header_end == std::string::npos) {
-    if (buffer.size() > max_header_bytes) {
-      return err_result<HttpClientResponseReadResult>("HTTP headers exceed configured limit");
-    }
-    if (eof) {
-      return err_result<HttpClientResponseReadResult>("unexpected EOF while reading HTTP response");
-    }
-    return ok_result(HttpClientResponseReadResult{});
+  HttpClientResponseProgress progress;
+  auto result = advance_http_client_response(progress, buffer, eof, max_header_bytes, max_body_bytes, request_method);
+  if (result.ok && result_ok_ref(result).action == HttpClientResponseReadAction::NeedMoreData) {
+    result_ok_ref(result).body_offset = progress.body_offset;
+    result_ok_ref(result).head = std::move(progress.head);
   }
-  if (header_end + 4 > max_header_bytes) {
-    return err_result<HttpClientResponseReadResult>("HTTP headers exceed configured limit");
-  }
-
-  const std::string_view buffer_view = buffer;
-  const std::string_view response_head = buffer_view.substr(0, header_end);
-  auto head = parse_http_client_response_head(response_head, max_body_bytes, request_method);
-  if (result_is_err(head)) {
-    return err_result<HttpClientResponseReadResult>(
-        result_err_move(head));
-  }
-  HttpClientResponseHead parsed_head =
-      result_ok_move(head);
-  const std::size_t body_offset = header_end + 4;
-  const std::string_view wire_body = buffer_view.substr(body_offset);
-
-  if (parsed_head.status == 101) {
-    return err_result<HttpClientResponseReadResult>("HTTP upgrade responses are unsupported");
-  }
-  if (parsed_head.body_mode == HttpClientBodyMode::NoBody) {
-    if (http_response_status_is_informational(parsed_head.status)) {
-      HttpClientResponseReadResult out;
-      out.action = HttpClientResponseReadAction::SkipInterim;
-      out.consume_prefix = body_offset;
-      return ok_result(out);
-    }
-    auto response = build_http_client_response(std::move(parsed_head), std::string_view{}, max_body_bytes);
-    if (result_is_err(response)) {
-      return err_result<HttpClientResponseReadResult>(
-          result_err_move(response));
-    }
-    HttpClientResponseReadResult out;
-    out.action = HttpClientResponseReadAction::ReturnResponse;
-    out.response = result_ok_move(response);
-    return ok_result(out);
-  }
-
-  if (parsed_head.body_mode == HttpClientBodyMode::ContentLength) {
-    const std::size_t expected_total = body_offset + parsed_head.content_length;
-    if (buffer.size() >= expected_total) {
-      const std::size_t content_length = parsed_head.content_length;
-      auto response = build_http_client_response(std::move(parsed_head),
-                                                 wire_body.substr(0, content_length),
-                                                 max_body_bytes);
-      if (result_is_err(response)) {
-        return err_result<HttpClientResponseReadResult>(
-            result_err_move(response));
-      }
-      HttpClientResponseReadResult out;
-      out.action = HttpClientResponseReadAction::ReturnResponse;
-      out.response = result_ok_move(response);
-      return ok_result(out);
-    }
-    if (eof) {
-      return err_result<HttpClientResponseReadResult>("unexpected EOF while reading HTTP response");
-    }
-    HttpClientResponseReadResult out;
-    out.body_offset = body_offset;
-    out.head = std::move(parsed_head);
-    return ok_result(out);
-  }
-
-  if (parsed_head.body_mode == HttpClientBodyMode::Chunked) {
-    auto decoded = try_decode_http_chunked_body(wire_body, max_body_bytes);
-    if (result_is_err(decoded)) {
-      return err_result<HttpClientResponseReadResult>(
-          result_err_move(decoded));
-    }
-    const auto maybe_decoded =
-        result_ok_move(decoded);
-    if (maybe_decoded.has_value()) {
-      auto response =
-          build_http_client_response(std::move(parsed_head), std::move(maybe_decoded->decoded_body), max_body_bytes);
-      if (result_is_err(response)) {
-        return err_result<HttpClientResponseReadResult>(
-            result_err_move(response));
-      }
-      HttpClientResponseReadResult out;
-      out.action = HttpClientResponseReadAction::ReturnResponse;
-      out.response = result_ok_move(response);
-      return ok_result(out);
-    }
-    if (eof) {
-      return err_result<HttpClientResponseReadResult>("unexpected EOF while reading HTTP response");
-    }
-    HttpClientResponseReadResult out;
-    out.body_offset = body_offset;
-    out.head = std::move(parsed_head);
-    return ok_result(out);
-  }
-
-  if (parsed_head.body_mode == HttpClientBodyMode::UntilEof) {
-    if (wire_body.size() > max_body_bytes) {
-      return err_result<HttpClientResponseReadResult>("HTTP response body exceeds configured limit");
-    }
-    if (!eof) {
-      HttpClientResponseReadResult out;
-      out.body_offset = body_offset;
-      out.head = std::move(parsed_head);
-      return ok_result(out);
-    }
-    auto response = build_http_client_response(std::move(parsed_head), wire_body, max_body_bytes);
-    if (result_is_err(response)) {
-      return err_result<HttpClientResponseReadResult>(
-          result_err_move(response));
-    }
-    HttpClientResponseReadResult out;
-    out.action = HttpClientResponseReadAction::ReturnResponse;
-    out.response = result_ok_move(response);
-    return ok_result(out);
-  }
-
-  return ok_result(HttpClientResponseReadResult{});
+  return result;
 }
+
+// One reader per HTTP/1 response. Both transports supply already-read bytes and
+// explicit EOF. No view into a receive buffer survives a call to consume().
+class HttpClientResponseReader {
+public:
+  HttpClientResponseReader(std::size_t max_header_bytes, std::size_t max_body_bytes,
+                           std::optional<HttpMethod> request_method)
+      : max_header_bytes_(max_header_bytes), max_body_bytes_(max_body_bytes),
+        request_method_(std::move(request_method)) {}
+
+  using Response = std::optional<HttpClientResponse>;
+  Result<Response, std::string> consume(std::string_view bytes, bool eof) {
+    if (finished_) return err_result<Response>("HTTP response reader already finished");
+    if (!bytes.empty()) pending_.append(bytes);
+    while (true) {
+      auto step = advance_http_client_response(progress_, pending_, eof, max_header_bytes_,
+                                               max_body_bytes_, request_method_);
+      if (result_is_err(step)) {
+        finished_ = true;
+        return err_result<Response>(result_err_move(step));
+      }
+      auto& value = result_ok_ref(step);
+      if (value.action == HttpClientResponseReadAction::ReturnResponse) {
+        finished_ = true;
+        return ok_result(Response{std::move(value.response)});
+      }
+      if (value.action == HttpClientResponseReadAction::SkipInterim) {
+        pending_.erase(0, value.consume_prefix);
+        progress_ = {};
+        if (eof && pending_.empty()) {
+          finished_ = true;
+          return err_result<Response>("unexpected EOF after interim HTTP response");
+        }
+        continue;
+      }
+      // Only unconsumed bytes need to be available on the next read. The
+      // decoder owns complete and partial chunk data and uses relative offsets.
+      const auto consumed = progress_.body_offset + progress_.chunks.cursor;
+      if (consumed != 0) {
+        pending_.erase(0, consumed);
+        progress_.body_offset = 0;
+        progress_.chunks.cursor = 0;
+      }
+      return ok_result(Response{});
+    }
+  }
+
+private:
+  std::size_t max_header_bytes_;
+  std::size_t max_body_bytes_;
+  std::optional<HttpMethod> request_method_;
+  HttpClientResponseProgress progress_;
+  std::string pending_;
+  bool finished_ = false;
+};
 
 inline std::string build_http_response_message(const HttpResponse& response, bool close_connection) {
   std::ostringstream out;
@@ -5912,159 +5963,21 @@ inline Future<Result<HttpClientResponse, std::string>> http_read_response_with_c
     co_return err_result<HttpClientResponse>("HTTP limits must be positive");
   }
 
-  std::string buffer;
-  buffer.reserve(std::min<std::size_t>(static_cast<std::size_t>(max_header_bytes) +
-                                           static_cast<std::size_t>(max_body_bytes),
-                                       16384));
-  std::optional<HttpClientResponseHead> active_head;
-  std::size_t active_body_offset = 0;
-  std::optional<HttpChunkedDecodeState> active_chunked_state;
-
+  HttpClientResponseReader reader(static_cast<std::size_t>(max_header_bytes),
+                                  static_cast<std::size_t>(max_body_bytes), request_method);
   while (true) {
-    if (active_head.has_value()) {
-      const std::string_view wire_body = std::string_view(buffer).substr(active_body_offset);
-      if (active_head->body_mode == HttpClientBodyMode::ContentLength) {
-        const std::size_t content_length = active_head->content_length;
-        if (buffer.size() >= active_body_offset + content_length) {
-          auto response =
-              build_http_client_response(std::move(*active_head), wire_body.substr(0, content_length),
-                                         static_cast<std::size_t>(max_body_bytes));
-          if (result_is_err(response)) {
-            co_return err_result<HttpClientResponse>(
-                result_err_move(response));
-          }
-          co_return ok_result(
-              result_ok_move(response));
-        }
-      } else if (active_head->body_mode == HttpClientBodyMode::Chunked) {
-        if (!active_chunked_state.has_value()) active_chunked_state.emplace();
-        auto advanced = advance_http_chunked_body_decode(*active_chunked_state,
-                                                         wire_body,
-                                                         static_cast<std::size_t>(max_body_bytes));
-        if (result_is_err(advanced)) {
-          co_return err_result<HttpClientResponse>(
-              result_err_move(advanced));
-        }
-        const auto progress =
-            result_ok_move(advanced);
-        if (progress.action == HttpChunkedDecodeAction::Complete) {
-          auto response = build_http_client_response(std::move(*active_head),
-                                                     std::move(active_chunked_state->decoded_body),
-                                                     static_cast<std::size_t>(max_body_bytes));
-          if (result_is_err(response)) {
-            co_return err_result<HttpClientResponse>(
-                result_err_move(response));
-          }
-          co_return ok_result(
-              result_ok_move(response));
-        }
-      }
-    } else {
-      auto parsed = try_read_http_client_response_from_buffer(buffer,
-                                                              false,
-                                                              static_cast<std::size_t>(max_header_bytes),
-                                                              static_cast<std::size_t>(max_body_bytes),
-                                                              request_method);
-      if (result_is_err(parsed)) {
-        co_return err_result<HttpClientResponse>(
-            result_err_move(parsed));
-      }
-      auto parsed_result =
-          result_ok_move(parsed);
-      if (parsed_result.action == HttpClientResponseReadAction::ReturnResponse) {
-        co_return ok_result(std::move(parsed_result.response));
-      }
-      if (parsed_result.action == HttpClientResponseReadAction::SkipInterim) {
-        buffer.erase(0, parsed_result.consume_prefix);
-        active_head.reset();
-        active_chunked_state.reset();
-        active_body_offset = 0;
-        continue;
-      }
-      if (parsed_result.head.has_value()) {
-        active_body_offset = parsed_result.body_offset;
-        active_chunked_state.reset();
-        if (parsed_result.head->body_mode == HttpClientBodyMode::Chunked) {
-          active_chunked_state.emplace();
-        }
-        active_head = std::move(parsed_result.head);
-        continue;
-      }
-    }
-
     char chunk[4096];
 #if defined(_WIN32)
     const int rc = recv(handle->fd, chunk, static_cast<int>(sizeof(chunk)), 0);
 #else
     const ssize_t rc = recv(handle->fd, chunk, sizeof(chunk), 0);
 #endif
-    if (rc > 0) {
-      buffer.append(chunk, static_cast<std::size_t>(rc));
+    if (rc >= 0) {
+      auto parsed = reader.consume(std::string_view(chunk, static_cast<std::size_t>(rc)), rc == 0);
+      if (result_is_err(parsed)) co_return err_result<HttpClientResponse>(result_err_move(parsed));
+      auto& ready = result_ok_ref(parsed);
+      if (ready) co_return ok_result(std::move(*ready));
       continue;
-    }
-    if (rc == 0) {
-      if (active_head.has_value()) {
-        const std::string_view wire_body = std::string_view(buffer).substr(active_body_offset);
-        if (active_head->body_mode == HttpClientBodyMode::UntilEof) {
-          auto response =
-              build_http_client_response(std::move(*active_head), wire_body,
-                                         static_cast<std::size_t>(max_body_bytes));
-          if (result_is_err(response)) {
-            co_return err_result<HttpClientResponse>(
-                result_err_move(response));
-          }
-          co_return ok_result(
-              result_ok_move(response));
-        }
-        if (active_head->body_mode == HttpClientBodyMode::Chunked) {
-          if (!active_chunked_state.has_value()) active_chunked_state.emplace();
-          auto advanced = advance_http_chunked_body_decode(*active_chunked_state,
-                                                           wire_body,
-                                                           static_cast<std::size_t>(max_body_bytes));
-          if (result_is_err(advanced)) {
-            co_return err_result<HttpClientResponse>(
-                result_err_move(advanced));
-          }
-          const auto progress =
-              result_ok_move(advanced);
-          if (progress.action == HttpChunkedDecodeAction::Complete) {
-            auto response = build_http_client_response(std::move(*active_head),
-                                                       std::move(active_chunked_state->decoded_body),
-                                                       static_cast<std::size_t>(max_body_bytes));
-            if (result_is_err(response)) {
-              co_return err_result<HttpClientResponse>(
-                  result_err_move(response));
-            }
-            co_return ok_result(
-                result_ok_move(response));
-          }
-        }
-        co_return err_result<HttpClientResponse>("unexpected EOF while reading HTTP response");
-      }
-      while (true) {
-        auto final = try_read_http_client_response_from_buffer(buffer,
-                                                               true,
-                                                               static_cast<std::size_t>(max_header_bytes),
-                                                               static_cast<std::size_t>(max_body_bytes),
-                                                               request_method);
-        if (result_is_err(final)) {
-          co_return err_result<HttpClientResponse>(
-              result_err_move(final));
-        }
-        auto final_result =
-            result_ok_move(final);
-        if (final_result.action == HttpClientResponseReadAction::ReturnResponse) {
-          co_return ok_result(std::move(final_result.response));
-        }
-        if (final_result.action == HttpClientResponseReadAction::SkipInterim) {
-          buffer.erase(0, final_result.consume_prefix);
-          if (buffer.empty()) {
-            co_return err_result<HttpClientResponse>("unexpected EOF after interim HTTP response");
-          }
-          continue;
-        }
-        co_return err_result<HttpClientResponse>("unexpected EOF while reading HTTP response");
-      }
     }
     const int err = last_socket_error_code();
     if (socket_error_is_interrupted(err)) continue;

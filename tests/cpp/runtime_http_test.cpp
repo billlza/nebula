@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +15,91 @@ bool equivalent(const Result<T, std::string>& a, const Result<T, std::string>& b
   if (a.ok != b.ok) return false;
   if (!a.ok) return result_err_ref(a) == result_err_ref(b);
   return compare(result_ok_ref(a), result_ok_ref(b));
+}
+
+bool response_case(const std::string& wire, const std::string& expected, std::int64_t status,
+                   bool requires_eof, std::optional<HttpMethod> method = std::nullopt) {
+  for (std::size_t split = 0; split <= wire.size(); ++split) {
+    HttpClientResponseReader reader(1024, expected.size(), method);
+    std::optional<HttpClientResponse> result;
+    std::size_t offset = 0;
+    while (offset < wire.size()) {
+      // The first iteration splits every byte, other iterations split at one position.
+      const auto end = split == 0 ? offset + 1 : (offset == 0 ? split : wire.size());
+      auto fragment = wire.substr(offset, end - offset);
+      auto parsed = reader.consume(fragment, false);
+      fragment.assign(fragment.size(), '!');
+      if (!parsed.ok) return false;
+      result = result_ok_move(parsed);
+      if (result.has_value() != (end == wire.size() && !requires_eof)) return false;
+      offset = end;
+    }
+    if (requires_eof) {
+      auto final = reader.consume({}, true);
+      if (!final.ok) return false;
+      result = result_ok_move(final);
+    }
+    if (!result || result->status != status || result->body.data != expected ||
+        reader.consume({}, true).ok) return false;
+  }
+  return true;
+}
+
+bool response_error(const std::string& wire, std::string_view expected, bool eof = false,
+                    std::size_t header_limit = 256) {
+  for (std::size_t batch : {std::size_t{1}, std::size_t{7}, wire.size()}) {
+    HttpClientResponseReader reader(header_limit, 4, std::nullopt);
+    bool failed = false;
+    for (std::size_t start = 0; start < wire.size(); start += batch) {
+      const auto part = std::string_view(wire).substr(start, batch);
+      auto result = reader.consume(part, eof && start + part.size() == wire.size());
+      if (!result.ok) {
+        if (result_err_ref(result) != expected || reader.consume({}, true).ok) return false;
+        failed = true;
+        break;
+      }
+      if (result_ok_ref(result)) return false;
+    }
+    if (!failed) return false;
+  }
+  return true;
+}
+
+bool check_responses() {
+  const std::string header = "HTTP/1.1 200 OK\r\n";
+  const std::string fixed = header + "Content-Length: 4\r\n\r\n";
+  const std::string close = header + "Connection: close\r\n\r\n";
+  const std::string chunked = header + "Transfer-Encoding: chunked\r\n\r\n";
+  const std::string interim = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\n";
+  const std::string body("a\0bc", 4);
+  const std::string pieces = "2;meta=test\r\n" + body.substr(0, 2) + "\r\n2\r\nbc\r\n0\r\nX-End: yes\r\n\r\n";
+  if (!response_case(fixed + body, body, 200, false) ||
+      !response_case(close + body, body, 200, true) ||
+      !response_case(interim + chunked + pieces, body, 200, false) ||
+      !response_case("HTTP/1.1 204 No Content\r\n\r\n", "", 204, false) ||
+      !response_case(fixed, "", 200, false, HttpMethod{HttpMethod::Head{}})) return false;
+
+  const std::string size_error = "HTTP response body exceeds configured limit";
+  const std::string early = "unexpected EOF while reading HTTP response";
+  if (!response_error(close + "12345", size_error) ||
+      !response_error(chunked + "3\r\n123\r\n2\r\n", size_error) ||
+      !response_error(chunked + "4\r\n1234!!", "malformed chunked HTTP body") ||
+      !response_error(chunked + "4\r\n123", early, true) ||
+      !response_error(fixed + "123", early, true) ||
+      !response_error(header, early, true) ||
+      !response_error("HTTP/1.1 101 Switching Protocols\r\n\r\n", "HTTP upgrade responses are unsupported") ||
+      !response_error(header + std::string(64, 'x'), "HTTP headers exceed configured limit", false, 64) ||
+      !response_error(chunked + "1;" + std::string(64, 'x') + "\r\n", "HTTP chunk header exceeds configured limit", false, 64) ||
+      !response_error(chunked + "0\r\nX: " + std::string(32, 'x') + "\r\nY: " + std::string(32, 'y') + "\r\n\r\n",
+                      "HTTP trailers exceed configured limit", false, 64)) return false;
+
+  const auto incomplete = try_read_http_client_response_from_buffer(fixed + "a", false, 1024, 4, std::nullopt);
+  if (!incomplete.ok || !result_ok_ref(incomplete).head ||
+      result_ok_ref(incomplete).body_offset != fixed.size() ||
+      result_ok_ref(incomplete).action != HttpClientResponseReadAction::NeedMoreData) return false;
+  const auto complete = try_read_http_client_response_from_buffer(chunked + pieces, false, 1024, 4, std::nullopt);
+  return complete.ok && result_ok_ref(complete).action == HttpClientResponseReadAction::ReturnResponse &&
+         result_ok_ref(complete).response.body.data == body;
 }
 
 bool check_headers() {
@@ -63,6 +149,10 @@ bool check_pattern(const std::string& pattern, std::string_view path) {
 } // namespace
 
 int main() {
+  if (!check_responses()) {
+    std::cerr << "HTTP response decoding changed at a read boundary\n";
+    return 4;
+  }
   if (!check_headers()) {
     std::cerr << "HTTP header value, ownership or duplicate handling changed\n";
     return 3;

@@ -1,0 +1,95 @@
+id = "TST-401-http-response-read-boundary"
+suite = "test"
+description = "Enforce the close-delimited response budget after a complete response head and before socket EOF"
+
+[preconditions]
+platforms = ["linux", "macos"]
+reason = "requires the Unix hosted TCP loopback fixture"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 - <<'PY'
+import os
+import socket
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.environ["NEBULA_REPO_ROOT"]) / "tests" / "lib"))
+from loopback_client import reserved_listener, run_loopback_client
+
+def respond(conn: socket.socket) -> None:
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = conn.recv(4096)
+        if not chunk or len(data) + len(chunk) > 8192:
+            raise RuntimeError("incomplete or oversized test request")
+        data += chunk
+    if not data.startswith(b"GET /body HTTP/1.1\r\n"):
+        raise RuntimeError("wrong test request")
+    # The first 4096-byte receive cannot include both the head and all 4097
+    # body bytes. Do not close until the client has observed the limit.
+    conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + b"a" * 4097)
+    conn.settimeout(8)
+    if conn.recv(1):
+        raise RuntimeError("unexpected bytes after request")
+
+app = Path("work/body-limit")
+(app / "src").mkdir(parents=True)
+(app / "nebula.toml").write_text("""schema_version = 1
+[package]
+name = "body-limit"
+version = "0.1.0"
+entry = "src/main.nb"
+src_dir = "src"
+""", encoding="utf-8")
+
+with reserved_listener() as listener:
+    source = """module main
+import std::http
+import std::net
+import std::task
+import std::time
+
+async fn read_body(stream: TcpStream) -> Void {
+  match await timeout(millis(2000), stream.read_response_limited(8192, 4096)) {
+    Ok(outcome) => {
+      match outcome {
+        Ok(response) => { print("unexpected response") }
+        Err(msg) => { print(msg) }
+      }
+    }
+    Err(msg) => { print(msg) }
+  }
+}
+
+async fn run_client(stream: TcpStream) -> Void {
+  let req = get_request("127.0.0.1:PORT", "/body")
+  match await stream.write_request(req) {
+    Ok(_) => { await read_body(stream) }
+    Err(msg) => { print(msg) }
+  }
+  stream.close()
+}
+
+async fn main() -> Void {
+  match ipv4("127.0.0.1", PORT) {
+    Ok(addr) => {
+      match await connect(addr) {
+        Ok(stream) => { await run_client(stream) }
+        Err(msg) => { print(msg) }
+      }
+    }
+    Err(msg) => { print(msg) }
+  }
+}
+"""
+    (app / "src/main.nb").write_text(source.replace("PORT", str(listener.getsockname()[1])), encoding="utf-8")
+    run = run_loopback_client(app, listener, respond)
+if run.stdout.splitlines().count("HTTP response body exceeds configured limit") != 1:
+    raise SystemExit(f"missing incremental body limit error, received {run.stdout!r}")
+print("segmented-response-limit-ok")
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["segmented-response-limit-ok"]

@@ -281,7 +281,11 @@ Current 1.0 GA scope:
     `TcpStream_write_request(...)`, `TcpStream_read_response(...)`, and
     `TcpStream_read_response_for(...)` with `Content-Length` request bodies plus
     `Content-Length` / `Transfer-Encoding: chunked` / EOF-delimited response framing, skipped
-    interim `1xx`, and no-body handling for `HEAD` and `204`/`205`/`304`
+    interim `1xx`, and no-body handling for `HEAD` and `204`/`205`/`304`.
+    For HTTP/1 responses the hosted and TLS clients apply the body limit as bytes arrive,
+    including when the peer keeps a close-delimited response open. The header byte limit applies
+    separately to each response head, each chunk size line (including extensions), and the
+    complete trailer section. The body limit counts decoded payload bytes.
   - `import std::http_json`
     `std::http_json` is the narrow bridge layer for JSON body parsing and JSON response helpers
     such as `parse_json_body` and `json_response`/`ok_json`
