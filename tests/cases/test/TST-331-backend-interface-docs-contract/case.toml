@@ -97,7 +97,7 @@ bound_emit = re.compile(
 emitters = [
     (build_run, "cmd_build", bound_emit),
     (build_run, "cmd_run", default_emit),
-    (main_cpp, "run_compile_pipeline", default_emit),
+    (main_cpp, "analyze_sources", default_emit),
     (main_cpp, "cmd_test_project_target", default_emit),
     (main_cpp, "cmd_test", default_emit),
     (main_cpp, "write_bench_driver", default_emit),
@@ -107,6 +107,15 @@ for path, name, expected in emitters:
         raise SystemExit(f"{path.name}: {name} must emit via default_backend()")
 if len(emit.findall(cli_joined)) != len(emitters):
     raise SystemExit("unexpected CLI emission outside the checked paths")
+
+# Both project and plain inputs enter the same analysis and cache-emission
+# path. Check each forwarding overload, along with the single-source entry.
+for call in (
+    r"return\s+analyze_sources\s*\(\s*sources\s*,",
+    r"return\s+analyze_sources\s*\(\s*sources\s*\.\s*files\s*\(\s*\)\s*,",
+    r"return\s+run_compile_pipeline\s*\(\s*std::vector\s*<\s*nebula::frontend::SourceFile\s*>",
+):
+    owner_of_call(main_cpp, "run_compile_pipeline", re.compile(call))
 
 driver_call = re.compile(r"\bwrite_bench_driver\s*\(\s*opt\s*,\s*analysis\s*,\s*out_cpp\b")
 for name in ("cmd_bench_project_target", "cmd_bench"):
