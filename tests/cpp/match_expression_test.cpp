@@ -1,4 +1,5 @@
 #include "frontend/ast.hpp"
+#include "frontend/typed_ast.hpp"
 #include "nir/ir.hpp"
 
 #include <cstdlib>
@@ -36,6 +37,7 @@ template <typename Expr, typename Arm> bool check_match() {
 
 int main() {
   if (!check_match<nebula::frontend::Expr, nebula::frontend::MatchExprArm>() ||
+      !check_match<nebula::frontend::TExpr, nebula::frontend::TMatchExprArm>() ||
       !check_match<nebula::nir::Expr, nebula::nir::MatchExprArm>()) {
     std::cerr << "match expression lost its subject or arm when moved\n";
     return EXIT_FAILURE;

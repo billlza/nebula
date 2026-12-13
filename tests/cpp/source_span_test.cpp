@@ -105,7 +105,8 @@ void check_assignment_spans() {
               "field location escaped the source");
       return std::string_view(text).substr(span.start.offset, span.end.offset - span.start.offset);
     };
-    require(assignment.base == "root" && assignment.field == "branch.leaf" && value.op == op &&
+    require(assignment.compound && assignment.base == "root" &&
+                assignment.field == "branch.leaf" && value.op == op &&
                 std::get<Expr::Call>(value.rhs->node).callee == "bump" &&
                 slice(value.rhs->span) == "bump()" && slice(stmts[0].span) == slice(assignment.value->span),
             "field assignment changed its operands");
@@ -122,7 +123,7 @@ void check_assignment_spans() {
     const auto &plain = std::get<Stmt::AssignField>(stmts[2].node);
     const auto &read = std::get<Expr::Field>(std::get<Stmt::AssignVar>(stmts[3].node).value->node);
     const auto &call = std::get<Expr::MethodCall>(std::get<Stmt::ExprStmt>(stmts[4].node).expr->node);
-    require(plain.field == "branch.leaf" && slice(plain.value->span) == "count" &&
+    require(!plain.compound && plain.field == "branch.leaf" && slice(plain.value->span) == "count" &&
                 slice(read.field_span) == "leaf" && call.method == "go" &&
                 slice(std::get<Expr::Field>(call.base->node).field_span) == "branch",
             "plain assignments or method calls lost their member locations");

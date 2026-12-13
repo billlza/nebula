@@ -197,6 +197,8 @@ struct Stmt {
     std::string base;
     std::string field;
     ExprPtr value;
+    // Compound syntax makes the target the left operand of the binary value.
+    bool compound = false;
   };
   struct Region {
     std::string name;

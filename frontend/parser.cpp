@@ -790,7 +790,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
       if (path.empty()) {
         s.node = Stmt::AssignVar{base.lexeme, std::move(value)};
       } else {
-        s.node = Stmt::AssignField{base.lexeme, std::move(path), std::move(value)};
+        s.node = Stmt::AssignField{base.lexeme, std::move(path), std::move(value), compound.has_value()};
       }
       return s;
     }

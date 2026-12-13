@@ -135,10 +135,13 @@ struct TExpr {
                EnumIsVariant, EnumPayload, Construct, Binary, Unary, Prefix, Try, Await, Match>
       node;
 
-  TExpr() : node(IntLit{}) {}
+  TExpr();
 };
 
 struct TMatchExprArm : TExpr::Match::Arm {};
+
+// C++23 may instantiate the variant's cleanup while defining this constructor.
+inline TExpr::TExpr() : node(IntLit{}) {}
 
 struct TBlock {
   Span span{};

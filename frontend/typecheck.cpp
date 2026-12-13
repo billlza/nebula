@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -595,19 +597,17 @@ private:
     }
   }
 
-  const TField* find_struct_field(const Ty& struct_ty, const std::string& field_name) const {
-    const auto* info = lookup_struct_info(struct_ty);
-    if (info == nullptr) return nullptr;
-    for (const auto& f : info->fields) {
-      if (f.name == field_name) return &f;
+  static const TField* find_struct_field(const StructInfo& info, std::string_view name) {
+    for (const auto& field : info.fields) {
+      if (field.name == name) return &field;
     }
     return nullptr;
   }
 
-  Ty instantiate_struct_field_type(const Ty& struct_ty, const TField& field) const {
-    const auto* info = lookup_struct_info(struct_ty);
-    if (info == nullptr) return field.ty;
-    return substitute_type_params(field.ty, bind_type_params(info->type_params, struct_ty.type_args));
+  static Ty instantiate_struct_field_type(const Ty& owner, const StructInfo& info,
+                                           const TField& field) {
+    if (info.type_params.empty()) return field.ty;
+    return substitute_type_params(field.ty, bind_type_params(info.type_params, owner.type_args));
   }
 
   void begin_stmt_borrow_scope() {
@@ -680,75 +680,46 @@ private:
     return lhs.base + "." + lhs.field;
   }
 
-  std::optional<AliasKey> alias_for_whole_name(const std::string& name) const {
-    auto binding = lookup_binding(name);
-    if (!binding.has_value()) return std::nullopt;
-    return make_whole_alias(binding->binding_id, name);
-  }
-
-  std::optional<AliasKey> alias_for_field_name(const std::string& base,
-                                               const std::string& field) const {
-    auto binding = lookup_binding(base);
-    if (!binding.has_value()) return std::nullopt;
-    return make_field_alias(binding->binding_id, base, field);
-  }
-
-  static std::vector<std::string> split_field_path(std::string_view path) {
-    std::vector<std::string> out;
-    std::size_t start = 0;
-    while (start < path.size()) {
-      const std::size_t dot = path.find('.', start);
-      const std::size_t end = (dot == std::string_view::npos) ? path.size() : dot;
-      if (end > start) out.push_back(std::string(path.substr(start, end - start)));
-      if (dot == std::string_view::npos) break;
-      start = dot + 1;
-    }
-    return out;
-  }
-
   std::optional<Ty> resolve_field_path(const Ty& base_ty,
                                        const std::string& base_name,
                                        std::string_view field_path,
                                        Span span) {
-    Ty current = base_ty;
-    std::string access_label = base_name;
-    for (const auto& segment : split_field_path(field_path)) {
-      if (current.kind != Ty::Kind::Struct) {
-        if (current.kind != Ty::Kind::Unknown) {
-          error("NBL-T081", "field access on non-struct value: " + access_label, span);
+    std::optional<Ty> result;
+    std::size_t start = 0;
+    while (true) {
+      const auto& owner = result ? *result : base_ty;
+      if (owner.kind != Ty::Kind::Struct) {
+        if (owner.kind != Ty::Kind::Unknown) {
+          auto label = base_name;
+          if (start != 0) label += "." + std::string(field_path.substr(0, start - 1));
+          error("NBL-T081", "field access on non-struct value: " + label, span);
         }
         return std::nullopt;
       }
-      const TField* fld = find_struct_field(current, segment);
-      if (fld == nullptr) {
-        error("NBL-T080", "unknown field: " + current.name + "." + segment, span);
+
+      const auto dot = field_path.find('.', start);
+      const auto segment = field_path.substr(start, dot - start);
+      const auto* info = lookup_struct_info(owner);
+      const auto* field = info ? find_struct_field(*info, segment) : nullptr;
+      if (!field) {
+        error("NBL-T080", "unknown field: " + owner.name + "." + std::string(segment), span);
         return std::nullopt;
       }
-      current = instantiate_struct_field_type(current, *fld);
-      access_label += "." + segment;
+      result = instantiate_struct_field_type(owner, *info, *field);
+      if (dot == std::string_view::npos) return result;
+      start = dot + 1;
     }
-    return current;
   }
 
-  std::optional<AliasKey> extract_alias_key(const TExpr& e) const {
-    return std::visit(
-        [&](auto&& n) -> std::optional<AliasKey> {
-          using N = std::decay_t<decltype(n)>;
-          if constexpr (std::is_same_v<N, TExpr::VarRef>) {
-            return alias_for_whole_name(n.name);
-          } else if constexpr (std::is_same_v<N, TExpr::FieldRef>) {
-            return alias_for_field_name(n.base, n.field);
-          } else {
-            return std::nullopt;
-          }
-        },
-        e.node);
+  static std::optional<AliasKey> extract_alias_key(const TExpr& e) {
+    if (const auto* var = std::get_if<TExpr::VarRef>(&e.node)) {
+      if (var->binding_id != kInvalidBindingId) return make_whole_alias(var->binding_id, var->name);
+    } else if (const auto* field = std::get_if<TExpr::FieldRef>(&e.node)) {
+      if (field->base_binding_id != kInvalidBindingId)
+        return make_field_alias(field->base_binding_id, field->base, field->field);
+    }
+    return std::nullopt;
   }
-
-  struct RootedFieldAccess {
-    std::string base;
-    std::string field;
-  };
 
   static std::string append_field_path(std::string lhs, std::string_view rhs) {
     if (rhs.empty()) return lhs;
@@ -797,19 +768,14 @@ private:
         expr.node);
   }
 
-  std::optional<RootedFieldAccess> extract_rooted_field_access(const TExpr& e) const {
-    return std::visit(
-        [&](auto&& n) -> std::optional<RootedFieldAccess> {
-          using N = std::decay_t<decltype(n)>;
-          if constexpr (std::is_same_v<N, TExpr::VarRef>) {
-            return RootedFieldAccess{n.name, {}};
-          } else if constexpr (std::is_same_v<N, TExpr::FieldRef>) {
-            return RootedFieldAccess{n.base, n.field};
-          } else {
-            return std::nullopt;
-          }
-        },
-        e.node);
+  // Rooted accesses collapse into one typed reference. A temporary base stays
+  // intact because the result still has to evaluate it.
+  static std::optional<TExpr::FieldRef> take_rooted_field_access(TExpr& base) {
+    if (auto* var = std::get_if<TExpr::VarRef>(&base.node)) {
+      return TExpr::FieldRef{std::move(var->name), {}, var->binding_id};
+    }
+    if (auto* field = std::get_if<TExpr::FieldRef>(&base.node)) return std::move(*field);
+    return std::nullopt;
   }
 
   static bool is_ref_lvalue(const TExpr& e) {
@@ -2397,17 +2363,13 @@ private:
 
       Ty field_ty = Ty::Unknown();
       if (struct_info != nullptr) {
-        const auto it = std::find_if(struct_info->fields.begin(),
-                                     struct_info->fields.end(),
-                                     [&](const TField& candidate) {
-                                       return candidate.name == field.field_name;
-                                     });
-        if (it == struct_info->fields.end()) {
+        const auto* member = find_struct_field(*struct_info, field.field_name);
+        if (!member) {
           error("NBL-T080", "unknown field: " + value_ty.name + "." + field.field_name, field.span);
           add_recovery_binding(field);
           continue;
         }
-        field_ty = instantiate_struct_field_type(value_ty, *it);
+        field_ty = instantiate_struct_field_type(value_ty, *struct_info, *member);
       }
 
       if (field.skip || !field.binding_name.has_value()) continue;
@@ -3025,7 +2987,7 @@ private:
             if (!dst.has_value()) {
               error("NBL-T083", "invalid assignment target: " + n.name, s.span);
             } else {
-              check_borrow_access_conflict(alias_for_whole_name(n.name), s.span,
+              check_borrow_access_conflict(make_whole_alias(dst->binding_id, n.name), s.span,
                                            BorrowAccessKind::Write);
               st.ty = dst->ty;
               if (!ty_equal(st.value->ty, dst->ty) && st.value->ty.kind != Ty::Kind::Unknown &&
@@ -3038,37 +3000,46 @@ private:
             }
             out.node = std::move(st);
           } else if constexpr (std::is_same_v<N, Stmt::AssignField>) {
-            std::optional<Ty> expected_field_ty;
             auto base_binding = lookup_binding(n.base);
-            if (base_binding.has_value()) {
-              expected_field_ty = resolve_field_path(base_binding->ty, n.base, n.field, s.span);
-            }
-            auto v = typecheck_expr_with_expected(*n.value,
-                                                  expected_field_ty.has_value() ? &*expected_field_ty
-                                                                                : nullptr);
             TStmt::AssignField st;
             st.base = n.base;
             st.field = n.field;
             st.ty = Ty::Unknown();
-            st.value = std::move(v);
             st.base_binding_id =
                 base_binding.has_value() ? base_binding->binding_id : kInvalidBindingId;
 
-            if (!base_binding.has_value()) {
+            if (n.compound) {
+              // The generated left operand already checks every member and
+              // reports its precise location. Reuse that read for the write.
+              st.value = typecheck_expr(*n.value);
+              if (base_binding) {
+                const auto& lhs = *std::get<TExpr::Binary>(st.value->node).lhs;
+                const auto& target = std::get<TExpr::FieldRef>(lhs.node);
+                if (target.base_binding_id != st.base_binding_id || target.base != n.base ||
+                    target.field != n.field) {
+                  throw std::logic_error("compound field assignment has inconsistent targets");
+                }
+                st.ty = lhs.ty;
+              }
+            } else {
+              if (base_binding) {
+                auto ty = resolve_field_path(base_binding->ty, n.base, n.field, s.span);
+                if (ty) st.ty = std::move(*ty);
+              }
+              st.value = typecheck_expr_with_expected(*n.value, &st.ty);
+            }
+
+            if (!base_binding) {
               error("NBL-T083", "invalid assignment target: " + n.base + "." + n.field, s.span);
             } else {
-              check_borrow_access_conflict(
-                  alias_for_field_name(n.base, n.field), s.span, BorrowAccessKind::Write);
-              if (auto final_ty = expected_field_ty;
-                  final_ty.has_value()) {
-                st.ty = *final_ty;
-                if (!ty_equal(st.value->ty, *final_ty) && st.value->ty.kind != Ty::Kind::Unknown &&
-                    final_ty->kind != Ty::Kind::Unknown) {
-                  error("NBL-T082",
-                        "field assignment type mismatch: expected " + ty_to_string(*final_ty) +
-                            ", got " + ty_to_string(st.value->ty),
-                        s.span);
-                }
+              check_borrow_access_conflict(make_field_alias(st.base_binding_id, n.base, n.field),
+                                           s.span, BorrowAccessKind::Write);
+              if (st.ty.kind != Ty::Kind::Unknown && st.value->ty.kind != Ty::Kind::Unknown &&
+                  !ty_equal(st.value->ty, st.ty)) {
+                error("NBL-T082",
+                      "field assignment type mismatch: expected " + ty_to_string(st.ty) +
+                          ", got " + ty_to_string(st.value->ty),
+                      s.span);
               }
             }
 
@@ -3752,7 +3723,7 @@ private:
             if (binding.has_value()) {
               out->ty = binding->ty;
               out->node = TExpr::VarRef{n.ident, std::nullopt, binding->binding_id};
-              check_borrow_access_conflict(alias_for_whole_name(n.ident), e.span,
+              check_borrow_access_conflict(make_whole_alias(binding->binding_id, n.ident), e.span,
                                            BorrowAccessKind::Read);
               return;
             }
@@ -3799,27 +3770,20 @@ private:
             out->node = TExpr::VarRef{n.ident, std::nullopt, kInvalidBindingId};
           } else if constexpr (std::is_same_v<N, Expr::Field>) {
             auto base = typecheck_expr(*n.base);
-            const Ty base_ty = base->ty;
-            const auto rooted = extract_rooted_field_access(*base);
-            const std::string access_label =
-                rooted.has_value() ? append_field_path(rooted->base, rooted->field)
-                                   : describe_expr_brief(*n.base);
-            if (auto final_ty = resolve_field_path(base_ty, access_label, n.field, e.span);
-                final_ty.has_value()) {
-              out->ty = *final_ty;
-            } else {
-              out->ty = Ty::Unknown();
+            auto rooted = take_rooted_field_access(*base);
+            std::string access_label;
+            if (base->ty.kind != Ty::Kind::Struct && base->ty.kind != Ty::Kind::Unknown) {
+              access_label = rooted ? append_field_path(rooted->base, rooted->field)
+                                    : describe_expr_brief(*n.base);
             }
+            auto ty = resolve_field_path(base->ty, access_label, n.field, e.span);
+            out->ty = ty ? std::move(*ty) : Ty::Unknown();
 
-            if (rooted.has_value()) {
-              const std::string path = append_field_path(rooted->field, n.field);
-              BindingId base_binding_id = kInvalidBindingId;
-              if (auto binding = lookup_binding(rooted->base); binding.has_value()) {
-                base_binding_id = binding->binding_id;
-              }
-              out->node = TExpr::FieldRef{rooted->base, path, base_binding_id};
-              check_borrow_access_conflict(alias_for_field_name(rooted->base, path), e.span,
-                                           BorrowAccessKind::Read);
+            if (rooted) {
+              if (!rooted->field.empty()) rooted->field.push_back('.');
+              rooted->field += n.field;
+              out->node = std::move(*rooted);
+              check_borrow_access_conflict(extract_alias_key(*out), e.span, BorrowAccessKind::Read);
             } else {
               out->node = TExpr::TempFieldRef{std::move(base), n.field};
             }

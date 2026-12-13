@@ -230,7 +230,7 @@
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 4087
+      "maximum_logical_lines": 4049
     },
     {
       "path": "nir/cfg_ir.cpp",

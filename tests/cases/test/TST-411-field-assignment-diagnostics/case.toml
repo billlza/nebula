@@ -1,0 +1,11 @@
+id = "TST-411-field-assignment-diagnostics"
+suite = "test"
+description = "Report each invalid field access once and retain independent operand diagnostics"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-411-field-assignment-diagnostics/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["field-diagnostics-ok"]
