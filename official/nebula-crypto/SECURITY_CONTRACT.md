@@ -37,6 +37,11 @@ Current guarantees:
 - Synchronous read-only bridge calls borrow inputs only until the call returns.
   The caller retains ownership. The HMAC adapter wipes its pad, intermediate
   digests and SHA-256 context on completion or failure.
+- ML-KEM and ML-DSA check the complete serialized length before borrowing a
+  key, ciphertext or signature. Key pairs and encapsulations keep their public
+  prefix and secret suffix in one owned output. A failed provider call erases
+  partial output. Extracting a field copies just that field into an independent
+  result. No view of the input survives the call.
 - Nebula-side crypto values remain opaque runtime-managed handles rather than caller-constructible
   structs.
 - Secret-bearing values are not automatically stringified or exposed as text by this package.

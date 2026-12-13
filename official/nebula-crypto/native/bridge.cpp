@@ -27,7 +27,9 @@ using RtResult = nebula::rt::Result<T, std::string>;
 using nebula::rt::result_err_ptr;
 using nebula::rt::result_is_err;
 using nebula::rt::result_ok_ptr;
+using nebula::crypto_native::PackedSecret;
 using nebula::crypto_native::SecretBytesOwner;
+using nebula::crypto_native::checked_input;
 using nebula::crypto_native::bytes_to_hex_view;
 using nebula::crypto_native::hex_bytes;
 using nebula::crypto_native::blake3_bytes;
@@ -109,48 +111,9 @@ RtResult<RtBytes> validate_exact_input_bytes(const RtBytes& bytes,
   return make_ok(bytes);
 }
 
-RtBytes require_exact_bytes_or_panic(const RtBytes& bytes, std::size_t expected, std::string_view label) {
-  if (bytes.data.size() != expected) {
-    nebula::rt::panic("corrupt " + std::string(label) + ": expected " + std::to_string(expected) +
-                      " bytes, got " + std::to_string(bytes.data.size()));
-  }
-  return bytes;
-}
-
 RtBytes copy_bytes_or_panic(const std::uint8_t* data, std::size_t len, std::string_view label) {
   try {
     return RtBytes{std::string(reinterpret_cast<const char*>(data), len)};
-  } catch (const std::exception& ex) {
-    nebula::rt::panic(std::string(label) + " allocation failed: " + ex.what());
-  }
-}
-
-RtResult<RtBytes> concat_secret_bytes_result(const std::uint8_t* lhs,
-                                             std::size_t lhs_len,
-                                             const std::uint8_t* rhs,
-                                             std::size_t rhs_len,
-                                             std::string_view label) {
-  try {
-    std::string joined;
-    joined.reserve(lhs_len + rhs_len);
-    joined.append(reinterpret_cast<const char*>(lhs), lhs_len);
-    joined.append(reinterpret_cast<const char*>(rhs), rhs_len);
-    SecretBytesOwner owner(std::move(joined));
-    return make_ok(owner.export_bytes());
-  } catch (const std::exception& ex) {
-    return make_err<RtBytes>(std::string(label) + " allocation failed: " + ex.what());
-  }
-}
-
-RtBytes slice_bytes_or_panic(const RtBytes& bytes,
-                             std::size_t offset,
-                             std::size_t len,
-                             std::string_view label) {
-  if (offset + len > bytes.data.size()) {
-    nebula::rt::panic("corrupt " + std::string(label) + ": slice is out of bounds");
-  }
-  try {
-    return RtBytes{std::string(bytes.data.data() + offset, len)};
   } catch (const std::exception& ex) {
     nebula::rt::panic(std::string(label) + " allocation failed: " + ex.what());
   }
@@ -345,141 +308,68 @@ RtResult<RtBytes> chacha20_poly1305_open_result(const RtBytes& key_bytes,
   }
 }
 
+using KemPair = PackedSecret<NEBULA_CRYPTO_ML_KEM_768_PUBLIC_KEY_BYTES,
+                             NEBULA_CRYPTO_ML_KEM_768_SECRET_KEY_BYTES>;
+using KemEncapsulation = PackedSecret<NEBULA_CRYPTO_ML_KEM_768_CIPHERTEXT_BYTES,
+                                      NEBULA_CRYPTO_ML_KEM_768_SHARED_SECRET_BYTES>;
+using DsaPair = PackedSecret<NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES,
+                             NEBULA_CRYPTO_ML_DSA_65_SECRET_KEY_BYTES>;
+
 RtResult<RtBytes> ml_kem_keypair_result() {
-  std::uint8_t public_key[NEBULA_CRYPTO_ML_KEM_768_PUBLIC_KEY_BYTES];
-  std::uint8_t secret_key[NEBULA_CRYPTO_ML_KEM_768_SECRET_KEY_BYTES];
-  if (nebula_crypto_ml_kem_768_keypair(public_key, secret_key) != 0) {
-    secure_zeroize(public_key, sizeof(public_key));
-    secure_zeroize(secret_key, sizeof(secret_key));
-    return make_err<RtBytes>("ml_kem_768 keypair failed");
-  }
-  auto pair = concat_secret_bytes_result(public_key,
-                                         sizeof(public_key),
-                                         secret_key,
-                                         sizeof(secret_key),
-                                         "ml_kem_768 keypair");
-  secure_zeroize(public_key, sizeof(public_key));
-  secure_zeroize(secret_key, sizeof(secret_key));
-  return pair;
+  return KemPair::generate("ml_kem_768 keypair", nebula_crypto_ml_kem_768_keypair);
 }
 
 RtBytes ml_kem_keypair_public_key_or_panic(const RtBytes& pair) {
-  require_exact_bytes_or_panic(
-      pair,
-      NEBULA_CRYPTO_ML_KEM_768_PUBLIC_KEY_BYTES + NEBULA_CRYPTO_ML_KEM_768_SECRET_KEY_BYTES,
-      "MlKem768KeyPair");
-  return slice_bytes_or_panic(pair, 0, NEBULA_CRYPTO_ML_KEM_768_PUBLIC_KEY_BYTES, "MlKem768PublicKey");
+  return KemPair::public_part(pair, "MlKem768KeyPair", "MlKem768PublicKey");
 }
 
 RtBytes ml_kem_keypair_secret_key_or_panic(const RtBytes& pair) {
-  auto pair_owner = SecretBytesOwner::copy_or_panic(
-      pair,
-      NEBULA_CRYPTO_ML_KEM_768_PUBLIC_KEY_BYTES + NEBULA_CRYPTO_ML_KEM_768_SECRET_KEY_BYTES,
-      "MlKem768KeyPair");
-  return pair_owner.export_slice_or_panic(NEBULA_CRYPTO_ML_KEM_768_PUBLIC_KEY_BYTES,
-                                          NEBULA_CRYPTO_ML_KEM_768_SECRET_KEY_BYTES,
-                                          "MlKem768SecretKey");
+  return KemPair::secret_part(pair, "MlKem768KeyPair", "MlKem768SecretKey");
 }
 
 RtResult<RtBytes> ml_kem_encapsulate_result(const RtBytes& public_key_bytes) {
-  require_exact_bytes_or_panic(
-      public_key_bytes, NEBULA_CRYPTO_ML_KEM_768_PUBLIC_KEY_BYTES, "MlKem768PublicKey");
-  std::uint8_t ciphertext[NEBULA_CRYPTO_ML_KEM_768_CIPHERTEXT_BYTES];
-  std::uint8_t shared_secret[NEBULA_CRYPTO_ML_KEM_768_SHARED_SECRET_BYTES];
-  const int rc = nebula_crypto_ml_kem_768_encapsulate(
-      ciphertext,
-      shared_secret,
-      reinterpret_cast<const std::uint8_t*>(public_key_bytes.data.data()));
-  if (rc != 0) {
-    secure_zeroize(ciphertext, sizeof(ciphertext));
-    secure_zeroize(shared_secret, sizeof(shared_secret));
-    return make_err<RtBytes>("ml_kem_768 encapsulate failed");
-  }
-  auto envelope = concat_secret_bytes_result(
-      ciphertext, sizeof(ciphertext), shared_secret, sizeof(shared_secret), "ml_kem_768 encapsulate");
-  secure_zeroize(ciphertext, sizeof(ciphertext));
-  secure_zeroize(shared_secret, sizeof(shared_secret));
-  return envelope;
+  const auto key = checked_input<NEBULA_CRYPTO_ML_KEM_768_PUBLIC_KEY_BYTES>(
+      public_key_bytes, "MlKem768PublicKey");
+  return KemEncapsulation::generate("ml_kem_768 encapsulate", [&](auto* ciphertext, auto* secret) {
+    return nebula_crypto_ml_kem_768_encapsulate(ciphertext, secret, key.data());
+  });
 }
 
 RtBytes ml_kem_encapsulation_ciphertext_or_panic(const RtBytes& encap) {
-  require_exact_bytes_or_panic(
-      encap,
-      NEBULA_CRYPTO_ML_KEM_768_CIPHERTEXT_BYTES + NEBULA_CRYPTO_ML_KEM_768_SHARED_SECRET_BYTES,
-      "MlKem768Encapsulation");
-  return slice_bytes_or_panic(encap, 0, NEBULA_CRYPTO_ML_KEM_768_CIPHERTEXT_BYTES, "MlKem768Ciphertext");
+  return KemEncapsulation::public_part(encap, "MlKem768Encapsulation", "MlKem768Ciphertext");
 }
 
 RtBytes ml_kem_encapsulation_shared_secret_or_panic(const RtBytes& encap) {
-  auto encap_owner = SecretBytesOwner::copy_or_panic(
-      encap,
-      NEBULA_CRYPTO_ML_KEM_768_CIPHERTEXT_BYTES + NEBULA_CRYPTO_ML_KEM_768_SHARED_SECRET_BYTES,
-      "MlKem768Encapsulation");
-  return encap_owner.export_slice_or_panic(NEBULA_CRYPTO_ML_KEM_768_CIPHERTEXT_BYTES,
-                                           NEBULA_CRYPTO_ML_KEM_768_SHARED_SECRET_BYTES,
-                                           "MlKem768SharedSecret");
+  return KemEncapsulation::secret_part(encap, "MlKem768Encapsulation", "MlKem768SharedSecret");
 }
 
-RtResult<RtBytes> ml_kem_decapsulate_result(const RtBytes& secret_key_bytes, const RtBytes& ciphertext_bytes) {
-  auto secret_key_owner = SecretBytesOwner::copy_or_panic(
-      secret_key_bytes, NEBULA_CRYPTO_ML_KEM_768_SECRET_KEY_BYTES, "MlKem768SecretKey");
-  require_exact_bytes_or_panic(
-      ciphertext_bytes, NEBULA_CRYPTO_ML_KEM_768_CIPHERTEXT_BYTES, "MlKem768Ciphertext");
-  std::uint8_t shared_secret[NEBULA_CRYPTO_ML_KEM_768_SHARED_SECRET_BYTES];
-  const int rc = nebula_crypto_ml_kem_768_decapsulate(
-      shared_secret,
-      reinterpret_cast<const std::uint8_t*>(ciphertext_bytes.data.data()),
-      reinterpret_cast<const std::uint8_t*>(secret_key_owner.data()));
-  if (rc != 0) {
-    secure_zeroize(shared_secret, sizeof(shared_secret));
-    return make_err<RtBytes>("ml_kem_768 decapsulate failed");
-  }
-  auto secret_owner = SecretBytesOwner::copy_from_raw_or_panic(
-      shared_secret, sizeof(shared_secret), "ml_kem_768 shared secret");
-  auto secret = make_ok(secret_owner.export_bytes());
-  secure_zeroize(shared_secret, sizeof(shared_secret));
-  return secret;
+RtResult<RtBytes> ml_kem_decapsulate_result(const RtBytes& secret_key_bytes,
+                                            const RtBytes& ciphertext_bytes) {
+  const auto key = checked_input<NEBULA_CRYPTO_ML_KEM_768_SECRET_KEY_BYTES>(
+      secret_key_bytes, "MlKem768SecretKey");
+  const auto ciphertext = checked_input<NEBULA_CRYPTO_ML_KEM_768_CIPHERTEXT_BYTES>(
+      ciphertext_bytes, "MlKem768Ciphertext");
+  return SecretBytesOwner::generate<NEBULA_CRYPTO_ML_KEM_768_SHARED_SECRET_BYTES>(
+      "ml_kem_768 decapsulate", [&](auto secret) {
+        return nebula_crypto_ml_kem_768_decapsulate(secret.data(), ciphertext.data(), key.data());
+      });
 }
 
 RtResult<RtBytes> ml_dsa_keypair_result() {
-  std::uint8_t public_key[NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES];
-  std::uint8_t secret_key[NEBULA_CRYPTO_ML_DSA_65_SECRET_KEY_BYTES];
-  if (nebula_crypto_ml_dsa_65_keypair(public_key, secret_key) != 0) {
-    secure_zeroize(public_key, sizeof(public_key));
-    secure_zeroize(secret_key, sizeof(secret_key));
-    return make_err<RtBytes>("ml_dsa_65 keypair failed");
-  }
-  auto pair = concat_secret_bytes_result(public_key,
-                                         sizeof(public_key),
-                                         secret_key,
-                                         sizeof(secret_key),
-                                         "ml_dsa_65 keypair");
-  secure_zeroize(public_key, sizeof(public_key));
-  secure_zeroize(secret_key, sizeof(secret_key));
-  return pair;
+  return DsaPair::generate("ml_dsa_65 keypair", nebula_crypto_ml_dsa_65_keypair);
 }
 
 RtBytes ml_dsa_keypair_public_key_or_panic(const RtBytes& pair) {
-  require_exact_bytes_or_panic(
-      pair,
-      NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES + NEBULA_CRYPTO_ML_DSA_65_SECRET_KEY_BYTES,
-      "MlDsa65KeyPair");
-  return slice_bytes_or_panic(pair, 0, NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES, "MlDsa65PublicKey");
+  return DsaPair::public_part(pair, "MlDsa65KeyPair", "MlDsa65PublicKey");
 }
 
 RtBytes ml_dsa_keypair_secret_key_or_panic(const RtBytes& pair) {
-  auto pair_owner = SecretBytesOwner::copy_or_panic(
-      pair,
-      NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES + NEBULA_CRYPTO_ML_DSA_65_SECRET_KEY_BYTES,
-      "MlDsa65KeyPair");
-  return pair_owner.export_slice_or_panic(NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES,
-                                          NEBULA_CRYPTO_ML_DSA_65_SECRET_KEY_BYTES,
-                                          "MlDsa65SecretKey");
+  return DsaPair::secret_part(pair, "MlDsa65KeyPair", "MlDsa65SecretKey");
 }
 
 RtResult<RtBytes> ml_dsa_sign_result(const RtBytes& secret_key_bytes, const RtBytes& message) {
-  auto secret_key_owner = SecretBytesOwner::copy_or_panic(
-      secret_key_bytes, NEBULA_CRYPTO_ML_DSA_65_SECRET_KEY_BYTES, "MlDsa65SecretKey");
+  const auto key = checked_input<NEBULA_CRYPTO_ML_DSA_65_SECRET_KEY_BYTES>(
+      secret_key_bytes, "MlDsa65SecretKey");
   std::uint8_t signature[NEBULA_CRYPTO_ML_DSA_65_SIGNATURE_BYTES];
   std::size_t signature_len = sizeof(signature);
   const int rc = nebula_crypto_ml_dsa_65_sign(
@@ -487,7 +377,7 @@ RtResult<RtBytes> ml_dsa_sign_result(const RtBytes& secret_key_bytes, const RtBy
       &signature_len,
       reinterpret_cast<const std::uint8_t*>(message.data.data()),
       message.data.size(),
-      reinterpret_cast<const std::uint8_t*>(secret_key_owner.data()));
+      key.data());
   if (rc != 0) {
     secure_zeroize(signature, sizeof(signature));
     return make_err<RtBytes>("ml_dsa_65 sign failed");
@@ -502,13 +392,12 @@ RtResult<RtBytes> ml_dsa_sign_result(const RtBytes& secret_key_bytes, const RtBy
 }
 
 bool ml_dsa_verify(const RtBytes& public_key, const RtBytes& message, const RtBytes& signature) {
-  require_exact_bytes_or_panic(public_key, NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES, "MlDsa65PublicKey");
-  require_exact_bytes_or_panic(signature, NEBULA_CRYPTO_ML_DSA_65_SIGNATURE_BYTES, "MlDsa65Signature");
+  const auto key = checked_input<NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES>(
+      public_key, "MlDsa65PublicKey");
+  const auto sig = checked_input<NEBULA_CRYPTO_ML_DSA_65_SIGNATURE_BYTES>(
+      signature, "MlDsa65Signature");
   return nebula_crypto_ml_dsa_65_verify(reinterpret_cast<const std::uint8_t*>(message.data.data()),
-                                        message.data.size(),
-                                        reinterpret_cast<const std::uint8_t*>(signature.data.data()),
-                                        signature.data.size(),
-                                        reinterpret_cast<const std::uint8_t*>(public_key.data.data())) == 0;
+                                        message.data.size(), sig.data(), sig.size(), key.data()) == 0;
 }
 
 } // namespace

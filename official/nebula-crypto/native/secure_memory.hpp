@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,6 +29,21 @@ inline void secure_zeroize(std::string& bytes) {
     secure_zeroize(bytes.data(), bytes.size());
   }
 }
+
+// Views are scoped to synchronous provider calls. No temporary can lend its buffer.
+template <std::size_t Size>
+auto checked_input(const rt::Bytes& value, std::string_view label)
+    -> std::span<const std::uint8_t, Size> {
+  if (value.data.size() != Size) {
+    rt::panic("corrupt " + std::string(label) + ": expected " + std::to_string(Size) +
+              " bytes, got " + std::to_string(value.data.size()));
+  }
+  return std::span<const std::uint8_t, Size>(
+      reinterpret_cast<const std::uint8_t*>(value.data.data()), Size);
+}
+
+template <std::size_t Size>
+auto checked_input(const rt::Bytes&&, std::string_view) -> std::span<const std::uint8_t, Size> = delete;
 
 class SecretBytesOwner {
  public:
@@ -121,17 +138,22 @@ class SecretBytesOwner {
     return rt::Bytes{std::move(bytes_)};
   }
 
-  auto export_slice_or_panic(std::size_t offset,
-                             std::size_t len,
-                             std::string_view label) const -> rt::Bytes {
-    if (offset > bytes_.size() || len > bytes_.size() - offset) {
-      rt::panic("corrupt " + std::string(label) + ": slice is out of bounds");
-    }
+  // Fill the final allocation. Until a successful export the owner erases even
+  // partially written output, including when a provider exits with an error.
+  template <std::size_t Size, class Fill>
+  static auto generate(std::string_view label, Fill&& fill) -> SecretResult<rt::Bytes> {
+    static_assert(Size > 0);
+    SecretBytesOwner output;
     try {
-      return rt::Bytes{std::string(bytes_.data() + offset, len)};
+      output.bytes_.resize(Size);
     } catch (const std::exception& ex) {
-      rt::panic(std::string(label) + " allocation failed: " + ex.what());
+      return rt::err_result<rt::Bytes>(std::string(label) + " allocation failed: " + ex.what());
     }
+    auto buffer = std::span<std::uint8_t, Size>(
+        reinterpret_cast<std::uint8_t*>(output.bytes_.data()), Size);
+    if (fill(buffer) != 0)
+      return rt::err_result<rt::Bytes>(std::string(label) + " failed");
+    return rt::ok_result(output.export_bytes());
   }
 
   auto constant_time_equal(const SecretBytesOwner& other) const -> bool {
@@ -153,6 +175,38 @@ class SecretBytesOwner {
   }
 
   std::string bytes_;
+};
+
+// Both key pairs and encapsulations use a public prefix and a secret suffix.
+template <std::size_t PublicSize, std::size_t SecretSize>
+struct PackedSecret {
+  static_assert(PublicSize > 0 && SecretSize > 0);
+  static_assert(PublicSize <= std::numeric_limits<std::size_t>::max() - SecretSize);
+  static constexpr std::size_t size = PublicSize + SecretSize;
+
+  template <class Fill>
+  static auto generate(std::string_view label, Fill&& fill) -> SecretResult<rt::Bytes> {
+    return SecretBytesOwner::generate<size>(label, [&](auto buffer) {
+      return fill(buffer.template first<PublicSize>().data(),
+                  buffer.template last<SecretSize>().data());
+    });
+  }
+
+  static auto public_part(const rt::Bytes& input, std::string_view label,
+                          std::string_view part) -> rt::Bytes {
+    const auto bytes = checked_input<size>(input, label).template first<PublicSize>();
+    try {
+      return rt::Bytes{std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size())};
+    } catch (const std::exception& ex) {
+      rt::panic(std::string(part) + " allocation failed: " + ex.what());
+    }
+  }
+
+  static auto secret_part(const rt::Bytes& input, std::string_view label,
+                          std::string_view part) -> rt::Bytes {
+    const auto bytes = checked_input<size>(input, label).template last<SecretSize>();
+    return SecretBytesOwner::copy_from_raw_or_panic(bytes.data(), bytes.size(), part).export_bytes();
+  }
 };
 
 }  // namespace nebula::crypto_native

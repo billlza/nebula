@@ -19,6 +19,7 @@ cases=(
   nebula-nir-analysis-tests
   nebula-cpp-backend-tests
   nebula-runtime-bytes-tests
+  nebula-crypto-storage-tests
   nebula-runtime-json-tests
   nebula-runtime-http-tests
   nebula-benchmark-report-tests
