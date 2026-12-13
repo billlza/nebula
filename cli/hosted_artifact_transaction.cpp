@@ -194,22 +194,12 @@ struct LockedPath {
   }
 };
 
-#if defined(_WIN32)
-enum class WindowsStagingDirectoryHandlePhase : std::uint8_t {
-  IdentityLocked,
-  CleanupTransition,
-  DeletionBound,
-  DeletionMarked,
-};
-#endif
-
 struct StagingDirectory {
   fs::path path;
   NativeIdentity identity;
 #if defined(_WIN32)
   HANDLE handle = INVALID_HANDLE_VALUE;
-  WindowsStagingDirectoryHandlePhase handle_phase =
-    WindowsStagingDirectoryHandlePhase::IdentityLocked;
+  WindowsDirectoryPhase phase = WindowsDirectoryPhase::Active;
 #endif
 
 #if defined(_WIN32)
@@ -225,7 +215,7 @@ struct StagingDirectory {
       : path(std::move(other.path)), identity(other.identity)
 #if defined(_WIN32)
         ,
-        handle(std::exchange(other.handle, INVALID_HANDLE_VALUE)), handle_phase(other.handle_phase)
+        handle(std::exchange(other.handle, INVALID_HANDLE_VALUE)), phase(other.phase)
 #endif
   {
   }
@@ -463,105 +453,6 @@ bool close_staging_directory_handle(StagingDirectory &directory, std::string &de
     detail += "; ";
   detail +=
     "failed to close the bound staging directory handle: " + windows_error(::GetLastError());
-  return false;
-}
-
-bool adopt_closed_staging_directory_handle(StagingDirectory &destination, StagingDirectory &source,
-                                           std::string &detail) {
-  if (destination.handle != INVALID_HANDLE_VALUE || source.handle == INVALID_HANDLE_VALUE) {
-    detail = "staging directory handle handoff has an invalid state";
-    return false;
-  }
-  destination.handle = source.handle;
-  destination.identity = source.identity;
-  destination.handle_phase = source.handle_phase;
-  source.handle = INVALID_HANDLE_VALUE;
-  return true;
-}
-
-bool finish_empty_bound_staging_directory_deletion(StagingDirectory &directory,
-                                                   std::string &detail) {
-  if (directory.handle_phase == WindowsStagingDirectoryHandlePhase::IdentityLocked) {
-    StagingDirectory transition(
-      directory.path, {},
-      ::ReOpenFile(directory.handle, FILE_READ_ATTRIBUTES,
-                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                   FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT));
-    transition.handle_phase = WindowsStagingDirectoryHandlePhase::CleanupTransition;
-    if (transition.handle == INVALID_HANDLE_VALUE) {
-      detail =
-        "failed to reopen staging directory cleanup transition: " + windows_error(::GetLastError());
-      return false;
-    }
-    if (!read_staging_directory_identity(transition, detail) ||
-        !same_object(transition.identity, directory.identity)) {
-      if (detail.empty())
-        detail = "staging directory cleanup transition has the wrong identity";
-      std::string close_detail;
-      if (!close_staging_directory_handle(transition, close_detail))
-        detail += "; " + close_detail;
-      return false;
-    }
-    if (!close_staging_directory_handle(directory, detail)) {
-      std::string close_detail;
-      if (!close_staging_directory_handle(transition, close_detail))
-        detail += "; " + close_detail;
-      return false;
-    }
-    if (!adopt_closed_staging_directory_handle(directory, transition, detail))
-      return false;
-  }
-
-  if (directory.handle_phase == WindowsStagingDirectoryHandlePhase::CleanupTransition) {
-    StagingDirectory deletion(
-      directory.path, {},
-      ::ReOpenFile(directory.handle, FILE_READ_ATTRIBUTES | DELETE,
-                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                   FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT));
-    deletion.handle_phase = WindowsStagingDirectoryHandlePhase::DeletionBound;
-    if (deletion.handle == INVALID_HANDLE_VALUE) {
-      detail = "failed to reopen staging directory for handle-bound deletion: " +
-               windows_error(::GetLastError());
-      return false;
-    }
-    if (!read_staging_directory_identity(deletion, detail) ||
-        !same_object(deletion.identity, directory.identity)) {
-      if (detail.empty())
-        detail = "staging directory deletion handle has the wrong identity";
-      std::string close_detail;
-      if (!close_staging_directory_handle(deletion, close_detail))
-        detail += "; " + close_detail;
-      return false;
-    }
-    if (!close_staging_directory_handle(directory, detail)) {
-      std::string close_detail;
-      if (!close_staging_directory_handle(deletion, close_detail))
-        detail += "; " + close_detail;
-      return false;
-    }
-    if (!adopt_closed_staging_directory_handle(directory, deletion, detail))
-      return false;
-  }
-
-  if (directory.handle_phase == WindowsStagingDirectoryHandlePhase::DeletionBound) {
-    FILE_DISPOSITION_INFO disposition{};
-    disposition.DeleteFile = TRUE;
-    if (::SetFileInformationByHandle(directory.handle, FileDispositionInfo, &disposition,
-                                     sizeof(disposition)) == 0) {
-      detail = "failed to mark staging directory for handle-bound deletion: " +
-               windows_error(::GetLastError());
-      return false;
-    }
-    directory.handle_phase = WindowsStagingDirectoryHandlePhase::DeletionMarked;
-  }
-  if (directory.handle_phase == WindowsStagingDirectoryHandlePhase::DeletionMarked &&
-      !close_staging_directory_handle(directory, detail)) {
-    return false;
-  }
-  if (directory.handle == INVALID_HANDLE_VALUE)
-    return true;
-  if (detail.empty())
-    detail = "staging directory deletion state did not reach a closed handle";
   return false;
 }
 
@@ -855,7 +746,7 @@ bool remove_if_identity(const fs::path &path, const NativeIdentity &identity, bo
 
 bool remove_staging_directory(StagingDirectory &directory, std::string &detail) {
 #if defined(_WIN32)
-  if (directory.handle_phase == WindowsStagingDirectoryHandlePhase::IdentityLocked) {
+  if (directory.phase == WindowsDirectoryPhase::Active) {
     const InspectedPath current = inspect_path(directory.path);
     if (!current.detail.empty()) {
       detail = current.detail;
@@ -883,7 +774,7 @@ bool remove_staging_directory(StagingDirectory &directory, std::string &detail) 
     }
   }
 
-  if (!finish_empty_bound_staging_directory_deletion(directory, detail))
+  if (!delete_bound_windows_directory(directory.path, directory.handle, directory.phase, detail))
     return false;
 
   const InspectedPath current = inspect_path(directory.path);
@@ -981,9 +872,7 @@ create_staging_directory(const fs::path &parent, std::string &detail, bool &clea
       detail = "failed to create staging directory: " + windows_error(create_error);
       return std::nullopt;
     }
-    HANDLE security_handle = ::CreateFileW(
-      path.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE,
-      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    HANDLE security_handle = lock_windows_directory(path);
     if (security_handle == INVALID_HANDLE_VALUE) {
       cleanup_incomplete = true;
       detail = "failed to bind the new staging directory for private owner/DACL validation: " +

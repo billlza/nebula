@@ -1,5 +1,6 @@
 #include "../../cli/package_identity.hpp"
 
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -62,16 +63,14 @@ int main() {
     expect(identity.value->registry_relative_path().generic_string() == "release-pkg/1.2.3-beta+4",
            "registry relative path", failures);
 
+    const auto registry = std::filesystem::absolute("registry").lexically_normal();
     const auto derived = nebula::cli::derive_registry_root(
-      "/var/lib/nebula/registry/release-pkg/1.2.3-beta+4", *identity.value);
-    expect(derived.ok() && derived.value->generic_string() == "/var/lib/nebula/registry",
-           "derive persisted registry root", failures);
-    expect(!nebula::cli::derive_registry_root("/var/lib/nebula/registry/other/1.2.3-beta+4",
-                                              *identity.value)
+      registry / "release-pkg" / "1.2.3-beta+4", *identity.value);
+    expect(derived.ok() && *derived.value == registry, "derive persisted registry root", failures);
+    expect(!nebula::cli::derive_registry_root(registry / "other" / "1.2.3-beta+4", *identity.value)
               .ok(),
            "reject mismatched registry package name", failures);
-    expect(!nebula::cli::derive_registry_root("/var/lib/nebula/registry/release-pkg/9.9.9",
-                                              *identity.value)
+    expect(!nebula::cli::derive_registry_root(registry / "release-pkg" / "9.9.9", *identity.value)
               .ok(),
            "reject mismatched registry package version", failures);
     expect(!nebula::cli::derive_registry_root("release-pkg/1.2.3-beta+4", *identity.value).ok(),

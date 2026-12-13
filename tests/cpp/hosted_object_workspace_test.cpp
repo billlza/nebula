@@ -271,6 +271,15 @@ int main() {
              first_path, WorkspaceAclExpectation::ExplicitInheritableDirectory, acl_detail),
            acl_detail.empty() ? "workspace must have a private inheritable DACL" : acl_detail,
            failures);
+    HANDLE competing = ::CreateFileW(
+      first_path.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    const DWORD open_error = competing == INVALID_HANDLE_VALUE ? ::GetLastError() : ERROR_SUCCESS;
+    expect(competing == INVALID_HANDLE_VALUE &&
+             (open_error == ERROR_SHARING_VIOLATION || open_error == ERROR_ACCESS_DENIED),
+           "active workspace granted a competing delete handle", failures);
+    if (competing != INVALID_HANDLE_VALUE)
+      expect(::CloseHandle(competing) != 0, "close unexpected delete handle", failures);
     const std::filesystem::path blocked_rename(first_path.native() + L".renamed");
     const BOOL renamed = ::MoveFileExW(first_path.c_str(), blocked_rename.c_str(), 0U);
     const DWORD rename_error = renamed == 0 ? ::GetLastError() : ERROR_SUCCESS;
@@ -319,6 +328,37 @@ int main() {
     const auto first_cleanup_again = first.workspace->cleanup();
     expect(first_cleanup_again.ok(), "successful cleanup must be idempotent", failures);
 
+#if defined(_WIN32)
+    // A reader can delay deletion. A cleanup retry must keep the original
+    // object alive without removing a new directory at the same path.
+    HANDLE reader = ::CreateFileW(
+      second_path.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    expect(reader != INVALID_HANDLE_VALUE, "open directory reader during workspace use", failures);
+    if (reader != INVALID_HANDLE_VALUE) {
+      const auto blocked = second.workspace->cleanup();
+      expect(!blocked.ok() && std::filesystem::exists(second_path),
+             "a non-delete-sharing reader must block cleanup", failures);
+      expect(::CloseHandle(reader) != 0, "close workspace reader", failures);
+      const auto moved = root / "retained";
+      std::filesystem::rename(second_path, moved, error);
+      expect(!error, "move retained directory after the active phase", failures);
+      if (!error) {
+        const bool created = std::filesystem::create_directory(second_path, error);
+        expect(created && !error, "create replacement workspace", failures);
+        if (created) {
+          const auto replaced = second.workspace->cleanup();
+          expect(!replaced.ok() && std::filesystem::exists(second_path) &&
+                   std::filesystem::exists(moved),
+                 "retry must preserve both the replacement and the original", failures);
+          expect(std::filesystem::remove(second_path, error) && !error,
+                 "remove replacement fixture", failures);
+        }
+        std::filesystem::rename(moved, second_path, error);
+        expect(!error, "restore retained directory", failures);
+      }
+    }
+#endif
     const auto second_cleanup = second.workspace->cleanup();
     expect(second_cleanup.ok(),
            second_cleanup.detail.empty() ? "clean second workspace" : second_cleanup.detail,

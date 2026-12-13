@@ -32,17 +32,10 @@ namespace {
 
 #if defined(_WIN32)
 
-enum class WindowsDirectoryHandlePhase : std::uint8_t {
-  IdentityLocked,
-  CleanupTransition,
-  DeletionBound,
-  DeletionMarked,
-};
-
 struct NativeDirectoryBinding {
   HANDLE handle = INVALID_HANDLE_VALUE;
   WindowsObjectIdentity identity;
-  WindowsDirectoryHandlePhase phase = WindowsDirectoryHandlePhase::IdentityLocked;
+  WindowsDirectoryPhase phase = WindowsDirectoryPhase::Active;
 
   NativeDirectoryBinding() = default;
   NativeDirectoryBinding(const NativeDirectoryBinding &) = delete;
@@ -83,9 +76,7 @@ bool read_windows_identity(HANDLE handle, NativeDirectoryBinding &binding, std::
 std::optional<NativeDirectoryBinding> bind_directory_identity(const std::filesystem::path &path,
                                                               std::string &detail) {
   NativeDirectoryBinding binding;
-  binding.handle = ::CreateFileW(
-    path.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  binding.handle = lock_windows_directory(path);
   if (binding.handle == INVALID_HANDLE_VALUE) {
     detail = "could not bind hosted object workspace identity: " + windows_error(::GetLastError());
     return std::nullopt;
@@ -134,18 +125,6 @@ bool same_path_identity(const std::filesystem::path &path, const NativeDirectory
   return same;
 }
 
-bool mark_bound_directory_for_deletion(const NativeDirectoryBinding &binding, std::string &detail) {
-  FILE_DISPOSITION_INFO disposition{};
-  disposition.DeleteFile = TRUE;
-  if (::SetFileInformationByHandle(binding.handle, FileDispositionInfo, &disposition,
-                                   sizeof(disposition)) != 0) {
-    return true;
-  }
-  detail = "could not mark hosted object workspace for handle-bound deletion: " +
-           windows_error(::GetLastError());
-  return false;
-}
-
 bool close_binding(NativeDirectoryBinding &binding, std::string &detail) {
   if (binding.handle == INVALID_HANDLE_VALUE)
     return true;
@@ -155,96 +134,6 @@ bool close_binding(NativeDirectoryBinding &binding, std::string &detail) {
   }
   detail =
     "could not close hosted object workspace identity handle: " + windows_error(::GetLastError());
-  return false;
-}
-
-bool adopt_closed_binding(NativeDirectoryBinding &destination, NativeDirectoryBinding &source,
-                          std::string &detail) {
-  if (destination.handle != INVALID_HANDLE_VALUE || source.handle == INVALID_HANDLE_VALUE) {
-    detail = "hosted object workspace handle handoff has an invalid state";
-    return false;
-  }
-  destination.handle = source.handle;
-  destination.identity = source.identity;
-  destination.phase = source.phase;
-  source.handle = INVALID_HANDLE_VALUE;
-  return true;
-}
-
-bool finish_empty_bound_directory_deletion(NativeDirectoryBinding &binding, std::string &detail) {
-  if (binding.phase == WindowsDirectoryHandlePhase::IdentityLocked) {
-    NativeDirectoryBinding transition;
-    transition.phase = WindowsDirectoryHandlePhase::CleanupTransition;
-    transition.handle = ::ReOpenFile(binding.handle, FILE_READ_ATTRIBUTES,
-                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
-    if (transition.handle == INVALID_HANDLE_VALUE) {
-      detail = "could not reopen hosted object workspace cleanup transition: " +
-               windows_error(::GetLastError());
-      return false;
-    }
-    if (!read_windows_identity(transition.handle, transition, detail) ||
-        transition.identity != binding.identity) {
-      if (detail.empty())
-        detail = "hosted object workspace cleanup transition has the wrong identity";
-      std::string close_detail;
-      if (!close_binding(transition, close_detail))
-        detail += "; " + close_detail;
-      return false;
-    }
-    if (!close_binding(binding, detail)) {
-      std::string close_detail;
-      if (!close_binding(transition, close_detail))
-        detail += "; " + close_detail;
-      return false;
-    }
-    if (!adopt_closed_binding(binding, transition, detail))
-      return false;
-  }
-
-  if (binding.phase == WindowsDirectoryHandlePhase::CleanupTransition) {
-    NativeDirectoryBinding deletion;
-    deletion.phase = WindowsDirectoryHandlePhase::DeletionBound;
-    deletion.handle = ::ReOpenFile(binding.handle, FILE_READ_ATTRIBUTES | DELETE,
-                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                   FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
-    if (deletion.handle == INVALID_HANDLE_VALUE) {
-      detail = "could not reopen hosted object workspace identity for deletion: " +
-               windows_error(::GetLastError());
-      return false;
-    }
-    if (!read_windows_identity(deletion.handle, deletion, detail) ||
-        deletion.identity != binding.identity) {
-      if (detail.empty())
-        detail = "hosted object workspace deletion handle has the wrong identity";
-      std::string close_detail;
-      if (!close_binding(deletion, close_detail))
-        detail += "; " + close_detail;
-      return false;
-    }
-    if (!close_binding(binding, detail)) {
-      std::string close_detail;
-      if (!close_binding(deletion, close_detail))
-        detail += "; " + close_detail;
-      return false;
-    }
-    if (!adopt_closed_binding(binding, deletion, detail))
-      return false;
-  }
-
-  if (binding.phase == WindowsDirectoryHandlePhase::DeletionBound) {
-    if (!mark_bound_directory_for_deletion(binding, detail))
-      return false;
-    binding.phase = WindowsDirectoryHandlePhase::DeletionMarked;
-  }
-  if (binding.phase == WindowsDirectoryHandlePhase::DeletionMarked &&
-      !close_binding(binding, detail)) {
-    return false;
-  }
-  if (binding.handle == INVALID_HANDLE_VALUE)
-    return true;
-  if (detail.empty())
-    detail = "hosted object workspace deletion state did not reach a closed handle";
   return false;
 }
 
@@ -558,13 +447,14 @@ HostedObjectWorkspaceCleanupResult HostedObjectWorkspace::cleanup() {
 
 #if defined(_WIN32)
   if (!impl_->root_removed) {
-    if (impl_->binding.phase == WindowsDirectoryHandlePhase::IdentityLocked) {
+    if (impl_->binding.phase == WindowsDirectoryPhase::Active) {
       if (!same_path_identity(impl_->path, impl_->binding, result.detail))
         return result;
       if (!remove_windows_directory_contents(impl_->path, result.detail))
         return result;
     }
-    if (!finish_empty_bound_directory_deletion(impl_->binding, result.detail))
+    if (!delete_bound_windows_directory(impl_->path, impl_->binding.handle, impl_->binding.phase,
+                                        result.detail))
       return result;
     impl_->root_removed = true;
   }
@@ -719,7 +609,8 @@ create_hosted_object_workspace(const std::filesystem::path &parent) {
     if (!same_path_identity(candidate, *binding, identity_detail)) {
       result.detail = std::move(identity_detail);
       std::string deletion_detail;
-      if (!finish_empty_bound_directory_deletion(*binding, deletion_detail)) {
+      if (!delete_bound_windows_directory(candidate, binding->handle, binding->phase,
+                                          deletion_detail)) {
         result.detail += "; " + deletion_detail;
       }
       return result;
@@ -742,15 +633,8 @@ create_hosted_object_workspace(const std::filesystem::path &parent) {
     }
 #endif
 
-    auto implementation = std::make_unique<HostedObjectWorkspace::Impl>();
-    implementation->path = candidate;
-#if defined(_WIN32)
-    if (!adopt_closed_binding(implementation->binding, *binding, result.detail)) {
-      return result;
-    }
-#else
-    implementation->binding = std::move(*binding);
-#endif
+    auto implementation =
+      std::make_unique<HostedObjectWorkspace::Impl>(candidate, std::move(*binding));
     HostedObjectWorkspace workspace(std::move(implementation));
     result.workspace.emplace(std::move(workspace));
     return result;

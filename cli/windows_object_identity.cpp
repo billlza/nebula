@@ -12,6 +12,7 @@
 #endif
 
 #include <cstring>
+#include <system_error>
 
 namespace nebula::cli {
 namespace {
@@ -58,6 +59,97 @@ DWORD read_windows_object_identity(HANDLE handle, WindowsObjectIdentity &identit
     return ERROR_NOT_SUPPORTED;
   identity = inspected;
   return ERROR_SUCCESS;
+}
+
+namespace {
+
+constexpr DWORD kDirectoryFlags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+constexpr DWORD kDirectorySharing = FILE_SHARE_READ | FILE_SHARE_WRITE;
+
+std::string directory_error(DWORD error) {
+  return std::system_category().message(static_cast<int>(error));
+}
+
+// Keep the old handle open until the new one is known to name the same plain
+// directory. In particular, a path replacement cannot redirect disposition.
+bool change_directory_handle(const std::filesystem::path &path, HANDLE &held, DWORD access,
+                             DWORD sharing, std::string &detail) {
+  WindowsObjectIdentity original;
+  DWORD error = read_windows_object_identity(held, original);
+  if (error != ERROR_SUCCESS) {
+    detail = "failed to identify retained directory: " + directory_error(error);
+    return false;
+  }
+  HANDLE next = ::CreateFileW(path.c_str(), access, sharing, nullptr, OPEN_EXISTING,
+                              kDirectoryFlags, nullptr);
+  if (next == INVALID_HANDLE_VALUE) {
+    detail = "failed to bind directory for cleanup: " + directory_error(::GetLastError());
+    return false;
+  }
+
+  WindowsObjectIdentity current;
+  BY_HANDLE_FILE_INFORMATION info{};
+  error = read_windows_object_identity(next, current);
+  if (error == ERROR_SUCCESS && !::GetFileInformationByHandle(next, &info))
+    error = ::GetLastError();
+  if (error == ERROR_SUCCESS &&
+      (original != current || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+       (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)) {
+    error = ERROR_FILE_INVALID;
+  }
+  if (error == ERROR_SUCCESS && !::CloseHandle(held))
+    error = ::GetLastError();
+  if (error != ERROR_SUCCESS) {
+    const DWORD close_error = ::CloseHandle(next) ? ERROR_SUCCESS : ::GetLastError();
+    detail = "directory identity handoff failed: " + directory_error(error);
+    if (close_error != ERROR_SUCCESS)
+      detail += "; failed to close rejected directory handle: " + directory_error(close_error);
+    return false;
+  }
+  held = next;
+  return true;
+}
+
+} // namespace
+
+HANDLE lock_windows_directory(const std::filesystem::path &path) noexcept {
+  // Metadata-only access does not enforce sharing. FILE_LIST_DIRECTORY does,
+  // and unlike DELETE it still permits directory iteration during the build.
+  return ::CreateFileW(path.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL,
+                       kDirectorySharing, nullptr, OPEN_EXISTING, kDirectoryFlags, nullptr);
+}
+
+bool delete_bound_windows_directory(const std::filesystem::path &path, HANDLE &handle,
+                                     WindowsDirectoryPhase &phase, std::string &detail) {
+  if (phase == WindowsDirectoryPhase::Active) {
+    // Retain a live identity while releasing the no-delete-sharing lock.
+    if (!change_directory_handle(path, handle, FILE_READ_ATTRIBUTES,
+                                 kDirectorySharing | FILE_SHARE_DELETE, detail))
+      return false;
+    phase = WindowsDirectoryPhase::Drained;
+  }
+  if (phase == WindowsDirectoryPhase::Drained) {
+    if (!change_directory_handle(path, handle, FILE_READ_ATTRIBUTES | DELETE, kDirectorySharing,
+                                 detail))
+      return false;
+    phase = WindowsDirectoryPhase::DeletionBound;
+  }
+  if (phase == WindowsDirectoryPhase::DeletionBound) {
+    FILE_DISPOSITION_INFO disposition{};
+    disposition.DeleteFile = TRUE;
+    if (!::SetFileInformationByHandle(handle, FileDispositionInfo, &disposition,
+                                      sizeof(disposition))) {
+      detail = "failed to mark bound directory for deletion: " + directory_error(::GetLastError());
+      return false;
+    }
+    phase = WindowsDirectoryPhase::DeletionMarked;
+  }
+  if (handle != INVALID_HANDLE_VALUE && !::CloseHandle(handle)) {
+    detail = "failed to close directory marked for deletion: " + directory_error(::GetLastError());
+    return false;
+  }
+  handle = INVALID_HANDLE_VALUE;
+  return true;
 }
 
 } // namespace nebula::cli

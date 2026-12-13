@@ -9,6 +9,8 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <string>
 
 namespace nebula::cli {
 
@@ -26,6 +28,22 @@ struct WindowsObjectIdentity final {
 // The output is updated only after a complete identity has been obtained.
 [[nodiscard]] DWORD read_windows_object_identity(HANDLE handle,
                                                  WindowsObjectIdentity &identity) noexcept;
+
+// Lock out competing delete and rename operations until the caller has
+// verified the owner, object identity and directory contents.
+[[nodiscard]] HANDLE lock_windows_directory(const std::filesystem::path &path) noexcept;
+
+enum class WindowsDirectoryPhase : std::uint8_t {
+  Active,
+  Drained,
+  DeletionBound,
+  DeletionMarked,
+};
+
+// The caller owns handle. On failure it stays bound to the same directory,
+// and phase records where cleanup can resume without revisiting a new path.
+[[nodiscard]] bool delete_bound_windows_directory(const std::filesystem::path &path, HANDLE &handle,
+                                                  WindowsDirectoryPhase &phase, std::string &detail);
 
 } // namespace nebula::cli
 

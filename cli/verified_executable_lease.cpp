@@ -409,8 +409,8 @@ std::optional<WindowsFileIdentity> inspect_windows_file(HANDLE handle, std::stri
   return std::nullopt;
 }
 
-bool same_windows_object(const WindowsFileIdentity &left, const WindowsFileIdentity &right) {
-  return left.object == right.object;
+bool same_windows_snapshot(const WindowsFileIdentity &left, const WindowsFileIdentity &right) {
+  return left.object == right.object && left.size == right.size;
 }
 
 bool random_nonce(std::uint64_t &nonce, std::string &detail) {
@@ -470,8 +470,7 @@ rollback_acquired_snapshot(const fs::path &snapshot_path,
       return {AcquisitionRollbackFailure::CloseAcquisitionHandle, close_error};
     return {AcquisitionRollbackFailure::InspectPath, path_identity.native_error};
   }
-  if (!same_windows_object(path_identity.identity, expected_identity) ||
-      path_identity.identity.size != expected_identity.size) {
+  if (!same_windows_snapshot(path_identity.identity, expected_identity)) {
     const DWORD close_error = path_reader.close_noexcept();
     if (close_error != ERROR_SUCCESS)
       return {AcquisitionRollbackFailure::CloseAcquisitionHandle, close_error};
@@ -493,7 +492,7 @@ rollback_acquired_snapshot(const fs::path &snapshot_path,
 
   UniqueHandle deletion(::ReOpenFile(path_reader.get(), GENERIC_READ | DELETE,
                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT));
+                                     FILE_FLAG_OPEN_REPARSE_POINT));
   if (!deletion.valid()) {
     const DWORD deletion_error = ::GetLastError();
     (void)path_reader.close_noexcept();
@@ -505,8 +504,7 @@ rollback_acquired_snapshot(const fs::path &snapshot_path,
     (void)path_reader.close_noexcept();
     return {AcquisitionRollbackFailure::InspectDeletion, deletion_identity.native_error};
   }
-  if (!same_windows_object(deletion_identity.identity, expected_identity) ||
-      deletion_identity.identity.size != expected_identity.size) {
+  if (!same_windows_snapshot(deletion_identity.identity, expected_identity)) {
     (void)deletion.close_noexcept();
     (void)path_reader.close_noexcept();
     return {AcquisitionRollbackFailure::IdentityChanged, ERROR_SUCCESS};
@@ -564,6 +562,10 @@ public:
     identity_bound_ = true;
     return {};
   }
+
+  // Only account for bytes the writer actually appended. Reading the size
+  // back from the path would let unrelated changes redefine the rollback target.
+  void record_size(std::uint64_t size) noexcept { expected_identity_.size = size; }
 
   void track(UniqueHandle &handle) noexcept {
     for (std::size_t index = 0U; index < handle_count_; ++index) {
@@ -1019,8 +1021,7 @@ bool VerifiedExecutableLease::revalidate(std::string &detail) const {
   }
   std::string inspection_detail;
   const auto current = inspect_windows_file(impl_->snapshot_handle.get(), inspection_detail);
-  if (!current.has_value() || !same_windows_object(*current, impl_->snapshot_identity) ||
-      current->size != impl_->snapshot_identity.size) {
+  if (!current.has_value() || !same_windows_snapshot(*current, impl_->snapshot_identity)) {
     detail = inspection_detail.empty()
                ? "verified executable lease identity changed before process launch"
                : std::move(inspection_detail);
@@ -1072,8 +1073,7 @@ VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
   std::string detail;
   if (impl_->handle_phase == WindowsLeaseHandlePhase::ExecutionLocked) {
     const auto current = inspect_windows_file(impl_->snapshot_handle.get(), detail);
-    if (!current.has_value() || !same_windows_object(*current, impl_->snapshot_identity) ||
-        current->size != impl_->snapshot_identity.size) {
+    if (!current.has_value() || !same_windows_snapshot(*current, impl_->snapshot_identity)) {
       return cleanup_failure(VerifiedExecutableLeaseErrorCode::ConcurrentModification,
                              impl_->execution_path, "cleanup-executable-lease",
                              detail.empty() ? "execution lock no longer binds the lease identity"
@@ -1089,8 +1089,7 @@ VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
     const auto transition_identity =
       transition.valid() ? inspect_windows_file(transition.get(), detail) : std::nullopt;
     if (!transition.valid() || !transition_identity.has_value() ||
-        !same_windows_object(*transition_identity, impl_->snapshot_identity) ||
-        transition_identity->size != impl_->snapshot_identity.size) {
+        !same_windows_snapshot(*transition_identity, impl_->snapshot_identity)) {
       VerifiedExecutableLeaseErrorCode code =
         transition.valid() ? VerifiedExecutableLeaseErrorCode::ConcurrentModification
                            : VerifiedExecutableLeaseErrorCode::CleanupIncomplete;
@@ -1124,8 +1123,7 @@ VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
   if (impl_->handle_phase == WindowsLeaseHandlePhase::CleanupTransition) {
     detail.clear();
     const auto current = inspect_windows_file(impl_->snapshot_handle.get(), detail);
-    if (!current.has_value() || !same_windows_object(*current, impl_->snapshot_identity) ||
-        current->size != impl_->snapshot_identity.size) {
+    if (!current.has_value() || !same_windows_snapshot(*current, impl_->snapshot_identity)) {
       return cleanup_failure(
         VerifiedExecutableLeaseErrorCode::ConcurrentModification, impl_->execution_path,
         "cleanup-executable-lease",
@@ -1134,14 +1132,13 @@ VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
 
     UniqueHandle deletion(::ReOpenFile(impl_->snapshot_handle.get(), GENERIC_READ | DELETE,
                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT));
+                                       FILE_FLAG_OPEN_REPARSE_POINT));
     const DWORD deletion_error = deletion.valid() ? ERROR_SUCCESS : ::GetLastError();
     detail.clear();
     const auto deletion_identity =
       deletion.valid() ? inspect_windows_file(deletion.get(), detail) : std::nullopt;
     if (!deletion.valid() || !deletion_identity.has_value() ||
-        !same_windows_object(*deletion_identity, impl_->snapshot_identity) ||
-        deletion_identity->size != impl_->snapshot_identity.size) {
+        !same_windows_snapshot(*deletion_identity, impl_->snapshot_identity)) {
       VerifiedExecutableLeaseErrorCode code =
         deletion.valid() ? VerifiedExecutableLeaseErrorCode::ConcurrentModification
                          : VerifiedExecutableLeaseErrorCode::CleanupIncomplete;
@@ -1174,8 +1171,7 @@ VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
   if (impl_->handle_phase == WindowsLeaseHandlePhase::DeletionBound) {
     detail.clear();
     const auto current = inspect_windows_file(impl_->snapshot_handle.get(), detail);
-    if (!current.has_value() || !same_windows_object(*current, impl_->snapshot_identity) ||
-        current->size != impl_->snapshot_identity.size) {
+    if (!current.has_value() || !same_windows_snapshot(*current, impl_->snapshot_identity)) {
       return cleanup_failure(VerifiedExecutableLeaseErrorCode::ConcurrentModification,
                              impl_->execution_path, "cleanup-executable-lease",
                              detail.empty() ? "deletion handle no longer binds the lease identity"
@@ -1466,6 +1462,7 @@ begin_verified_executable_lease(const fs::path &public_artifact,
           "failed to write executable lease: " + windows_error(write_error));
       }
       offset += written;
+      rollback_guard.record_size(total + offset);
     }
     total += read_count;
   }
@@ -1515,8 +1512,7 @@ begin_verified_executable_lease(const fs::path &public_artifact,
   const auto handoff_identity =
     handoff_reader.valid() ? inspect_windows_file(handoff_reader.get(), detail) : std::nullopt;
   if (!handoff_reader.valid() || !handoff_identity.has_value() ||
-      !same_windows_object(*handoff_identity, *snapshot_identity) ||
-      handoff_identity->size != snapshot_identity->size) {
+      !same_windows_snapshot(*handoff_identity, *snapshot_identity)) {
     std::string failure_detail =
       !detail.empty() ? detail
       : handoff_error == ERROR_SUCCESS
@@ -1549,8 +1545,7 @@ begin_verified_executable_lease(const fs::path &public_artifact,
   const auto executable_identity =
     execution_lock.valid() ? inspect_windows_file(execution_lock.get(), detail) : std::nullopt;
   if (!execution_lock.valid() || !executable_identity.has_value() ||
-      !same_windows_object(*executable_identity, *snapshot_identity) ||
-      executable_identity->size != snapshot_identity->size) {
+      !same_windows_snapshot(*executable_identity, *snapshot_identity)) {
     std::string failure_detail = !detail.empty() ? detail
                                  : execution_lock_error == ERROR_SUCCESS
                                    ? "execution lock did not bind the verified file identity"
