@@ -85,10 +85,10 @@ ExprPtr make_field_chain_expr(const Token& base, std::string field_path, SourceP
   return out;
 }
 
-ExprPtr make_compound_rhs(TokenKind op, ExprPtr lhs, ExprPtr rhs) {
+ExprPtr make_binary_expr(Expr::BinOp op, ExprPtr lhs, ExprPtr rhs) {
   auto out = std::make_unique<Expr>();
   Expr::Binary bin;
-  bin.op = compound_to_binop(op);
+  bin.op = op;
   bin.lhs = std::move(lhs);
   bin.rhs = std::move(rhs);
   out->span = make_span(bin.lhs->span.start, bin.rhs->span.end, bin.lhs->span.source_path);
@@ -106,14 +106,8 @@ ExprPtr make_int_lit_expr(std::int64_t value, Span span) {
 }
 
 ExprPtr make_inclusive_range_end(ExprPtr end_expr) {
-  auto out = std::make_unique<Expr>();
-  Expr::Binary bin;
-  bin.op = Expr::BinOp::Add;
-  bin.lhs = std::move(end_expr);
-  bin.rhs = make_int_lit_expr(1, bin.lhs->span);
-  out->span = make_span(bin.lhs->span.start, bin.rhs->span.end, bin.lhs->span.source_path);
-  out->node = std::move(bin);
-  return out;
+  auto one = make_int_lit_expr(1, end_expr->span);
+  return make_binary_expr(Expr::BinOp::Add, std::move(end_expr), std::move(one));
 }
 
 std::int64_t parse_int_literal(const Token& t) {
@@ -205,7 +199,7 @@ std::string Parser::parse_module_path(bool allow_package_qualifier) {
   return path;
 }
 
-Program Parser::parse_program() {
+Program Parser::parse_module_header() {
   Program p;
   if (match(TokenKind::KwModule)) {
     p.module_name = parse_module_path(false);
@@ -213,6 +207,11 @@ Program Parser::parse_program() {
   while (match(TokenKind::KwImport)) {
     p.imports.push_back(parse_module_path(true));
   }
+  return p;
+}
+
+Program Parser::parse_program() {
+  Program p = parse_module_header();
   while (!eof()) {
     p.items.push_back(parse_item_with_annotations());
   }
@@ -841,7 +840,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
         }
 
         const TokenKind op = bump().kind;
-        ExprPtr value = make_compound_rhs(op, make_var_name_expr(base), parse_expr());
+        ExprPtr value = make_binary_expr(compound_to_binop(op), make_var_name_expr(base), parse_expr());
         Stmt::AssignVar n;
         n.name = base.lexeme;
         n.value = std::move(value);
@@ -866,7 +865,8 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
       }
 
       const TokenKind op = bump().kind;
-      ExprPtr value = make_compound_rhs(op, make_field_chain_expr(base, field_path, path_end), parse_expr());
+      ExprPtr value = make_binary_expr(compound_to_binop(op),
+                                       make_field_chain_expr(base, field_path, path_end), parse_expr());
       Stmt::AssignField n;
       n.base = base.lexeme;
       n.field = field_path;
@@ -934,14 +934,7 @@ ExprPtr Parser::parse_expr(int min_prec) {
     bump();
     ExprPtr rhs = parse_expr(prec + 1); // left associative
 
-    auto e = std::make_unique<Expr>();
-    Expr::Binary b;
-    b.op = *op;
-    b.lhs = std::move(lhs);
-    b.rhs = std::move(rhs);
-    e->span = make_span(b.lhs->span.start, b.rhs->span.end, b.lhs->span.source_path);
-    e->node = std::move(b);
-    lhs = std::move(e);
+    lhs = make_binary_expr(*op, std::move(lhs), std::move(rhs));
   }
 
   return lhs;
@@ -968,14 +961,7 @@ ExprPtr Parser::parse_prefix() {
   }
   if (match(TokenKind::Minus)) {
     ExprPtr rhs = parse_prefix();
-    auto out = std::make_unique<Expr>();
-    Expr::Binary bin;
-    bin.op = Expr::BinOp::Sub;
-    bin.lhs = make_int_lit_expr(0, t.span);
-    bin.rhs = std::move(rhs);
-    out->span = make_span(t.span.start, bin.rhs->span.end, t.span.source_path);
-    out->node = std::move(bin);
-    return out;
+    return make_binary_expr(Expr::BinOp::Sub, make_int_lit_expr(0, t.span), std::move(rhs));
   }
   if (match(TokenKind::Bang)) {
     ExprPtr rhs = parse_prefix();

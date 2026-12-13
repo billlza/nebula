@@ -8,11 +8,20 @@
 
 namespace nebula::frontend {
 
+struct CommentSpan {
+  SourcePos start;
+  SourcePos end;
+  std::size_t following_token; // index of the next token, including EOF
+};
+
 class Lexer {
 public:
   explicit Lexer(std::string_view input, std::string source_path = {});
 
-  std::vector<Token> lex_all();
+  // Formatting needs the skipped spans. Other clients only collect tokens.
+  std::vector<Token> lex_all(std::vector<CommentSpan>* comments = nullptr);
+  // For editor import resolution, include the first token outside the header.
+  std::vector<Token> lex_module_header();
 
 private:
   std::string_view input_;
@@ -25,8 +34,9 @@ private:
   bool match(char c);
   char bump();
 
-  void skip_ws_and_comments();
+  void skip_ws_and_comments(std::vector<CommentSpan>* comments, std::size_t following_token);
 
+  Token lex_token();
   Token lex_ident_or_keyword();
   Token lex_number();
   Token lex_string();

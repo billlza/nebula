@@ -62,7 +62,7 @@ Span Lexer::span_from(const SourcePos& start) const {
   return Span{start, pos_, source_path_};
 }
 
-void Lexer::skip_ws_and_comments() {
+void Lexer::skip_ws_and_comments(std::vector<CommentSpan>* comments, std::size_t following_token) {
   while (!eof()) {
     const char c = peek();
     if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
@@ -71,23 +71,23 @@ void Lexer::skip_ws_and_comments() {
     }
     // Line comment
     if (c == '/' && peek(1) == '/') {
+      const SourcePos start = pos_;
       bump();
       bump();
       while (!eof() && peek() != '\n') bump();
+      if (comments) comments->push_back({start, pos_, following_token});
       continue;
     }
-    // Block comment (optional)
+    // Block comment
     if (c == '/' && peek(1) == '*') {
+      const SourcePos start = pos_;
       bump();
       bump();
-      while (!eof()) {
-        if (peek() == '*' && peek(1) == '/') {
-          bump();
-          bump();
-          break;
-        }
-        bump();
-      }
+      while (!eof() && !(peek() == '*' && peek(1) == '/')) bump();
+      if (eof()) throw LexError("unterminated block comment", span_from(start));
+      bump();
+      bump();
+      if (comments) comments->push_back({start, pos_, following_token});
       continue;
     }
     break;
@@ -383,19 +383,36 @@ Token Lexer::lex_punct() {
   throw LexError(std::string("unexpected character: '") + c + "'", span_from(start));
 }
 
-std::vector<Token> Lexer::lex_all() {
+Token Lexer::lex_token() {
+  const char c = peek();
+  if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') return lex_ident_or_keyword();
+  if (std::isdigit(static_cast<unsigned char>(c))) return lex_number();
+  if (c == '"') return lex_string();
+  return lex_punct();
+}
+
+std::vector<Token> Lexer::lex_module_header() {
   std::vector<Token> out;
+  for (;;) {
+    skip_ws_and_comments(nullptr, out.size());
+    if (eof()) break;
+    out.push_back(lex_token());
+    const auto kind = out.back().kind;
+    if (kind != TokenKind::KwModule && kind != TokenKind::KwImport && kind != TokenKind::Ident &&
+        kind != TokenKind::ColonColon && kind != TokenKind::Dot)
+      break;
+  }
+  out.push_back(Token{TokenKind::Eof, span_from(pos_), {}});
+  return out;
+}
+
+std::vector<Token> Lexer::lex_all(std::vector<CommentSpan>* comments) {
+  std::vector<Token> out;
+  if (comments) comments->clear();
 
   while (true) {
-    skip_ws_and_comments();
-    if (eof()) {
-      Token t;
-      t.kind = TokenKind::Eof;
-      t.lexeme = "";
-      t.span = span_from(pos_);
-      out.push_back(std::move(t));
-      break;
-    }
+    skip_ws_and_comments(comments, out.size());
+    if (eof()) break;
 
     // A full buffer early in the input usually needs several more batches.
     // Only triple medium-sized buffers so a trailing comment or string cannot
@@ -405,23 +422,9 @@ std::vector<Token> Lexer::lex_all() {
       out.reserve(out.size() * 3);
     }
 
-    const char c = peek();
-    if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
-      out.push_back(lex_ident_or_keyword());
-      continue;
-    }
-    if (std::isdigit(static_cast<unsigned char>(c))) {
-      out.push_back(lex_number());
-      continue;
-    }
-    if (c == '"') {
-      out.push_back(lex_string());
-      continue;
-    }
-
-    out.push_back(lex_punct());
+    out.push_back(lex_token());
   }
-
+  out.push_back(Token{TokenKind::Eof, span_from(pos_), {}});
   return out;
 }
 

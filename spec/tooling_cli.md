@@ -52,6 +52,9 @@ Nebula CLI is defined by three orthogonal axes:
   with `--registry-url`, the bundled hosted-registry helper first mirrors exact-version packages
   into a local registry root and then runs the normal local-registry resolver
 - `nebula fmt <file-or-dir>`: rewrite Nebula source formatting in place while preserving comments
+  and literal values. It uses LF for code and comment lines, including CRLF input. Newlines
+  inside string literals keep their original bytes. An unterminated block comment leaves the
+  affected file unchanged and produces a diagnostic.
 - `nebula explain <path>`: emit stable explain JSON/text for `path+span` or `symbol+file` queries,
   including async explain data and transport-debug contract metadata for
   `RequestContext.transport_debug()` / `tls_peer_identity_debug()` / `http2_debug_state()`,

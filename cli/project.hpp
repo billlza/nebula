@@ -4,6 +4,7 @@
 #include "cli_shared.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -153,6 +154,19 @@ bool preflight_git_dependency_environment(const ManifestDependency& dep,
                                           nebula::frontend::DiagnosticStage stage,
                                           bool require_remote_probe,
                                           std::string_view command_hint = "fetch/update");
+// Editor text is borrowed only during the synchronous request. This result
+// deliberately has no cache key, publication identity or native build plan.
+using EditorBufferLookup = std::function<const std::string*(const fs::path&)>;
+struct EditorSourceInput {
+  bool ok = false;
+  std::vector<nebula::frontend::SourceFile> sources;
+  std::vector<nebula::frontend::Diagnostic> diags;
+};
+
+[[nodiscard]] EditorSourceInput load_editor_sources(const fs::path& path,
+                                                     const LoadCompileOptions& options,
+                                                     const EditorBufferLookup& lookup);
+
 LoadedCompileInput load_compile_input(const fs::path& input,
                                       nebula::frontend::DiagnosticStage stage,
                                       const fs::path& std_root,

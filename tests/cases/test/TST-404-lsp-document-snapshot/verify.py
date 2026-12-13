@@ -195,12 +195,77 @@ def unicode_requests(active: Path, text: str) -> None:
         raise AssertionError(f"wrong semantic classifications: {tokens!r}")
 
 
+def import_overlays(root: Path) -> None:
+    active = root / "entry.nb"
+    saved = root / "saved.nb"
+    edited = root / "edited.nb"
+    body = "fn main() -> Int { return calculate() }\n"
+    original = "module entry\nimport saved\n" + body
+    live = original.replace("import saved", "import edited")
+    saved_text = "module saved\n\nfn calculate() -> Int { return 1 }\n"
+    edited_text = "module edited\nfn calculate() -> Int { return 2 }\n"
+    for file, text in ((active, original), (saved, saved_text), (edited, edited_text)):
+        file.write_bytes(text.encode())
+
+    def definition(number: int) -> dict:
+        return message(
+            "textDocument/definition",
+            number,
+            textDocument={"uri": active.as_uri()},
+            position={"line": 2, "character": body.index("calculate") + 1},
+        )
+
+    def change(version: int, text: str) -> dict:
+        return message(
+            "textDocument/didChange",
+            textDocument={"uri": active.as_uri(), "version": version},
+            contentChanges=[{"text": text}],
+        )
+
+    results, notices = exchange(
+        [
+            opened(edited, edited_text.replace("fn calculate", "\n\nfn calculate")),
+            opened(active, live),
+            definition(11),
+            message("textDocument/didClose", textDocument={"uri": edited.as_uri()}),
+            definition(12),
+            change(2, live.replace("import edited", "import absent")),
+            definition(13),
+            change(3, original),
+            definition(14),
+        ]
+    )
+    for number, target, line in ((11, edited, 3), (12, edited, 1), (14, saved, 2)):
+        location = results[number]
+        if (
+            not location
+            or location["uri"] != target.as_uri()
+            or location["range"]["start"]["line"] != line
+        ):
+            raise AssertionError(f"stale import for request {number}: {location!r}")
+    diagnostics = [n["diagnostics"] for n in notices if n["uri"] == active.as_uri()]
+    if len(diagnostics) != 3 or diagnostics[0] or diagnostics[2]:
+        raise AssertionError(
+            f"diagnostics did not follow active imports: {diagnostics!r}"
+        )
+    if results[13] is not None or not any(
+        d["code"] == "NBL-CLI-MOD-NOTFOUND" for d in diagnostics[1]
+    ):
+        raise AssertionError("missing import resolved from a stale graph")
+    if (
+        active.read_bytes() != original.encode()
+        or edited.read_bytes() != edited_text.encode()
+    ):
+        raise AssertionError("unsaved editor changes leaked to disk")
+
+
 def main() -> None:
     root = Path("work").resolve()
     peer = root / "a previous.nb"
     active = root / "z active.nb"
     peer.write_text(PEER, encoding="utf-8")
     active.write_text("fn main() -> Int {\n  return 1\n}\n", encoding="utf-8")
+    import_overlays(root)
     local_references(active, peer)
     unicode_requests(active, METHOD.replace("🪐🪐🪐🪐", "abcdefgh"))
     unicode_requests(active, METHOD)

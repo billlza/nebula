@@ -1,6 +1,7 @@
 #include "project_package_sources_internal.hpp"
 
 #include "local_registry_types.hpp"
+#include "project_path_identity_internal.hpp"
 
 #include <algorithm>
 #include <set>
@@ -24,7 +25,74 @@ bool is_tracked_package_source(const std::filesystem::path &path) {
          extension == ".hxx";
 }
 
+fs::path source_root_for_package(const LockedPackage& pkg) {
+  return pkg.src_dir.empty() ? pkg.root : (pkg.root / pkg.src_dir);
+}
+
+fs::path module_relative_path(std::string_view module_name) {
+  fs::path rel;
+  std::string current;
+  for (char ch : module_name) {
+    if (ch == '.') {
+      if (!current.empty()) {
+        rel /= current;
+        current.clear();
+      }
+    } else {
+      current.push_back(ch);
+    }
+  }
+  if (!current.empty()) rel /= current;
+  rel += ".nb";
+  return rel;
+}
+
 } // namespace
+
+std::optional<fs::path> resolve_std_module_file(const fs::path& std_root, std::string_view module_name) {
+  if (std_root.empty()) return std::nullopt;
+  const fs::path rel = module_relative_path(module_name);
+  const fs::path candidate = std_root / rel;
+  if (!fs::exists(candidate)) return std::nullopt;
+  return absolute_normalized(candidate);
+}
+
+std::string module_name_from_path(const LockedPackage& pkg, const fs::path& file) {
+  const fs::path src_root = source_root_for_package(pkg);
+  std::error_code ec;
+  fs::path rel = fs::relative(file, src_root, ec);
+  if (ec) rel = file.filename();
+  rel.replace_extension();
+
+  std::string out;
+  for (const auto& part : rel) {
+    const std::string piece = part.string();
+    if (piece.empty() || piece == ".") continue;
+    if (!out.empty()) out.push_back('.');
+    out += piece;
+  }
+  return out.empty() ? file.stem().string() : out;
+}
+
+std::optional<fs::path> resolve_module_file(const LockedPackage& pkg,
+                                            const fs::path& from_dir,
+                                            std::string_view module_name) {
+  const fs::path rel = module_relative_path(module_name);
+
+  std::vector<fs::path> roots;
+  roots.push_back(source_root_for_package(pkg));
+  roots.push_back(from_dir);
+  roots.push_back(pkg.root);
+
+  std::set<std::string> seen;
+  for (const auto& root : roots) {
+    const fs::path candidate = root / rel;
+    const std::string key = normalize_path_key(candidate);
+    if (!seen.insert(key).second) continue;
+    if (fs::exists(candidate)) return candidate;
+  }
+  return std::nullopt;
+}
 
 std::vector<std::filesystem::path> collect_package_source_files(const ::LockedPackage &package,
                                                                 const ::PackageManifest &manifest,

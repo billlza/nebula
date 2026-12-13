@@ -17,7 +17,7 @@ Implemented:
 
 - whitespace separates tokens and is otherwise insignificant
 - line comments start with `//`
-- block comments use `/* ... */`
+- block comments use `/* ... */` and end at the first `*/`. A missing closing delimiter is a lexical error.
 - identifiers match `[a-zA-Z_][a-zA-Z0-9_]*`
 - integer literals support decimal plus `0b`/`0B`, `0o`/`0O`, and `0x`/`0X` prefixes
 - numeric separators use `_` between digits only

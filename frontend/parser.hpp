@@ -4,6 +4,7 @@
 #include "frontend/token.hpp"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace nebula::frontend {
@@ -13,6 +14,11 @@ public:
   explicit Parser(std::vector<Token> tokens);
 
   Program parse_program();
+  Program parse_module_header();
+
+  // Parsing only advances the cursor. A formatter can reuse the original
+  // tokens for comment alignment once it has finished using this parser.
+  [[nodiscard]] std::vector<Token> take_tokens() && { return std::move(toks_); }
 
 private:
   std::vector<Token> toks_;

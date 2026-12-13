@@ -499,15 +499,6 @@ std::string render_manifest(const PackageManifest& manifest) {
   return out.str();
 }
 
-std::string trim_left(std::string_view text) {
-  std::size_t start = 0;
-  while (start < text.size() &&
-         (text[start] == ' ' || text[start] == '\t' || text[start] == '\r' || text[start] == '\n')) {
-    start += 1;
-  }
-  return std::string(text.substr(start));
-}
-
 std::string trim_right(std::string_view text) {
   std::size_t end = text.size();
   while (end > 0 &&
@@ -537,152 +528,42 @@ std::string leading_indent(std::string_view line) {
   return std::string(line.substr(0, end));
 }
 
-std::vector<std::string> normalize_comment_lines(const std::string& text,
+std::vector<std::string> normalize_comment_lines(std::string_view text,
                                                  std::string_view indent_prefix) {
+  // Lexical spans start at the comment delimiter. Keep indentation inside
+  // a block, and normalize only the separators inside the comment.
   auto lines = split_lines_preserve_empty(text);
-  std::size_t common_indent = std::string::npos;
-  for (const auto& line : lines) {
-    if (line.empty()) continue;
-    std::size_t indent = 0;
-    while (indent < line.size() && (line[indent] == ' ' || line[indent] == '\t')) indent += 1;
-    common_indent = (common_indent == std::string::npos) ? indent : std::min(common_indent, indent);
+  for (auto& line : lines) {
+    while (line.ends_with('\r')) line.pop_back();
   }
-  if (common_indent == std::string::npos) common_indent = 0;
-
-  std::vector<std::string> out;
-  out.reserve(lines.size());
-  const bool multi_line = lines.size() > 1;
-  for (std::size_t i = 0; i < lines.size(); ++i) {
-    const auto& line = lines[i];
-    const std::size_t drop = std::min(common_indent, line.size());
-    if (multi_line && i > 0) {
-      out.push_back(line.substr(drop));
-    } else {
-      out.push_back(std::string(indent_prefix) + line.substr(drop));
-    }
-  }
-  return out;
-}
-
-std::vector<nebula::frontend::Token> lex_non_eof_tokens(const std::string& text,
-                                                        const std::string& path) {
-  Lexer lex(text, path);
-  auto toks = lex.lex_all();
-  toks.erase(std::remove_if(toks.begin(), toks.end(),
-                            [](const nebula::frontend::Token& tok) {
-                              return tok.kind == nebula::frontend::TokenKind::Eof;
-                            }),
-             toks.end());
-  return toks;
+  lines.front().insert(0, indent_prefix);
+  return lines;
 }
 
 using nebula::cli::format::kUnmappedToken;
 
-struct PreservedComment {
-  std::string text;
-  std::size_t start_offset = 0;
-  std::size_t end_offset = 0;
-  int start_line = 1;
-  bool single_line = true;
-  bool trailing = false;
-  std::size_t prev_token_index = kUnmappedToken;
-  std::size_t next_token_index = kUnmappedToken;
+struct FormatTokens {
+  std::vector<nebula::frontend::Token> tokens;
+  std::vector<nebula::frontend::CommentSpan> comments;
 };
 
-std::vector<PreservedComment> collect_preserved_comments(const std::string& text) {
-  std::vector<PreservedComment> comments;
-
-  std::size_t i = 0;
-  int line = 1;
-  bool in_string = false;
-  bool escaped = false;
-  while (i < text.size()) {
-    const char ch = text[i];
-    if (in_string) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch == '\\') {
-        escaped = true;
-      } else if (ch == '"') {
-        in_string = false;
-      }
-      if (ch == '\n') line += 1;
-      i += 1;
-      continue;
-    }
-
-    if (ch == '"') {
-      in_string = true;
-      i += 1;
-      continue;
-    }
-
-    if (ch == '/' && i + 1 < text.size() && text[i + 1] == '/') {
-      const std::size_t start = i;
-      const int start_line = line;
-      i += 2;
-      while (i < text.size() && text[i] != '\n') i += 1;
-      comments.push_back(
-          {text.substr(start, i - start), start, i, start_line, true});
-      continue;
-    }
-
-    if (ch == '/' && i + 1 < text.size() && text[i + 1] == '*') {
-      const std::size_t start = i;
-      const int start_line = line;
-      i += 2;
-      while (i < text.size()) {
-        if (text[i] == '\n') line += 1;
-        if (text[i] == '*' && i + 1 < text.size() && text[i + 1] == '/') {
-          i += 2;
-          break;
-        }
-        i += 1;
-      }
-      comments.push_back(
-          {text.substr(start, i - start), start, i, start_line, start_line == line});
-      continue;
-    }
-
-    if (ch == '\n') line += 1;
-    i += 1;
-  }
-
-  return comments;
+bool is_trailing_comment(std::string_view text, const FormatTokens& input,
+                         const nebula::frontend::CommentSpan& comment) {
+  if (comment.following_token == 0 || comment.start.line != comment.end.line) return false;
+  const auto& previous = input.tokens[comment.following_token - 1].span.end;
+  if (previous.line != comment.start.line) return false;
+  const auto gap = text.substr(previous.offset, comment.start.offset - previous.offset);
+  return gap.find_first_not_of(" \t\r") == std::string_view::npos;
 }
 
-void locate_comment_neighbors(std::string_view text,
-                              const std::vector<nebula::frontend::Token>& tokens,
-                              std::vector<PreservedComment>& comments) {
-  std::size_t cursor = 0;
-  for (auto& comment : comments) {
-    while (cursor < tokens.size() && tokens[cursor].span.end.offset <= comment.start_offset) {
-      comment.prev_token_index = cursor;
-      ++cursor;
-    }
-    auto next = cursor;
-    while (next < tokens.size() && tokens[next].span.start.offset < comment.end_offset) ++next;
-    if (next < tokens.size()) comment.next_token_index = next;
-    if (comment.prev_token_index != kUnmappedToken && comment.single_line) {
-      const auto& end = tokens[comment.prev_token_index].span.end;
-      if (end.line != comment.start_line) continue;
-      const auto gap = text.substr(end.offset, comment.start_offset - end.offset);
-      comment.trailing = gap.find_first_not_of(" \t\r") == std::string_view::npos;
-    }
-  }
-}
-
-std::string format_program_preserving_comments(const std::string& original,
-                                               const std::string& path,
-                                               const Program& program) {
+std::string format_program_preserving_comments(std::string_view original, const std::string& path,
+                                               const Program& program, FormatTokens input) {
   const std::string formatted = nebula::frontend::render_program(program, original);
-  auto comments = collect_preserved_comments(original);
-  if (comments.empty()) return formatted;
+  if (input.comments.empty()) return formatted;
 
-  const auto original_tokens = lex_non_eof_tokens(original, path);
-  locate_comment_neighbors(original, original_tokens, comments);
-  const auto formatted_tokens = lex_non_eof_tokens(formatted, path);
-  const auto mapping = nebula::cli::format::align_tokens(original_tokens, formatted_tokens);
+  auto formatted_tokens = Lexer(formatted, path).lex_all();
+  formatted_tokens.pop_back(); // Exclude the lexer's EOF sentinel from alignment.
+  const auto mapping = nebula::cli::format::align_tokens(input.tokens, formatted_tokens);
   const auto anchor = [&](std::size_t index) {
     return index < mapping.size() ? mapping[index] : kUnmappedToken;
   };
@@ -690,15 +571,18 @@ std::string format_program_preserving_comments(const std::string& original,
 
   std::map<int, std::vector<std::string>> before_lines;
   std::map<int, std::vector<std::string>> after_lines;
-  for (const auto& comment : comments) {
-    const auto formatted_prev = anchor(comment.prev_token_index);
-    const auto formatted_next = anchor(comment.next_token_index);
-    if (comment.trailing && formatted_prev < formatted_tokens.size()) {
+  for (const auto& comment : input.comments) {
+    auto text = original.substr(comment.start.offset, comment.end.offset - comment.start.offset);
+    const auto next = comment.following_token;
+    const auto formatted_prev = next == 0 ? kUnmappedToken : anchor(next - 1);
+    const auto formatted_next = anchor(next);
+    if (formatted_prev < formatted_tokens.size() && is_trailing_comment(original, input, comment)) {
       const int line_index = std::max(0, formatted_tokens[formatted_prev].span.end.line - 1);
       if (line_index < static_cast<int>(lines.size())) {
         lines[line_index] = trim_right(lines[line_index]);
         if (!lines[line_index].empty()) lines[line_index] += "  ";
-        lines[line_index] += trim_left(comment.text);
+        while (text.ends_with('\r')) text.remove_suffix(1);
+        lines[line_index] += text;
         continue;
       }
     }
@@ -715,7 +599,7 @@ std::string format_program_preserving_comments(const std::string& original,
     const std::string indent =
         (anchor_line >= 0 && anchor_line < static_cast<int>(lines.size())) ? leading_indent(lines[anchor_line])
                                                                             : std::string{};
-    const auto normalized = normalize_comment_lines(comment.text, indent);
+    const auto normalized = normalize_comment_lines(text, indent);
     if (insert_after) {
       after_lines[anchor_line].insert(after_lines[anchor_line].end(), normalized.begin(), normalized.end());
     } else {
@@ -746,12 +630,15 @@ std::string format_program_preserving_comments(const std::string& original,
 }
 
 bool parse_format_source(const fs::path& path, std::string_view text, Program& out,
-                         std::vector<Diagnostic>& diags) {
+                         std::vector<Diagnostic>& diags, FormatTokens* input = nullptr) {
   try {
     Lexer lex(text, path.string());
-    auto toks = lex.lex_all();
-    Parser parser(std::move(toks));
+    Parser parser(lex.lex_all(input ? &input->comments : nullptr));
     out = parser.parse_program();
+    if (input && !input->comments.empty()) {
+      input->tokens = std::move(parser).take_tokens();
+      input->tokens.pop_back(); // A trailing comment has no following source token.
+    }
     return true;
   } catch (const nebula::frontend::FrontendError& e) {
     Diagnostic d;
@@ -1400,37 +1287,29 @@ std::string normalized_path_string(const fs::path& path) {
 
 // The lexer, typechecker and document table must agree on the spelling of
 // source paths. Keep the snapshot in compilation order, including open buffers.
-struct LspDocumentInput {
-  bool ok;
-  std::vector<SourceFile> sources;
-  std::vector<Diagnostic> diags;
-};
-
-LspDocumentInput load_lsp_document(
+EditorSourceInput load_lsp_document(
     const std::string& path, const std::string& text,
     const std::unordered_map<std::string, LspDocumentState>* docs) {
-  auto loaded = load_compile_input(path, nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root, g_lsp_backend_sdk_root);
-  if (!loaded.ok) {
-    for (auto& diag : loaded.diags) {
-      if (!diag.span.source_path.empty())
-        diag.span.set_source_path(normalized_path_string(diag.span.source_path.str()));
-    }
-    return {false, {}, std::move(loaded.diags)};
-  }
+  LoadCompileOptions options;
+  options.std_root = g_lsp_std_root;
+  options.backend_sdk_root = g_lsp_backend_sdk_root;
   const auto requested = normalized_path_string(path);
-  for (auto& source : loaded.compile_sources) {
-    source.path = normalized_path_string(source.path);
-    if (source.path == requested) {
-      source.text = text;
-    } else if (docs != nullptr) {
-      if (auto it = docs->find(source.path); it != docs->end()) source.text = it->second.text;
-    }
+  auto loaded = load_editor_sources(path, options, [&](const fs::path& file) -> const std::string* {
+    const auto key = normalized_path_string(file);
+    if (key == requested) return &text;
+    if (!docs) return nullptr;
+    const auto it = docs->find(key);
+    return it == docs->end() ? nullptr : &it->second.text;
+  });
+  for (auto& diag : loaded.diags) {
+    if (!diag.span.source_path.empty())
+      diag.span.set_source_path(normalized_path_string(diag.span.source_path.str()));
   }
-  return {true, std::move(loaded.compile_sources), {}};
+  for (auto& source : loaded.sources) source.path = normalized_path_string(source.path);
+  return loaded;
 }
 
-CompilePipelineResult compile_lsp_document(const std::string& path, const LspDocumentInput& input) {
+CompilePipelineResult compile_lsp_document(const std::string& path, const EditorSourceInput& input) {
   if (!input.ok) {
     CompilePipelineResult out;
     out.has_error = true;
@@ -4098,7 +3977,7 @@ std::vector<SymbolUse> collect_symbol_uses(
                             ? find_typed_program_by_path(sources, *compiled.typed_programs, source.path)
                             : nullptr;
     const SourceFile* definition = find_source_by_path(sources, target.span.source_path.str());
-    LspDocumentInput caller{};
+    EditorSourceInput caller{};
     CompilePipelineResult extra;
     if (!typed && source.path != target.span.source_path) {
       caller = load_lsp_document(source.path, source.text, docs);
@@ -5681,13 +5560,15 @@ int cmd_fmt(const std::vector<std::string>& args, const CliOptions& /*opt*/) {
     Program program;
     std::vector<Diagnostic> diags;
     std::string original;
+    FormatTokens input;
     if (!read_source(file, original, diags, nebula::frontend::DiagnosticStage::Build) ||
-        !parse_format_source(file, original, program, diags)) {
+        !parse_format_source(file, original, program, diags, &input)) {
       for (const auto& d : diags) nebula::frontend::print_diagnostic(std::cerr, d);
       failed = 1;
       continue;
     }
-    const std::string formatted = format_program_preserving_comments(original, file.string(), program);
+    const std::string formatted =
+        format_program_preserving_comments(original, file.string(), program, std::move(input));
     if (formatted != original) {
       Program reparsed;
       const bool parsed = parse_format_source(file, formatted, reparsed, diags);

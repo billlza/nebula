@@ -37,7 +37,10 @@ using nebula::cli::project_detail::git_head_revision;
 using nebula::cli::project_detail::hash_project_text;
 using nebula::cli::project_detail::local_package_fingerprints;
 using nebula::cli::project_detail::lockfile_cache_root;
+using nebula::cli::project_detail::module_name_from_path;
 using nebula::cli::project_detail::normalize_path_key;
+using nebula::cli::project_detail::resolve_module_file;
+using nebula::cli::project_detail::resolve_std_module_file;
 using nebula::cli::project_detail::path_is_within;
 using nebula::cli::project_detail::read_text_file;
 using nebula::cli::project_detail::registry_root_for_manifest;
@@ -703,36 +706,14 @@ std::string runtime_profile_name(RuntimeProfile profile) {
   return "hosted";
 }
 
-std::optional<fs::path> resolve_std_module_file(const fs::path& std_root, std::string_view module_name) {
-  if (std_root.empty()) return std::nullopt;
-  fs::path rel;
-  std::string current;
-  for (char ch : module_name) {
-    if (ch == '.') {
-      if (!current.empty()) {
-        rel /= current;
-        current.clear();
-      }
-    } else {
-      current.push_back(ch);
-    }
-  }
-  if (!current.empty()) rel /= current;
-  rel += ".nb";
-  const fs::path candidate = std_root / rel;
-  if (!fs::exists(candidate)) return std::nullopt;
-  return absolute_normalized(candidate);
-}
-
-bool parse_program_headers(const SourceFile& source,
-                          Program& program,
-                          std::vector<Diagnostic>& diags,
-                          DiagnosticStage stage) {
+bool parse_program_headers(const std::string& path, std::string_view text, bool editor,
+                           Program& program, std::vector<Diagnostic>& diags, DiagnosticStage stage) {
   try {
-    Lexer lex(source.text, source.path);
-    auto toks = lex.lex_all();
-    Parser parser(std::move(toks));
-    program = parser.parse_program();
+    Lexer lex(text, path);
+    // A partially typed function must not erase the editor's import graph.
+    // The compile pipeline still checks the complete buffer for diagnostics.
+    program = editor ? Parser(lex.lex_module_header()).parse_module_header()
+                     : Parser(lex.lex_all()).parse_program();
     return true;
   } catch (const nebula::frontend::FrontendError& e) {
     Diagnostic d;
@@ -740,67 +721,13 @@ bool parse_program_headers(const SourceFile& source,
     d.code = "NBL-PAR900";
     d.message = e.what();
     d.span = e.span;
-    if (d.span.source_path.empty()) d.span.set_source_path(source.path);
+    if (d.span.source_path.empty()) d.span.set_source_path(path);
     d.stage = stage;
     d.category = "parser";
     d.risk = DiagnosticRisk::High;
     diags.push_back(std::move(d));
     return false;
   }
-}
-
-fs::path source_root_for_package(const LockedPackage& pkg) {
-  return pkg.src_dir.empty() ? pkg.root : (pkg.root / pkg.src_dir);
-}
-
-std::string module_name_from_path(const LockedPackage& pkg, const fs::path& file) {
-  const fs::path src_root = source_root_for_package(pkg);
-  std::error_code ec;
-  fs::path rel = fs::relative(file, src_root, ec);
-  if (ec) rel = file.filename();
-  rel.replace_extension();
-
-  std::string out;
-  for (const auto& part : rel) {
-    const std::string piece = part.string();
-    if (piece.empty() || piece == ".") continue;
-    if (!out.empty()) out.push_back('.');
-    out += piece;
-  }
-  return out.empty() ? file.stem().string() : out;
-}
-
-std::optional<fs::path> resolve_module_file(const LockedPackage& pkg,
-                                            const fs::path& from_dir,
-                                            std::string_view module_name) {
-  fs::path rel;
-  std::string current;
-  for (char ch : module_name) {
-    if (ch == '.') {
-      if (!current.empty()) {
-        rel /= current;
-        current.clear();
-      }
-    } else {
-      current.push_back(ch);
-    }
-  }
-  if (!current.empty()) rel /= current;
-  rel += ".nb";
-
-  std::vector<fs::path> roots;
-  roots.push_back(source_root_for_package(pkg));
-  roots.push_back(from_dir);
-  roots.push_back(pkg.root);
-
-  std::set<std::string> seen;
-  for (const auto& root : roots) {
-    const fs::path candidate = root / rel;
-    const std::string key = normalize_path_key(candidate);
-    if (!seen.insert(key).second) continue;
-    if (fs::exists(candidate)) return candidate;
-  }
-  return std::nullopt;
 }
 
 [[maybe_unused]] std::string workspace_package_name(const fs::path& manifest_path) {
@@ -2261,11 +2188,28 @@ bool publish_package_to_local_registry(const fs::path& input,
   return true;
 }
 
+namespace {
+
+// The project graph must come from the same source snapshot that the editor
+// will compile. Keep disk bytes intact through all identity and lease checks.
+struct EditorBuffers {
+  const EditorBufferLookup& lookup;
+  std::unordered_map<std::string, const std::string*> selected;
+
+  const std::string& select(const SourceFile& disk) {
+    const auto* buffer = lookup(disk.path);
+    if (!buffer) return disk.text;
+    selected.emplace(disk.path, buffer);
+    return *buffer;
+  }
+};
+
 bool load_project_input(const fs::path& input,
                         LoadedProjectInput& out,
                         std::vector<Diagnostic>& diags,
                         DiagnosticStage stage,
-                        const LoadCompileOptions& options) {
+                        const LoadCompileOptions& options,
+                        EditorBuffers* editor = nullptr) {
   out = LoadedProjectInput{};
   const bool system_profile = is_system_profile(options.runtime_profile);
   const bool no_std = effective_no_std(options.runtime_profile, options.no_std);
@@ -2839,7 +2783,8 @@ bool load_project_input(const fs::path& input,
         }
 
         Program program;
-        if (!parse_program_headers(source, program, diags, stage)) {
+        const auto& text = editor ? editor->select(source) : source.text;
+        if (!parse_program_headers(source.path, text, editor != nullptr, program, diags, stage)) {
           visiting_modules.erase(file_key);
           return false;
         }
@@ -3303,6 +3248,24 @@ bool load_project_input(const fs::path& input,
     }
   }
   return true;
+}
+
+} // namespace
+
+EditorSourceInput load_editor_sources(const fs::path& path, const LoadCompileOptions& options,
+                                       const EditorBufferLookup& lookup) {
+  EditorSourceInput result;
+  EditorBuffers editor{lookup, {}};
+  LoadedProjectInput loaded;
+  if (!load_project_input(path, loaded, result.diags, DiagnosticStage::Build, options, &editor))
+    return result;
+  for (auto& source : loaded.sources) {
+    const auto it = editor.selected.find(source.path);
+    if (it != editor.selected.end()) source.text = *it->second;
+  }
+  result.sources = std::move(loaded.sources);
+  result.ok = true;
+  return result;
 }
 
 LoadedCompileInput load_compile_input(const fs::path& input,
