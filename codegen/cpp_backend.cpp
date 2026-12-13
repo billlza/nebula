@@ -9,6 +9,7 @@
 
 #include "frontend/types.hpp"
 #include "nir/runtime_ops.hpp"
+#include "nir/visit.hpp"
 #include "runtime/http_route.hpp"
 
 #include <algorithm>
@@ -363,24 +364,16 @@ static bool is_string_or_aggregate(const Ty& t) {
   }
 }
 
-static std::string cpp_param_decl(const Function& fn, const Param& p, const detail::LocalUses& uses) {
-  if (p.is_ref) return cpp_decl(p.ty, p.name, true);
-  if (uses.assigned(p.var)) {
-    return cpp_decl(p.ty, p.name, false);
-  }
-  if (!fn.is_async && is_string_or_aggregate(p.ty)) {
-    return "const " + cpp_type(p.ty) + "& " + p.name;
-  }
-  return cpp_decl(p.ty, p.name, false);
+static bool can_borrow_value(const Param& p) {
+  return !p.is_ref && is_string_or_aggregate(p.ty);
 }
 
-static std::string cpp_extern_param_decl(const Param& p, bool readonly) {
-  if (p.is_ref) return cpp_decl(p.ty, p.name, true);
-  if (readonly && is_string_or_aggregate(p.ty)) return "const " + cpp_type(p.ty) + "& " + p.name;
-  return cpp_decl(p.ty, p.name, false);
+static std::string cpp_param_decl(const Param& p, bool borrowed) {
+  if (borrowed) return "const " + cpp_type(p.ty) + "& " + p.name;
+  return cpp_decl(p.ty, p.name, p.is_ref);
 }
 
-static std::string ctor_field_init_expr(const Ty& t, const std::string& name) {
+static std::string forward_owned_value(const Ty& t, const std::string& name) {
   if (is_string_or_aggregate(t)) {
     return "std::move(" + name + ")";
   }
@@ -892,7 +885,8 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
         } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
           if (n.var == 0) {
             const std::string target = nebula::nir::varref_target_identity(n);
-            return emitted_cpp_name_for_identity(ctx.function_symbols, target, n.name);
+            const auto it = ctx.function_symbols.find(target);
+            return it != ctx.function_symbols.end() ? it->second.value_name() : n.name;
           }
           return n.name;
         } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
@@ -1359,6 +1353,16 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
     return;
   }
 
+  // An immutable alias used only for calls never needs to cross an Fn boundary.
+  if (st.ty.kind == Ty::Kind::Callable && ctx.uses.called_only(st.var)) {
+    if (const auto* ref = std::get_if<Expr::VarRef>(&st.value->node); ref && ref->var == 0) {
+      const auto target = nebula::nir::varref_target_identity(*ref);
+      const auto name = emitted_cpp_name_for_identity(ctx.function_symbols, target, ref->name);
+      out.line("auto " + st.name + " = " + name + ";");
+      return;
+    }
+  }
+
   // Non-construct RHS
   if (should_bind_let_by_const_ref(ctx, st)) {
     out.line("const auto& " + st.name + " = " + emit_expr(ctx, *st.value) + ";");
@@ -1402,7 +1406,7 @@ static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
       [&](auto&& st) {
         using S = std::decay_t<decltype(st)>;
         if constexpr (std::is_same_v<S, Stmt::Declare>) {
-          out.line(cpp_type(st.ty) + " " + st.name + ";");
+          out.line(cpp_decl(st.ty, st.name) + ";");
         } else if constexpr (std::is_same_v<S, Stmt::Let>) {
           emit_let(out, ctx, st);
         } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
@@ -1538,7 +1542,7 @@ static void emit_struct_def(Cpp& out, const StructDef& s) {
     for (std::size_t i = 0; i < s.fields.size(); ++i) {
       if (i) sig << ", ";
       const auto& field = s.fields[i];
-      sig << field.name << "(" << ctor_field_init_expr(field.ty, field.name + "_") << ")";
+      sig << field.name << "(" << forward_owned_value(field.ty, field.name + "_") << ")";
     }
     sig << " {}";
     out.line(sig.str());
@@ -1754,74 +1758,8 @@ static std::vector<const nebula::nir::Item*> topo_sort_type_items(const Program&
   return ordered;
 }
 
-static void collect_calls_in_expr(const Expr& e, std::unordered_set<std::string>& out) {
-  std::visit(
-      [&](auto&& n) {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::Call>) {
-          if (n.kind == nebula::nir::CallKind::Direct) out.insert(nebula::nir::call_target_identity(n));
-          for (const auto& a : n.args) collect_calls_in_expr(*a, out);
-        } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-          collect_calls_in_expr(*n.base, out);
-        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
-          collect_calls_in_expr(*n.subject, out);
-        } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
-          collect_calls_in_expr(*n.subject, out);
-        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          for (const auto& a : n.args) collect_calls_in_expr(*a, out);
-        } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-          collect_calls_in_expr(*n.lhs, out);
-          collect_calls_in_expr(*n.rhs, out);
-        } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-          collect_calls_in_expr(*n.inner, out);
-        } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-          collect_calls_in_expr(*n.inner, out);
-        } else if constexpr (std::is_same_v<N, Expr::Match>) {
-          collect_calls_in_expr(*n.subject, out);
-          for (const auto& arm : n.arms) collect_calls_in_expr(*arm->value, out);
-        }
-      },
-      e.node);
-}
-
-static void collect_calls_in_block(const Block& b, std::unordered_set<std::string>& out) {
-  for (const auto& s : b.stmts) {
-    std::visit(
-        [&](auto&& st) {
-          using S = std::decay_t<decltype(st)>;
-          if constexpr (std::is_same_v<S, Stmt::Declare>) {
-          } else if constexpr (std::is_same_v<S, Stmt::Let>) {
-            collect_calls_in_expr(*st.value, out);
-          } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
-            collect_calls_in_expr(*st.value, out);
-          } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-            collect_calls_in_expr(*st.value, out);
-          } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
-            collect_calls_in_expr(*st.expr, out);
-          } else if constexpr (std::is_same_v<S, Stmt::Return>) {
-            collect_calls_in_expr(*st.value, out);
-          } else if constexpr (std::is_same_v<S, Stmt::Region>) {
-            collect_calls_in_block(st.body, out);
-          } else if constexpr (std::is_same_v<S, Stmt::Unsafe>) {
-            collect_calls_in_block(st.body, out);
-          } else if constexpr (std::is_same_v<S, Stmt::If>) {
-            collect_calls_in_expr(*st.cond, out);
-            collect_calls_in_block(st.then_body, out);
-            if (st.else_body.has_value()) collect_calls_in_block(*st.else_body, out);
-          } else if constexpr (std::is_same_v<S, Stmt::For>) {
-            collect_calls_in_expr(*st.start, out);
-            collect_calls_in_expr(*st.end, out);
-            collect_calls_in_block(st.body, out);
-          } else if constexpr (std::is_same_v<S, Stmt::While>) {
-            collect_calls_in_expr(*st.cond, out);
-            collect_calls_in_block(st.body, out);
-          }
-        },
-        s.node);
-  }
-}
-
-static std::vector<const Function*> topo_sort_functions(const Program& p) {
+static std::vector<const Function*> topo_sort_functions(
+    const Program& p, std::unordered_set<std::string>& callbacks) {
   // v0.1 best-effort: attempt to order functions so callees appear before callers.
   std::unordered_map<std::string, const Function*> fns;
   for (const auto& it : p.items) {
@@ -1834,7 +1772,18 @@ static std::vector<const Function*> topo_sort_functions(const Program& p) {
   std::unordered_map<std::string, std::size_t> indeg;
   for (const auto& [name, fn] : fns) {
     std::unordered_set<std::string> calls;
-    if (fn->body.has_value()) collect_calls_in_block(*fn->body, calls);
+    if (fn->body) {
+      nebula::nir::walk_block_exprs(*fn->body, [&](const Expr&, const auto& node) {
+        using N = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<N, Expr::Call>) {
+          if (node.kind == nebula::nir::CallKind::Direct) {
+            calls.insert(nebula::nir::call_target_identity(node));
+          }
+        } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
+          if (node.var == 0) callbacks.insert(nebula::nir::varref_target_identity(node));
+        }
+      });
+    }
     for (const auto& callee : calls) {
       if (callee == name || !fns.contains(callee)) continue;
       edges[name].insert(callee);
@@ -1884,6 +1833,29 @@ static std::vector<const Function*> topo_sort_functions(const Program& p) {
   return ordered;
 }
 
+// Direct calls can borrow immutable inputs. A stored function pointer has
+// the source Fn signature regardless of whether this target mutates them.
+static void emit_callback_entry(Cpp& out, const Function& fn, const detail::FunctionSymbol& symbol,
+                                bool borrowed) {
+  if (!symbol.needs_value_entry) return;
+  if (!borrowed) {
+    out.line("inline constexpr auto " + symbol.value_name() + " = &" + symbol.name + ";");
+    return;
+  }
+
+  std::string params, args;
+  for (const auto& p : fn.params) {
+    if (!params.empty()) {
+      params += ", ";
+      args += ", ";
+    }
+    params += cpp_decl(p.ty, p.name, p.is_ref);
+    args += p.is_ref ? p.name : forward_owned_value(p.ty, p.name);
+  }
+  out.line("inline auto " + symbol.value_name() + "(" + params + ") { return ::" +
+           symbol.name + "(" + args + "); }");
+}
+
 // Write declarations ahead of the definitions without retaining per-function
 // use maps or computing the parameter and return types twice.
 static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep_owner,
@@ -1899,12 +1871,13 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
   const auto& name = symbol.name;
   if (fn.is_extern) {
     const bool readonly = detail::extern_uses_hosted_const_ref_contract(fn);
-    std::string decl = cpp_type(fn.ret) + " " + name + "(";
+    std::string decl = name + "(";
     for (std::size_t i = 0; i < fn.params.size(); ++i) {
       if (i) decl += ", ";
-      decl += cpp_extern_param_decl(fn.params[i], readonly);
+      decl += cpp_param_decl(fn.params[i], readonly && can_borrow_value(fn.params[i]));
     }
-    declarations.line(decl + ");");
+    declarations.line(cpp_decl(fn.ret, decl + ")") + ";");
+    emit_callback_entry(declarations, fn, symbol, readonly);
     return;
   }
 
@@ -1928,13 +1901,18 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
   }
   const bool internal = opt.may_elide_unused_definitions() &&
                         !has_annotation(fn.annotations, "export");
+  bool borrowed = false;
   std::string sig = (internal ? "inline auto " : "auto ") + name + "(";
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     if (i) sig += ", ";
-    sig += cpp_param_decl(fn, fn.params[i], ctx.uses);
+    const auto& p = fn.params[i];
+    const bool borrow = !fn.is_async && can_borrow_value(p) && !ctx.uses.assigned(p.var);
+    borrowed |= borrow;
+    sig += cpp_param_decl(p, borrow);
   }
   sig += ") -> " + ret_cpp;
   declarations.line(sig + ";");
+  emit_callback_entry(declarations, fn, symbol, borrowed);
   out.line(sig + " {");
   out.indent++;
 
@@ -2138,13 +2116,18 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   }
 
   // Functions (best-effort topological order)
-  auto ordered = topo_sort_functions(p);
+  std::unordered_set<std::string> callbacks;
+  auto ordered = topo_sort_functions(p, callbacks);
   FunctionSymbolMap function_symbols;
   function_symbols.reserve(ordered.size());
   for (const auto* fn : ordered) {
-    function_symbols.emplace(nebula::nir::function_identity(*fn),
-                             detail::FunctionSymbol{emitted_cpp_function_name(*fn),
-                                                    detail::constant_return(*fn)});
+    auto id = nebula::nir::function_identity(*fn);
+    const bool adapter = !fn->is_async && callbacks.contains(id) &&
+                         std::ranges::any_of(fn->params, can_borrow_value) &&
+                         (!fn->is_extern || detail::extern_uses_hosted_const_ref_contract(*fn));
+    function_symbols.emplace(
+        std::move(id), detail::FunctionSymbol{emitted_cpp_function_name(*fn),
+                                             detail::constant_return(*fn), adapter});
   }
   {
     Cpp definitions;

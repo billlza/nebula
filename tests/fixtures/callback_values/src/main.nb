@@ -1,0 +1,144 @@
+module main
+
+extern fn native_selector(id: Int) -> Fn(Int) -> Int
+extern fn native_apply(cb: Fn(String) -> String, text: String) -> String
+extern fn native_identity(text: String) -> String
+
+struct Point {
+  x: Int
+}
+
+enum Item {
+  NoValue(Void)
+  Value(Int)
+}
+
+enum Reader {
+  Skip(Void)
+  Read(Fn(Item) -> Int)
+}
+
+enum Result<T, E> {
+  Ok(T)
+  Err(E)
+}
+
+fn identity(text: String) -> String {
+  return text
+}
+
+fn replace(text: String) -> String {
+  text = "changed inside the callback"
+  return text
+}
+
+fn apply(cb: Fn(String) -> String, text: String) -> String {
+  return cb(text)
+}
+
+fn get_x(point: Point) -> Int {
+  return point.x
+}
+
+fn select_getter() -> Fn(Point) -> Int {
+  return get_x
+}
+
+fn field(item: Item) -> Int {
+  match item {
+    NoValue => { return 0 }
+    Value(n) => { return n }
+  }
+}
+
+fn read_item(reader: Reader, item: Item) -> Int {
+  match reader {
+    Skip => { return 0 }
+    Read(cb) => { return cb(item) }
+  }
+}
+
+fn update(ref count: Int, text: String) -> Int {
+  if text == "original string owned by the caller" { count = count + 1 }
+  return count
+}
+
+fn select_text(available: Bool) -> Result<Fn(String) -> String, String> {
+  if available { return Ok(identity) }
+  return Err("unavailable")
+}
+
+fn resolve(direct: Bool, available: Bool, text: String) -> Result<String, String> {
+  let cb = match direct {
+    true => replace,
+    false => select_text(available)?,
+  }
+  return Ok(cb(text))
+}
+
+fn check_string() -> Int {
+  let text = "original string owned by the caller"
+  let alias = identity
+  if alias(text) != text { return 1 }
+  if apply(identity, text) != text { return 2 }
+
+  let cb = identity
+  if cb(text) != text { return 3 }
+  cb = replace
+  if cb(text) != "changed inside the callback" { return 4 }
+  if text != "original string owned by the caller" { return 5 }
+  return 0
+}
+
+fn check_arguments(text: String) -> Void {
+  let get = select_getter()
+  expect_eq(get(Point(42)), 42)
+  expect_eq(read_item(Read(field), Value(42)), 42)
+  expect_eq(read_item(Read(field), NoValue), 0)
+  let counter = 40
+  let advance = update
+  let value = advance(counter, text)
+  expect_eq(value, 41)
+  expect_eq(counter, 41)
+  advance = update
+  let next = advance(counter, text)
+  expect_eq(next, 42)
+}
+
+fn check_match(text: String) -> Int {
+  match resolve(false, true, text) {
+    Ok(s) => { if s != text { return 6 } }
+    Err(msg) => { return 7 }
+  }
+  match resolve(true, false, text) {
+    Ok(s) => { if s != "changed inside the callback" { return 8 } }
+    Err(msg) => { return 9 }
+  }
+  match resolve(false, false, text) {
+    Ok(s) => { return 10 }
+    Err(msg) => { if msg != "unavailable" { return 11 } }
+  }
+  return 0
+}
+
+fn check_native(text: String) -> Int {
+  let selected = native_selector(1)
+  expect_eq(selected(41), 42)
+  let other = native_selector(2)
+  expect_eq(other(21), 42)
+  if native_apply(identity, text) != text { return 12 }
+  if native_apply(replace, text) != "changed inside the callback" { return 13 }
+  if apply(native_identity, text) != text { return 14 }
+  if text != "original string owned by the caller" { return 15 }
+  return 0
+}
+
+fn main() -> Int {
+  let text = "original string owned by the caller"
+  expect_eq(check_string(), 0)
+  check_arguments(text)
+  expect_eq(check_match(text), 0)
+  expect_eq(check_native(text), 0)
+  print("callback-values-ok")
+  return 0
+}

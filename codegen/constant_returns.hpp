@@ -93,7 +93,9 @@ inline std::optional<ConstantReturn> constant_return(const nir::Function& fn) {
 struct FunctionSymbol {
   std::string name;
   std::optional<ConstantReturn> constant;
+  bool needs_value_entry = false;
 
+  std::string value_name() const { return needs_value_entry ? "__nebula_callback_" + name : name; }
   std::string accessor() const { return name + "_constant"; }
 
   // JSON constants share their successful parse result with ordinary reads.

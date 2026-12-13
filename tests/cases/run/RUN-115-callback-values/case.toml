@@ -1,0 +1,6 @@
+id = "RUN-115-callback-values"
+suite = "run"
+command = "run"
+source = "fixtures/callback_values"
+expect_rc = 0
+expect_stdout_contains = ["callback-values-ok"]

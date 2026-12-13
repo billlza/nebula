@@ -10,7 +10,7 @@
 
 namespace nebula::codegen::detail {
 
-enum class ReadKind { Value, ByReference, ParseText, Field };
+enum class ReadKind { Value, ByReference, ParseText, Field, Callee };
 
 // Only a bare argument of std::json::parse can use the stringify snapshot.
 // It is still an ordinary read for move analysis.
@@ -36,7 +36,7 @@ void visit_local_reads(const nir::Expr& expr, const Visit& visit, ReadKind kind 
           visit_local_reads(*node.lhs, visit);
           visit_local_reads(*node.rhs, visit);
         } else if constexpr (std::is_same_v<N, Expr::Call>) {
-          if (node.kind == nir::CallKind::Indirect) visit(node.callee_var, ReadKind::Value);
+          if (node.kind == nir::CallKind::Indirect) visit(node.callee_var, ReadKind::Callee);
           const bool parse = node.args.size() == 1 && is_direct_std_call(node, "json", "parse");
           for (std::size_t i = 0; i < node.args.size(); ++i) {
             const bool by_ref = i < node.args_ref.size() && node.args_ref[i];
@@ -98,6 +98,12 @@ public:
            (it->second.declared_in || it->second.stable_input);
   }
 
+  bool called_only(nir::VarId id) const {
+    const auto it = uses_.find(id);
+    return it != uses_.end() && it->second.last_read && !it->second.assigned &&
+           !it->second.non_call_read;
+  }
+
   bool fields_only(nir::VarId id) const {
     const auto it = uses_.find(id);
     return it != uses_.end() && it->second.last_read && !it->second.assigned &&
@@ -127,6 +133,7 @@ private:
     bool assigned = false;
     bool needs_value = false;
     bool whole_read = false;
+    bool non_call_read = false;
     bool stable_input = false;
   };
   std::unordered_map<nir::VarId, Use> uses_;
@@ -141,6 +148,7 @@ private:
         use.assigned |= kind == ReadKind::ByReference;
         use.needs_value |= kind != ReadKind::ParseText;
         use.whole_read |= kind != ReadKind::Field;
+        use.non_call_read |= kind != ReadKind::Callee;
       };
       std::visit(
           [&](const auto& node) {
