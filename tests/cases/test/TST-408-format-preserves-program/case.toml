@@ -1,0 +1,63 @@
+id = "TST-408-format-preserves-program"
+suite = "test"
+description = "Formatting preserves asynchronous declarations, operand grouping and literal values"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+cases = Path("work/format cases")
+cases.mkdir()
+application = cases / "async.nb"
+shutil.copyfile("fixtures/async_main_run.nb", application)
+source = cases / "expressions.nb"
+source.write_bytes(b"""async fn no_suspension()->Float{return 1.0}
+async fn inspect(value: Int) -> Int {
+  let number = 1.2345678901234567
+  let text = "control:\x01\x08\x0c"
+  let call = (await load(value))?
+  let field = (await load(value)).part
+  let method = (await load(value)).method()
+  let inner = await load(value)?
+  let negated = (!value).method()
+  let retained = (shared value).part
+  // preserve this remark
+  return (await load(value))? + inner
+}
+""")
+def format_cases():
+    subprocess.run([os.environ["NEBULA_BINARY"], "fmt", str(cases)], check=True, timeout=30)
+format_cases()
+first = {file: file.read_bytes() for file in (source, application)}
+for required in (
+    b"async fn no_suspension", b"return 1.0", b"1.2345678901234567",
+    b'"control:\x01\x08\x0c"', b"(await load(value))?", b"(await load(value)).part",
+    b"(await load(value)).method()", b"await load(value)?", b"(!value).method()",
+    b"(shared value).part", b"// preserve this remark",
+):
+    if required not in first[source]:
+        raise AssertionError(f"formatter lost {required!r}")
+if first[application].count(b"async fn") != 2 or first[application].count(b"await ") != 3:
+    raise AssertionError("formatter changed asynchronous execution")
+format_cases()
+for file, contents in first.items():
+    if file.read_bytes() != contents:
+        raise AssertionError(f"formatter changed {file.name} on the second pass")
+print("format-roundtrip-ok")
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["format-roundtrip-ok"]
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/format cases/async.nb"
+args = ["--run-gate", "none"]
+expect_rc = 0
+expect_stdout_contains = ["phase1-ok"]

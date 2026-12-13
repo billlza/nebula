@@ -260,6 +260,11 @@ target_include_directories(nebula-format-alignment-tests PRIVATE ${NEBULA_GENERA
 nebula_enable_project_warnings(nebula-format-alignment-tests)
 add_test(NAME nebula-format-alignment-tests COMMAND nebula-format-alignment-tests)
 
+add_executable(nebula-format-syntax-tests tests/cpp/format_syntax_test.cpp)
+target_link_libraries(nebula-format-syntax-tests PRIVATE nebula-syntax)
+nebula_enable_project_warnings(nebula-format-syntax-tests)
+add_test(NAME nebula-format-syntax-tests COMMAND nebula-format-syntax-tests)
+
 add_executable(nebula-staged-file-tests tests/cpp/staged_file_test.cpp)
 target_include_directories(nebula-staged-file-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
 nebula_enable_project_warnings(nebula-staged-file-tests)

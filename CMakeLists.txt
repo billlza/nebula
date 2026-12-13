@@ -243,8 +243,10 @@ target_link_libraries(nebula-freestanding-transaction PUBLIC
 )
 
 add_library(nebula-syntax STATIC
+  frontend/format.cpp
   frontend/lexer.cpp
   frontend/parser.cpp
+  frontend/syntax_equivalence.cpp
 )
 target_include_directories(nebula-syntax PUBLIC ${NEBULA_GENERATED_INCLUDE_DIR})
 
