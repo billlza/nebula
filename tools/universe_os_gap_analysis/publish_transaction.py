@@ -7,13 +7,26 @@ import shutil
 import stat
 import tempfile
 import threading
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Callable, Iterator, Protocol, Sequence
+from typing import Protocol
 
 from .publication_artifacts import _validated_artifact_names
-from .publication_ownership import _is_link_like, ownership_artifact, validate_output_ownership
-from .publication_workspace import publication_workspace
+from .publication_ownership import (
+    _is_link_like,
+    ownership_artifact,
+    validate_output_ownership,
+)
+from .publication_workspace import (
+    _OWNER_MARKER,
+    _fsync_directory,
+    generation_present,
+    prepare_workspace,
+    publication_workspace,
+    transaction_marker_present,
+    write_transaction_marker,
+)
 
 
 class _Artifact(Protocol):
@@ -36,10 +49,10 @@ _BUILDING_STATE = "building"
 _PENDING_STATE = "pending"
 _COMMITTED_STATE = "committed"
 _HAD_OLD_MARKER = "had-old"
+_FIRST_INSTALL_MARKER = "first-install"
 _LOCK_FILE = "publish.lock"
 _NEW_DIRECTORY = "new"
 _OLD_DIRECTORY = "old"
-_OWNER_MARKER = "workspace-v1"
 
 
 def _atomic_commit(
@@ -71,54 +84,40 @@ def _atomic_commit(
     stored_names = _validated_artifact_names(stored_artifacts)
     artifact_names = stored_names[:-1]
     validate_output_ownership(destination)
-    with _publication_lock(destination, workspace):
+    with _publication_lock(workspace):
         validate_output_ownership(destination)
         _recover_transactions(destination, workspace)
         validate_output_ownership(destination)
-        transaction = Path(
+        building = Path(
             tempfile.mkdtemp(
                 prefix=_transaction_prefix(_BUILDING_STATE),
                 dir=workspace,
             )
         )
-        pending_ready = False
+        pending = _with_state(building, _PENDING_STATE)
         install_started = False
         try:
-            had_old = destination.exists()
-            if had_old:
-                _write_marker(transaction / _HAD_OLD_MARKER)
-            _stage_generation(transaction, stored_artifacts)
-            pending = transaction.with_name(
-                transaction.name.replace(
-                    _transaction_prefix(_BUILDING_STATE),
-                    _transaction_prefix(_PENDING_STATE),
-                    1,
-                )
-            )
-            _replace_and_sync(transaction, pending)
-            transaction = pending
-            pending_ready = True
+            had_old = generation_present(destination)
+            marker = _HAD_OLD_MARKER if had_old else _FIRST_INSTALL_MARKER
+            write_transaction_marker(building / marker)
+            _stage_generation(building, stored_artifacts)
+            _replace_and_sync(building, pending)
             if pre_commit_check is not None:
                 pre_commit_check()
             install_started = True
-            committed = _install_generation(transaction, destination, had_old)
+            committed = _install_generation(pending, destination, had_old)
         except BaseException as error:
             try:
-                if transaction.exists():
+                # A directory sync can fail after the rename already took effect.
+                if generation_present(building):
+                    _discard_building(building)
+                elif generation_present(pending):
                     if install_started:
-                        _rollback_pending(transaction, destination)
-                    elif pending_ready:
-                        _remove_transaction(transaction)
+                        _rollback_pending(pending, destination)
                     else:
-                        _discard_building(transaction)
-            except BaseException as recovery_error:
-                raise _PublishRecoveryError(
-                    "publish failed and rollback did not complete; "
-                    f"recoverable transaction retained at {transaction}: "
-                    f"{recovery_error}",
-                    transaction,
-                    committed=False,
-                ) from error
+                        _discard_pending(pending)
+            except OSError as recovery_error:
+                raise _recovery_failure(pending, recovery_error) from error
             raise
 
         try:
@@ -142,15 +141,25 @@ def _atomic_commit(
 def _stage_generation(pending: Path, artifacts: Sequence[_Artifact]) -> None:
     generation = pending / _NEW_DIRECTORY
     generation.mkdir()
+    # Track parents before children so every directory is synced bottom-up.
+    # A failed directory scan must never silently omit part of a generation.
+    directories = {generation: None}
     for artifact in artifacts:
-        path = generation.joinpath(*PurePosixPath(artifact.name).parts)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        *parents, name = PurePosixPath(artifact.name).parts
+        directory = generation
+        for part in parents:
+            directory = directory / part
+            if directory not in directories:
+                directory.mkdir(exist_ok=True)
+                directories[directory] = None
+        path = directory / name
         with path.open("xb") as output:
-            output.write(artifact.content)
+            if output.write(artifact.content) != len(artifact.content):
+                raise OSError(f"incomplete artifact write: {path}")
             output.flush()
             os.fsync(output.fileno())
-    for directory, _, _ in os.walk(generation, topdown=False):
-        _fsync_directory(Path(directory))
+    for directory in reversed(directories):
+        _fsync_directory(directory)
     _fsync_directory(pending)
 
 
@@ -161,21 +170,15 @@ def _install_generation(pending: Path, destination: Path, had_old: bool) -> Path
         _replace_and_sync(destination, old)
     _replace_and_sync(new, destination)
 
-    committed = pending.with_name(
-        pending.name.replace(
-            _transaction_prefix(_PENDING_STATE),
-            _transaction_prefix(_COMMITTED_STATE),
-            1,
-        )
-    )
+    committed = _with_state(pending, _COMMITTED_STATE)
     try:
         _replace_and_sync(pending, committed)
     except BaseException as error:
-        if committed.exists() and not pending.exists():
+        if generation_present(committed) and not generation_present(pending):
             try:
                 _replace_and_sync(committed, pending)
-            except BaseException as recovery_error:
-                if pending.exists() and not committed.exists():
+            except OSError as recovery_error:
+                if generation_present(pending) and not generation_present(committed):
                     raise error
                 raise _PublishRecoveryError(
                     "publish state transition failed and could not be reversed; "
@@ -188,13 +191,60 @@ def _install_generation(pending: Path, destination: Path, had_old: bool) -> Path
     return committed
 
 
+def _transaction_prefix(state: str) -> str:
+    return f"{state}-"
+
+
+def _with_state(transaction: Path, state: str) -> Path:
+    _, _, suffix = transaction.name.partition("-")
+    return transaction.with_name(_transaction_prefix(state) + suffix)
+
+
+def _recovery_failure(pending: Path, error: OSError) -> _PublishRecoveryError:
+    building = _with_state(pending, _BUILDING_STATE)
+    path = building if building.is_dir() else pending
+    if not path.is_dir():
+        path = pending.parent
+    return _PublishRecoveryError(
+        f"publish rollback or cleanup failed; check transaction state at {path}: {error}",
+        path,
+        committed=False,
+    )
+
+
+def _check_pending_contents(pending: Path) -> None:
+    known = {_HAD_OLD_MARKER, _FIRST_INSTALL_MARKER, _OLD_DIRECTORY, _NEW_DIRECTORY}
+    for entry in pending.iterdir():
+        if entry.name not in known:
+            raise OSError(f"unexpected content in pending transaction: {entry}")
+
+
+def _discard_pending(pending: Path) -> None:
+    # Only discard after the destination has been restored or was never moved.
+    # An interruption while deleting markers must leave a disposable directory,
+    # never a journal that can replay another rollback against the destination.
+    _check_pending_contents(pending)
+    if generation_present(pending / _OLD_DIRECTORY):
+        raise OSError("pending transaction still contains the previous generation")
+    building = _with_state(pending, _BUILDING_STATE)
+    _replace_and_sync(pending, building)
+    _discard_building(building)
+
+
 def _rollback_pending(pending: Path, destination: Path) -> None:
+    _check_pending_contents(pending)
     new = pending / _NEW_DIRECTORY
     old = pending / _OLD_DIRECTORY
-    had_old = (pending / _HAD_OLD_MARKER).exists()
-    if had_old and old.exists():
-        if destination.exists():
-            if new.exists():
+    had_old = transaction_marker_present(pending / _HAD_OLD_MARKER)
+    first_install = transaction_marker_present(pending / _FIRST_INSTALL_MARKER)
+    old_present = generation_present(old)
+    new_present = generation_present(new)
+    installed = generation_present(destination)
+    if (had_old and first_install) or (old_present and not had_old):
+        raise OSError("inconsistent pending transaction markers")
+    if had_old and old_present:
+        if installed:
+            if new_present:
                 raise OSError(
                     "ambiguous pending transaction has both old output "
                     "and staged new data"
@@ -202,15 +252,19 @@ def _rollback_pending(pending: Path, destination: Path) -> None:
             _replace_and_sync(destination, new)
         _replace_and_sync(old, destination)
     elif had_old:
-        if not destination.exists() or not new.exists():
+        if not installed or not new_present:
             raise OSError("pending transaction lost its complete old generation")
-    elif not new.exists():
-        if not destination.exists():
+    elif not new_present:
+        # An empty legacy journal could also be a partially cleaned rollback.
+        # It cannot establish that the installed generation belongs to it.
+        if not first_install:
+            raise OSError("ambiguous pending transaction requires manual recovery")
+        if not installed:
             raise OSError("pending transaction lost its staged generation")
         _replace_and_sync(destination, new)
-    elif destination.exists():
+    elif installed:
         raise OSError("unexpected output appeared during a pending transaction")
-    _remove_transaction(pending)
+    _discard_pending(pending)
 
 
 def _recover_transactions(destination: Path, workspace: Path) -> None:
@@ -256,12 +310,7 @@ def _recover_transactions(destination: Path, workspace: Path) -> None:
         try:
             _rollback_pending(pending[0], destination)
         except OSError as error:
-            raise _PublishRecoveryError(
-                "pending transaction recovery failed; "
-                f"state retained at {pending[0]}: {error}",
-                pending[0],
-                committed=False,
-            ) from error
+            raise _recovery_failure(pending[0], error) from error
 
 
 def _matching_transactions(workspace: Path, state: str) -> tuple[Path, ...]:
@@ -283,9 +332,8 @@ def _remove_transaction(transaction: Path) -> None:
         path = transaction / name
         if path.exists():
             shutil.rmtree(path)
-    marker = transaction / _HAD_OLD_MARKER
-    if marker.exists():
-        marker.unlink()
+    for name in (_HAD_OLD_MARKER, _FIRST_INSTALL_MARKER):
+        (transaction / name).unlink(missing_ok=True)
     transaction.rmdir()
     _fsync_directory(transaction.parent)
 
@@ -294,13 +342,6 @@ def _discard_building(transaction: Path) -> None:
     parent = transaction.parent
     shutil.rmtree(transaction)
     _fsync_directory(parent)
-
-
-def _write_marker(path: Path) -> None:
-    with path.open("xb") as marker:
-        marker.write(b"1\n")
-        marker.flush()
-        os.fsync(marker.fileno())
 
 
 def _replace_and_sync(source: Path, destination: Path) -> None:
@@ -312,24 +353,9 @@ def _replace_and_sync(source: Path, destination: Path) -> None:
         _fsync_directory(destination_parent)
 
 
-def _fsync_directory(directory: Path) -> None:
-    if os.name == "nt":
-        return
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_DIRECTORY", 0)
-    descriptor = os.open(directory, flags)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def _transaction_prefix(state: str) -> str:
-    return f"{state}-"
-
-
 @contextmanager
-def _publication_lock(destination: Path, workspace: Path) -> Iterator[None]:
-    _prepare_workspace(workspace)
+def _publication_lock(workspace: Path) -> Iterator[None]:
+    prepare_workspace(workspace)
     key = os.fspath(workspace)
     with _thread_lock(key):
         lock_path = workspace / _LOCK_FILE
@@ -350,53 +376,6 @@ def _publication_lock(destination: Path, workspace: Path) -> Iterator[None]:
             yield
         finally:
             os.close(descriptor)
-
-
-def _prepare_workspace(workspace: Path) -> None:
-    workspace.mkdir(mode=0o700, exist_ok=True)
-    if _is_link_like(workspace) or not workspace.is_dir():
-        raise OSError(f"publication workspace is not a private directory: {workspace}")
-    if os.name != "nt":
-        metadata = workspace.stat()
-        if metadata.st_uid != os.geteuid():
-            raise PermissionError(
-                f"publication workspace is not owned by the current user: {workspace}"
-            )
-        if stat.S_IMODE(metadata.st_mode) & 0o077:
-            raise PermissionError(
-                "publication workspace permits group or world access: "
-                f"{workspace}"
-            )
-
-    owner = workspace / _OWNER_MARKER
-    if not owner.exists():
-        entries = tuple(workspace.iterdir())
-        if entries:
-            raise OSError(
-                "refusing to claim non-empty publication workspace without "
-                "owner marker: "
-                f"{workspace}"
-            )
-        flags = (
-            os.O_WRONLY
-            | os.O_CREAT
-            | os.O_EXCL
-            | getattr(os, "O_CLOEXEC", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-        )
-        try:
-            descriptor = os.open(owner, flags, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
-            _fsync_directory(workspace)
-            _fsync_directory(workspace.parent)
-    if _is_link_like(owner) or not owner.is_file() or owner.stat().st_size != 0:
-        raise OSError(f"invalid publication workspace owner marker: {owner}")
 
 
 def _validate_workspace_entries(workspace: Path) -> None:
