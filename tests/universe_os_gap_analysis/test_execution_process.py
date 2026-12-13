@@ -112,6 +112,70 @@ class ExecutionProcessTests(unittest.TestCase):
         self.assertIsNone(stderr.error)
         self._assert_process_gone(int(stdout.stored.strip()))
 
+    def test_reaped_group_requires_a_conclusive_result(self) -> None:
+        # Exercise the query only. The lifecycle cases below use real processes.
+        probe = execution_process._group_after_exit
+        for final in (False, True):
+            with (
+                self.subTest(group_present=final),
+                mock.patch.object(execution_process.sys, "platform", "darwin"),
+                mock.patch.object(
+                    execution_process,
+                    "_process_group_exists",
+                    side_effect=[PermissionError(errno.EPERM, "exiting")] * 6 + [final],
+                ) as check,
+                self.assertLogs(execution_process.__name__, level="DEBUG"),
+            ):
+                self.assertIs(probe(123, time.monotonic() + 2.0), final)
+                self.assertEqual(check.call_count, 7)
+
+    def test_reaped_group_does_not_ignore_probe_failures_or_extend_deadline(self) -> None:
+        for system, code, remaining, calls in (
+            ("darwin", errno.EPERM, 0.0, 1),
+            ("darwin", errno.EACCES, 5.0, 1),
+            ("darwin", errno.EIO, 5.0, 1),
+            ("linux", errno.EPERM, 5.0, 1),
+        ):
+            with (
+                self.subTest(system=system, code=code, remaining=remaining),
+                mock.patch.object(execution_process.sys, "platform", system),
+                mock.patch.object(
+                    execution_process,
+                    "_process_group_exists",
+                    side_effect=OSError(code, os.strerror(code)),
+                ) as check,
+            ):
+                with self.assertRaises(OSError) as raised:
+                    execution_process._group_after_exit(123, time.monotonic() + remaining)
+                self.assertEqual(raised.exception.errno, code)
+                self.assertEqual(check.call_count, calls)
+
+    def test_persistent_permission_error_stops_at_cleanup_limit(self) -> None:
+        with (
+            mock.patch.object(execution_process.sys, "platform", "darwin"),
+            mock.patch.object(execution_process.time, "monotonic", side_effect=[1.0, 1.0, 2.1]),
+            mock.patch.object(
+                execution_process, "_process_group_exists", side_effect=PermissionError(errno.EPERM, "denied")
+            ) as check,
+        ):
+            with self.assertRaises(PermissionError):
+                execution_process._group_after_exit(123, 30.0)
+            self.assertEqual(check.call_count, 1)
+
+    def test_probe_waking_after_deadline_must_not_report_success(self) -> None:
+        with (
+            mock.patch.object(execution_process.sys, "platform", "darwin"),
+            mock.patch.object(execution_process.time, "monotonic", side_effect=[1.0, 1.0, 2.0]),
+            mock.patch.object(
+                execution_process,
+                "_process_group_exists",
+                side_effect=[PermissionError(errno.EPERM, "exiting"), False],
+            ) as check,
+        ):
+            with self.assertRaises(PermissionError):
+                execution_process._group_after_exit(123, 1.5)
+            self.assertEqual(check.call_count, 1)
+
     def test_cleanup_recheck_is_specific_to_darwin_eperm(self) -> None:
         for platform in ("darwin", "linux", "freebsd"):
             for code in (errno.EPERM, errno.EACCES, errno.EIO, errno.ESRCH):
@@ -135,8 +199,8 @@ class ExecutionProcessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = self._run(Path(directory), code, limit=97)
 
-        outcome, _, stdout, stderr, _ = result
-        self.assertIs(outcome, ExecutionOutcome.SUCCEEDED)
+        outcome, _, stdout, stderr, detail = result
+        self.assertIs(outcome, ExecutionOutcome.SUCCEEDED, detail)
         assert stdout is not None and stderr is not None
         for capture, expected_byte, observed in (
             (stdout, b"x", stdout_bytes),

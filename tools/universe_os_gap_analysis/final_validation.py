@@ -16,12 +16,14 @@ from jsonschema.exceptions import SchemaError
 from .catalog import NON_ADDITIVE_MATURITY_STATEMENT
 from .final_validation_artifacts import (
     check_manifest_digests as _check_manifest_digests,
-    check_revision_binding as _check_revision_binding,
-    check_schema as _check_schema,
-    check_self_validation as _check_self_validation,
-    load_artifacts as _load_artifacts,
-    parse_json as _parse_json,
 )
+from .final_validation_artifacts import (
+    check_revision_binding as _check_revision_binding,
+)
+from .final_validation_artifacts import check_schema as _check_schema
+from .final_validation_artifacts import check_self_validation as _check_self_validation
+from .final_validation_artifacts import load_artifacts as _load_artifacts
+from .final_validation_artifacts import parse_json as _parse_json
 from .final_validation_contract import (
     FV_ARTIFACT_CORRUPT,
     FV_ARTIFACT_MISSING,
@@ -47,17 +49,19 @@ from .final_validation_contract import (
     FV_TABLE_FOREIGN_ROW,
     FV_TABLE_MISSING_ROW,
     FV_TRUST_ASSUMPTIONS_MISSING,
+    REQUIRED_ARTIFACTS,
     FinalFinding,
     FinalValidationResult,
-    FindingSink as _FindingSink,
-    REQUIRED_ARTIFACTS,
+)
+from .final_validation_contract import FindingSink as _FindingSink
+from .final_validation_report import check_markdown as _check_markdown
+from .final_validation_report import (
+    check_requirement_coverage as _check_requirement_coverage,
 )
 from .final_validation_report import (
-    check_markdown as _check_markdown,
-    check_requirement_coverage as _check_requirement_coverage,
     check_status_and_wording as _check_status_and_wording,
-    check_trust_assumptions as _check_trust_assumptions,
 )
+from .final_validation_report import check_trust_assumptions as _check_trust_assumptions
 from .final_validation_tables import check_table_parity as _check_table_parity
 from .json_renderer import (
     ASSESSMENT_JSON_ARTIFACT_NAME,
@@ -76,7 +80,11 @@ from .table_renderer import (
 
 
 def validate_final_report(artifacts_dir: str | Path) -> FinalValidationResult:
-    """Fail closed unless the entire published artifact set is trustworthy."""
+    """Check a complete report against its own recorded model and revision.
+
+    This does not re-evaluate the source tree or authenticate the publisher.
+    A fresh assessment re-applies today's evidence policy to current inputs.
+    """
 
     directory = Path(artifacts_dir)
     sink = _FindingSink()
@@ -84,7 +92,7 @@ def validate_final_report(artifacts_dir: str | Path) -> FinalValidationResult:
     if any(name not in raw for name in REQUIRED_ARTIFACTS):
         return sink.result()
 
-    document = _parse_json(
+    document: dict[str, Any] | None = _parse_json(
         raw[ASSESSMENT_JSON_ARTIFACT_NAME],
         ASSESSMENT_JSON_ARTIFACT_NAME,
         sink,
@@ -101,34 +109,39 @@ def validate_final_report(artifacts_dir: str | Path) -> FinalValidationResult:
     manifest = _parse_json(
         raw[MANIFEST_ARTIFACT_NAME], MANIFEST_ARTIFACT_NAME, sink
     )
-    markdown = raw[MARKDOWN_ARTIFACT_NAME].decode("utf-8", errors="replace")
+    if manifest is not None:
+        _check_manifest_digests(manifest, raw, sink)
+    try:
+        markdown = raw[MARKDOWN_ARTIFACT_NAME].decode("utf-8")
+    except UnicodeDecodeError as error:
+        sink.add(
+            FV_ARTIFACT_CORRUPT, ("14.1",), (MARKDOWN_ARTIFACT_NAME,), f"invalid UTF-8: {error}"
+        )
+        return sink.result()
 
-    if document is not None and schema is not None:
-        _check_schema(document, schema, sink)
+    if document is None or schema is None:
+        return sink.result()
+    _check_schema(document, schema, sink)
 
-    model: Mapping[str, Any] | None = None
-    if isinstance(document, Mapping):
-        candidate = document.get("assessment")
-        if isinstance(candidate, Mapping):
-            model = candidate
-        else:
-            sink.add(
-                FV_ARTIFACT_CORRUPT,
-                ("14.1",),
-                (ASSESSMENT_JSON_ARTIFACT_NAME,),
-                "assessment.json has no embedded canonical model",
-            )
+    model = document.get("assessment")
+    if not isinstance(model, Mapping):
+        sink.add(
+            FV_ARTIFACT_CORRUPT,
+            ("14.1",),
+            (ASSESSMENT_JSON_ARTIFACT_NAME,),
+            "assessment.json has no embedded canonical model",
+        )
+        return sink.result()
 
-    if model is not None:
-        _check_self_validation(document, sink)
-        _check_table_parity(model, matrix_json, gaps_json, raw, sink)
-        _check_markdown(model, markdown, sink)
-        _check_status_and_wording(model, markdown, sink)
-        _check_trust_assumptions(model, sink)
-        _check_requirement_coverage(model, markdown, sink)
-        _check_revision_binding(model, manifest, sink)
-
-    _check_manifest_digests(manifest, raw, sink)
+    assessment = _check_self_validation(document, sink)
+    if assessment is None:
+        return sink.result()
+    _check_table_parity(assessment, matrix_json, gaps_json, raw, sink)
+    _check_markdown(assessment, markdown, sink)
+    _check_status_and_wording(model, markdown, sink)
+    _check_trust_assumptions(model, sink)
+    _check_requirement_coverage(model, markdown, sink)
+    _check_revision_binding(model, manifest, sink)
     return sink.result()
 
 

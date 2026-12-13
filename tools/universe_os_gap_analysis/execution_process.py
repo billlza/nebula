@@ -233,7 +233,7 @@ def _capture_lifecycle(
             returncode = process.poll()
             if returncode is not None:
                 try:
-                    lingering_descendants = _process_group_exists(process.pid)
+                    lingering_descendants = _group_after_exit(process.pid, deadline)
                 except OSError as error:
                     errors.append(f"process-group state could not be verified: {error}")
                     break
@@ -328,9 +328,32 @@ def _drain_ready(
 
 
 def _may_recheck_cleanup(platform: str, error: OSError) -> bool:
-    # Darwin can briefly report EPERM for a just-terminated process group.
-    # Only the cleanup loop may recheck. The final probe must be conclusive.
+    # A disappearing Darwin group can have no signalable members. EPERM
+    # alone never proves absence. The final probe must be conclusive.
     return platform == "darwin" and error.errno == errno.EPERM
+
+
+def _group_after_exit(group_id: int, deadline: float) -> bool:
+    """Check a reaped leader's group within the original capture deadline."""
+
+    # A disappearing group can outlast a polling interval. Use at most
+    # the existing cleanup grace and never extend the command deadline.
+    stop = min(deadline, time.monotonic() + _TERMINATION_GRACE_SECONDS)
+    delay = 0.001
+    while True:
+        try:
+            return _process_group_exists(group_id)
+        except OSError as error:
+            if not _may_recheck_cleanup(sys.platform, error):
+                raise
+            remaining = stop - time.monotonic()
+            if remaining <= 0:
+                raise
+            _LOG.debug("Rechecking group %d after leader exit: %s", group_id, error)
+            time.sleep(min(delay, remaining))
+            if time.monotonic() >= stop:
+                raise
+            delay = min(2 * delay, _CAPTURE_POLL_SECONDS)
 
 
 def _finish_termination(

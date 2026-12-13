@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import Enum
-from typing import Any, Iterable, TypeVar
+from typing import Any, TypeGuard, TypeVar
 
 from .identifiers import ReferenceId, StableId, reference
-from .model_enums import MaturityScore, _PUBLIC_MODULE
+from .model_enums import _PUBLIC_MODULE, MaturityScore
 from .public_api_compat import bind_public_type
-
 
 TEnum = TypeVar("TEnum", bound=Enum)
 
@@ -27,13 +27,18 @@ def _require_enum(name: str, value: Any, enum_type: type[TEnum]) -> None:
         raise TypeError(f"{name} must be {enum_type.__name__}")
 
 
+def valid_maturity_score(value: object) -> TypeGuard[int]:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and MaturityScore.ABSENT <= value <= MaturityScore.MATURE_INDEPENDENT_ECOSYSTEM
+    )
+
+
 def _score(value: int | MaturityScore) -> MaturityScore:
-    if isinstance(value, bool):
+    if not valid_maturity_score(value):
         raise ValueError("maturity score must be an integer from 0 through 5")
-    try:
-        return MaturityScore(value)
-    except (TypeError, ValueError) as error:
-        raise ValueError("maturity score must be an integer from 0 through 5") from error
+    return MaturityScore(value)
 
 
 def _references(

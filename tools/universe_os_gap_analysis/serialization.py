@@ -4,10 +4,39 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Mapping
+from functools import lru_cache
+from typing import Any
+
+
+def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object member")
+        result[key] = value
+    return result
+
+
+def _finite_number(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("non-finite JSON number")
+    return number
+
+
+def load_json_document(content: bytes) -> Any:
+    """Read UTF-8 JSON without silently discarding duplicate fields or accepting infinities."""
+
+    return json.loads(
+        content.decode("utf-8"),
+        object_pairs_hook=_unique_members,
+        parse_constant=_finite_number,
+        parse_float=_finite_number,
+    )
 
 
 def to_primitive(value: Any) -> Any:
@@ -18,7 +47,7 @@ def to_primitive(value: Any) -> Any:
     if isinstance(value, datetime):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("serialized datetime must be timezone-aware")
-        utc_value = value.astimezone(timezone.utc)
+        utc_value = value.astimezone(UTC)
         return utc_value.isoformat(timespec="microseconds").replace("+00:00", "Z")
     if value is None or isinstance(value, (str, bool, int)):
         return value
@@ -73,6 +102,9 @@ def _canonical_sort_key(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
+# Only dataclass field names are cached. Bound the number of entries for
+# callers that serialize dynamically declared model types.
+@lru_cache(maxsize=512)
 def _snake_to_camel(value: str) -> str:
     head, *tail = value.split("_")
     return head + "".join(part[:1].upper() + part[1:] for part in tail)

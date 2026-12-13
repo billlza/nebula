@@ -22,7 +22,7 @@ from tools.universe_os_gap_analysis.models import ExecutionState
 def _git(root: Path, *arguments: str) -> None:
     subprocess.run(
         ("git", *arguments), cwd=root, check=True,
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL, capture_output=True,
     )
 
 
@@ -124,7 +124,7 @@ class LocalExecutionIntegrationTests(unittest.TestCase):
         command = _command("TST-success", secret_code)
         evidence = self.runner.execute(self._policy(command), command.command_id)
 
-        self.assertIs(evidence.outcome, ExecutionOutcome.SUCCEEDED)
+        self.assertIs(evidence.outcome, ExecutionOutcome.SUCCEEDED, evidence.detail)
         self.assertEqual(evidence.exit_status, 0)
         self.assertTrue(evidence.gate_pass)
         self.assertEqual(evidence.before_revision, evidence.after_revision)

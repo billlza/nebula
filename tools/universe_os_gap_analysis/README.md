@@ -30,6 +30,13 @@ caller-provided location. Refreshing the tracked snapshot is a separate,
 reviewed repository-maintenance operation; the normal generator does not weaken
 the tracked-content exclusion rule to perform it.
 
+`validate_final_report(directory)` checks all seven manifest entries, uses the
+local schema, and reconstructs the recorded model to compare the graph,
+Markdown, JSON tables and CSV cells. These checks establish consistency within
+a snapshot. They cannot authenticate its publisher or establish that historical
+evidence still satisfies current rules. Run the generator above on a clean
+checkout to assess the current revision under the current rules.
+
 The final artifact profile permits at most 16 MiB per artifact and 32 MiB for
 the complete set. The publish gate and final validator share those limits, so an
 oversized generation is rejected before commit rather than published into a set

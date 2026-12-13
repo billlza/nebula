@@ -27,7 +27,7 @@ from ..models import (
     TargetLevel,
 )
 from ..public_api_compat import bind_public_function, bind_public_type
-from .boot_specs import BOOT_CHAIN_SPECS, JOIN_GATE_KEY
+from .boot_specs import BOOT_CHAIN_SPECS
 from .boot_types import (
     _PUBLIC_MODULE,
     BootGateSpec,
@@ -131,7 +131,18 @@ class BootEvaluator:
         gaps: list[GapEntry] = []
         hard_gates: list[HardGate] = []
 
-        for spec, matched in bundle.match_checklist(BOOT_CHAIN_SPECS):
+        # Primitive object emission can mention a later stage without proving
+        # it. Collect both explicit designations and marker hits up front so
+        # partial guards and checklist order cannot leak such records into
+        # boot-stage status, supporting IDs or satisfaction.
+        matches = tuple(bundle.match_checklist(BOOT_CHAIN_SPECS))
+        object_ids = {claim.evidence_id for claim in guarded.claims if claim.is_primitive_object}
+        object_ids.update(
+            record.id for spec, records in matches if spec.is_primitive_object for record in records
+        )
+        for spec, matched in matches:
+            if spec.kind is BootStageKind.BOOT_STAGE and object_ids:
+                matched = tuple(record for record in matched if record.id not in object_ids)
             assessment = self._assess(spec, matched, present_permitted)
             assessments.append(assessment)
 
@@ -270,23 +281,13 @@ class BootEvaluator:
             else ()
         )
 
-        join_gate_ids: tuple[ReferenceId, ...] = ()
-        if JOIN_GATE_KEY in spec.dependency_keys or (
-            spec.parallel_branch is not None and not spec.is_join_gate
-        ):
-            if spec.key in {
-                "freestanding-runtime",
-                "primitive-et-rel-object",
-                "target-spec",
-                "boot-protocol",
-                "boot-entry",
-                "linker-script-input",
-                "relocation",
-                "startup-object",
-            }:
-                join_gate_ids = (reference(gate_id_by_key[JOIN_GATE_KEY]),)
-        if spec.is_primitive_object:
-            join_gate_ids = (reference(gate_id_by_key[JOIN_GATE_KEY]),)
+        # Invert the declared join dependencies, including the object input.
+        # Referencing a join in this direction never implies satisfaction.
+        join_gate_ids: tuple[ReferenceId, ...] = tuple(
+            reference(gate_id_by_key[candidate.key])
+            for candidate in BOOT_CHAIN_SPECS
+            if candidate.is_join_gate and spec.key in candidate.dependency_keys
+        )
 
         return HardGate(
             id=spec.gate_id,

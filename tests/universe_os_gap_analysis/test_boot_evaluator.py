@@ -213,6 +213,14 @@ class DependencyChainTests(unittest.TestCase):
             assert gate is not None
             self.assertIn(join_ref, gate.join_gate_ids)
 
+    def test_join_references_exactly_invert_the_declared_input_edges(self) -> None:
+        result = evaluate_boot(_bundle())
+        join = result.gate_for(JOIN_GATE_KEY)
+        assert join is not None
+        for gate in result.hard_gates:
+            expected = (join.id,) if gate.id in join.dependency_ids else ()
+            self.assertEqual(gate.join_gate_ids, expected, gate.title)
+
     def test_candidate_chain_is_acyclic_and_reaches_qemu(self) -> None:
         result = evaluate_boot(_bundle())
         edges = result.dependency_edges()

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import stat
-from typing import Any, Mapping
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
 
 from .artifact_profile import (
     MAX_FINAL_ARTIFACT_BYTES,
@@ -22,19 +22,25 @@ from .final_validation_contract import (
     FV_DIGEST_SIZE_MISMATCH,
     FV_MANIFEST_SELF_DIGEST,
     FV_MANIFEST_UNKNOWN_ARTIFACT,
-    FV_MODEL_NOT_VALID,
     FV_REVISION_MISMATCH,
     FV_SCHEMA_INVALID,
     FV_SCHEMA_VALIDATION,
-    FindingSink,
     REQUIRED_ARTIFACTS,
+    FindingSink,
 )
+from .final_validation_model import check_self_validation
 from .json_renderer import (
     ASSESSMENT_JSON_ARTIFACT_NAME,
     ASSESSMENT_SCHEMA_ARTIFACT_NAME,
+    assessment_json_schema,
 )
-from .manifest import MANIFEST_ARTIFACT_NAME, artifact_digest
-
+from .manifest import (
+    DIGEST_ALGORITHM,
+    MANIFEST_ARTIFACT_NAME,
+    MANIFEST_SCHEMA_VERSION,
+    artifact_digest,
+)
+from .serialization import load_json_document
 
 _REVISION_FIELD_PAIRS: tuple[tuple[str, str], ...] = (
     ("repositoryRootId", "repositoryRootId"),
@@ -190,32 +196,36 @@ def load_artifacts(directory: Path, sink: FindingSink) -> dict[str, bytes]:
     return raw
 
 
-def parse_json(content: bytes, name: str, sink: FindingSink) -> Any:
+def parse_json(content: bytes, name: str, sink: FindingSink) -> dict[str, Any] | None:
     try:
-        return json.loads(content.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as error:
-        sink.add(
-            FV_ARTIFACT_CORRUPT,
-            ("14.1", "14.3"),
-            (name,),
-            f"invalid JSON: {error}",
-        )
+        value = load_json_document(content)
+    except (ValueError, RecursionError) as error:
+        sink.add(FV_ARTIFACT_CORRUPT, ("14.1", "14.3"), (name,), f"invalid JSON: {error}")
         return None
+    if not isinstance(value, dict):
+        sink.add(FV_ARTIFACT_CORRUPT, ("14.1", "14.3"), (name,), "expected a JSON object")
+        return None
+    return value
 
 
 def check_schema(document: Any, schema: Any, sink: FindingSink) -> None:
-    try:
-        Draft202012Validator.check_schema(schema)
-    except SchemaError as error:
+    # The schema is itself a published artifact. Validate with the versioned
+    # renderer contract, never with instructions taken from the input set.
+    expected = assessment_json_schema()
+    # JSON has distinct boolean and integer types even though Python
+    # dictionary equality equates True with 1.
+    if schema != expected or json.dumps(schema, sort_keys=True) != json.dumps(
+        expected, sort_keys=True
+    ):
         sink.add(
             FV_SCHEMA_INVALID,
             ("14.1", "14.3"),
             (ASSESSMENT_SCHEMA_ARTIFACT_NAME,),
-            f"schema is not a valid Draft 2020-12 schema: {error.message}",
+            "published schema differs from the supported assessment schema",
         )
-        return
 
-    validator = Draft202012Validator(schema)
+    Draft202012Validator.check_schema(expected)
+    validator = Draft202012Validator(expected)
     errors = sorted(
         validator.iter_errors(document),
         key=lambda error: list(error.absolute_path),
@@ -230,35 +240,23 @@ def check_schema(document: Any, schema: Any, sink: FindingSink) -> None:
         )
 
 
-def check_self_validation(
-    document: Mapping[str, Any], sink: FindingSink
-) -> None:
-    validation = document.get("validation")
-    if not isinstance(validation, Mapping) or validation.get("valid") is not True:
-        findings = []
-        if isinstance(validation, Mapping):
-            findings = validation.get("findings") or []
-        refs = sorted(
-            {
-                str(ref)
-                for finding in findings
-                if isinstance(finding, Mapping)
-                for ref in (finding.get("requirementRefs") or [])
-            }
-        )
-        sink.add(
-            FV_MODEL_NOT_VALID,
-            tuple(refs) if refs else ("9.7",),
-            (ASSESSMENT_JSON_ARTIFACT_NAME,),
-            "embedded model validation state is not valid",
-        )
-
-
 def check_manifest_digests(
     manifest: Any, raw: Mapping[str, bytes], sink: FindingSink
 ) -> None:
     if not isinstance(manifest, Mapping):
+        sink.add(FV_ARTIFACT_CORRUPT, ("14.7",), (MANIFEST_ARTIFACT_NAME,), "invalid manifest")
         return
+    if (
+        manifest.get("schemaVersion") != MANIFEST_SCHEMA_VERSION
+        or manifest.get("digestAlgorithm") != DIGEST_ALGORITHM
+    ):
+        sink.add(
+            FV_ARTIFACT_CORRUPT,
+            ("14.7",),
+            (MANIFEST_ARTIFACT_NAME,),
+            "unknown manifest version or digest algorithm",
+        )
+
     entries = manifest.get("artifacts")
     if not isinstance(entries, list):
         sink.add(
@@ -269,10 +267,14 @@ def check_manifest_digests(
         )
         return
 
+    # Bound digest work by the fixed artifact set, including on duplicates.
+    expected = set(REQUIRED_ARTIFACTS) - {MANIFEST_ARTIFACT_NAME}
+    seen: set[str] = set()
     for entry in entries:
-        if not isinstance(entry, Mapping):
-            continue
-        name = str(entry.get("name"))
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("name"), str):
+            sink.add(FV_ARTIFACT_CORRUPT, ("14.7",), (MANIFEST_ARTIFACT_NAME,), "invalid entry")
+            return
+        name = entry["name"]
         if name == MANIFEST_ARTIFACT_NAME:
             sink.add(
                 FV_MANIFEST_SELF_DIGEST,
@@ -280,33 +282,42 @@ def check_manifest_digests(
                 (MANIFEST_ARTIFACT_NAME,),
                 "manifest must never digest itself",
             )
-            continue
-        content = raw.get(name)
-        if content is None:
+            return
+        if name not in expected or name not in raw:
             sink.add(
                 FV_MANIFEST_UNKNOWN_ARTIFACT,
                 ("14.7",),
                 (name,),
-                "manifest references an artifact that is not present",
+                "manifest references an unknown artifact",
             )
-            continue
-        expected_digest = str(entry.get("sha256"))
-        actual_digest = artifact_digest(content)
-        if expected_digest != actual_digest:
+            return
+        if name in seen:
+            sink.add(FV_ARTIFACT_CORRUPT, ("14.7",), (name,), "duplicate manifest entry")
+            return
+        seen.add(name)
+        content = raw[name]
+        if entry.get("sha256") != artifact_digest(content):
             sink.add(
                 FV_DIGEST_MISMATCH,
                 ("9.7", "14.7"),
                 (name,),
-                f"digest mismatch: manifest {expected_digest} vs on-disk {actual_digest}",
+                "manifest digest differs from the on-disk SHA-256 digest",
             )
-        expected_size = entry.get("sizeBytes")
-        if isinstance(expected_size, int) and expected_size != len(content):
+        size = entry.get("sizeBytes")
+        if not isinstance(size, int) or isinstance(size, bool) or size != len(content):
             sink.add(
                 FV_DIGEST_SIZE_MISMATCH,
                 ("14.7",),
                 (name,),
-                f"size mismatch: manifest {expected_size} vs on-disk {len(content)}",
+                "manifest size is missing, invalid or differs from the artifact",
             )
+    if missing := expected - seen:
+        sink.add(
+            FV_ARTIFACT_CORRUPT,
+            ("14.7",),
+            tuple(sorted(missing)),
+            "manifest does not cover all required artifacts",
+        )
 
 
 def check_revision_binding(
@@ -327,14 +338,18 @@ def check_revision_binding(
         )
         return
     for manifest_key, model_key in _REVISION_FIELD_PAIRS:
-        manifest_value = str(manifest_revision.get(manifest_key))
-        model_value = str(model_revision.get(model_key))
-        if manifest_value != model_value:
+        manifest_value = manifest_revision.get(manifest_key)
+        model_value = model_revision.get(model_key)
+        if (
+            not isinstance(manifest_value, str)
+            or not manifest_value.strip()
+            or manifest_value != model_value
+        ):
             sink.add(
                 FV_REVISION_MISMATCH,
                 ("1.1", "14.7"),
                 (MANIFEST_ARTIFACT_NAME, manifest_key),
-                f"{manifest_key}: manifest {manifest_value!r} vs assessment {model_value!r}",
+                f"missing or inconsistent revision field: {manifest_key}",
             )
 
 

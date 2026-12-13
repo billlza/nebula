@@ -200,6 +200,60 @@ class BidirectionalParityTests(unittest.TestCase):
         codes = {f.code for f in check_table_parity(model, artifacts)}
         self.assertIn(RPT_TABLE_MISSING_DOMAIN_ROW, codes)
 
+    def test_malformed_rows_produce_findings_instead_of_exceptions(self) -> None:
+        model = build_valid_model()
+        artifacts = render_tables(model)
+        matrix = next(a for a in artifacts if a.name == CAPABILITY_MATRIX_JSON)
+        for content in (b"null", b'{"rows": [1]}', b'{"rows": [{}]}', b'{"rows":[],"rows":[]}'):
+            with self.subTest(content=content):
+                altered = dataclasses.replace(matrix, content=content)
+                batch = [altered if a.name == matrix.name else a for a in artifacts]
+                codes = {finding.code for finding in check_table_parity(model, batch)}
+                self.assertIn(RPT_TABLE_MALFORMED, codes)
+
+    def test_missing_or_mistyped_reference_columns_fail_before_publication(self) -> None:
+        model = build_valid_model()
+        artifacts = render_tables(model)
+        for name, field, value in (
+            (CAPABILITY_MATRIX_JSON, "domainId", "invalid id"),
+            (CAPABILITY_MATRIX_JSON, "evidenceRefs", ["bad reference"]),
+            (CAPABILITY_MATRIX_JSON, "evidenceRefs", None),
+            (CAPABILITY_MATRIX_JSON, "evidenceRefs", [{"bad": "reference"}]),
+            (CAPABILITY_MATRIX_JSON, "nextHardGate", []),
+            (CAPABILITY_MATRIX_JSON, "blockingDependencies", False),
+            (GAP_REGISTER_JSON, "dependencies", None),
+            (GAP_REGISTER_JSON, "domainIds", "not-an-array"),
+        ):
+            with self.subTest(name=name, field=field, value=value):
+                table = next(a for a in artifacts if a.name == name)
+                document = json.loads(table.content)
+                if value is None:
+                    del document["rows"][0][field]
+                else:
+                    document["rows"][0][field] = value
+                changed = dataclasses.replace(table, content=json.dumps(document).encode())
+                batch = [changed if a.name == name else a for a in artifacts]
+                codes = {finding.code for finding in check_table_parity(model, batch)}
+                self.assertIn(RPT_TABLE_MALFORMED, codes)
+
+    def test_duplicate_table_artifact_is_ambiguous(self) -> None:
+        model = build_valid_model()
+        artifacts = render_tables(model)
+        matrix = next(a for a in artifacts if a.name == CAPABILITY_MATRIX_JSON)
+        codes = {finding.code for finding in check_table_parity(model, [*artifacts, matrix])}
+        self.assertIn(RPT_TABLE_MALFORMED, codes)
+
+    def test_duplicate_key_is_rejected_without_a_missing_key(self) -> None:
+        model = build_valid_model()
+        artifacts = render_tables(model)
+        matrix = next(a for a in artifacts if a.name == CAPABILITY_MATRIX_JSON)
+        document = json.loads(matrix.content)
+        document["rows"].append(document["rows"][0])
+        altered = dataclasses.replace(matrix, content=json.dumps(document).encode("utf-8"))
+        batch = [altered if a.name == matrix.name else a for a in artifacts]
+        codes = {finding.code for finding in check_table_parity(model, batch)}
+        self.assertIn(RPT_TABLE_FOREIGN_DOMAIN_ROW, codes)
+
     def test_foreign_domain_row_fails_closed(self) -> None:
         model = build_valid_model()
         artifacts = list(render_tables(model))

@@ -81,7 +81,7 @@ def _resolve_score(
 ) -> MaturityScore:
     gate_id = str(gate.id)
     if gate_scores is None:
-        raw: int = int(gate.maturity_score)
+        raw = gate.maturity_score
     else:
         if gate_id not in gate_scores:
             raise HardGateGraphError(
@@ -89,14 +89,13 @@ def _resolve_score(
                 "hard gate has no maturity score before capping",
                 (gate_id,),
             )
-        candidate = gate_scores[gate_id]
-        if isinstance(candidate, bool) or not isinstance(candidate, int):
-            raise HardGateGraphError(
-                GRF_SCORE_RANGE,
-                "gate score must be an integer from 0 through 5",
-                (gate_id,),
-            )
-        raw = candidate
+        raw = gate_scores[gate_id]
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise HardGateGraphError(
+            GRF_SCORE_RANGE,
+            "gate score must be an integer from 0 through 5",
+            (gate_id,),
+        )
     if raw < _MIN_SCORE or raw > _MAX_SCORE:
         raise HardGateGraphError(
             GRF_SCORE_RANGE,

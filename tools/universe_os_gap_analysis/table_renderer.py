@@ -43,9 +43,12 @@ from __future__ import annotations
 import csv
 import io
 import json
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
+from .identifiers import reference
 from .model_builder import RenderedArtifact, canonical_reference_ids
 from .models import (
     AssessmentModel,
@@ -53,7 +56,7 @@ from .models import (
     FindingSeverity,
     ValidationFinding,
 )
-from .serialization import stable_json_bytes
+from .serialization import load_json_document, stable_json_bytes
 
 # --------------------------------------------------------------------------- #
 # Stable artifact names and the table schema version.                          #
@@ -343,10 +346,12 @@ def _finding(code: str, requirement_refs: Sequence[str], object_refs: Sequence[s
 
 
 def _parse_json_table(artifact: RenderedArtifact) -> list[dict[str, Any]]:
-    document = json.loads(artifact.content.decode("utf-8"))
+    document = load_json_document(artifact.content)
+    if not isinstance(document, dict):
+        raise TypeError("table document must be an object")
     rows = document.get("rows")
-    if not isinstance(rows, list):
-        raise ValueError("table document has no rows array")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("table document must have an array of rows")
     return rows
 
 
@@ -358,13 +363,17 @@ def _collect_references(
     keys: list[str] = []
     references: list[str] = []
     for row in rows:
-        keys.append(str(row[key_column]))
+        # Finding object references are validated identifiers too. Reject malformed
+        # input here so it cannot raise while constructing an error report.
+        keys.append(reference(row.get(key_column)))
         for column in reference_columns:
             value = row.get(column)
-            if isinstance(value, list):
-                references.extend(str(item) for item in value)
-            elif value is not None:
-                references.append(str(value))
+            if column == "nextHardGate":
+                references.append(reference(value))
+            elif isinstance(value, list):
+                references.extend(reference(item) for item in value)
+            else:
+                raise TypeError("table reference column must be an array of identifiers")
     return keys, references
 
 
@@ -390,8 +399,15 @@ def check_table_parity(
     fail-closed finding.
     """
 
-    by_name = {artifact.name: artifact for artifact in artifacts}
+    by_name: dict[str, RenderedArtifact] = {}
     findings: list[ValidationFinding] = []
+    for artifact in artifacts:
+        if artifact.name not in (CAPABILITY_MATRIX_JSON, GAP_REGISTER_JSON):
+            continue
+        if artifact.name in by_name:
+            findings.append(_finding(RPT_TABLE_MALFORMED, ("14.2", "14.3"), (artifact.name,)))
+        else:
+            by_name[artifact.name] = artifact
     canonical = canonical_reference_ids(model)
 
     findings.extend(
@@ -436,11 +452,12 @@ def _check_one_table(
         return [_finding(RPT_TABLE_MALFORMED, ("14.2", "14.3"), (table_name,))]
     try:
         rows = _parse_json_table(artifact)
-    except (ValueError, json.JSONDecodeError):
+        keys, references = _collect_references(rows, key_column, reference_columns)
+    except (TypeError, ValueError, RecursionError):
         return [_finding(RPT_TABLE_MALFORMED, ("14.2", "14.3"), (table_name,))]
 
-    keys, references = _collect_references(rows, key_column, reference_columns)
-    key_set = set(keys)
+    counts = Counter(keys)
+    key_set = counts.keys()
     findings: list[ValidationFinding] = []
 
     # Forward: every canonical row-key object must have a row.
@@ -450,11 +467,11 @@ def _check_one_table(
 
     # Backward: every row must correspond to a canonical row-key object, and
     # each object appears exactly once (no duplicate rows).
-    foreign = sorted(key_set - expected_keys)
-    duplicates = sorted({key for key in keys if keys.count(key) > 1})
+    foreign = key_set - expected_keys
+    duplicates = {key for key, count in counts.items() if count > 1}
     if foreign or duplicates:
         findings.append(
-            _finding(foreign_code, ("14.2", "14.3"), sorted(set(foreign) | set(duplicates)))
+            _finding(foreign_code, ("14.2", "14.3"), sorted(foreign | duplicates))
         )
 
     # Reference parity: no row may cite an identifier outside the canonical model.

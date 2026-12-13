@@ -13,6 +13,7 @@ from .final_validation_contract import (
     FV_MD_REFERENCE_UNRESOLVED,
     FV_MD_SECTION_MISSING,
     FV_MD_STATEMENT_MISSING,
+    FV_MODEL_NOT_VALID,
     FV_REQUIREMENT_COVERAGE,
     FV_SUBSTRATE_NONZERO,
     FV_TRUST_ASSUMPTIONS_MISSING,
@@ -20,6 +21,9 @@ from .final_validation_contract import (
 )
 from .json_renderer import ASSESSMENT_JSON_ARTIFACT_NAME
 from .markdown_renderer import ARTIFACT_NAME as MARKDOWN_ARTIFACT_NAME
+from .markdown_renderer import markdown_report
+from .model_normalization import valid_maturity_score
+from .models import AssessmentModel, LocationKind
 
 _SUBSTRATE_LEVELS: frozenset[str] = frozenset(
     {
@@ -59,48 +63,53 @@ _OS_CLAIM_EXPANSION_PATTERNS: tuple[str, ...] = (
 )
 
 
-def check_markdown(
-    model: Mapping[str, Any], markdown: str, sink: FindingSink
-) -> None:
+def check_markdown(model: AssessmentModel, markdown: str, sink: FindingSink) -> None:
     for heading in _REQUIRED_SECTION_HEADINGS:
         if heading not in markdown:
             sink.add(FV_MD_SECTION_MISSING, ("14.1",), (heading,))
 
-    for domain in model.get("domains") or ():
-        if isinstance(domain, Mapping):
-            domain_id = str(domain.get("id"))
-            if domain_id not in markdown:
-                sink.add(
-                    FV_MD_REFERENCE_UNRESOLVED,
-                    ("14.2", "14.4"),
-                    (domain_id,),
-                    "domain id not referenced in markdown",
-                )
-    for gap in model.get("gaps") or ():
-        if isinstance(gap, Mapping):
-            gap_id = str(gap.get("id"))
-            if gap_id not in markdown:
-                sink.add(
-                    FV_MD_REFERENCE_UNRESOLVED,
-                    ("14.3", "14.4"),
-                    (gap_id,),
-                    "gap id not referenced in markdown",
-                )
+    if markdown != markdown_report(model):
+        sink.add(
+            FV_MODEL_NOT_VALID,
+            ("14.1", "14.4", "14.7"),
+            (MARKDOWN_ARTIFACT_NAME,),
+            "narrative does not match the embedded assessment",
+        )
 
-    inventory_paths = {
-        str(entry["path"])
-        for entry in model.get("sourceInventory") or ()
-        if isinstance(entry, Mapping) and entry.get("path") is not None
-    }
-    anchors_by_path: dict[str, set[str]] = {}
-    for entry in model.get("sourceInventory") or ():
-        if isinstance(entry, Mapping) and entry.get("path") is not None:
-            anchors_by_path.setdefault(str(entry["path"]), set()).update(
-                str(anchor) for anchor in (entry.get("stableAnchors") or [])
+    # Matrix rows end the first cell with "(domain-id)"; gap rows start
+    # with the gap ID. Index these once instead of rescanning the entire
+    # document for every domain and gap.
+    domain_ids: set[str] = set()
+    gap_ids: set[str] = set()
+    for line in markdown.splitlines():
+        if line.startswith("| "):
+            first, _, _ = line[2:].partition(" | ")
+            gap_ids.add(first)
+            if first.endswith(")"):
+                domain_ids.add(first[:-1].rpartition("(")[2])
+    for domain in model.domains:
+        if domain.id not in domain_ids:
+            sink.add(
+                FV_MD_REFERENCE_UNRESOLVED,
+                ("14.2", "14.4"),
+                (domain.id,),
+                "domain id not referenced in the matrix",
+            )
+    for gap in model.gaps:
+        if gap.id not in gap_ids:
+            sink.add(
+                FV_MD_REFERENCE_UNRESOLVED,
+                ("14.3", "14.4"),
+                (gap.id,),
+                "gap id not referenced in the register",
             )
 
+    anchors_by_path: dict[str, set[str]] = {}
+    for entry in model.source_inventory:
+        anchors_by_path.setdefault(entry.path, set()).update(entry.stable_anchors)
+
     cited_paths = set(re.findall(r"`([^`\n]+)` \(", markdown))
-    unresolved = sorted(cited_paths - inventory_paths)
+    unresolved = sorted(cited_paths - anchors_by_path.keys())
     if unresolved:
         sink.add(
             FV_MD_REFERENCE_UNRESOLVED,
@@ -109,30 +118,26 @@ def check_markdown(
             "cited markdown path does not resolve to the source inventory",
         )
 
-    for record in model.get("evidenceRecords") or ():
-        if not isinstance(record, Mapping):
-            continue
-        record_id = str(record.get("id"))
-        source_path = str(record.get("sourcePath"))
-        if source_path not in cited_paths:
+    for record in model.evidence_records:
+        if record.source_path not in cited_paths:
             sink.add(
                 FV_MD_REFERENCE_UNRESOLVED,
                 ("14.4",),
-                (record_id, source_path),
+                (record.id, record.source_path),
                 "evidence source path is not cited in the report",
             )
-        location = record.get("location")
-        if isinstance(location, Mapping) and location.get("kind") != "LineRange":
-            anchors = anchors_by_path.get(source_path, set())
-            value = str(location.get("value"))
-            if anchors and value not in anchors:
-                sink.add(
-                    FV_MD_ANCHOR_MISSING,
-                    ("14.4", "14.5"),
-                    (record_id, source_path, value),
-                    "evidence anchor is not present in the source inventory",
-                )
-
+        anchors = anchors_by_path.get(record.source_path)
+        if (
+            record.location.kind is not LocationKind.LINE_RANGE
+            and anchors
+            and record.location.value not in anchors
+        ):
+            sink.add(
+                FV_MD_ANCHOR_MISSING,
+                ("14.4", "14.5"),
+                (record.id, record.source_path, record.location.value),
+                "evidence anchor is not present in the source inventory",
+            )
 
 def check_status_and_wording(
     model: Mapping[str, Any], markdown: str, sink: FindingSink
@@ -180,9 +185,7 @@ def check_status_and_wording(
             continue
         if assessment.get("evidenceIds"):
             continue
-        raw_score = _as_int(assessment.get("rawScore"))
-        effective_score = _as_int(assessment.get("effectiveScore"))
-        if (raw_score or 0) > 0 or (effective_score or 0) > 0:
+        if assessment["rawScore"] > 0 or assessment["effectiveScore"] > 0:
             sink.add(
                 FV_SUBSTRATE_NONZERO,
                 ("3.6", "10.6", "15.5"),
@@ -263,7 +266,7 @@ def check_requirement_coverage(
         and bool(str(revision.get("worktreeFingerprint", "")).strip())
         and all(record.get("origin") for record in evidence)
         and len(evidence) > 0,
-        "2": set(str(level) for level in (model.get("targetLevels") or ()))
+        "2": set(model["targetLevels"])
         == {
             "T0_Hosted_Adjacency",
             "T1_Independent_Language_Platform",
@@ -274,8 +277,8 @@ def check_requirement_coverage(
         },
         "3": len(assessments) > 0
         and all(
-            _in_range(assessment.get("rawScore"))
-            and _in_range(assessment.get("effectiveScore"))
+            valid_maturity_score(assessment.get("rawScore"))
+            and valid_maturity_score(assessment.get("effectiveScore"))
             for assessment in assessments
         )
         and "non-additive" in lowered,
@@ -322,18 +325,6 @@ def check_requirement_coverage(
                 (f"requirement.{requirement}",),
                 f"requirement {requirement} is not represented in the published report",
             )
-
-
-def _as_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _in_range(value: Any) -> bool:
-    number = _as_int(value)
-    return number is not None and 0 <= number <= 5
 
 
 __all__ = [
