@@ -57,6 +57,7 @@
 #include "artifact_digest.hpp"
 #include "artifact_metadata.hpp"
 #include "atomic_file.hpp"
+#include "pipeline_disk_cache.hpp"
 #include "benchmark_report.hpp"
 #include "host_process.hpp"
 #include "hosted_object_workspace.hpp"
@@ -2805,8 +2806,7 @@ static void summarize_diag_levels(CompilePipelineResult &res) {
 }
 
 constexpr int kCompilePipelineCompilerSchemaVersion = 1;
-constexpr int kCompilePipelineCacheSchemaVersion = 4;
-constexpr const char *kDiskCacheMagic = "NBLDC9";
+constexpr int kCompilePipelineCacheSchemaVersion = nebula::cli::pipeline_cache::kSchemaVersion;
 
 static const char *artifact_kind_name(BuildArtifactKind kind) {
   switch (kind) {
@@ -2887,30 +2887,9 @@ compile_pipeline_cache_key(const std::vector<nebula::frontend::SourceFile> &sour
   return compile_pipeline_cache_key(std::move(joined).str(), opt);
 }
 
-struct CompilePipelineCacheCounters {
-  std::size_t hits = 0;
-  std::size_t misses = 0;
-  std::size_t evictions = 0;
-  std::size_t cross_stage_candidates = 0;
-  std::size_t cross_stage_preflight_to_build = 0;
-  std::size_t cross_stage_build_to_preflight = 0;
-  std::size_t cross_stage_other = 0;
-  std::size_t cross_stage_reused = 0;
-  std::size_t cross_stage_reused_preflight_to_build = 0;
-  std::size_t cross_stage_reused_build_to_preflight = 0;
-  std::size_t cross_stage_reused_other = 0;
-  std::size_t cross_stage_saved_ms_estimate = 0;
-  std::size_t disk_hits = 0;
-  std::size_t disk_misses = 0;
-  std::size_t disk_writes = 0;
-  std::size_t disk_expired = 0;
-  std::size_t disk_evictions = 0;
-  std::size_t disk_entries = 0;
-};
-
 static std::unordered_map<std::string, CompilePipelineResult> g_pipeline_cache;
 static std::unordered_map<std::string, std::uint8_t> g_pipeline_cache_cross_stage_index;
-static CompilePipelineCacheCounters g_pipeline_cache_counters;
+static CompilePipelineCacheStats g_pipeline_cache_counters;
 static std::unordered_set<std::string> g_disk_cache_prune_once;
 
 static fs::path disk_cache_entries_dir(const CompilePipelineOptions &opt) {
@@ -2948,377 +2927,6 @@ static std::size_t count_disk_cache_entries(const CompilePipelineOptions &opt) {
       ++n;
   }
   return n;
-}
-
-static bool write_u8(std::ostream &os, std::uint8_t v) {
-  os.write(reinterpret_cast<const char *>(&v), sizeof(v));
-  return static_cast<bool>(os);
-}
-
-static bool write_u32(std::ostream &os, std::uint32_t v) {
-  os.write(reinterpret_cast<const char *>(&v), sizeof(v));
-  return static_cast<bool>(os);
-}
-
-static bool write_u64(std::ostream &os, std::uint64_t v) {
-  os.write(reinterpret_cast<const char *>(&v), sizeof(v));
-  return static_cast<bool>(os);
-}
-
-static bool write_i32(std::ostream &os, std::int32_t v) {
-  os.write(reinterpret_cast<const char *>(&v), sizeof(v));
-  return static_cast<bool>(os);
-}
-
-static bool write_f64(std::ostream &os, double v) {
-  os.write(reinterpret_cast<const char *>(&v), sizeof(v));
-  return static_cast<bool>(os);
-}
-
-static bool write_string_bin(std::ostream &os, const std::string &s) {
-  if (!write_u32(os, static_cast<std::uint32_t>(s.size())))
-    return false;
-  os.write(s.data(), static_cast<std::streamsize>(s.size()));
-  return static_cast<bool>(os);
-}
-
-static bool write_span_bin(std::ostream &os, const nebula::frontend::Span &sp) {
-  if (!write_u64(os, static_cast<std::uint64_t>(sp.start.offset)))
-    return false;
-  if (!write_i32(os, static_cast<std::int32_t>(sp.start.line)))
-    return false;
-  if (!write_i32(os, static_cast<std::int32_t>(sp.start.col)))
-    return false;
-  if (!write_u64(os, static_cast<std::uint64_t>(sp.end.offset)))
-    return false;
-  if (!write_i32(os, static_cast<std::int32_t>(sp.end.line)))
-    return false;
-  if (!write_i32(os, static_cast<std::int32_t>(sp.end.col)))
-    return false;
-  if (!write_string_bin(os, sp.source_path))
-    return false;
-  return true;
-}
-
-static bool write_diag_bin(std::ostream &os, const nebula::frontend::Diagnostic &d) {
-  if (!write_u8(os, static_cast<std::uint8_t>(d.severity)))
-    return false;
-  if (!write_u8(os, static_cast<std::uint8_t>(d.stage)))
-    return false;
-  if (!write_u8(os, static_cast<std::uint8_t>(d.risk)))
-    return false;
-  if (!write_u8(os, d.predictive ? 1u : 0u))
-    return false;
-  if (!write_u8(os, d.confidence.has_value() ? 1u : 0u))
-    return false;
-  if (d.confidence.has_value() && !write_f64(os, *d.confidence))
-    return false;
-  if (!write_span_bin(os, d.span))
-    return false;
-  if (!write_string_bin(os, d.code))
-    return false;
-  if (!write_string_bin(os, d.message))
-    return false;
-  if (!write_string_bin(os, d.category))
-    return false;
-  if (!write_string_bin(os, d.cause))
-    return false;
-  if (!write_string_bin(os, d.impact))
-    return false;
-  if (!write_string_bin(os, d.machine_reason))
-    return false;
-  if (!write_string_bin(os, d.machine_subreason))
-    return false;
-  if (!write_string_bin(os, d.machine_detail))
-    return false;
-  if (!write_string_bin(os, d.machine_trigger_family))
-    return false;
-  if (!write_string_bin(os, d.machine_trigger_family_detail))
-    return false;
-  if (!write_string_bin(os, d.machine_trigger_subreason))
-    return false;
-  if (!write_string_bin(os, d.machine_owner))
-    return false;
-  if (!write_string_bin(os, d.machine_owner_reason))
-    return false;
-  if (!write_string_bin(os, d.machine_owner_reason_detail))
-    return false;
-  if (!write_string_bin(os, d.caused_by_code))
-    return false;
-  if (!write_u32(os, static_cast<std::uint32_t>(d.suggestions.size())))
-    return false;
-  for (const auto &s : d.suggestions) {
-    if (!write_string_bin(os, s))
-      return false;
-  }
-  if (!write_u32(os, static_cast<std::uint32_t>(d.related_spans.size())))
-    return false;
-  for (const auto &s : d.related_spans) {
-    if (!write_span_bin(os, s))
-      return false;
-  }
-  return true;
-}
-
-static bool read_u8(std::istream &is, std::uint8_t &v) {
-  is.read(reinterpret_cast<char *>(&v), sizeof(v));
-  return static_cast<bool>(is);
-}
-
-static bool read_u32(std::istream &is, std::uint32_t &v) {
-  is.read(reinterpret_cast<char *>(&v), sizeof(v));
-  return static_cast<bool>(is);
-}
-
-static bool read_u64(std::istream &is, std::uint64_t &v) {
-  is.read(reinterpret_cast<char *>(&v), sizeof(v));
-  return static_cast<bool>(is);
-}
-
-static bool read_i32(std::istream &is, std::int32_t &v) {
-  is.read(reinterpret_cast<char *>(&v), sizeof(v));
-  return static_cast<bool>(is);
-}
-
-static bool read_f64(std::istream &is, double &v) {
-  is.read(reinterpret_cast<char *>(&v), sizeof(v));
-  return static_cast<bool>(is);
-}
-
-static bool read_string_bin(std::istream &is, std::string &s) {
-  std::uint32_t n = 0;
-  if (!read_u32(is, n))
-    return false;
-  s.assign(n, '\0');
-  if (n == 0)
-    return true;
-  is.read(s.data(), static_cast<std::streamsize>(n));
-  return static_cast<bool>(is);
-}
-
-static bool read_span_bin(std::istream &is, nebula::frontend::Span &sp) {
-  std::uint64_t start_offset = 0;
-  std::uint64_t end_offset = 0;
-  std::int32_t start_line = 0;
-  std::int32_t start_col = 0;
-  std::int32_t end_line = 0;
-  std::int32_t end_col = 0;
-  if (!read_u64(is, start_offset))
-    return false;
-  if (!read_i32(is, start_line))
-    return false;
-  if (!read_i32(is, start_col))
-    return false;
-  if (!read_u64(is, end_offset))
-    return false;
-  if (!read_i32(is, end_line))
-    return false;
-  if (!read_i32(is, end_col))
-    return false;
-  sp.start.offset = static_cast<std::size_t>(start_offset);
-  sp.start.line = static_cast<int>(start_line);
-  sp.start.col = static_cast<int>(start_col);
-  sp.end.offset = static_cast<std::size_t>(end_offset);
-  sp.end.line = static_cast<int>(end_line);
-  sp.end.col = static_cast<int>(end_col);
-  if (!read_string_bin(is, sp.source_path))
-    return false;
-  return true;
-}
-
-static bool read_diag_bin(std::istream &is, nebula::frontend::Diagnostic &d) {
-  std::uint8_t sev = 0;
-  std::uint8_t stage = 0;
-  std::uint8_t risk = 0;
-  std::uint8_t predictive = 0;
-  std::uint8_t has_confidence = 0;
-  if (!read_u8(is, sev))
-    return false;
-  if (!read_u8(is, stage))
-    return false;
-  if (!read_u8(is, risk))
-    return false;
-  if (!read_u8(is, predictive))
-    return false;
-  if (!read_u8(is, has_confidence))
-    return false;
-  d.severity = static_cast<nebula::frontend::Severity>(sev);
-  d.stage = static_cast<nebula::frontend::DiagnosticStage>(stage);
-  d.risk = static_cast<nebula::frontend::DiagnosticRisk>(risk);
-  d.predictive = (predictive != 0);
-  d.confidence.reset();
-  if (has_confidence != 0) {
-    double conf = 0.0;
-    if (!read_f64(is, conf))
-      return false;
-    d.confidence = conf;
-  }
-  if (!read_span_bin(is, d.span))
-    return false;
-  if (!read_string_bin(is, d.code))
-    return false;
-  if (!read_string_bin(is, d.message))
-    return false;
-  if (!read_string_bin(is, d.category))
-    return false;
-  if (!read_string_bin(is, d.cause))
-    return false;
-  if (!read_string_bin(is, d.impact))
-    return false;
-  if (!read_string_bin(is, d.machine_reason))
-    return false;
-  if (!read_string_bin(is, d.machine_subreason))
-    return false;
-  if (!read_string_bin(is, d.machine_detail))
-    return false;
-  if (!read_string_bin(is, d.machine_trigger_family))
-    return false;
-  if (!read_string_bin(is, d.machine_trigger_family_detail))
-    return false;
-  if (!read_string_bin(is, d.machine_trigger_subreason))
-    return false;
-  if (!read_string_bin(is, d.machine_owner))
-    return false;
-  if (!read_string_bin(is, d.machine_owner_reason))
-    return false;
-  if (!read_string_bin(is, d.machine_owner_reason_detail))
-    return false;
-  if (!read_string_bin(is, d.caused_by_code))
-    return false;
-  std::uint32_t sugg_n = 0;
-  if (!read_u32(is, sugg_n))
-    return false;
-  d.suggestions.clear();
-  d.suggestions.reserve(sugg_n);
-  for (std::uint32_t i = 0; i < sugg_n; ++i) {
-    std::string s;
-    if (!read_string_bin(is, s))
-      return false;
-    d.suggestions.push_back(std::move(s));
-  }
-  std::uint32_t rel_n = 0;
-  if (!read_u32(is, rel_n))
-    return false;
-  d.related_spans.clear();
-  d.related_spans.reserve(rel_n);
-  for (std::uint32_t i = 0; i < rel_n; ++i) {
-    nebula::frontend::Span sp;
-    if (!read_span_bin(is, sp))
-      return false;
-    d.related_spans.push_back(std::move(sp));
-  }
-  return true;
-}
-
-static bool write_disk_cache_entry(const fs::path &path, const std::string &stage_key,
-                                   const CompilePipelineResult &result) {
-  const fs::path tmp = fs::path(path.string() + ".tmp");
-  std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-  if (!out)
-    return false;
-
-  const std::string magic = kDiskCacheMagic;
-  if (!write_string_bin(out, magic))
-    return false;
-  if (!write_string_bin(out, stage_key))
-    return false;
-  if (!write_u64(out, static_cast<std::uint64_t>(result.analysis_elapsed_ms)))
-    return false;
-  if (!write_u64(out, static_cast<std::uint64_t>(result.fn_count)))
-    return false;
-  if (!write_u64(out, static_cast<std::uint64_t>(result.cfg_nodes)))
-    return false;
-  if (!write_u8(out, result.has_error ? 1u : 0u))
-    return false;
-  if (!write_u8(out, result.has_warning ? 1u : 0u))
-    return false;
-  if (!write_u8(out, result.has_note ? 1u : 0u))
-    return false;
-  if (!write_u8(out, result.has_cached_cpp ? 1u : 0u))
-    return false;
-  if (!write_string_bin(out, result.has_cached_cpp ? result.cached_cpp : std::string()))
-    return false;
-  if (!write_u32(out, static_cast<std::uint32_t>(result.diags.size())))
-    return false;
-  for (const auto &d : result.diags) {
-    if (!write_diag_bin(out, d))
-      return false;
-  }
-  out.flush();
-  if (!out)
-    return false;
-  out.close();
-  std::error_code ec;
-  fs::rename(tmp, path, ec);
-  if (ec) {
-    fs::remove(tmp, ec);
-    return false;
-  }
-  return true;
-}
-
-static bool read_disk_cache_entry(const fs::path &path, const std::string &stage_key,
-                                  CompilePipelineResult &result) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in)
-    return false;
-
-  std::string magic;
-  if (!read_string_bin(in, magic) || magic != kDiskCacheMagic)
-    return false;
-  std::string key;
-  if (!read_string_bin(in, key) || key != stage_key)
-    return false;
-
-  std::uint64_t elapsed = 0;
-  std::uint64_t fn_count = 0;
-  std::uint64_t cfg_nodes = 0;
-  std::uint8_t has_error = 0;
-  std::uint8_t has_warning = 0;
-  std::uint8_t has_note = 0;
-  std::uint8_t has_cached_cpp = 0;
-  if (!read_u64(in, elapsed))
-    return false;
-  if (!read_u64(in, fn_count))
-    return false;
-  if (!read_u64(in, cfg_nodes))
-    return false;
-  if (!read_u8(in, has_error))
-    return false;
-  if (!read_u8(in, has_warning))
-    return false;
-  if (!read_u8(in, has_note))
-    return false;
-  if (!read_u8(in, has_cached_cpp))
-    return false;
-
-  std::string cached_cpp;
-  if (!read_string_bin(in, cached_cpp))
-    return false;
-  std::uint32_t diag_count = 0;
-  if (!read_u32(in, diag_count))
-    return false;
-
-  std::vector<nebula::frontend::Diagnostic> diags;
-  diags.reserve(diag_count);
-  for (std::uint32_t i = 0; i < diag_count; ++i) {
-    nebula::frontend::Diagnostic d;
-    if (!read_diag_bin(in, d))
-      return false;
-    diags.push_back(std::move(d));
-  }
-
-  result = CompilePipelineResult{};
-  result.analysis_elapsed_ms = static_cast<std::size_t>(elapsed);
-  result.fn_count = static_cast<std::size_t>(fn_count);
-  result.cfg_nodes = static_cast<std::size_t>(cfg_nodes);
-  result.has_error = (has_error != 0);
-  result.has_warning = (has_warning != 0);
-  result.has_note = (has_note != 0);
-  result.has_cached_cpp = (has_cached_cpp != 0);
-  result.cached_cpp = result.has_cached_cpp ? std::move(cached_cpp) : std::string();
-  result.diags = std::move(diags);
-  return true;
 }
 
 static void refresh_disk_cache_entry_count(const CompilePipelineOptions &opt) {
@@ -3416,27 +3024,7 @@ static void retag_reused_diagnostics_for_stage(CompilePipelineResult &result,
 }
 
 CompilePipelineCacheStats get_compile_pipeline_cache_stats() {
-  CompilePipelineCacheStats out;
-  out.hits = g_pipeline_cache_counters.hits;
-  out.misses = g_pipeline_cache_counters.misses;
-  out.evictions = g_pipeline_cache_counters.evictions;
-  out.cross_stage_candidates = g_pipeline_cache_counters.cross_stage_candidates;
-  out.cross_stage_preflight_to_build = g_pipeline_cache_counters.cross_stage_preflight_to_build;
-  out.cross_stage_build_to_preflight = g_pipeline_cache_counters.cross_stage_build_to_preflight;
-  out.cross_stage_other = g_pipeline_cache_counters.cross_stage_other;
-  out.cross_stage_reused = g_pipeline_cache_counters.cross_stage_reused;
-  out.cross_stage_reused_preflight_to_build =
-    g_pipeline_cache_counters.cross_stage_reused_preflight_to_build;
-  out.cross_stage_reused_build_to_preflight =
-    g_pipeline_cache_counters.cross_stage_reused_build_to_preflight;
-  out.cross_stage_reused_other = g_pipeline_cache_counters.cross_stage_reused_other;
-  out.cross_stage_saved_ms_estimate = g_pipeline_cache_counters.cross_stage_saved_ms_estimate;
-  out.disk_hits = g_pipeline_cache_counters.disk_hits;
-  out.disk_misses = g_pipeline_cache_counters.disk_misses;
-  out.disk_writes = g_pipeline_cache_counters.disk_writes;
-  out.disk_expired = g_pipeline_cache_counters.disk_expired;
-  out.disk_evictions = g_pipeline_cache_counters.disk_evictions;
-  out.disk_entries = g_pipeline_cache_counters.disk_entries;
+  auto out = g_pipeline_cache_counters;
   out.entries = g_pipeline_cache.size();
   return out;
 }
@@ -3472,6 +3060,7 @@ void emit_cache_report(const CliOptions &opt, const CompilePipelineCacheStats &b
   const std::size_t cross_stage_saved_ms =
     counter_delta(after.cross_stage_saved_ms_estimate, before.cross_stage_saved_ms_estimate);
   const std::size_t disk_hits = counter_delta(after.disk_hits, before.disk_hits);
+  const auto retries = counter_delta(after.disk_read_retries, before.disk_read_retries);
   const std::size_t disk_misses = counter_delta(after.disk_misses, before.disk_misses);
   const std::size_t disk_writes = counter_delta(after.disk_writes, before.disk_writes);
   const std::size_t disk_expired = counter_delta(after.disk_expired, before.disk_expired);
@@ -3491,7 +3080,8 @@ void emit_cache_report(const CliOptions &opt, const CompilePipelineCacheStats &b
        << ",\"cross_stage_saved_ms_estimate\":" << cross_stage_saved_ms
        << ",\"disk_hits\":" << disk_hits << ",\"disk_misses\":" << disk_misses
        << ",\"disk_writes\":" << disk_writes << ",\"disk_expired\":" << disk_expired
-       << ",\"disk_evictions\":" << disk_evictions << ",\"disk_entries\":" << after.disk_entries
+       << ",\"disk_evictions\":" << disk_evictions << ",\"disk_read_retries\":" << retries
+       << ",\"disk_entries\":" << after.disk_entries
        << "}"
        << "}\n";
     return;
@@ -3508,7 +3098,7 @@ void emit_cache_report(const CliOptions &opt, const CompilePipelineCacheStats &b
      << " cross-stage-saved-ms-estimate=" << cross_stage_saved_ms << " disk-hits=" << disk_hits
      << " disk-misses=" << disk_misses << " disk-writes=" << disk_writes
      << " disk-expired=" << disk_expired << " disk-evictions=" << disk_evictions
-     << " disk-entries=" << after.disk_entries << "\n";
+     << " disk-read-retries=" << retries << " disk-entries=" << after.disk_entries << "\n";
 }
 
 CompilePipelineResult run_compile_pipeline(const std::string &src,
@@ -3564,7 +3154,6 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
     if (disk_cache_notes.empty())
       return;
     append_diags(out.diags, disk_cache_notes, opt.stage);
-    sort_diagnostics_stable(out.diags);
     summarize_diag_levels(out);
   };
 
@@ -3608,16 +3197,18 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
           ++g_pipeline_cache_counters.disk_misses;
         } else {
           CompilePipelineResult from_disk;
-          if (read_disk_cache_entry(path, key, from_disk)) {
+          std::string detail;
+          std::size_t retries = 0;
+          const bool hit = nebula::cli::pipeline_cache::read(path, key, from_disk, detail, retries);
+          g_pipeline_cache_counters.disk_read_retries += retries;
+          if (hit) {
             const bool missing_build_payload =
               (opt.stage == nebula::frontend::DiagnosticStage::Build && !from_disk.has_error &&
                !from_disk.has_cached_cpp);
             if (missing_build_payload) {
-              std::error_code rm_ec;
-              fs::remove(path, rm_ec);
               ++g_pipeline_cache_counters.disk_misses;
               add_disk_cache_note("NBL-CLI-CACHE-READ",
-                                  "disk cache entry missing codegen payload and has been dropped",
+                                  "disk cache entry missing codegen payload",
                                   "stale build-stage cache entry without cached C++");
             } else {
               ++g_pipeline_cache_counters.disk_hits;
@@ -3632,12 +3223,11 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
               return from_disk;
             }
           } else {
-            std::error_code rm_ec;
-            fs::remove(path, rm_ec);
+            // A concurrent writer may already have replaced this record.
+            // Rebuild and publish atomically without unlinking its new result.
             ++g_pipeline_cache_counters.disk_misses;
-            add_disk_cache_note("NBL-CLI-CACHE-READ",
-                                "disk cache entry was invalid and has been dropped",
-                                "cache entry parse failed for key: " + key);
+            add_disk_cache_note("NBL-CLI-CACHE-READ", "disk cache entry could not be used",
+                                std::move(detail));
           }
         }
       }
@@ -3720,7 +3310,6 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
   }
 
   auto finalize_and_store = [&](CompilePipelineResult &out) {
-    sort_diagnostics_stable(out.diags);
     summarize_diag_levels(out);
     if (opt.disk_cache_compiler_sha256 && opt.stage == nebula::frontend::DiagnosticStage::Build &&
         !out.has_error && !out.has_cached_cpp && out.nir_prog && out.rep_owner) {
@@ -3749,14 +3338,15 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
         summarize_diag_levels(out);
       } else {
         const fs::path path = disk_cache_entry_path(opt, key);
-        if (write_disk_cache_entry(path, key, out)) {
+        std::string detail;
+        if (nebula::cli::pipeline_cache::write(path, key, out, detail)) {
           ++g_pipeline_cache_counters.disk_writes;
         } else {
           append_diag(out.diags,
                       make_cli_diag(nebula::frontend::Severity::Note, "NBL-CLI-CACHE-WRITE",
                                     "disk cache write failed for key: " + key, opt.stage,
                                     nebula::frontend::DiagnosticRisk::Low,
-                                    "cache file write/rename failed",
+                                    std::move(detail),
                                     "subsequent runs may miss disk cache"),
                       opt.stage);
           summarize_diag_levels(out);

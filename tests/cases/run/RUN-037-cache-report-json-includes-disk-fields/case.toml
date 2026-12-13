@@ -5,6 +5,7 @@ source = "fixtures/smoke.nb"
 args = ["--preflight", "off", "--run-gate", "none", "--profile", "fast", "--disk-cache", "on", "--disk-cache-dir", "work/dcache_json", "--cache-report", "on", "--cache-report-format", "json", "-o", "artifacts/dcache_json.out"]
 expect_rc = 0
 expect_stdout_contains = [
+  '"disk_read_retries":0',
   "\"disk_hits\":",
   "\"disk_misses\":",
   "\"disk_writes\":",

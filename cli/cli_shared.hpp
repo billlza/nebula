@@ -285,6 +285,7 @@ struct CompilePipelineCacheStats {
   std::size_t disk_writes = 0;
   std::size_t disk_expired = 0;
   std::size_t disk_evictions = 0;
+  std::size_t disk_read_retries = 0;
   std::size_t disk_entries = 0;
   std::size_t entries = 0;
 };

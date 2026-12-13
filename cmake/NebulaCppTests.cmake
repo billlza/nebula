@@ -46,6 +46,12 @@ nebula_enable_project_warnings(nebula-sha256-tests)
 target_link_libraries(nebula-sha256-tests PRIVATE nebula-cli-support)
 add_test(NAME nebula-sha256-tests COMMAND nebula-sha256-tests)
 
+add_executable(nebula-pipeline-disk-cache-tests tests/cpp/pipeline_disk_cache_test.cpp)
+target_include_directories(nebula-pipeline-disk-cache-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+target_link_libraries(nebula-pipeline-disk-cache-tests PRIVATE nebula-cli-support)
+nebula_enable_project_warnings(nebula-pipeline-disk-cache-tests)
+add_test(NAME nebula-pipeline-disk-cache-tests COMMAND nebula-pipeline-disk-cache-tests)
+
 add_executable(nebula-artifact-metadata-tests
   tests/cpp/artifact_metadata_test.cpp
 )

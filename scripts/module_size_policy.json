@@ -98,7 +98,7 @@
     },
     {
       "path": "cli/main.cpp",
-      "maximum_logical_lines": 4697
+      "maximum_logical_lines": 4310
     },
     {
       "path": "cli/parse.cpp",

@@ -193,6 +193,7 @@ add_library(nebula-cli-support STATIC
   cli/freestanding_toolchain.cpp
   cli/log_value.cpp
   cli/path_security.cpp
+  cli/pipeline_disk_cache.cpp
   cli/termination_signal.cpp
   cli/tool_lookup.cpp
   cli/verified_executable_lease.cpp
