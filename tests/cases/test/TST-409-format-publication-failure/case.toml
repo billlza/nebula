@@ -39,11 +39,16 @@ os.execv(sys.argv[1], sys.argv[1:])
     result = subprocess.run(failing, capture_output=True, timeout=30)
 if result.returncode != 1 or b"failed to write" not in result.stderr or b"formatted:" in result.stdout:
     raise AssertionError(f"expected write failure, got {result!r}")
+if os.name == "nt" and b"cannot open original for replacement" not in result.stderr:
+    raise AssertionError(f"sharing conflict was not detected before staging: {result!r}")
 after = source.stat()
 if not os.path.samestat(before, after) or before.st_mtime_ns != after.st_mtime_ns:
     raise AssertionError("failed formatting replaced or modified the file")
-if source.read_bytes() != original or list(root.iterdir()) != [source]:
-    raise AssertionError("failed formatting lost bytes or left a staging file")
+if source.read_bytes() != original:
+    raise AssertionError("failed formatting changed the source bytes")
+entries = list(root.iterdir())
+if entries != [source]:
+    raise AssertionError(f"failed formatting left unexpected entries: {entries!r}, stderr={result.stderr!r}")
 subprocess.run(command, check=True, timeout=30)
 if b"let field127 = 127" not in source.read_bytes() or list(root.iterdir()) != [source]:
     raise AssertionError("normal formatting did not publish the complete result")

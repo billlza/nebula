@@ -56,6 +56,23 @@ bool publish(const std::filesystem::path &path, std::string_view payload,
       detail += "; ";
     detail += std::string(operation) + ": " + windows_error_message(error);
   };
+  if (preserve_existing) {
+    // ReplaceFileW needs delete sharing on the original. Reject a known
+    // conflict before creating any staging or backup names. The final
+    // snapshot check and ReplaceFileW still have to detect later changes.
+    const HANDLE original = ::CreateFileW(
+        path.c_str(), GENERIC_READ | DELETE | SYNCHRONIZE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (original == INVALID_HANDLE_VALUE) {
+      detail = "cannot open original for replacement: " + windows_error_message(::GetLastError());
+      return false;
+    }
+    if (!::CloseHandle(original)) {
+      detail = "failed to close original before staging: " + windows_error_message(::GetLastError());
+      return false;
+    }
+  }
   HANDLE descriptor = INVALID_HANDLE_VALUE;
   std::filesystem::path temporary_path;
   DWORD temporary_create_error = ERROR_SUCCESS;
