@@ -138,6 +138,17 @@ bool check_pattern(const std::string& pattern, std::string_view path) {
       two.ok != (matched && route.param_count == 2) ||
       three.ok != (matched && route.param_count == 3)) return false;
   if (!equivalent(one, http_route_param1(pattern, path), std::equal_to<>{})) return false;
+  const auto single = analyze_http_single_param_pattern(pattern);
+  if (single.valid) {
+    const auto literal = single.suffix.empty()
+                             ? http_literal_param1(single.prefix, path)
+                             : http_literal_param1(single.prefix, single.suffix, path);
+    if (!equivalent(one, literal, std::equal_to<>{})) return false;
+    const auto view = http_single_param_view(single.prefix, single.suffix, path);
+    if (view.has_value() != matched) return false;
+    if (view && (view->empty() || view->data() != path.data() + single.prefix.size() ||
+                 *view != result_ok_ref(literal))) return false;
+  }
   if (!equivalent(two, http_route_params2(pattern, path), [](const auto& a, const auto& b) {
         return a.first == b.first && a.second == b.second;
       })) return false;
@@ -172,6 +183,12 @@ int main() {
       }
     }
   }
+  const std::string binary_id = std::string(4096, 'x') + std::string("\0y", 2);
+  std::string path = "/a/" + binary_id + "/end";
+  const auto capture = http_literal_param1("/a/", "/end", path);
+  if (!check_pattern("/a/:id/end", path)) return 5;
+  path.assign(path.size(), 'X');
+  if (!capture.ok || result_ok_ref(capture) != binary_id) return 6;
   // Exercise cache replacement, including the first key after it has been evicted.
   for (int i = 0; i <= 80; ++i) {
     const auto prefix = "/resources/" + std::to_string(i % 80);

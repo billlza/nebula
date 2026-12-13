@@ -9,6 +9,7 @@
 
 #include "frontend/types.hpp"
 #include "nir/runtime_ops.hpp"
+#include "runtime/http_route.hpp"
 
 #include <algorithm>
 #include <array>
@@ -579,22 +580,12 @@ static const std::string* string_lit_value(const Expr& expr) {
   return &std::get<Expr::StringLit>(expr.node).value;
 }
 
-struct HttpSingleParamLiteralRoute {
-  std::string prefix;
-  std::string suffix;
-};
-
-static std::optional<HttpSingleParamLiteralRoute> single_param_route_literal(const Expr& expr) {
+static std::optional<rt::HttpSingleParamPattern> single_param_route_literal(const Expr& expr) {
   const std::string* pattern = string_lit_value(expr);
-  if (pattern == nullptr || pattern->empty() || pattern->front() != '/') return std::nullopt;
-  const std::size_t colon = pattern->find("/:");
-  if (colon == std::string::npos) return std::nullopt;
-  const std::size_t param_start = colon + 2;
-  const std::size_t param_end = pattern->find('/', param_start);
-  const std::size_t suffix_start = (param_end == std::string::npos) ? pattern->size() : param_end;
-  if (pattern->find(':', suffix_start) != std::string::npos) return std::nullopt;
-  if (param_start >= pattern->size() || suffix_start == param_start) return std::nullopt;
-  return HttpSingleParamLiteralRoute{pattern->substr(0, colon + 1), pattern->substr(suffix_start)};
+  if (!pattern || !pattern->starts_with('/')) return std::nullopt;
+  const auto route = rt::analyze_http_single_param_pattern(*pattern);
+  if (!route.valid) return std::nullopt;
+  return route;
 }
 
 static std::optional<std::string> exact_route_literal(const Expr& expr) {
@@ -611,12 +602,17 @@ static const Expr* bytes_to_string_inner_expr(const Expr& expr) {
   return call.args[0].get();
 }
 
-static std::string emit_http_single_param(std::string_view function,
-                                          const HttpSingleParamLiteralRoute& route,
+enum class RouteOperation { Match, Capture };
+
+static std::string emit_http_single_param(RouteOperation op, const rt::HttpSingleParamPattern& route,
                                           const std::string& path) {
-  return "nebula::rt::" + std::string(function) + "(" +
-         detail::string_literal(route.prefix, detail::StringForm::View) + ", " +
-         detail::string_literal(route.suffix, detail::StringForm::View) + ", " + path + ")";
+  const bool trailing = route.suffix.empty();
+  std::string call = "nebula::rt::";
+  if (op == RouteOperation::Capture) call += "http_literal_param1";
+  else call += trailing ? "http_path_matches_trailing_prefix" : "http_path_matches_single_param";
+  call += "(" + detail::string_literal(route.prefix, detail::StringForm::View) + ", ";
+  if (!trailing) call += detail::string_literal(route.suffix, detail::StringForm::View) + ", ";
+  return call + path + ")";
 }
 
 static std::string emit_http_path_matches_exact(const std::string& path,
@@ -1041,7 +1037,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           if (is_direct_std_call(n, "http", "__nebula_rt_http_route_param1") &&
               n.args.size() == 2) {
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
-              return emit_http_single_param("http_route_param1_single_param", *route,
+              return emit_http_single_param(RouteOperation::Capture, *route,
                                             emit_expr(ctx, *n.args[1]));
             }
           }
@@ -1051,13 +1047,13 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
               return emit_http_path_matches_exact(emit_expr(ctx, *n.args[1]), *path);
             }
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
-              return emit_http_single_param("http_path_matches_single_param", *route,
+              return emit_http_single_param(RouteOperation::Match, *route,
                                             emit_expr(ctx, *n.args[1]));
             }
           }
           if (is_direct_std_call(n, "http", "route_param1") && n.args.size() == 2) {
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
-              return emit_http_single_param("http_route_param1_single_param", *route,
+              return emit_http_single_param(RouteOperation::Capture, *route,
                                             "(" + emit_expr(ctx, *n.args[1]) + ").path");
             }
             return "nebula::rt::http_route_param1(" + emit_expr(ctx, *n.args[0]) + ", (" +
@@ -1068,7 +1064,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
               return emit_http_path_matches_exact("(" + emit_expr(ctx, *n.args[1]) + ").path", *path);
             }
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
-              return emit_http_single_param("http_path_matches_single_param", *route,
+              return emit_http_single_param(RouteOperation::Match, *route,
                                             "(" + emit_expr(ctx, *n.args[1]) + ").path");
             }
             return "nebula::rt::http_path_matches(" + emit_expr(ctx, *n.args[0]) + ", (" +

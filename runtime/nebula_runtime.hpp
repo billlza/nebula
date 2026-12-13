@@ -10,6 +10,7 @@
 #endif
 
 #include "runtime/bytes.hpp"
+#include "runtime/http_route.hpp"
 #include "runtime/region_allocator.hpp"
 
 #include <algorithm>
@@ -4878,34 +4879,6 @@ inline Result<HttpRouteParams3, std::string> http_compiled_route_params3(const H
       HttpRouteParams3{std::string(values[0]), std::string(values[1]), std::string(values[2])});
 }
 
-struct HttpSingleParamPattern {
-  bool recognized = false;
-  bool valid = false;
-  std::string_view prefix;
-  std::string_view suffix;
-};
-
-inline HttpSingleParamPattern analyze_http_single_param_pattern(std::string_view pattern) {
-  HttpSingleParamPattern out;
-  const std::size_t colon = pattern.find("/:");
-  if (colon == std::string_view::npos) return out;
-  const std::size_t param_start = colon + 2;
-  const std::size_t param_end = pattern.find('/', param_start);
-  const std::size_t suffix_start =
-      (param_end == std::string_view::npos) ? pattern.size() : param_end;
-  if (pattern.find(':', suffix_start) != std::string_view::npos) return out;
-  out.recognized = true;
-  if (param_start >= pattern.size() || suffix_start == param_start) return out;
-  out.valid = true;
-  out.prefix = pattern.substr(0, colon + 1);
-  out.suffix = pattern.substr(suffix_start);
-  return out;
-}
-
-inline bool http_path_matches_single_param(std::string_view prefix,
-                                           std::string_view suffix,
-                                           std::string_view path);
-
 inline bool http_path_matches(std::string_view pattern, std::string_view path) {
   if (pattern.empty() || path.empty() || pattern.front() != '/' || path.front() != '/') return false;
   if (pattern.find("/:") == std::string_view::npos) return pattern == path;
@@ -4921,9 +4894,35 @@ inline bool http_path_matches(std::string_view pattern, std::string_view path) {
   return http_compiled_path_matches(result_ok_ref(compiled), path);
 }
 
-inline Result<std::string, std::string> http_route_param1_single_param(std::string_view prefix,
-                                                                       std::string_view suffix,
-                                                                       std::string_view path);
+inline Result<std::string, std::string> http_owned_param1(
+    bool absolute, std::optional<std::string_view> capture) {
+  if (!absolute) return err_result<std::string>("request path must start with '/'");
+  if (!capture) return err_result<std::string>("request path does not match route pattern");
+  return ok_result(std::string(*capture));
+}
+
+// Only the generated translation unit calls these literal entry points.
+// Internal linkage lets the optimizer specialize a single use or share the
+// code across a large route table, without requiring forced inlining.
+static inline Result<std::string, std::string> http_literal_param1(
+    std::string_view prefix, std::string_view suffix, std::string_view path) {
+  return http_owned_param1(path.starts_with('/'), http_single_param_view(prefix, suffix, path));
+}
+
+static inline Result<std::string, std::string> http_literal_param1(
+    std::string_view prefix, std::string_view path) {
+  return http_owned_param1(path.starts_with('/'), http_single_param_view(prefix, "", path));
+}
+
+inline Result<std::string, std::string> http_route_param1_single_param(
+    std::string_view prefix, std::string_view suffix, std::string_view path) {
+  return http_owned_param1(path.starts_with('/'), http_single_param_view(prefix, suffix, path));
+}
+
+inline Result<std::string, std::string> http_route_param1_trailing_prefix(
+    std::string_view prefix, std::string_view path) {
+  return http_route_param1_single_param(prefix, "", path);
+}
 
 inline std::optional<Result<std::string, std::string>>
 http_route_param1_single_param_fast(std::string_view pattern, std::string_view path) {
@@ -4933,35 +4932,6 @@ http_route_param1_single_param_fast(std::string_view pattern, std::string_view p
     return err_result<std::string>("route pattern contains an empty parameter segment");
   }
   return http_route_param1_single_param(single_param.prefix, single_param.suffix, path);
-}
-
-inline bool http_path_matches_single_param(std::string_view prefix,
-                                           std::string_view suffix,
-                                           std::string_view path) {
-  if (!path.starts_with(prefix)) return false;
-  path.remove_prefix(prefix.size());
-  if (path.size() <= suffix.size() || !path.ends_with(suffix)) return false;
-  path.remove_suffix(suffix.size());
-  return path.find('/') == std::string_view::npos;
-}
-
-inline bool http_path_matches_trailing_prefix(std::string_view prefix, std::string_view path) {
-  return http_path_matches_single_param(prefix, "", path);
-}
-
-inline Result<std::string, std::string> http_route_param1_single_param(std::string_view prefix,
-                                                                       std::string_view suffix,
-                                                                       std::string_view path) {
-  if (!path.starts_with('/')) return err_result<std::string>("request path must start with '/'");
-  if (!http_path_matches_single_param(prefix, suffix, path)) {
-    return err_result<std::string>("request path does not match route pattern");
-  }
-  return ok_result(std::string(path.substr(prefix.size(), path.size() - prefix.size() - suffix.size())));
-}
-
-inline Result<std::string, std::string> http_route_param1_trailing_prefix(std::string_view prefix,
-                                                                          std::string_view path) {
-  return http_route_param1_single_param(prefix, "", path);
 }
 
 inline Result<std::string, std::string> http_route_param1(std::string_view pattern, std::string_view path) {
