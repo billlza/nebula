@@ -515,7 +515,7 @@ struct EmitCtx {
 static std::string emit_expr(const EmitCtx& ctx, const Expr& e);
 static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e);
 
-static std::string comparison_operand(const EmitCtx& ctx, const Expr& expr) {
+static std::string borrowed_operand(const EmitCtx& ctx, const Expr& expr) {
   if (const auto* text = std::get_if<Expr::StringLit>(&expr.node)) {
     return detail::string_literal(text->value, detail::StringForm::View);
   }
@@ -929,15 +929,15 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             if (const Expr* bytes_expr = bytes_to_string_inner_expr(*n.lhs)) {
               return std::string(n.op == nebula::nir::BinOp::Ne ? "(!" : "") +
                      "nebula::rt::bytes_equal_string(" + emit_expr(ctx, *bytes_expr) + ", " +
-                     comparison_operand(ctx, *n.rhs) + ")" + (n.op == nebula::nir::BinOp::Ne ? ")" : "");
+                     borrowed_operand(ctx, *n.rhs) + ")" + (n.op == nebula::nir::BinOp::Ne ? ")" : "");
             }
             if (const Expr* bytes_expr = bytes_to_string_inner_expr(*n.rhs)) {
               return std::string(n.op == nebula::nir::BinOp::Ne ? "(!" : "") +
                      "nebula::rt::bytes_equal_string(" + emit_expr(ctx, *bytes_expr) + ", " +
-                     comparison_operand(ctx, *n.lhs) + ")" + (n.op == nebula::nir::BinOp::Ne ? ")" : "");
+                     borrowed_operand(ctx, *n.lhs) + ")" + (n.op == nebula::nir::BinOp::Ne ? ")" : "");
             }
-            return "(" + comparison_operand(ctx, *n.lhs) + " " + op_to_cpp(n.op) + " " +
-                   comparison_operand(ctx, *n.rhs) + ")";
+            return "(" + borrowed_operand(ctx, *n.lhs) + " " + op_to_cpp(n.op) + " " +
+                   borrowed_operand(ctx, *n.rhs) + ")";
           }
           return "(" + emit_expr(ctx, *n.lhs) + " " + op_to_cpp(n.op) + " " +
                  emit_expr(ctx, *n.rhs) + ")";
@@ -978,7 +978,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             return "nebula::rt::bytes_to_string(" + emit_expr(ctx, *n.args[0]) + ")";
           }
           if (is_direct_std_call(n, "bytes", "concat") && n.args.size() == 2) {
-            return detail::emit_bytes_concat_chain(n, ctx.uses, ctx.function_symbols, ctx.temp_counter,
+            return detail::emit_bytes_concat_chain(e, ctx.uses, ctx.function_symbols, ctx.temp_counter,
               [&](const Expr& part) { return emit_expr(ctx, part); });
           }
           if (is_direct_std_call(n, "http", "response") && n.args.size() == 3) {
@@ -1015,25 +1015,6 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
                    "nebula::rt::bytes_from_string(" +
                    emit_expr(ctx, *n.args[0]) + "))";
           }
-          if (is_direct_std_call(n, "http", "header_value") && n.args.size() == 2) {
-            return "nebula::rt::http_header(" + emit_expr(ctx, *n.args[0]) + ", " +
-                   emit_expr(ctx, *n.args[1]) + ")";
-          }
-          if (is_direct_std_call(n, "http", "header_value_unique") && n.args.size() == 2) {
-            return "nebula::rt::http_unique_header(" + emit_expr(ctx, *n.args[0]) + ", " +
-                   emit_expr(ctx, *n.args[1]) + ")";
-          }
-          if (is_direct_std_call(n, "http", "content_type") && n.args.size() == 1) {
-            return "nebula::rt::http_content_type(" + emit_expr(ctx, *n.args[0]) + ")";
-          }
-          if (is_direct_std_call(n, "http", "response_header") && n.args.size() == 2) {
-            return "nebula::rt::http_response_header(" + emit_expr(ctx, *n.args[0]) + ", " +
-                   emit_expr(ctx, *n.args[1]) + ")";
-          }
-          if (is_direct_std_call(n, "http", "Request_close_connection") &&
-              n.args.size() == 1) {
-            return "nebula::rt::http_request_close_connection(" + emit_expr(ctx, *n.args[0]) + ")";
-          }
           if (is_direct_std_call(n, "http", "__nebula_rt_http_route_param1") &&
               n.args.size() == 2) {
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
@@ -1056,7 +1037,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
               return emit_http_single_param(RouteOperation::Capture, *route,
                                             "(" + emit_expr(ctx, *n.args[1]) + ").path");
             }
-            return "nebula::rt::http_route_param1(" + emit_expr(ctx, *n.args[0]) + ", (" +
+            return "nebula::rt::http_route_param1(" + borrowed_operand(ctx, *n.args[0]) + ", (" +
                    emit_expr(ctx, *n.args[1]) + ").path)";
           }
           if (is_direct_std_call(n, "http", "path_matches") && n.args.size() == 2) {
@@ -1067,7 +1048,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
               return emit_http_single_param(RouteOperation::Match, *route,
                                             "(" + emit_expr(ctx, *n.args[1]) + ").path");
             }
-            return "nebula::rt::http_path_matches(" + emit_expr(ctx, *n.args[0]) + ", (" +
+            return "nebula::rt::http_path_matches(" + borrowed_operand(ctx, *n.args[0]) + ", (" +
                    emit_expr(ctx, *n.args[1]) + ").path)";
           }
           if (ctx.opt.runtime_profile == RuntimeProfile::System &&
@@ -1076,12 +1057,13 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             return "__nebula_panic_policy(" + emit_expr(ctx, *n.args[0]) + ")";
           }
           std::string call;
+          const auto runtime = nebula::nir::runtime_std_call(n);
           if (n.kind == nebula::nir::CallKind::Indirect) {
             call = n.callee;
           } else if (const auto* symbol = detail::constant_callee(ctx.function_symbols, n)) {
             return symbol->read_constant();
-          } else if (auto runtime_name = nebula::nir::runtime_std_call_name(n)) {
-            call = std::move(*runtime_name);
+          } else if (runtime) {
+            call = runtime->name;
           } else {
             call = emitted_cpp_name_for_identity(ctx.function_symbols,
                                                  nebula::nir::call_target_identity(n), n.callee);
@@ -1089,7 +1071,8 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           call += "(";
           for (std::size_t i = 0; i < n.args.size(); ++i) {
             if (i) call += ", ";
-            call += emit_expr(ctx, *n.args[i]);
+            call += runtime && runtime->borrows_string_literals
+                ? borrowed_operand(ctx, *n.args[i]) : emit_expr(ctx, *n.args[i]);
           }
           call += ")";
           return call;

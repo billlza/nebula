@@ -8,18 +8,17 @@
 #include <cstdint>
 #include <string>
 #include <variant>
-#include <vector>
 
 namespace nebula::codegen::detail {
 
 // Keep effectful operands in source order. Only a local that is never
 // reassigned or passed by reference can be read after the other operands.
 template <typename Emit>
-std::string emit_bytes_concat_chain(const nir::Expr::Call& call, const LocalUses& uses,
+std::string emit_bytes_concat_chain(const nir::Expr& expr, const LocalUses& uses,
                                     const FunctionSymbolMap& symbols, std::uint64_t& counter,
                                     Emit emit) {
   using nir::Expr;
-  std::vector<const Expr*> pending{call.args[1].get(), call.args[0].get()};
+  BytesOperands parts(expr);
   std::string bindings;
   std::string views;
   std::string literal;
@@ -33,15 +32,8 @@ std::string emit_bytes_concat_chain(const nir::Expr::Call& call, const LocalUses
     literal.clear();
   };
 
-  while (!pending.empty()) {
-    const Expr* part = pending.back();
-    pending.pop_back();
+  while (const Expr* part = parts.next()) {
     if (const auto* nested = std::get_if<Expr::Call>(&part->node)) {
-      if (is_direct_std_call(*nested, "bytes", "concat") && nested->args.size() == 2) {
-        pending.push_back(nested->args[1].get());
-        pending.push_back(nested->args[0].get());
-        continue;
-      }
       if (is_direct_std_call(*nested, "bytes", "from_string") && nested->args.size() == 1) {
         if (const auto* text = std::get_if<Expr::StringLit>(&nested->args.front()->node)) {
           literal += text->value;

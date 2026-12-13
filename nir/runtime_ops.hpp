@@ -3,7 +3,6 @@
 #include "nir/ir.hpp"
 
 #include <optional>
-#include <string>
 #include <string_view>
 
 namespace nebula::nir {
@@ -26,9 +25,20 @@ inline RuntimeAsyncCallKind classify_runtime_async_call(const Expr::Call& call) 
   return RuntimeAsyncCallKind::None;
 }
 
-inline std::optional<std::string> runtime_std_call_name(const Expr::Call& call) {
+// Only mark a target when every String parameter accepts a view. Other
+// arguments still use normal expression lowering, including user callbacks.
+struct RuntimeStdCall {
+  std::string_view name;
+  bool borrows_string_literals;
+
+  constexpr RuntimeStdCall(const char* target, bool borrows = false)
+      : name(target), borrows_string_literals(borrows) {}
+};
+
+inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
   const auto& qualified = call.resolved_callee;
   if (call.kind == CallKind::Direct && qualified && qualified->package_name == "std") {
+    const auto views = [](const char* target) { return RuntimeStdCall{target, true}; };
     if (qualified->module_name == "bench") {
       if (qualified->local_name == "black_box") return "nebula::rt::black_box";
     }
@@ -49,21 +59,24 @@ inline std::optional<std::string> runtime_std_call_name(const Expr::Call& call) 
     if (qualified->module_name == "json") {
       if (qualified->local_name == "parse") return "nebula::rt::json_parse";
       if (qualified->local_name == "stringify") return "nebula::rt::json_stringify";
-      if (qualified->local_name == "string_value") return "nebula::rt::json_string_value";
+      if (qualified->local_name == "string_value") return views("nebula::rt::json_string_value");
       if (qualified->local_name == "int_value") return "nebula::rt::json_int_value";
       if (qualified->local_name == "bool_value") return "nebula::rt::json_bool_value";
       if (qualified->local_name == "null_value") return "nebula::rt::json_null_value";
-      if (qualified->local_name == "object1") return "nebula::rt::json_object1";
-      if (qualified->local_name == "object2") return "nebula::rt::json_object2";
-      if (qualified->local_name == "object3") return "nebula::rt::json_object3";
-      if (qualified->local_name == "object4") return "nebula::rt::json_object4";
-      if (qualified->local_name == "object5") return "nebula::rt::json_object5";
-      if (qualified->local_name == "object6") return "nebula::rt::json_object6";
-      if (qualified->local_name == "object7") return "nebula::rt::json_object7";
-      if (qualified->local_name == "get_string") return "nebula::rt::json_get_string";
-      if (qualified->local_name == "get_int") return "nebula::rt::json_get_int";
-      if (qualified->local_name == "get_bool") return "nebula::rt::json_get_bool";
-      if (qualified->local_name == "get_value") return "nebula::rt::json_get_value";
+      if (qualified->local_name == "object1") return views("nebula::rt::json_object1");
+      if (qualified->local_name == "object2") return views("nebula::rt::json_object2");
+      if (qualified->local_name == "object3") return views("nebula::rt::json_object3");
+      if (qualified->local_name == "object4") return views("nebula::rt::json_object4");
+      if (qualified->local_name == "object5") return views("nebula::rt::json_object5");
+      if (qualified->local_name == "object6") return views("nebula::rt::json_object6");
+      if (qualified->local_name == "object7") return views("nebula::rt::json_object7");
+      if (qualified->local_name == "object8") return views("nebula::rt::json_object8");
+      if (qualified->local_name == "object9") return views("nebula::rt::json_object9");
+      if (qualified->local_name == "object4_text") return views("nebula::rt::json_object4_text");
+      if (qualified->local_name == "get_string") return views("nebula::rt::json_get_string");
+      if (qualified->local_name == "get_int") return views("nebula::rt::json_get_int");
+      if (qualified->local_name == "get_bool") return views("nebula::rt::json_get_bool");
+      if (qualified->local_name == "get_value") return views("nebula::rt::json_get_value");
       if (qualified->local_name == "as_string") return "nebula::rt::json_as_string";
       if (qualified->local_name == "as_int") return "nebula::rt::json_as_int";
       if (qualified->local_name == "as_bool") return "nebula::rt::json_as_bool";
@@ -80,21 +93,21 @@ inline std::optional<std::string> runtime_std_call_name(const Expr::Call& call) 
     if (qualified->module_name == "http") {
       // Route wrappers have already projected the request path. The hosted
       // matcher borrows it and any compiled pattern for this call only.
-      if (qualified->local_name == "__nebula_rt_http_path_matches") return "nebula::rt::http_path_matches";
-      if (qualified->local_name == "__nebula_rt_http_route_param1") return "nebula::rt::http_route_param1";
-      if (qualified->local_name == "__nebula_rt_http_route_params2") return "nebula::rt::http_route_params2";
-      if (qualified->local_name == "__nebula_rt_http_route_params3") return "nebula::rt::http_route_params3";
+      if (qualified->local_name == "__nebula_rt_http_path_matches") return views("nebula::rt::http_path_matches");
+      if (qualified->local_name == "__nebula_rt_http_route_param1") return views("nebula::rt::http_route_param1");
+      if (qualified->local_name == "__nebula_rt_http_route_params2") return views("nebula::rt::http_route_params2");
+      if (qualified->local_name == "__nebula_rt_http_route_params3") return views("nebula::rt::http_route_params3");
       if (qualified->local_name == "__nebula_rt_http_compiled_path_matches") {
-        return "nebula::rt::http_compiled_path_matches";
+        return views("nebula::rt::http_compiled_path_matches");
       }
       if (qualified->local_name == "__nebula_rt_http_compiled_route_param1") {
-        return "nebula::rt::http_compiled_route_param1";
+        return views("nebula::rt::http_compiled_route_param1");
       }
       if (qualified->local_name == "__nebula_rt_http_compiled_route_params2") {
-        return "nebula::rt::http_compiled_route_params2";
+        return views("nebula::rt::http_compiled_route_params2");
       }
       if (qualified->local_name == "__nebula_rt_http_compiled_route_params3") {
-        return "nebula::rt::http_compiled_route_params3";
+        return views("nebula::rt::http_compiled_route_params3");
       }
       if (qualified->local_name == "text_response") return "nebula::rt::http_text_response";
       if (qualified->local_name == "ok_text") return "nebula::rt::http_ok_text";
@@ -103,10 +116,10 @@ inline std::optional<std::string> runtime_std_call_name(const Expr::Call& call) 
       if (qualified->local_name == "not_found_text") return "nebula::rt::http_not_found_text";
       if (qualified->local_name == "internal_error_text") return "nebula::rt::http_internal_error_text";
       if (qualified->local_name == "read_request") return "__nebula_rt_http_read_request";
-      if (qualified->local_name == "header_value") return "__nebula_rt_http_header";
-      if (qualified->local_name == "header_value_unique") return "__nebula_rt_http_header_unique";
-      if (qualified->local_name == "content_type") return "__nebula_rt_http_content_type";
-      if (qualified->local_name == "Request_close_connection") return "__nebula_rt_http_request_close_connection";
+      if (qualified->local_name == "header_value") return views("nebula::rt::http_header");
+      if (qualified->local_name == "header_value_unique") return views("nebula::rt::http_unique_header");
+      if (qualified->local_name == "content_type") return "nebula::rt::http_content_type";
+      if (qualified->local_name == "Request_close_connection") return "nebula::rt::http_request_close_connection";
       if (qualified->local_name == "write_response") return "__nebula_rt_http_write_response";
       if (qualified->local_name == "write_response_with_connection") {
         return "__nebula_rt_http_write_response_with_connection";
@@ -117,7 +130,7 @@ inline std::optional<std::string> runtime_std_call_name(const Expr::Call& call) 
       if (qualified->local_name == "write_request") return "__nebula_rt_http_write_request";
       if (qualified->local_name == "read_response") return "__nebula_rt_http_read_response";
       if (qualified->local_name == "read_response_for") return "__nebula_rt_http_read_response_for";
-      if (qualified->local_name == "response_header") return "__nebula_rt_http_response_header";
+      if (qualified->local_name == "response_header") return views("nebula::rt::http_response_header");
     }
   }
 

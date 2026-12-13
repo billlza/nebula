@@ -7,6 +7,7 @@
 #include <string>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 namespace nebula::codegen::detail {
 
@@ -36,6 +37,39 @@ inline bool constant_json(const nir::Expr& expr) {
   return true;
 }
 
+// Flatten only resolved std calls, visiting the left operand first. Both
+// constant recognition and emission must agree on the leaves of a chain.
+class BytesOperands {
+  std::vector<const nir::Expr*> pending;
+
+public:
+  explicit BytesOperands(const nir::Expr& expr) : pending{&expr} {}
+
+  const nir::Expr* next() {
+    while (!pending.empty()) {
+      const auto* part = pending.back();
+      pending.pop_back();
+      const auto* call = std::get_if<nir::Expr::Call>(&part->node);
+      if (!call || !is_direct_std_call(*call, "bytes", "concat") || call->args.size() != 2) {
+        return part;
+      }
+      pending.push_back(call->args[1].get());
+      pending.push_back(call->args[0].get());
+    }
+    return nullptr;
+  }
+};
+
+inline bool constant_bytes(const nir::Expr& expr) {
+  BytesOperands parts(expr);
+  while (const auto* part = parts.next()) {
+    const auto* call = std::get_if<nir::Expr::Call>(&part->node);
+    if (!call || !is_direct_std_call(*call, "bytes", "from_string") || call->args.size() != 1 ||
+        !std::holds_alternative<nir::Expr::StringLit>(call->args.front()->node)) return false;
+  }
+  return true;
+}
+
 struct ConstantReturn {
   const nir::Expr* expression;
   bool json;
@@ -50,12 +84,8 @@ inline std::optional<ConstantReturn> constant_return(const nir::Function& fn) {
   if (type->module_name == "json" && type->local_name == "Json" && constant_json(*ret->value)) {
     return ConstantReturn{ret->value.get(), true};
   }
-  if (type->module_name == "bytes" && type->local_name == "Bytes") {
-    const auto* call = std::get_if<nir::Expr::Call>(&ret->value->node);
-    if (call && is_direct_std_call(*call, "bytes", "from_string") && call->args.size() == 1 &&
-        std::holds_alternative<nir::Expr::StringLit>(call->args.front()->node)) {
-      return ConstantReturn{ret->value.get(), false};
-    }
+  if (type->module_name == "bytes" && type->local_name == "Bytes" && constant_bytes(*ret->value)) {
+    return ConstantReturn{ret->value.get(), false};
   }
   return std::nullopt;
 }

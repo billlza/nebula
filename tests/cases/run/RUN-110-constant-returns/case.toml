@@ -3,4 +3,4 @@ suite = "run"
 command = "run"
 source = "fixtures/constant_returns.nb"
 expect_rc = 0
-expect_stdout_contains = ["effect\nconstant-returns-ok"]
+expect_stdout_contains = ["effect\neffect\neffect\nconstant-returns-ok"]

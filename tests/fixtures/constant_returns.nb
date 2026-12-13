@@ -11,6 +11,10 @@ fn marker() -> Bytes {
   return from_string("0123456789abcdef0123456789abcdef")
 }
 
+fn packet() -> Bytes {
+  return concat(from_string("0123456789abcdef"), concat(from_string(""), from_string("0123456789abcdef")))
+}
+
 fn call_json(load: Fn() -> Json) -> Json { return load() }
 fn call_bytes(load: Fn() -> Bytes) -> Bytes { return load() }
 
@@ -32,7 +36,17 @@ fn side_effect() -> Bytes {
   return from_string("side")
 }
 
+fn dynamic_packet() -> Bytes {
+  return concat(from_string("prefix-"), side_effect())
+}
+
 fn check() -> Result<Bool, String> {
+  let copy = packet()
+  mutate_bytes(copy)
+  if len(copy) != 3 || to_string(packet()) != to_string(marker()) { return Err("packet changed") }
+  if to_string(call_bytes(packet)) != to_string(marker()) { return Err("packet callback changed") }
+  if to_string(dynamic_packet()) != "prefix-side" { return Err("left operand changed") }
+  if to_string(dynamic_packet()) != "prefix-side" { return Err("second call changed") }
   let prefix = "☀"
   let first = concat(from_string(prefix), concat(marker(), marker()))
   let second = concat(call_bytes(marker), side_effect())

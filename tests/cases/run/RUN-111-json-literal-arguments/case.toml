@@ -1,0 +1,62 @@
+id = "RUN-111-json-literal-arguments"
+suite = "run"
+source = "work/json_literals.nb"
+description = "Runtime literal views preserve key lengths, ownership and ordinary callback arguments"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 - <<'PY'
+from pathlib import Path
+Path("work/json_literals.nb").write_bytes(b"""module main
+import std::json
+import std::result
+
+fn shadow(value: Json, key: String) -> Int {
+  if key == "alphabet-abcdefghijklmnopqrstuvwxyz\x007" { return 42 }
+  return 0
+}
+
+fn callback(doc: Json) -> Int {
+  let get_int = shadow
+  return get_int(doc, "alphabet-abcdefghijklmnopqrstuvwxyz\x007")
+}
+
+fn check(n: Int) -> Result<Bool, String> {
+  let eight = object8("alphabet-abcdefghijklmnopqrstuvwxyz", int_value(11),
+                      "alphabet-abcdefghijklmnopqrstuvwxyz\x007", int_value(n),
+                      "key\x004", string_value("literal-abcdefghijklmnopqrstuvwxyz\x009"),
+                      "four", int_value(4), "five", int_value(5), "six", int_value(6),
+                      "yes\x00", bool_value(true), "eight", null_value())
+  let nine = object9("first", int_value(1), "second", int_value(2), "third", int_value(3),
+                     "four", int_value(4), "five", int_value(5), "six", int_value(6),
+                     "seven", int_value(7), "eight", int_value(8), "child\x008", eight)
+  let text = object4_text("child\x008", get_value(nine, "child\x008")?,
+                          "k", int_value(1), "m", bool_value(false), "n", null_value())
+  let doc = get_value(parse(text)?, "child\x008")?
+  let key = "alphabet-abcdefghijklmnopqrstuvwxyz\x007"
+  if get_int(doc, "alphabet-abcdefghijklmnopqrstuvwxyz")? != 11 { return Ok(false) }
+  if get_int(doc, key)? != n { return Ok(false) }
+  if get_int(doc, "alphabet-abcdefghijklmnopqrstuvwxyz\x007")? != n { return Ok(false) }
+  if get_string(doc, "key\x004")? != "literal-abcdefghijklmnopqrstuvwxyz\x009" { return Ok(false) }
+  if !get_bool(doc, "yes\x00")? { return Ok(false) }
+  return Ok(callback(doc) == 42)
+}
+
+fn main() -> Int {
+  match check(81) {
+    Ok(valid) => { if valid { print("json-literals-ok") return 0 } return 1 }
+    Err(msg) => { print(msg) return 2 }
+  }
+}
+""")
+PY
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+expect_rc = 0
+expect_stdout_contains = ["json-literals-ok"]
