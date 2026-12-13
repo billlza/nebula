@@ -7,13 +7,12 @@ evidence is Validated, exactly scoped, and permitted by Claim Guard.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Iterable, Mapping
 
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import record_text as _record_text
 from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
@@ -30,10 +29,10 @@ from ..models import (
 from ..public_api_compat import bind_public_function, bind_public_type
 from .boot_specs import BOOT_CHAIN_SPECS, JOIN_GATE_KEY
 from .boot_types import (
+    _PUBLIC_MODULE,
     BootGateSpec,
     BootStageAssessment,
     BootStageKind,
-    _PUBLIC_MODULE,
 )
 
 
@@ -121,7 +120,6 @@ class BootEvaluator:
         if not isinstance(guarded, GuardedEvidence):
             raise TypeError("guarded must be a GuardedEvidence")
 
-        records = bundle.records
         present_permitted = {
             str(claim.evidence_id): claim.present_tense_permitted
             for claim in guarded.claims
@@ -133,8 +131,8 @@ class BootEvaluator:
         gaps: list[GapEntry] = []
         hard_gates: list[HardGate] = []
 
-        for spec in BOOT_CHAIN_SPECS:
-            assessment = self._assess(spec, records, present_permitted)
+        for spec, matched in bundle.match_checklist(BOOT_CHAIN_SPECS):
+            assessment = self._assess(spec, matched, present_permitted)
             assessments.append(assessment)
 
             gap: GapEntry | None = None
@@ -156,14 +154,9 @@ class BootEvaluator:
     def _assess(
         self,
         spec: BootGateSpec,
-        records: tuple[EvidenceRecord, ...],
+        matched: tuple[EvidenceRecord, ...],
         present_permitted: Mapping[str, bool],
     ) -> BootStageAssessment:
-        matched = tuple(
-            record
-            for record in records
-            if spec.markers and _contains(_record_text(record), spec.markers)
-        )
         supporting_ids = tuple(reference(record.id) for record in matched)
 
         # Satisfaction requires all fail-closed boundaries: direct current

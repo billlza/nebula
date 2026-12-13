@@ -137,12 +137,7 @@ class ObservabilitySecurityReliabilityEvaluator:
 
         drafts: list[OperationsDomainDraft] = []
         gaps: list[GapEntry] = []
-        for item in OPERATIONS_CHECKLIST:
-            matched = tuple(
-                record
-                for record in records
-                if _contains(_record_text(record), item.markers)
-            )
+        for item, matched in bundle.match_checklist(OPERATIONS_CHECKLIST):
             draft, gap = self._assess_item(
                 item,
                 matched,

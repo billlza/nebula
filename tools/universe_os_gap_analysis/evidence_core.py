@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Mapping
+from typing import Protocol, TypeVar
 
-from .evidence_policy import IMPLEMENTED_STATUSES
+from .evidence_policy import IMPLEMENTED_STATUSES, record_text
 from .identifiers import RepositoryPath, reference, stable_id
 from .models import (
     EvidenceConflict,
@@ -18,7 +19,6 @@ from .models import (
     VerificationState,
 )
 from .public_api_compat import bind_public_function, bind_public_type
-
 
 _PUBLIC_MODULE = f"{__package__}.evidence"
 
@@ -102,6 +102,14 @@ class ClaimInput:
         )
 
 
+class _MarkedItem(Protocol):
+    @property
+    def markers(self) -> tuple[str, ...]: ...
+
+
+_Item = TypeVar("_Item", bound=_MarkedItem)
+
+
 @dataclass(frozen=True, slots=True)
 class EvidenceBundle:
     """Deduplicated evidence records grouped by stable claim key."""
@@ -122,6 +130,25 @@ class EvidenceBundle:
     @property
     def claim_keys(self) -> tuple[str, ...]:
         return tuple(sorted(self.by_claim_key))
+
+    def match_checklist(
+        self, items: Iterable[_Item]
+    ) -> Iterator[tuple[_Item, tuple[EvidenceRecord, ...]]]:
+        """Group records by literal marker, preserving item and evidence order."""
+
+        # Scope normalization to this pass. Overlapping markers on the same
+        # item must not contribute a second copy of a matching record.
+        entries = tuple((record, record_text(record)) for record in self.records)
+        for item in items:
+            matches: list[EvidenceRecord] = []
+            markers = item.markers
+            if markers:
+                for record, text in entries:
+                    for marker in markers:
+                        if marker in text:
+                            matches.append(record)
+                            break
+            yield item, tuple(matches)
 
     def records_for(self, claim_key: str) -> tuple[EvidenceRecord, ...]:
         return self.by_claim_key.get(claim_key, ())

@@ -21,19 +21,18 @@ from ..models import (
 )
 from ..public_api_compat import bind_public_function, bind_public_type
 from .runtime_library_package_catalog import (
-    RUNTIME_LIBRARY_PACKAGE_CHECKLIST,
     _FREESTANDING_MARKERS,
     _HOSTED_MARKERS,
     _VERIFICATION_MARKERS,
+    RUNTIME_LIBRARY_PACKAGE_CHECKLIST,
 )
 from .runtime_library_package_types import (
+    _PUBLIC_MODULE,
     CapabilityKind,
     RuntimeLibraryChecklistItem,
     RuntimeLibraryDomainDraft,
     RuntimeLibraryEvaluation,
-    _PUBLIC_MODULE,
 )
-
 
 _CORE_SYSTEM_PREFIXES: tuple[str, ...] = ("core::", "system::")
 
@@ -88,7 +87,6 @@ class RuntimeLibraryPackageEvaluator:
         if not isinstance(guarded, GuardedEvidence):
             raise TypeError("guarded must be a GuardedEvidence")
 
-        records = bundle.records
         present_permitted = {
             str(claim.evidence_id): claim.present_tense_permitted
             for claim in guarded.claims
@@ -97,12 +95,7 @@ class RuntimeLibraryPackageEvaluator:
         drafts: list[RuntimeLibraryDomainDraft] = []
         gaps: list[GapEntry] = []
         preserved: set[EvidenceStatus] = set()
-        for item in RUNTIME_LIBRARY_PACKAGE_CHECKLIST:
-            matched = tuple(
-                record
-                for record in records
-                if _contains(_record_text(record), item.markers)
-            )
+        for item, matched in bundle.match_checklist(RUNTIME_LIBRARY_PACKAGE_CHECKLIST):
             preserved.update(
                 record.status
                 for record in matched

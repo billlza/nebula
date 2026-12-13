@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Iterable, Mapping
+from collections.abc import Iterable, Mapping
 
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES,
-    record_text as _record_text,
-    strongest_status as _strongest_status,
-)
+from ..evidence_policy import IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES
+from ..evidence_policy import record_text as _record_text
+from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -27,16 +25,15 @@ from ..models import (
 from ..public_api_compat import bind_public_function, bind_public_type
 from .userspace_services_shell_catalog import USERSPACE_CHECKLIST
 from .userspace_services_shell_types import (
+    _PUBLIC_MODULE,
     CapabilityKind,
     ProcessBoundaryStrength,
     UserspaceChecklistItem,
     UserspaceDomainDraft,
     UserspaceEvaluation,
     UserspaceGateGroup,
-    _PUBLIC_MODULE,
     gate_id,
 )
-
 
 _NEBULA_BOUNDARY_MARKERS: tuple[str, ...] = (
     "nebula-owned process",
@@ -111,12 +108,7 @@ class UserspaceServicesShellEvaluator:
 
         drafts: list[UserspaceDomainDraft] = []
         gaps: list[GapEntry] = []
-        for item in USERSPACE_CHECKLIST:
-            matched = tuple(
-                record
-                for record in records
-                if _contains(_record_text(record), item.markers)
-            )
+        for item, matched in bundle.match_checklist(USERSPACE_CHECKLIST):
             draft, gap = self._assess_item(
                 item,
                 matched,

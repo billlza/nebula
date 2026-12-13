@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Iterable, Mapping
+from collections.abc import Iterable, Mapping
 
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    record_text as _record_text,
-    strongest_status as _strongest_status,
-)
+from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -25,10 +22,10 @@ from ..models import (
 from ..public_api_compat import bind_public_function, bind_public_type
 from .kernel_hardware_driver_catalog import KERNEL_HARDWARE_DRIVER_CHECKLIST
 from .kernel_hardware_driver_types import (
+    _PUBLIC_MODULE,
     KernelHardwareDriverEvaluation,
     SubsystemChecklistItem,
     SubsystemDomainDraft,
-    _PUBLIC_MODULE,
 )
 
 # Parent T3 umbrella capability from catalog.CAPABILITY_DEFINITIONS.
@@ -53,7 +50,6 @@ class KernelHardwareDriverEvaluator:
         if not isinstance(guarded, GuardedEvidence):
             raise TypeError("guarded must be a GuardedEvidence")
 
-        records = bundle.records
         # Claims the guard forbids from present-tense assertion cannot count as a
         # current implementation, even if their status looks implemented.
         present_permitted = {
@@ -63,12 +59,7 @@ class KernelHardwareDriverEvaluator:
 
         drafts: list[SubsystemDomainDraft] = []
         gaps: list[GapEntry] = []
-        for item in KERNEL_HARDWARE_DRIVER_CHECKLIST:
-            matched = tuple(
-                record
-                for record in records
-                if _contains(_record_text(record), item.markers)
-            )
+        for item, matched in bundle.match_checklist(KERNEL_HARDWARE_DRIVER_CHECKLIST):
             draft, gap = self._assess_item(item, matched, present_permitted)
             drafts.append(draft)
             gaps.append(gap)

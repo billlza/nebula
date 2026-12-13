@@ -11,6 +11,7 @@ from tools.universe_os_gap_analysis.evaluator import (
     ChecklistItem,
     EvidenceLayer,
 )
+from tools.universe_os_gap_analysis.evaluators.boot_specs import BOOT_CHAIN_SPECS
 from tools.universe_os_gap_analysis.language_evaluator import (
     LANGUAGE_TYPE_SYSTEM_CHECKLIST,
     evaluate_language_type_system,
@@ -23,6 +24,37 @@ from tools.universe_os_gap_analysis.models import (
 )
 
 from .test_language_evaluator import _bundle, _record
+
+
+class MarkerMatchingTests(unittest.TestCase):
+    def test_literal_markers_preserve_record_identity_and_checklist_order(self) -> None:
+        first = _record(claim_key="DB:Ä", claim="Alpha", source_path="one.nb")
+        second = _record(claim_key="ALPHA", claim="Unicode 文本", source_path="two.nb")
+        unrelated = _record(claim_key="other", claim="no match", source_path="other.nb")
+        bundle = _bundle([second, unrelated, first])
+        spec = BOOT_CHAIN_SPECS[0]
+        overlap = replace(spec, markers=("alpha", "pha", "alpha"))
+        boundary = replace(spec, markers=("ä\nalpha",))
+        exact = replace(spec, markers=("文本",))
+        missing = replace(spec, markers=("ALPHA", "a.*a"))
+        empty = replace(spec, markers=())
+        items = (overlap, boundary, exact, missing, empty, overlap)
+        groups = tuple(bundle.match_checklist(iter(items)))
+        expected = ((second, first), (first,), (second,), (), (), (second, first))
+        self.assertEqual(groups, tuple(zip(items, expected, strict=True)))
+        for (item, matches), original, records in zip(groups, items, expected, strict=True):
+            self.assertIs(item, original)
+            for record, source in zip(matches, records, strict=True):
+                self.assertIs(record, source)
+
+    def test_matching_does_not_share_claim_text_between_runs(self) -> None:
+        item = replace(BOOT_CHAIN_SPECS[0], markers=("present",))
+        before = _record(claim_key="same", claim="present", source_path="a.nb")
+        after = replace(before, claim="gone")
+        self.assertEqual(list(_bundle([before]).match_checklist([item])), [(item, (before,))])
+        self.assertEqual(list(_bundle([after]).match_checklist([item])), [(item, ())])
+        self.assertEqual(list(_bundle([]).match_checklist([item])), [(item, ())])
+        self.assertEqual(list(_bundle([before]).match_checklist([])), [])
 
 
 class DeclarativeEvaluatorScopeTests(unittest.TestCase):
