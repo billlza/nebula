@@ -165,6 +165,10 @@ foreach(component IN ITEMS result bytes json http)
   add_test(NAME ${runtime_test} COMMAND ${runtime_test})
 endforeach()
 unset(runtime_test)
+set_tests_properties(nebula-runtime-http-tests PROPERTIES TIMEOUT 45)
+if(WIN32)
+  target_link_libraries(nebula-runtime-http-tests PRIVATE ws2_32)
+endif()
 
 add_executable(nebula-crypto-storage-tests tests/cpp/crypto_storage_test.cpp)
 target_include_directories(nebula-crypto-storage-tests PRIVATE

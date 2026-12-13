@@ -68,6 +68,11 @@ Implications for operators:
 - keep-alive-enabled services should keep a conservative idle timeout budget so quiesce/shutdown
   remains prompt
 
+When a plain HTTP/1.1 request fails framing checks, the server closes the sending side
+after writing its response. At close it discards up to 64 KiB of queued input in at most
+16 nonblocking reads. This reduces resets when unread request bytes remain. The server
+does not wait for further input. Clients that keep sending can still see a reset.
+
 ## Panic And 500 Contract Today
 
 Nebula backend services currently distinguish between:

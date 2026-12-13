@@ -310,7 +310,7 @@
     },
     {
       "path": "runtime/nebula_runtime.hpp",
-      "maximum_logical_lines": 5770
+      "maximum_logical_lines": 5672
     },
     {
       "path": "scripts/app_platform_bench.py",

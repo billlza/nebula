@@ -13,8 +13,24 @@ SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from generate_release_manifest import _replace_pair
-from release_lib import read_release_repository, read_repo_version, release_notes_name
+from release_lib import (
+    RUNTIME_HEADER_PATHS,
+    read_release_repository,
+    read_repo_version,
+    release_notes_name,
+)
 from release_signoff import _expected_release_files, _verify_formula, _verify_manifest
+
+
+class RuntimeHeaderTests(unittest.TestCase):
+    def test_signoff_covers_the_installed_runtime_headers(self) -> None:
+        paths = sorted(
+            f"include/{header.relative_to(ROOT).as_posix()}"
+            for header in (ROOT / "runtime").rglob("*.hpp")
+            if header.is_file()
+        )
+        self.assertTrue(paths)
+        self.assertEqual(list(RUNTIME_HEADER_PATHS), paths)
 
 
 class ReleaseManifestTests(unittest.TestCase):

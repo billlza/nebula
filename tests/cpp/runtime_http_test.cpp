@@ -5,8 +5,10 @@
 #include <limits>
 #include <locale>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -102,6 +104,41 @@ bool check_responses() {
   const auto complete = try_read_http_client_response_from_buffer(chunked + pieces, false, 1024, 4, std::nullopt);
   return complete.ok && result_ok_ref(complete).action == HttpClientResponseReadAction::ReturnResponse &&
          result_ok_ref(complete).response.body.data == body;
+}
+
+template <typename T>
+T require_ok(Result<T, std::string> value) {
+  if (!value.ok) throw std::runtime_error(result_err_ref(value));
+  if constexpr (!std::is_void_v<T>) return result_ok_move(value);
+}
+
+bool check_rejected_request_close() {
+  // Use the backend service template's 8 KiB limit and the TST-190 request.
+  // Queue the complete request before the server starts reading it.
+  ensure_socket_runtime_initialized();
+  const auto listener = require_ok(block_on(bind_listener(require_ok(ipv4("127.0.0.1", 0)))));
+  const auto address = require_ok(listener_local_addr(listener));
+  const auto client = require_ok(block_on(connect_stream(address)));
+  const auto server = require_ok(block_on(accept_stream(listener)));
+  require_ok(listener_close(listener));
+  const auto request = "GET /hello/nebula HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Big: " +
+                       std::string(20000, 'a') + "\r\n\r\n";
+  require_ok(block_on(write_stream_all(client, Bytes{request})));
+  const auto result = block_on(http_read_request(server, 8192, 1048576));
+  if (result.ok || result_err_ref(result) != "HTTP headers exceed configured limit") return false;
+
+  const auto reply = http_text_response(400, "bad request");
+  const auto expected = build_http_response_message(reply, true);
+  require_ok(block_on(http_write_response(server, reply)));
+  require_ok(stream_close(server));
+  std::string wire;
+  while (wire.size() <= expected.size()) {
+    auto part = require_ok(require_ok(block_on(timeout(Duration{5000}, read_stream(client, 4096)))));
+    if (part.data.empty()) break;
+    wire.append(part.data);
+  }
+  require_ok(stream_close(client));
+  return wire == expected;
 }
 
 bool check_request_fragments() {
@@ -277,6 +314,15 @@ bool check_pattern(const std::string& pattern, std::string_view path) {
 } // namespace
 
 int main() {
+  try {
+    if (!check_rejected_request_close()) {
+      std::cerr << "HTTP rejection did not deliver the complete response followed by EOF\n";
+      return 8;
+    }
+  } catch (const std::exception& error) {
+    std::cerr << "HTTP rejection failed: " << error.what() << '\n';
+    return 8;
+  }
   if (!check_request_fragments() || !check_http_list_values()) {
     std::cerr << "HTTP request framing changed across read boundaries\n";
     return 8;

@@ -1,14 +1,6 @@
 #pragma once
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <windows.h>
-#include <ws2tcpip.h>
-#endif
-
+#include "runtime/native_socket.hpp"
 #include "runtime/bytes.hpp"
 #include "runtime/http_route.hpp"
 #include "runtime/region_allocator.hpp"
@@ -361,65 +353,6 @@ inline typename Result<void, E>::Err result_err_variant_move(Result<void, E>& re
   return std::get<typename Result<void, E>::Err>(std::move(result.data));
 }
 
-#if defined(_WIN32)
-using NativeSocket = SOCKET;
-using SocketLength = int;
-inline constexpr NativeSocket kInvalidNativeSocket = INVALID_SOCKET;
-#else
-using NativeSocket = int;
-using SocketLength = socklen_t;
-inline constexpr NativeSocket kInvalidNativeSocket = -1;
-#endif
-
-inline bool native_socket_valid(NativeSocket fd) {
-#if defined(_WIN32)
-  return fd != INVALID_SOCKET;
-#else
-  return fd >= 0;
-#endif
-}
-
-inline void close_native_socket(NativeSocket fd) {
-  if (!native_socket_valid(fd)) return;
-#if defined(_WIN32)
-  closesocket(fd);
-#else
-  close(fd);
-#endif
-}
-
-inline int last_socket_error_code() {
-#if defined(_WIN32)
-  return WSAGetLastError();
-#else
-  return errno;
-#endif
-}
-
-inline bool socket_error_is_would_block(int err) {
-#if defined(_WIN32)
-  return err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEALREADY;
-#else
-  return err == EAGAIN || err == EWOULDBLOCK || err == EINPROGRESS || err == EALREADY;
-#endif
-}
-
-inline bool socket_error_is_interrupted(int err) {
-#if defined(_WIN32)
-  return err == WSAEINTR;
-#else
-  return err == EINTR;
-#endif
-}
-
-inline std::string socket_error_message(int err) {
-#if defined(_WIN32)
-  return "winsock error " + std::to_string(err);
-#else
-  return std::system_category().message(err);
-#endif
-}
-
 inline void ensure_socket_runtime_initialized() {
 #if defined(_WIN32)
   static bool initialized = []() {
@@ -433,60 +366,6 @@ inline void ensure_socket_runtime_initialized() {
   (void)initialized;
 #endif
 }
-
-inline bool set_socket_nonblocking(NativeSocket fd) {
-#if defined(_WIN32)
-  u_long mode = 1;
-  return ioctlsocket(fd, FIONBIO, &mode) == 0;
-#else
-  const int flags = fcntl(fd, F_GETFL, 0);
-  if (flags < 0) return false;
-  if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return false;
-#if defined(__APPLE__)
-  int no_sigpipe = 1;
-  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
-#endif
-  return true;
-#endif
-}
-
-inline int socket_send_flags() {
-#if defined(MSG_NOSIGNAL)
-  return MSG_NOSIGNAL;
-#else
-  return 0;
-#endif
-}
-
-struct SocketAddr {
-  sockaddr_storage storage{};
-  SocketLength length = 0;
-};
-
-struct SocketHandle {
-  NativeSocket fd = kInvalidNativeSocket;
-
-  SocketHandle() = default;
-  explicit SocketHandle(NativeSocket native_fd) : fd(native_fd) {}
-
-  SocketHandle(const SocketHandle&) = delete;
-  SocketHandle& operator=(const SocketHandle&) = delete;
-
-  SocketHandle(SocketHandle&& other) noexcept : fd(std::exchange(other.fd, kInvalidNativeSocket)) {}
-
-  SocketHandle& operator=(SocketHandle&& other) noexcept {
-    if (this == &other) return *this;
-    close_native_socket(fd);
-    fd = std::exchange(other.fd, kInvalidNativeSocket);
-    return *this;
-  }
-
-  ~SocketHandle() {
-    close_native_socket(fd);
-  }
-
-  bool valid() const { return native_socket_valid(fd); }
-};
 
 struct WakeSocketPair {
   NativeSocket reader = kInvalidNativeSocket;
@@ -1742,7 +1621,9 @@ inline Result<void, std::string> close_socket_handle(const std::shared_ptr<Socke
   if (!handle || !handle->valid()) return ok_void_result();
   const NativeSocket fd = std::exchange(handle->fd, kInvalidNativeSocket);
   if (g_current_scheduler != nullptr) g_current_scheduler->cancel_socket_waiters(fd);
+  const int error = handle->rejected_http_frame ? finish_rejected_http_stream(fd) : 0;
   close_native_socket(fd);
+  if (error != 0) return err_void_result("HTTP stream shutdown failed: " + socket_error_message(error));
   return ok_void_result();
 }
 
@@ -5633,7 +5514,10 @@ inline Future<Result<HttpRequestReader, std::string>> read_http_request_frame(
 #endif
     if (rc > 0) {
       auto step = reader.consume(std::string_view(chunk, static_cast<std::size_t>(rc)));
-      if (result_is_err(step)) co_return err_result<HttpRequestReader>(result_err_move(step));
+      if (result_is_err(step)) {
+        handle->rejected_http_frame = true;
+        co_return err_result<HttpRequestReader>(result_err_move(step));
+      }
       if (result_ok_ref(step)) co_return ok_result(std::move(reader));
       continue;
     }

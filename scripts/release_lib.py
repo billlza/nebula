@@ -37,6 +37,7 @@ class ReleaseTarget:
 RUNTIME_HEADER_PATHS = (
     "include/runtime/bytes.hpp",
     "include/runtime/http_route.hpp",
+    "include/runtime/native_socket.hpp",
     "include/runtime/nebula_runtime.hpp",
     "include/runtime/region_allocator.hpp",
 )
