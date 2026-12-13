@@ -740,7 +740,7 @@ bool parse_program_headers(const SourceFile& source,
     d.code = "NBL-PAR900";
     d.message = e.what();
     d.span = e.span;
-    if (d.span.source_path.empty()) d.span.source_path = source.path;
+    if (d.span.source_path.empty()) d.span.set_source_path(source.path);
     d.stage = stage;
     d.category = "parser";
     d.risk = DiagnosticRisk::High;

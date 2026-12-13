@@ -221,7 +221,7 @@ AsyncExplainResult run_async_explain(const nebula::nir::Program& program) {
             if (!node.body.has_value()) return;
             AsyncFunctionFacts facts;
             facts.function_name = node.name;
-            facts.path = node.span.source_path;
+            facts.path = node.span.source_path.str();
             facts.function_span = node.span;
             facts.is_async = node.is_async;
             for (const auto& param : node.params) {

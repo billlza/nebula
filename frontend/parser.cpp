@@ -49,12 +49,8 @@ ExprPtr make_var_name_expr(const Token& name) {
   return lhs;
 }
 
-Span make_span(const SourcePos& start, const SourcePos& end, std::string source_path) {
-  Span span;
-  span.start = start;
-  span.end = end;
-  span.source_path = std::move(source_path);
-  return span;
+Span make_span(const SourcePos& start, const SourcePos& end, const SourcePath& source_path) {
+  return Span{start, end, source_path};
 }
 
 std::vector<std::string> split_dotted_path(std::string_view path) {
@@ -646,7 +642,7 @@ Stmt Parser::parse_stmt() {
 }
 
 Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
-  RecursionGuard guard(*this, peek().span);
+  RecursionGuard guard(*this);
   const Token& start = peek();
 
   Stmt s;
@@ -731,10 +727,9 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     n.cond = std::move(cond);
     n.then_body = std::move(then_body);
     n.else_body = std::move(else_body);
-    const auto& if_stmt = n;
-    const Span end_span = if_stmt.else_body.has_value() ? if_stmt.else_body->span : if_stmt.then_body.span;
+    const SourcePos end = n.else_body ? n.else_body->span.end : n.then_body.span.end;
     s.node = std::move(n);
-    s.span = make_span(start.span.start, end_span.end, start.span.source_path);
+    s.span = make_span(start.span.start, end, start.span.source_path);
     return s;
   }
 
@@ -935,11 +930,11 @@ Expr::BinOp Parser::binop(TokenKind op) {
   }
 }
 
-Parser::RecursionGuard::RecursionGuard(Parser& parser, Span span) : parser_(parser) {
+Parser::RecursionGuard::RecursionGuard(Parser& parser) : parser_(parser) {
   if (parser_.depth_ >= Parser::kMaxRecursionDepth) {
     throw ParseError("nesting too deep; exceeds " +
                          std::to_string(Parser::kMaxRecursionDepth) + " levels",
-                     span);
+                     parser_.peek().span);
   }
   ++parser_.depth_;
 }
@@ -947,7 +942,7 @@ Parser::RecursionGuard::RecursionGuard(Parser& parser, Span span) : parser_(pars
 Parser::RecursionGuard::~RecursionGuard() { --parser_.depth_; }
 
 ExprPtr Parser::parse_expr(int min_prec) {
-  RecursionGuard guard(*this, peek().span);
+  RecursionGuard guard(*this);
   ExprPtr lhs = parse_prefix();
 
   while (true) {
@@ -972,7 +967,7 @@ ExprPtr Parser::parse_expr(int min_prec) {
 }
 
 ExprPtr Parser::parse_prefix() {
-  RecursionGuard guard(*this, peek().span);
+  RecursionGuard guard(*this);
   const Token& t = peek();
 
   auto mk_prefix = [&](Expr::PrefixKind k) -> ExprPtr {
@@ -991,25 +986,23 @@ ExprPtr Parser::parse_prefix() {
     return parse_prefix();
   }
   if (match(TokenKind::Minus)) {
-    const Token minus = t;
     ExprPtr rhs = parse_prefix();
     auto out = std::make_unique<Expr>();
     Expr::Binary bin;
     bin.op = Expr::BinOp::Sub;
-    bin.lhs = make_int_lit_expr(0, minus.span);
+    bin.lhs = make_int_lit_expr(0, t.span);
     bin.rhs = std::move(rhs);
-    out->span = make_span(minus.span.start, bin.rhs->span.end, minus.span.source_path);
+    out->span = make_span(t.span.start, bin.rhs->span.end, t.span.source_path);
     out->node = std::move(bin);
     return out;
   }
   if (match(TokenKind::Bang)) {
-    const Token bang = t;
     ExprPtr rhs = parse_prefix();
     auto out = std::make_unique<Expr>();
     Expr::Unary unary;
     unary.op = Expr::UnaryOp::Not;
     unary.inner = std::move(rhs);
-    out->span = make_span(bang.span.start, unary.inner->span.end, bang.span.source_path);
+    out->span = make_span(t.span.start, unary.inner->span.end, t.span.source_path);
     out->node = std::move(unary);
     return out;
   }

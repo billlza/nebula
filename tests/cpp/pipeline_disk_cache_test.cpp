@@ -67,6 +67,7 @@ void verify_sample(const CompilePipelineResult &result) {
   require(diag.severity == Severity::Warning && diag.stage == DiagnosticStage::Build &&
             diag.risk == DiagnosticRisk::Medium && diag.code == expected.diags.front().code &&
             diag.message == expected.diags.front().message && diag.span.start.line == 3 &&
+            diag.span.source_path == "input.nb" &&
             diag.span.end.offset == 18 && diag.suggestions == expected.diags.front().suggestions &&
             diag.related_spans.size() == 1 &&
             diag.related_spans.front().source_path == "module.nb" && diag.predictive &&

@@ -31,7 +31,7 @@ SymbolDefinition global(std::string module, std::string path) {
   result.package_name = "example";
   result.module_name = module;
   result.qualified_name = QualifiedName{result.package_name, module, result.name};
-  result.span.source_path = path;
+  result.span.set_source_path(path);
   return result;
 }
 

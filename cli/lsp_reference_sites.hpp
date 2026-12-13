@@ -143,7 +143,7 @@ template <typename Fn> void visit_reference_sites(const frontend::Program &progr
 
 inline auto span_key(const Span &span) {
   return std::tuple{span.start.line, span.start.col, span.end.line, span.end.col,
-                    std::string_view(span.source_path)};
+                    std::string_view(span.source_path.str())};
 }
 
 // Bulk requests use lexer order to associate each identifier with its site

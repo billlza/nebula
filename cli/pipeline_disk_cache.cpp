@@ -142,7 +142,7 @@ struct Writer {
   }
 
   bool span(const Span &value) {
-    return position(value.start) && position(value.end) && text(value.source_path);
+    return position(value.start) && position(value.end) && text(value.source_path.str());
   }
 
   bool diagnostic(const Diagnostic &d) {
@@ -225,7 +225,11 @@ struct Reader {
   }
 
   bool span(Span &value) {
-    return position(value.start) && position(value.end) && text(value.source_path);
+    std::string path;
+    if (!position(value.start) || !position(value.end) || !text(path))
+      return false;
+    value.set_source_path(std::move(path));
+    return true;
   }
 
   bool diagnostic(Diagnostic &d) {

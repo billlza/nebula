@@ -78,7 +78,7 @@ inline const char* risk_name(DiagnosticRisk r) {
 inline void print_diagnostic(std::ostream& os, const Diagnostic& d) {
   const auto& p = d.span.start;
   os << severity_name(d.severity) << ":";
-  if (!d.span.source_path.empty()) os << d.span.source_path << ":";
+  if (!d.span.source_path.empty()) os << d.span.source_path.str() << ":";
   os << p.line << ":" << p.col << ": ";
   if (!d.code.empty()) os << d.code << ": ";
   os << d.message;
@@ -138,7 +138,7 @@ inline void print_diagnostic(std::ostream& os, const Diagnostic& d) {
   }
   for (const auto& rs : d.related_spans) {
     os << "  related: ";
-    if (!rs.source_path.empty()) os << rs.source_path << ":";
+    if (!rs.source_path.empty()) os << rs.source_path.str() << ":";
     os << rs.start.line << ":" << rs.start.col << "-" << rs.end.line << ":" << rs.end.col
        << "\n";
   }

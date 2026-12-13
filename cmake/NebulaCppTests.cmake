@@ -245,6 +245,11 @@ add_test(
   COMMAND nebula-hosted-object-workspace-tests
 )
 
+add_executable(nebula-source-span-tests tests/cpp/source_span_test.cpp)
+target_link_libraries(nebula-source-span-tests PRIVATE nebula-syntax)
+nebula_enable_project_warnings(nebula-source-span-tests)
+add_test(NAME nebula-source-span-tests COMMAND nebula-source-span-tests)
+
 add_executable(nebula-lsp-symbol-tests tests/cpp/lsp_symbols_test.cpp)
 target_include_directories(nebula-lsp-symbol-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
 nebula_enable_project_warnings(nebula-lsp-symbol-tests)

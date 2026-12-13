@@ -9,6 +9,7 @@ cases=(
   nebula-host-process-tests
   nebula-hosted-tool-batch-tests
   nebula-staged-file-tests
+  nebula-source-span-tests
   nebula-lsp-symbol-tests
   nebula-hosted-artifact-transaction-tests
   nebula-local-registry-file-copy-tests

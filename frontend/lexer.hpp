@@ -16,7 +16,7 @@ public:
 
 private:
   std::string_view input_;
-  std::string source_path_;
+  SourcePath source_path_;
   std::size_t i_ = 0;
   SourcePos pos_{};
 

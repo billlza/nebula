@@ -1843,7 +1843,7 @@ LspDocumentInput load_lsp_document(
   if (!loaded.ok) {
     for (auto& diag : loaded.diags) {
       if (!diag.span.source_path.empty())
-        diag.span.source_path = normalized_path_string(diag.span.source_path);
+        diag.span.set_source_path(normalized_path_string(diag.span.source_path.str()));
     }
     return {false, {}, std::move(loaded.diags)};
   }
@@ -4049,19 +4049,19 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
   if (symbol == nullptr) return std::nullopt;
 
   std::string definition_text;
-  if (const auto* source_text = find_source_text_by_path(sources, symbol->span.source_path);
+  if (const auto* source_text = find_source_text_by_path(sources, symbol->span.source_path.str());
       source_text != nullptr) {
     definition_text = *source_text;
   } else {
     std::vector<Diagnostic> scratch;
-    if (!read_source(symbol->span.source_path, definition_text, scratch,
+    if (!read_source(symbol->span.source_path.str(), definition_text, scratch,
                      nebula::frontend::DiagnosticStage::Build)) {
       definition_text.clear();
     }
   }
 
   cli_json::Value::Object out;
-  out["uri"] = cli_json::Value(path_to_uri(symbol->span.source_path));
+  out["uri"] = cli_json::Value(path_to_uri(symbol->span.source_path.str()));
   out["range"] = json_range_value(
       std::max(0, symbol->span.start.line - 1),
       source_col_one_based_to_lsp_character(definition_text, symbol->span.start.line, symbol->span.start.col),
@@ -4314,7 +4314,7 @@ std::optional<cli_json::Value> workspace_symbols_result_json(
     if (symbol.local) continue;
     if (!lsp_query_matches(query, symbol)) continue;
     std::string source_text;
-    if (const auto* text = find_source_text_by_path(sources, symbol.span.source_path); text != nullptr) {
+    if (const auto* text = find_source_text_by_path(sources, symbol.span.source_path.str()); text != nullptr) {
       source_text = *text;
     }
     cli_json::Value::Object item;
@@ -4324,7 +4324,7 @@ std::optional<cli_json::Value> workspace_symbols_result_json(
       item["containerName"] = cli_json::Value(symbol.package_name + "::" + symbol.module_name);
     }
     cli_json::Value::Object location;
-    location["uri"] = cli_json::Value(path_to_uri(symbol.span.source_path));
+    location["uri"] = cli_json::Value(path_to_uri(symbol.span.source_path.str()));
     location["range"] = json_range_from_span(source_text, symbol.span);
     item["location"] = cli_json::Value(std::move(location));
     out.push_back(cli_json::Value(std::move(item)));
@@ -4526,12 +4526,12 @@ std::vector<SymbolUse> collect_symbol_uses(
     const auto* typed = compiled.typed_programs
                             ? find_typed_program_by_path(sources, *compiled.typed_programs, source.path)
                             : nullptr;
-    const SourceFile* definition = find_source_by_path(sources, target.span.source_path);
+    const SourceFile* definition = find_source_by_path(sources, target.span.source_path.str());
     LspDocumentInput caller{};
     CompilePipelineResult extra;
     if (!typed && source.path != target.span.source_path) {
       caller = load_lsp_document(source.path, source.text, docs);
-      definition = find_source_by_path(caller.sources, target.span.source_path);
+      definition = find_source_by_path(caller.sources, target.span.source_path.str());
       if (!definition) continue;
       extra = compile_lsp_document(source.path, caller);
       if (extra.typed_programs)
@@ -4733,7 +4733,7 @@ std::optional<cli_json::Value> code_actions_result_json(
     return !(d.span.end.offset <= range_start || d.span.start.offset >= range_end);
   };
   for (const auto& d : result.diags) {
-    if (!d.span.source_path.empty() && normalized_path_string(d.span.source_path) != normalized_path_string(path)) {
+    if (!d.span.source_path.empty() && normalized_path_string(d.span.source_path.str()) != normalized_path_string(path)) {
       continue;
     }
     if (d.suggestions.empty()) continue;
@@ -5066,7 +5066,7 @@ std::optional<cli_json::Value> completion_result_json(
   const auto* current_source = find_source_by_path(sources, path);
   for (const auto& symbol : symbols) {
     if (symbol.local) {
-      if (normalized_path_string(symbol.span.source_path) != requested_path) continue;
+      if (normalized_path_string(symbol.span.source_path.str()) != requested_path) continue;
       if (!lsp_position_matches(symbol.visibility, line_zero_based, char_zero_based)) continue;
       if (symbol.span.start.line > line_zero_based + 1) continue;
       append_completion_item(items, seen, symbol.name, lsp_completion_kind(symbol.kind), symbol.detail);
@@ -5086,7 +5086,7 @@ std::optional<cli_json::Value> completion_result_json(
         }
       }
       if (!same_module && !imported) continue;
-    } else if (normalized_path_string(symbol.span.source_path) != requested_path) {
+    } else if (normalized_path_string(symbol.span.source_path.str()) != requested_path) {
       continue;
     }
     append_completion_item(items, seen, symbol.name, lsp_completion_kind(symbol.kind), symbol.detail);
@@ -5169,7 +5169,7 @@ std::optional<cli_json::Value> document_symbols_result_json(
   const std::string requested_path = normalized_path_string(path);
   for (const auto& symbol : symbols) {
     if (symbol.local) continue;
-    if (normalized_path_string(symbol.span.source_path) != requested_path) continue;
+    if (normalized_path_string(symbol.span.source_path.str()) != requested_path) continue;
     if (symbol.kind == SymbolKind::EnumVariant) continue;
     out.push_back(json_document_symbol(
         text, symbol.name, lsp_document_symbol_kind(symbol.kind), symbol.span, symbol.span, symbol.detail));
@@ -5228,21 +5228,21 @@ std::optional<cli_json::Value> references_result_json(
   cli_json::Value::Array out;
   std::set<std::tuple<std::string, int, int, int, int>> seen;
   std::string definition_text;
-  if (const auto* source_text = find_source_text_by_path(sources, symbol->span.source_path);
+  if (const auto* source_text = find_source_text_by_path(sources, symbol->span.source_path.str());
       source_text != nullptr) {
     definition_text = *source_text;
   }
   if (symbol->local) {
     if (include_declaration) {
-      append_reference_location(out, seen, symbol->span.source_path,
+      append_reference_location(out, seen, symbol->span.source_path.str(),
                                 definition_text.empty() ? text : definition_text, symbol->span);
     }
     if (compiled.typed_programs) {
       if (const TProgram* typed_program =
-              find_typed_program_by_path(sources, *compiled.typed_programs, symbol->span.source_path);
+              find_typed_program_by_path(sources, *compiled.typed_programs, symbol->span.source_path.str());
           typed_program != nullptr) {
         if (auto binding = find_local_binding(*typed_program, *symbol)) {
-          append_local_reference_locations(out, seen, *binding, symbol->span.source_path,
+          append_local_reference_locations(out, seen, *binding, symbol->span.source_path.str(),
                                            definition_text.empty() ? text : definition_text);
         }
       }
@@ -6214,7 +6214,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
   std::vector<Diagnostic> selected;
   for (const auto& d : result.diags) {
     if (!effective_file_filter.empty()) {
-      const fs::path diag_path = d.span.source_path.empty() ? fs::path{} : fs::absolute(d.span.source_path);
+      const fs::path diag_path = d.span.source_path.empty() ? fs::path{} : fs::absolute(d.span.source_path.str());
       if (diag_path.lexically_normal().string() != effective_file_filter) continue;
     }
     if (line > 0) {
@@ -6282,7 +6282,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
     const auto definitions = collect_symbol_definitions(loaded.compile_sources);
     for (const auto& def : definitions) {
       if (def.name != symbol) continue;
-      const std::string def_path = fs::absolute(def.span.source_path).lexically_normal().string();
+      const std::string def_path = fs::absolute(def.span.source_path.str()).lexically_normal().string();
       if (!effective_file_filter.empty() && def_path != effective_file_filter) continue;
       symbol_matches.push_back(
           {def.name, def.detail, def_path, def.span.start.line, def.span.start.col, def.span.end.line,
@@ -6354,7 +6354,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
     out_json << "\"code\":\"" << json_escape(d.code) << "\",";
     out_json << "\"message\":\"" << json_escape(d.message) << "\",";
     out_json << "\"severity\":\"" << nebula::frontend::severity_name(d.severity) << "\",";
-    out_json << "\"path\":\"" << json_escape(portable_cli_path(d.span.source_path)) << "\",";
+    out_json << "\"path\":\"" << json_escape(portable_cli_path(d.span.source_path.str())) << "\",";
     out_json << "\"line\":" << d.span.start.line << ",";
     out_json << "\"col\":" << d.span.start.col << ",";
     out_json << "\"end_line\":" << d.span.end.line << ",";
@@ -6379,7 +6379,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
                                          ? "true"
                                          : "false")
              << ",";
-    out_json << "\"span\":{\"path\":\"" << json_escape(portable_cli_path(d.span.source_path)) << "\",\"start\":{\"line\":"
+    out_json << "\"span\":{\"path\":\"" << json_escape(portable_cli_path(d.span.source_path.str())) << "\",\"start\":{\"line\":"
              << d.span.start.line << ",\"col\":" << d.span.start.col << "},\"end\":{\"line\":"
              << d.span.end.line << ",\"col\":" << d.span.end.col << "}},";
     out_json << "\"root_cause\":{\"cause\":\"" << json_escape(d.cause) << "\",\"impact\":\""
@@ -6554,7 +6554,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
     }
     for (const auto& d : selected) {
       std::cout << d.code << " @";
-      if (!d.span.source_path.empty()) std::cout << d.span.source_path << ":";
+      if (!d.span.source_path.empty()) std::cout << d.span.source_path.str() << ":";
       std::cout << d.span.start.line << ":" << d.span.start.col << "\n";
       if (!d.message.empty()) std::cout << "  what: " << d.message << "\n";
       if (!d.cause.empty()) std::cout << "  why: " << d.cause << "\n";

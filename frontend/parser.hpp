@@ -30,7 +30,7 @@ private:
 
   class RecursionGuard {
   public:
-    RecursionGuard(Parser& parser, Span span);
+    explicit RecursionGuard(Parser& parser);
     ~RecursionGuard();
     RecursionGuard(const RecursionGuard&) = delete;
     RecursionGuard& operator=(const RecursionGuard&) = delete;

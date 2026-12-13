@@ -225,12 +225,8 @@
       "maximum_logical_lines": 1333
     },
     {
-      "path": "frontend/lexer.cpp",
-      "maximum_logical_lines": 416
-    },
-    {
       "path": "frontend/parser.cpp",
-      "maximum_logical_lines": 1054
+      "maximum_logical_lines": 1047
     },
     {
       "path": "frontend/typecheck.cpp",

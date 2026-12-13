@@ -2,6 +2,7 @@
 
 #include "frontend/errors.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <unordered_map>
 
@@ -58,11 +59,7 @@ char Lexer::bump() {
 }
 
 Span Lexer::span_from(const SourcePos& start) const {
-  Span s;
-  s.start = start;
-  s.end = pos_;
-  s.source_path = source_path_;
-  return s;
+  return Span{start, pos_, source_path_};
 }
 
 void Lexer::skip_ws_and_comments() {
@@ -99,20 +96,13 @@ void Lexer::skip_ws_and_comments() {
 
 Token Lexer::lex_ident_or_keyword() {
   const SourcePos start = pos_;
-  std::string s;
   while (!eof()) {
     const char c = peek();
-    if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
-      s.push_back(bump());
-    } else {
-      break;
-    }
+    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') break;
+    bump();
   }
-  Token t;
-  t.kind = keyword_kind(s);
-  t.lexeme = std::move(s);
-  t.span = span_from(start);
-  return t;
+  const auto word = input_.substr(start.offset, pos_.offset - start.offset);
+  return Token{keyword_kind(word), span_from(start), std::string(word)};
 }
 
 Token Lexer::lex_number() {
@@ -226,33 +216,7 @@ Token Lexer::lex_number() {
     if (!eof() && (peek() == '+' || peek() == '-')) {
       s.push_back(bump());
     }
-    bool saw_digit = false;
-    bool last_was_sep = false;
-    while (!eof()) {
-      const char c = peek();
-      if (std::isdigit(static_cast<unsigned char>(c))) {
-        saw_digit = true;
-        last_was_sep = false;
-        s.push_back(bump());
-        continue;
-      }
-      if (c == '_') {
-        const char next = peek(1);
-        if (!saw_digit || last_was_sep || !std::isdigit(static_cast<unsigned char>(next))) {
-          throw LexError("invalid numeric separator placement", span_from(start));
-        }
-        last_was_sep = true;
-        bump();
-        continue;
-      }
-      break;
-    }
-    if (!saw_digit) {
-      throw LexError("expected digit in numeric literal", span_from(start));
-    }
-    if (last_was_sep) {
-      throw LexError("invalid numeric separator placement", span_from(start));
-    }
+    lex_digit_seq(false);
   }
 
   Token t;
@@ -431,6 +395,14 @@ std::vector<Token> Lexer::lex_all() {
       t.span = span_from(pos_);
       out.push_back(std::move(t));
       break;
+    }
+
+    // A full buffer early in the input usually needs several more batches.
+    // Only triple medium-sized buffers so a trailing comment or string cannot
+    // trigger a reservation proportional to the remaining input.
+    if (out.size() == out.capacity() && out.size() >= 128 && out.size() < 4096 &&
+        i_ <= input_.size() / 3) {
+      out.reserve(out.size() * 3);
     }
 
     const char c = peek();

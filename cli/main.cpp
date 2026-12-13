@@ -1038,8 +1038,8 @@ static void sort_diagnostics_stable(std::vector<nebula::frontend::Diagnostic> &d
   std::stable_sort(
     diags.begin(), diags.end(),
     [](const nebula::frontend::Diagnostic &lhs, const nebula::frontend::Diagnostic &rhs) {
-      const std::string_view lhs_path = lhs.span.source_path;
-      const std::string_view rhs_path = rhs.span.source_path;
+      const std::string_view lhs_path = lhs.span.source_path.str();
+      const std::string_view rhs_path = rhs.span.source_path.str();
       if (lhs_path != rhs_path)
         return lhs_path < rhs_path;
       if (lhs.span.start.line != rhs.span.start.line) {
@@ -1118,7 +1118,7 @@ void emit_diagnostics(const std::vector<nebula::frontend::Diagnostic> &diags, co
     out << "\"category\":\"" << json_escape(d.category) << "\",";
     out << "\"code\":\"" << json_escape(d.code) << "\",";
     out << "\"message\":\"" << json_escape(d.message) << "\",";
-    out << "\"path\":\"" << json_escape(portable_cli_path(d.span.source_path)) << "\",";
+    out << "\"path\":\"" << json_escape(portable_cli_path(d.span.source_path.str())) << "\",";
     out << "\"line\":" << d.span.start.line << ",";
     out << "\"col\":" << d.span.start.col << ",";
     out << "\"end_line\":" << d.span.end.line << ",";
@@ -1161,7 +1161,7 @@ void emit_diagnostics(const std::vector<nebula::frontend::Diagnostic> &diags, co
         out << ",";
       const auto &rs = d.related_spans[j];
       out << "{"
-          << "\"path\":\"" << json_escape(portable_cli_path(rs.source_path)) << "\","
+          << "\"path\":\"" << json_escape(portable_cli_path(rs.source_path.str())) << "\","
           << "\"line\":" << rs.start.line << ","
           << "\"col\":" << rs.start.col << ","
           << "\"end_line\":" << rs.end.line << ","
@@ -3520,9 +3520,9 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
     d.message = e.what();
     d.span = e.span;
     if (d.span.source_path.empty()) {
-      d.span.source_path = opt.source_path.empty()
-                             ? (sources.empty() ? std::string{} : sources.front().path)
-                             : opt.source_path;
+      d.span.set_source_path(opt.source_path.empty()
+                                 ? (sources.empty() ? std::string{} : sources.front().path)
+                                 : opt.source_path);
     }
     d.category = "parser";
     d.risk = nebula::frontend::DiagnosticRisk::High;
