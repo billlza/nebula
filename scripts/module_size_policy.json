@@ -346,7 +346,7 @@
     },
     {
       "path": "tests/cmake/protocol_install_snapshot_test.cmake",
-      "maximum_logical_lines": 979
+      "maximum_logical_lines": 958
     },
     {
       "path": "tests/cpp/artifact_metadata_test.cpp",

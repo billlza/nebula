@@ -953,47 +953,29 @@ if(CMAKE_HOST_UNIX)
   build_fixture_validator(lock-timeout "${lock_timeout_build}")
   set(lock_timeout_parent "${lock_timeout_install}/share/nebula/boot")
   set(lock_timeout_path "${lock_timeout_parent}/${protocol_install_lock_name}")
-  set(lock_timeout_ready "${NEBULA_TEST_BINARY_DIR}/lock-timeout-ready")
-  set(lock_holder_script "${NEBULA_TEST_BINARY_DIR}/hold-protocol-install-lock.cmake")
   file(MAKE_DIRECTORY "${lock_timeout_parent}")
-  file(WRITE "${lock_holder_script}" [=[
-if(NOT DEFINED LOCK_PATH OR
-   NOT DEFINED READY_PATH OR
-   NOT DEFINED CMAKE_COMMAND_PATH)
-  message(FATAL_ERROR "lock holder requires LOCK_PATH, READY_PATH, and CMAKE_COMMAND_PATH")
-endif()
-file(LOCK "${LOCK_PATH}" GUARD PROCESS TIMEOUT 0 RESULT_VARIABLE lock_result)
-if(NOT lock_result STREQUAL "0")
-  message(FATAL_ERROR "test lock holder could not acquire lock: ${lock_result}")
-endif()
-file(WRITE "${READY_PATH}" "locked\n")
-execute_process(
-  COMMAND "${CMAKE_COMMAND_PATH}" -E sleep 32
-  RESULT_VARIABLE sleep_result
-)
-if(NOT sleep_result STREQUAL "0")
-  message(FATAL_ERROR "test lock holder sleep failed: ${sleep_result}")
-endif()
-]=])
-  string(CONCAT lock_timeout_command
-    "\"${NEBULA_CMAKE_COMMAND}\" \"-DLOCK_PATH=${lock_timeout_path}\" "
-    "\"-DREADY_PATH=${lock_timeout_ready}\" "
-    "\"-DCMAKE_COMMAND_PATH=${NEBULA_CMAKE_COMMAND}\" -P \"${lock_holder_script}\" & holder=$!; "
-    "attempt=0; while test ! -f \"${lock_timeout_ready}\"; do "
-    "if ! kill -0 $holder 2>/dev/null; then wait $holder; exit 91; fi; "
-    "attempt=$((attempt + 1)); if test $attempt -ge 100; then kill $holder; wait $holder; exit 92; fi; "
-    "sleep 0.05; done; "
-    "\"${NEBULA_CMAKE_COMMAND}\" --install \"${lock_timeout_build}\" "
-    "--prefix \"${lock_timeout_install}\"; installer_rc=$?; "
-    "wait $holder; holder_rc=$?; "
-    "if test $holder_rc -ne 0; then exit $holder_rc; fi; exit $installer_rc"
-  )
+  # The holder must outlive the installer, including startup on a busy host.
+  # Keep the real 30-second acquisition deadline in the child. The outer
+  # watchdog only bounds a hung installer and cannot satisfy the assertion.
+  file(LOCK "${lock_timeout_path}" GUARD PROCESS TIMEOUT 0 RESULT_VARIABLE lock_result)
+  if(NOT lock_result STREQUAL "0")
+    message(FATAL_ERROR "test lock holder could not acquire lock: ${lock_result}")
+  endif()
   execute_process(
-    COMMAND /bin/sh -c "${lock_timeout_command}"
+    COMMAND "${NEBULA_CMAKE_COMMAND}" --install "${lock_timeout_build}"
+            --prefix "${lock_timeout_install}"
+    TIMEOUT 90
     RESULT_VARIABLE install_result
     OUTPUT_VARIABLE install_output
     ERROR_VARIABLE install_error
   )
+  file(LOCK "${lock_timeout_path}" RELEASE RESULT_VARIABLE release_result)
+  if(NOT release_result STREQUAL "0")
+    message(FATAL_ERROR "test lock holder could not release lock: ${release_result}")
+  endif()
+  if(NOT install_result MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "installer did not exit normally: ${install_result}\n${install_error}")
+  endif()
   require_failure_containing(
     "protocol install coordination lock timeout"
     "${install_result}"
