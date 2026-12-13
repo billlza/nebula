@@ -17,7 +17,9 @@ struct MlKem768Encapsulation {}
 extern fn __nebula_crypto_ml_kem_768_keypair() -> Result<MlKem768KeyPair, String>
 extern fn __nebula_crypto_ml_kem_768_keypair_to_bytes(self: MlKem768KeyPair) -> Bytes
 extern fn __nebula_crypto_ml_kem_768_keypair_from_bytes(bytes: Bytes) -> Result<MlKem768KeyPair, String>
+@param0_noescape
 extern fn __nebula_crypto_ml_kem_768_keypair_public_key(self: MlKem768KeyPair) -> MlKem768PublicKey
+@param0_noescape
 extern fn __nebula_crypto_ml_kem_768_keypair_secret_key(self: MlKem768KeyPair) -> MlKem768SecretKey
 
 extern fn __nebula_crypto_ml_kem_768_public_key_to_bytes(self: MlKem768PublicKey) -> Bytes
@@ -33,12 +35,17 @@ extern fn __nebula_crypto_ml_kem_768_shared_secret_to_bytes(self: MlKem768Shared
 extern fn __nebula_crypto_ml_kem_768_shared_secret_from_bytes(bytes: Bytes) -> Result<MlKem768SharedSecret, String>
 extern fn __nebula_crypto_ml_kem_768_shared_secret_equal(self: MlKem768SharedSecret, other: MlKem768SharedSecret) -> Bool
 
+@param0_noescape
 extern fn __nebula_crypto_ml_kem_768_encapsulate(public_key: MlKem768PublicKey) -> Result<MlKem768Encapsulation, String>
 extern fn __nebula_crypto_ml_kem_768_encapsulation_to_bytes(self: MlKem768Encapsulation) -> Bytes
 extern fn __nebula_crypto_ml_kem_768_encapsulation_from_bytes(bytes: Bytes) -> Result<MlKem768Encapsulation, String>
+@param0_noescape
 extern fn __nebula_crypto_ml_kem_768_encapsulation_ciphertext(self: MlKem768Encapsulation) -> MlKem768Ciphertext
+@param0_noescape
 extern fn __nebula_crypto_ml_kem_768_encapsulation_shared_secret(self: MlKem768Encapsulation) -> MlKem768SharedSecret
 
+@param0_noescape
+@param1_noescape
 extern fn __nebula_crypto_ml_kem_768_decapsulate(secret_key: MlKem768SecretKey,
                                                  ciphertext: MlKem768Ciphertext) -> Result<MlKem768SharedSecret, String>
 

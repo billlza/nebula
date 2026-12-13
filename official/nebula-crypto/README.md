@@ -58,12 +58,17 @@ The repository also exercises an experimental Windows x64 build with Clang and
 MinGW. It uses Windows CNG for system randomness and winpthreads for SHA-3
 initialization. Cross-linking alone does not qualify a Windows release.
 
-The five synchronous hash and hex functions take a read-only view for the
-duration of the native call. Results own their bytes. The package exports both
-C++ signatures so code generated with earlier compilers can still link.
-Compilers select the reference overload only for these registered functions
-when their declarations include `@param0_noescape`. Other extern declarations
-keep their existing calling conventions.
+The compiler borrows read-only arguments during registered synchronous calls
+for hashing, encoding, key derivation, authentication, authenticated encryption,
+ML-KEM and ML-DSA. The native bridge keeps the original by-value overloads for
+earlier compilers. A reference overload requires a matching package, module,
+function and parameter types, plus a noescape annotation on each borrowed
+parameter. Results own their storage. Explicit byte exports and calls that
+consume secret values retain their ownership rules.
+
+HMAC-SHA-256 feeds the pad and message into separate SHA-256 updates. Its
+temporary storage stays fixed as the message grows. The package uses the
+same pinned TF-PSA-Crypto distribution as the authenticated-encryption driver.
 
 Design notes for this wave:
 
@@ -71,7 +76,7 @@ Design notes for this wave:
 - The symmetric side is intentionally minimal and communication-oriented: one domain-separated KDF
   and one AEAD, not an algorithm buffet.
 - The package intentionally vendors a narrow reference subset rather than pretending we already have a full TLS or certificate stack.
-- The vendored AEAD slice is compiled with a package-local minimal `mbedtls/mbedtls_config.h` shadow instead of inheriting the broader TLS package profile.
+- The AEAD and SHA-256 drivers use the package-local configuration in `native/include/mbedtls/mbedtls_config.h`.
 - Runtime-backed crypto values are exposed as opaque Nebula types; direct construction is rejected and persistence/interop should go through `to_bytes()` / validated `*_from_bytes(...)`.
 - `MlKem768Encapsulation` is local opaque state for the caller that performed encapsulation; its
   `to_bytes()` value includes both ciphertext and shared secret, so it is not a ciphertext-only

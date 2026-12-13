@@ -32,8 +32,28 @@ for name in ("blake3", "sha3_256", "sha3_512", "hex", "from_hex"):
     declaration = f"__nebula_crypto_{name}(const {parameter}& "
     if cpp.count(declaration) != 1:
         raise AssertionError(f"missing unique read-only declaration for {name}")
+for name, arity in (
+    ("blake3_derive_key", 2),
+    ("chacha20_poly1305_seal", 4),
+    ("chacha20_poly1305_open", 4),
+    ("ml_kem_768_keypair_public_key", 1),
+    ("ml_kem_768_keypair_secret_key", 1),
+    ("ml_kem_768_encapsulate", 1),
+    ("ml_kem_768_encapsulation_ciphertext", 1),
+    ("ml_kem_768_encapsulation_shared_secret", 1),
+    ("ml_kem_768_decapsulate", 2),
+    ("ml_dsa_65_keypair_public_key", 1),
+    ("ml_dsa_65_keypair_secret_key", 1),
+    ("ml_dsa_65_sign", 2),
+    ("ml_dsa_65_verify", 3),
+):
+    symbol = f" __nebula_crypto_{name}("
+    declarations = [line for line in cpp.splitlines() if not line.startswith(" ") and symbol in line]
+    if len(declarations) != 1 or declarations[0].count("const ") != arity or declarations[0].count("&") != arity:
+        raise AssertionError(f"unexpected read-only declaration for {name}")
 print("hash-abi-ok")
+print("crypto-abi-ok")
 PYTHON
 '''
 expect_rc = 0
-expect_stdout_contains = ["hash-abi-ok"]
+expect_stdout_contains = ["hash-abi-ok", "crypto-abi-ok"]

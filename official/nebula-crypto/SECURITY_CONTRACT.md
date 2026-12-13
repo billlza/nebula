@@ -34,6 +34,9 @@ Current guarantees:
 - Bridge-local secret copies now flow through a package-local `SecretBytesOwner` seam that makes
   secret consumption and export explicit inside the native bridge and zeroizes bridge-owned copies
   on destruction.
+- Synchronous read-only bridge calls borrow inputs only until the call returns.
+  The caller retains ownership. The HMAC adapter wipes its pad, intermediate
+  digests and SHA-256 context on completion or failure.
 - Nebula-side crypto values remain opaque runtime-managed handles rather than caller-constructible
   structs.
 - Secret-bearing values are not automatically stringified or exposed as text by this package.

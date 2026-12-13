@@ -6,10 +6,18 @@ struct ChaCha20Poly1305Key {}
 
 extern fn __nebula_crypto_chacha20_poly1305_key_to_bytes(self: ChaCha20Poly1305Key) -> Bytes
 extern fn __nebula_crypto_chacha20_poly1305_key_from_bytes(bytes: Bytes) -> Result<ChaCha20Poly1305Key, String>
+@param0_noescape
+@param1_noescape
+@param2_noescape
+@param3_noescape
 extern fn __nebula_crypto_chacha20_poly1305_seal(key: ChaCha20Poly1305Key,
                                                  nonce: Bytes,
                                                  aad: Bytes,
                                                  plaintext: Bytes) -> Result<Bytes, String>
+@param0_noescape
+@param1_noescape
+@param2_noescape
+@param3_noescape
 extern fn __nebula_crypto_chacha20_poly1305_open(key: ChaCha20Poly1305Key,
                                                  nonce: Bytes,
                                                  aad: Bytes,

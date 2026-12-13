@@ -1,0 +1,90 @@
+module main
+import crypto::mac
+import crypto::hash
+import std::bytes
+import std::result
+
+fn check_tag(key: String, data: String, expected: String) -> Bool {
+  let bytes = from_string(data)
+  match hmac_sha256_hex(key, bytes) {
+    Ok(tag) => { return tag == expected && to_string(bytes) == data }
+    Err(_) => { return false }
+  }
+}
+
+fn check_zero_bytes() -> Result<Bool, String> {
+  let key = from_hex("6b0062")?
+  let data = from_hex("640061")?
+  if len(key) != 3 || len(data) != 3 { return Ok(false) }
+  return Ok(check_tag(to_string(key), to_string(data),
+                       "a5a57a0a7688275be9abdd34db8e584b258065150f3ee54d623556b91f7a880a"))
+}
+
+fn check_boundaries() -> Bool {
+  if !check_tag("", "",
+                "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad") { return false }
+  if !check_tag("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+                "f5b16bac79b4ee327b2ba9269cf84642669b21bae0941d21f5908d0b9730d4d9") { return false }
+  if !check_tag("kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+                "f519f2f8bd902e1ed9803b60792045d2ea1177333dcc8ea2299c59faee4a329c") { return false }
+  match check_zero_bytes() {
+    Ok(valid) => { if !valid { return false } }
+    Err(_) => { return false }
+  }
+  let block = from_string("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+  let twice = concat(block, block)
+  let encoded = to_string(concat(concat(twice, twice), from_string("aaaaaa")))
+  match from_hex(encoded) {
+    Ok(key) => {
+      return check_tag(to_string(key), "Test Using Larger Than Block-Size Key - Hash Key First",
+                       "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+    }
+    Err(_) => { return false }
+  }
+}
+
+fn main() -> Void {
+  let ok = check_boundaries()
+  let body = from_string("what do ya want for nothing?")
+  let expected = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+  match hmac_sha256_hex("Jefe", body) {
+    Ok(actual) => {
+      if actual != expected {
+        ok = false
+      }
+    }
+    Err(_) => {
+      ok = false
+    }
+  }
+  match verify_hmac_sha256_hex("Jefe", body, expected) {
+    Ok(valid) => {
+      if !valid {
+        ok = false
+      }
+    }
+    Err(_) => {
+      ok = false
+    }
+  }
+  match verify_hmac_sha256_hex("Jefe", body, "00") {
+    Ok(valid) => {
+      if valid {
+        ok = false
+      }
+    }
+    Err(_) => {
+      ok = false
+    }
+  }
+  let same_length = "0bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+  match verify_hmac_sha256_hex("Jefe", body, same_length) {
+    Ok(valid) => { if valid { ok = false } }
+    Err(_) => { ok = false }
+  }
+  if ok {
+    print("crypto-hmac-ok")
+  } else {
+    print("crypto-hmac-bad")
+  }
+}

@@ -384,11 +384,9 @@ static std::string cpp_param_decl(const Function& fn, const Param& p, const deta
   return cpp_decl(p.ty, p.name, false);
 }
 
-static std::string cpp_extern_param_decl(const Function& fn, const Param& p) {
+static std::string cpp_extern_param_decl(const Param& p, bool readonly) {
   if (p.is_ref) return cpp_decl(p.ty, p.name, true);
-  if (detail::extern_uses_hosted_const_ref_contract(fn) && is_string_or_aggregate(p.ty)) {
-    return "const " + cpp_type(p.ty) + "& " + p.name;
-  }
+  if (readonly && is_string_or_aggregate(p.ty)) return "const " + cpp_type(p.ty) + "& " + p.name;
   return cpp_decl(p.ty, p.name, false);
 }
 
@@ -1920,10 +1918,11 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
   const auto& symbol = function_symbols.at(nebula::nir::function_identity(fn));
   const auto& name = symbol.name;
   if (fn.is_extern) {
+    const bool readonly = detail::extern_uses_hosted_const_ref_contract(fn);
     std::string decl = cpp_type(fn.ret) + " " + name + "(";
     for (std::size_t i = 0; i < fn.params.size(); ++i) {
       if (i) decl += ", ";
-      decl += cpp_extern_param_decl(fn, fn.params[i]);
+      decl += cpp_extern_param_decl(fn.params[i], readonly);
     }
     declarations.line(decl + ");");
     return;

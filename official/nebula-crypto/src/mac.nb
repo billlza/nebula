@@ -2,7 +2,11 @@ module mac
 import std::bytes
 import std::result
 
+@param0_noescape
+@param1_noescape
 extern fn __nebula_crypto_hmac_sha256_hex(key: String, data: Bytes) -> Result<String, String>
+@param0_noescape
+@param1_noescape
 extern fn __nebula_crypto_constant_time_equal_text(lhs: String, rhs: String) -> Bool
 
 fn hmac_sha256_hex(key: String, data: Bytes) -> Result<String, String> {

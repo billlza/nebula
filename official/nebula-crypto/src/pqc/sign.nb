@@ -13,7 +13,9 @@ struct MlDsa65Signature {}
 extern fn __nebula_crypto_ml_dsa_65_keypair() -> Result<MlDsa65KeyPair, String>
 extern fn __nebula_crypto_ml_dsa_65_keypair_to_bytes(self: MlDsa65KeyPair) -> Bytes
 extern fn __nebula_crypto_ml_dsa_65_keypair_from_bytes(bytes: Bytes) -> Result<MlDsa65KeyPair, String>
+@param0_noescape
 extern fn __nebula_crypto_ml_dsa_65_keypair_public_key(self: MlDsa65KeyPair) -> MlDsa65PublicKey
+@param0_noescape
 extern fn __nebula_crypto_ml_dsa_65_keypair_secret_key(self: MlDsa65KeyPair) -> MlDsa65SecretKey
 
 extern fn __nebula_crypto_ml_dsa_65_public_key_to_bytes(self: MlDsa65PublicKey) -> Bytes
@@ -25,7 +27,12 @@ extern fn __nebula_crypto_ml_dsa_65_secret_key_from_bytes(bytes: Bytes) -> Resul
 extern fn __nebula_crypto_ml_dsa_65_signature_to_bytes(self: MlDsa65Signature) -> Bytes
 extern fn __nebula_crypto_ml_dsa_65_signature_from_bytes(bytes: Bytes) -> Result<MlDsa65Signature, String>
 
+@param0_noescape
+@param1_noescape
 extern fn __nebula_crypto_ml_dsa_65_sign(secret_key: MlDsa65SecretKey, message: Bytes) -> Result<MlDsa65Signature, String>
+@param0_noescape
+@param1_noescape
+@param2_noescape
 extern fn __nebula_crypto_ml_dsa_65_verify(public_key: MlDsa65PublicKey, message: Bytes, signature: MlDsa65Signature) -> Bool
 
 fn ml_dsa_65_keypair() -> Result<MlDsa65KeyPair, String> {

@@ -151,6 +151,44 @@ bool check_hash_parameter_abi() {
   return declares("nebula::rt::Bytes");
 }
 
+bool check_crypto_parameter_abi() {
+  Program program;
+  auto& fn = std::get<Function>(program.items.emplace_back().node);
+  fn.is_extern = true;
+  fn.name = "__nebula_crypto_ml_dsa_65_verify";
+  fn.qualified_name = {"nebula-crypto", "pqc.sign", fn.name};
+  fn.ret = Ty::Bool();
+  const auto type = [](const char* package, const char* module, const char* name) {
+    auto result = Ty::Struct(name);
+    result.qualified_name = nebula::frontend::QualifiedName{package, module, name};
+    return result;
+  };
+  fn.params.push_back({{}, 1, false, "key", type("nebula-crypto", "pqc.sign", "MlDsa65PublicKey")});
+  fn.params.push_back({{}, 2, false, "message", type("std", "bytes", "Bytes")});
+  fn.params.push_back({{}, 3, false, "signature", type("nebula-crypto", "pqc.sign", "MlDsa65Signature")});
+  const auto emits = [&](bool borrow) {
+    const std::string arg = borrow ? "const nebula::rt::Bytes& " : "nebula::rt::Bytes ";
+    const std::string expected = fn.name + "(" + arg + "key, " + arg + "message, " + arg + "signature);";
+    return nebula::codegen::emit_cpp23(program, {}).find(expected) != std::string::npos;
+  };
+  if (!emits(false)) return false;
+  fn.annotations = {"param0_noescape", "param1_noescape"};
+  if (!emits(false)) return false;
+  fn.annotations.emplace_back("param2_noescape");
+  if (!emits(true)) return false;
+  for (const auto* conflict : {"returns_param1", "param0_may_escape", "param3_noescape"}) {
+    fn.annotations.emplace_back(conflict);
+    if (!emits(false)) return false;
+    fn.annotations.pop_back();
+  }
+  fn.params.back().ty = type("nebula-crypto", "pqc.sign", "MlDsa65PublicKey");
+  if (!emits(false)) return false;
+  fn.params.pop_back();
+  fn.annotations.pop_back();
+  const auto code = nebula::codegen::emit_cpp23(program, {});
+  return code.find(fn.name + "(nebula::rt::Bytes key, nebula::rt::Bytes message);") != std::string::npos;
+}
+
 } // namespace
 
 int main() {
@@ -160,6 +198,10 @@ int main() {
   }
   if (!check_response_fields()) {
     std::cerr << "unexpected response field projection\n";
+    return EXIT_FAILURE;
+  }
+  if (!check_crypto_parameter_abi()) {
+    std::cerr << "unexpected multi-argument crypto parameter ABI\n";
     return EXIT_FAILURE;
   }
   if (!check_hash_parameter_abi()) {

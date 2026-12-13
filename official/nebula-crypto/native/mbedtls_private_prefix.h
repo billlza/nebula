@@ -2,7 +2,7 @@
 #define NEBULA_CRYPTO_MBEDTLS_PRIVATE_PREFIX_H
 
 /*
- * nebula-crypto vendors a tiny mbedTLS AEAD slice. Prefix its exported C
+ * nebula-crypto vendors a small set of Mbed TLS drivers. Prefix its exported C
  * symbols so applications can link nebula-crypto and nebula-tls together.
  */
 #define mbedtls_platform_zeroize nebula_crypto_mbedtls_platform_zeroize
@@ -15,6 +15,15 @@
 #define mbedtls_ct_memcpy_if nebula_crypto_mbedtls_ct_memcpy_if
 #define mbedtls_ct_memcpy_offset nebula_crypto_mbedtls_ct_memcpy_offset
 #define mbedtls_ct_zeroize_if nebula_crypto_mbedtls_ct_zeroize_if
+
+#define mbedtls_sha256 nebula_crypto_mbedtls_sha256
+#define mbedtls_sha256_init nebula_crypto_mbedtls_sha256_init
+#define mbedtls_sha256_free nebula_crypto_mbedtls_sha256_free
+#define mbedtls_sha256_clone nebula_crypto_mbedtls_sha256_clone
+#define mbedtls_sha256_starts nebula_crypto_mbedtls_sha256_starts
+#define mbedtls_sha256_update nebula_crypto_mbedtls_sha256_update
+#define mbedtls_sha256_finish nebula_crypto_mbedtls_sha256_finish
+#define mbedtls_sha256_self_test nebula_crypto_mbedtls_sha256_self_test
 
 #define mbedtls_chacha20_init nebula_crypto_mbedtls_chacha20_init
 #define mbedtls_chacha20_free nebula_crypto_mbedtls_chacha20_free

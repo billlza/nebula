@@ -118,7 +118,7 @@
     },
     {
       "path": "codegen/cpp_backend.cpp",
-      "maximum_logical_lines": 2243
+      "maximum_logical_lines": 2242
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
@@ -254,7 +254,7 @@
     },
     {
       "path": "official/nebula-crypto/native/bridge.cpp",
-      "maximum_logical_lines": 752
+      "maximum_logical_lines": 706
     },
     {
       "path": "official/nebula-db-postgres/native/bridge.cpp",

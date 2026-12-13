@@ -51,6 +51,11 @@ sets in `native/include/mlkem_native_config.h` and
 `native/include/mldsa_native_config.h`. Compile-time checks keep the public
 key, secret key, shared secret, ciphertext and signature sizes in sync.
 
+The SHA-3 translation unit includes the selected plain 64-bit XKCP
+implementation header so liboqs can use its full-block absorb loop.
+The wrapper reconciles the two names liboqs 0.17.0 uses for the dispatch
+pointer in this build. The upstream source files remain byte-for-byte intact.
+
 The native bridge and the liboqs adapter share
 `native/include/nebula_crypto_system_random.h`. It uses `arc4random_buf` on
 macOS, `getrandom` on Linux and the system-preferred `BCryptGenRandom` provider
@@ -61,7 +66,7 @@ failure. Windows aligned allocations use the matching CRT deallocator.
 The `notices/` directory preserves the notices for the previous liboqs 0.13.0
 algorithm sources. The current providers carry their own SPDX declarations.
 
-## ChaCha20-Poly1305
+## ChaCha20-Poly1305 and SHA-256
 
 This package uses the built-in TF-PSA-Crypto 1.3.0 driver from
 [Mbed TLS 4.3.0](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.3.0)
@@ -70,8 +75,12 @@ at commit `eafb4a72592addfd5ba1326caad2f3e9adef49ad`. The release archive
 `1c87cba094cb40f097ebe0eba440a74939b71dab4e1d0d566bc90749ff381d18`.
 The license is `Apache-2.0 OR GPL-2.0-or-later` in `native/vendor/mbedtls/LICENSE`.
 
-The subset contains ChaCha20, Poly1305, their authenticated-encryption driver
-and required platform and constant-time helpers. The private prefixed symbols
-are confined to `native/mbedtls_private_chachapoly.c`. The C++ bridge uses
-`native/mbedtls_private_chachapoly.h`. This keeps the package independent of
-`nebula-tls` and allows both packages to link into one executable.
+The subset contains ChaCha20, Poly1305, their authenticated-encryption driver,
+SHA-256, and the required platform and constant-time helpers. The SHA-256
+header and implementation are unmodified copies of
+`tf-psa-crypto/drivers/builtin/include/mbedtls/private/sha256.h` and
+`tf-psa-crypto/drivers/builtin/src/sha256.c` in the release archive.
+The adapters in `native/mbedtls_private_chachapoly.c` and
+`native/mbedtls_private_sha256.c` prefix the exported driver symbols so the
+package can link with `nebula-tls` or run independently. The SHA-256 driver
+uses ARM instructions when the compilation target guarantees those instructions.

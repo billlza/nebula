@@ -3,6 +3,7 @@ import std::bytes
 import std::http
 import std::http_json
 import std::json
+import std::result
 
 fn owned_result(body: String) -> Response {
   let reply = ok_text(body)
@@ -17,17 +18,17 @@ fn status_of(reply: Response) -> Int {
   return reply.status
 }
 
-fn mark(ref calls: Int) -> String {
+fn mark(ref calls: Int, value: String) -> String {
   calls = calls + 1
-  return "before\x00after"
+  return value
 }
 
-fn projected_text() -> Int {
+fn projected_text(value: String) -> Int {
   let calls = 0
-  let local = ok_text(mark(calls))
+  let local = ok_text(mark(calls, value))
   if calls != 1 || local.status != 200 { return 1 }
   if local.content_type != "text/plain; charset=utf-8" { return 2 }
-  if to_string(local.body) != "before\x00after" { return 3 }
+  if len(local.body) != 12 || to_string(local.body) != value { return 3 }
 
   let copy = local.content_type
   copy = "rewritten"
@@ -80,9 +81,17 @@ fn projected_json() -> Int {
   return 0
 }
 
+fn binary_text() -> Result<Int, String> {
+  let quoted = parse("\"before\\u0000after\"")?
+  let decoded = as_string(quoted)?
+  return Ok(projected_text(decoded))
+}
+
 fn main() -> Int {
-  let projected = projected_text()
-  if projected != 0 { return projected }
+  match binary_text() {
+    Ok(projected) => { if projected != 0 { return projected } }
+    Err(message) => { print(message) return 16 }
+  }
   let statuses = text_statuses()
   if statuses != 0 { return statuses }
   let owning = owning_values()

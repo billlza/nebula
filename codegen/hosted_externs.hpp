@@ -1,37 +1,95 @@
 #pragma once
 
+#include "frontend/external_contract.hpp"
 #include "nir/ir.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
+#include <iterator>
 #include <string_view>
 #include <unordered_set>
 
 namespace nebula::codegen::detail {
 
-// Only the registered bridge functions promise read-only access. Their
-// noescape annotation distinguishes new packages with both ABI overloads
-// from older C++ adapters that export only the by-value signature.
-inline bool uses_readonly_hash_bridge(const nir::Function& fn) {
+// A noescape annotation alone says nothing about which C++ ABI a package
+// exports. Require the exact registered declaration and a read-only contract
+// on every aggregate input. Earlier packages retain their by-value calls.
+inline bool uses_readonly_crypto_bridge(const nir::Function& fn) {
   const auto& name = fn.qualified_name;
-  if (name.package_name != "nebula-crypto" || name.module_name != "hash" ||
-      name.local_name != fn.name || fn.params.size() != 1 || fn.params.front().is_ref ||
-      std::find(fn.annotations.begin(), fn.annotations.end(), "param0_noescape") == fn.annotations.end()) {
+  if (name.package_name != "nebula-crypto" || name.local_name != fn.name ||
+      !fn.type_params.empty() || fn.params.empty() || fn.annotations.empty()) {
     return false;
   }
-  const auto& input = fn.params.front().ty;
-  if (fn.name == "__nebula_crypto_from_hex") return input.kind == frontend::Ty::Kind::String;
-  if (fn.name != "__nebula_crypto_hex" && fn.name != "__nebula_crypto_blake3" &&
-      fn.name != "__nebula_crypto_sha3_256" && fn.name != "__nebula_crypto_sha3_512") {
+
+  struct Signature {
+    std::string_view module;
+    std::string_view symbol;
+    std::array<std::string_view, 4> inputs;
+  };
+  static constexpr Signature signatures[] = {
+      {"hash", "__nebula_crypto_blake3", {"Bytes"}},
+      {"hash", "__nebula_crypto_sha3_256", {"Bytes"}},
+      {"hash", "__nebula_crypto_sha3_512", {"Bytes"}},
+      {"hash", "__nebula_crypto_hex", {"Bytes"}},
+      {"hash", "__nebula_crypto_from_hex", {"String"}},
+      {"kdf", "__nebula_crypto_blake3_derive_key", {"String", "Bytes", "Int"}},
+      {"mac", "__nebula_crypto_hmac_sha256_hex", {"String", "Bytes"}},
+      {"mac", "__nebula_crypto_constant_time_equal_text", {"String", "String"}},
+      {"aead", "__nebula_crypto_chacha20_poly1305_seal", {"ChaCha20Poly1305Key", "Bytes", "Bytes", "Bytes"}},
+      {"aead", "__nebula_crypto_chacha20_poly1305_open", {"ChaCha20Poly1305Key", "Bytes", "Bytes", "Bytes"}},
+      {"pqc.kem", "__nebula_crypto_ml_kem_768_keypair_public_key", {"MlKem768KeyPair"}},
+      {"pqc.kem", "__nebula_crypto_ml_kem_768_keypair_secret_key", {"MlKem768KeyPair"}},
+      {"pqc.kem", "__nebula_crypto_ml_kem_768_encapsulate", {"MlKem768PublicKey"}},
+      {"pqc.kem", "__nebula_crypto_ml_kem_768_encapsulation_ciphertext", {"MlKem768Encapsulation"}},
+      {"pqc.kem", "__nebula_crypto_ml_kem_768_encapsulation_shared_secret", {"MlKem768Encapsulation"}},
+      {"pqc.kem", "__nebula_crypto_ml_kem_768_decapsulate", {"MlKem768SecretKey", "MlKem768Ciphertext"}},
+      {"pqc.sign", "__nebula_crypto_ml_dsa_65_keypair_public_key", {"MlDsa65KeyPair"}},
+      {"pqc.sign", "__nebula_crypto_ml_dsa_65_keypair_secret_key", {"MlDsa65KeyPair"}},
+      {"pqc.sign", "__nebula_crypto_ml_dsa_65_sign", {"MlDsa65SecretKey", "Bytes"}},
+      {"pqc.sign", "__nebula_crypto_ml_dsa_65_verify", {"MlDsa65PublicKey", "Bytes", "MlDsa65Signature"}},
+  };
+  const auto* signature = std::ranges::find_if(signatures, [&](const Signature& item) {
+    return name.module_name == item.module && fn.name == item.symbol;
+  });
+  if (signature == std::end(signatures)) return false;
+  const auto& inputs = signature->inputs;
+  if (fn.params.size() > inputs.size() ||
+      (fn.params.size() < inputs.size() && !inputs[fn.params.size()].empty())) {
     return false;
   }
-  const auto& type = input.qualified_name;
-  return input.kind == frontend::Ty::Kind::Struct && type && type->package_name == "std" &&
-         type->module_name == "bytes" && type->local_name == "Bytes";
+
+  const auto contract = frontend::parse_external_escape_contract(fn.annotations, fn.params.size());
+  if (!contract.errors.empty()) return false;
+  using Kind = frontend::Ty::Kind;
+  for (std::size_t i = 0; i < fn.params.size(); ++i) {
+    const auto& param = fn.params[i];
+    const auto expected = inputs[i];
+    if (param.is_ref || expected.empty() || !param.ty.type_args.empty()) return false;
+    if (expected == "Int") {
+      if (param.ty.kind != Kind::Int) return false;
+      continue;
+    }
+    if (contract.param_states[i] != frontend::ExternalEscapeState::NoEscape ||
+        contract.return_depends_on_param[i]) return false;
+    if (expected == "String") {
+      if (param.ty.kind != Kind::String) return false;
+      continue;
+    }
+    const auto& type = param.ty.qualified_name;
+    if (param.ty.kind != Kind::Struct || !type || type->local_name != expected) return false;
+    if (expected == "Bytes") {
+      if (type->package_name != "std" || type->module_name != "bytes") return false;
+    } else if (type->package_name != name.package_name || type->module_name != name.module_name) {
+      return false;
+    }
+  }
+  return true;
 }
 
 inline bool extern_uses_hosted_const_ref_contract(const nir::Function& fn) {
   if (!fn.is_extern || fn.is_async) return false;
-  if (uses_readonly_hash_bridge(fn)) return true;
+  if (uses_readonly_crypto_bridge(fn)) return true;
   // Only exact native-hosted preview surfaces that opt into the C++ const-ref ABI belong here.
   // Runtime std externs keep their by-value wrapper signatures unless their definitions move too.
   static const std::unordered_set<std::string_view> kConstRefExterns = {

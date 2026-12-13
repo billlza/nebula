@@ -6,6 +6,7 @@
 
 #include "blake3.h"
 #include "mbedtls_private_chachapoly.h"
+#include "mbedtls_private_sha256.h"
 
 #include <array>
 #include <cstdint>
@@ -219,158 +220,34 @@ RtResult<RtBytes> blake3_derive_key_result(std::string_view context,
   }
 }
 
-constexpr std::array<std::uint32_t, 64> kSha256RoundConstants = {
-    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U,
-    0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
-    0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U,
-    0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
-    0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
-    0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
-    0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U, 0xa2bfe8a1U, 0xa81a664bU,
-    0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
-    0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU,
-    0x5b9cca4fU, 0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
-    0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
-
-std::uint32_t sha256_rotr(std::uint32_t value, int bits) {
-  return (value >> bits) | (value << (32 - bits));
-}
-
-std::uint32_t sha256_load_be32(const unsigned char* data) {
-  return (static_cast<std::uint32_t>(data[0]) << 24) |
-         (static_cast<std::uint32_t>(data[1]) << 16) |
-         (static_cast<std::uint32_t>(data[2]) << 8) |
-         static_cast<std::uint32_t>(data[3]);
-}
-
-void sha256_store_be32(std::uint32_t value, unsigned char* out) {
-  out[0] = static_cast<unsigned char>((value >> 24) & 0xffU);
-  out[1] = static_cast<unsigned char>((value >> 16) & 0xffU);
-  out[2] = static_cast<unsigned char>((value >> 8) & 0xffU);
-  out[3] = static_cast<unsigned char>(value & 0xffU);
-}
-
-void sha256_store_be64(std::uint64_t value, unsigned char* out) {
-  for (int i = 7; i >= 0; --i) {
-    out[7 - i] = static_cast<unsigned char>((value >> (i * 8)) & 0xffU);
-  }
-}
-
-void sha256_process_block(const unsigned char* block, std::array<std::uint32_t, 8>& state) {
-  std::array<std::uint32_t, 64> words = {};
-  for (std::size_t i = 0; i < 16; ++i) {
-    words[i] = sha256_load_be32(block + (i * 4));
-  }
-  for (std::size_t i = 16; i < words.size(); ++i) {
-    const std::uint32_t s0 = sha256_rotr(words[i - 15], 7) ^
-                             sha256_rotr(words[i - 15], 18) ^
-                             (words[i - 15] >> 3);
-    const std::uint32_t s1 = sha256_rotr(words[i - 2], 17) ^
-                             sha256_rotr(words[i - 2], 19) ^
-                             (words[i - 2] >> 10);
-    words[i] = words[i - 16] + s0 + words[i - 7] + s1;
-  }
-
-  std::uint32_t a = state[0];
-  std::uint32_t b = state[1];
-  std::uint32_t c = state[2];
-  std::uint32_t d = state[3];
-  std::uint32_t e = state[4];
-  std::uint32_t f = state[5];
-  std::uint32_t g = state[6];
-  std::uint32_t h = state[7];
-
-  for (std::size_t i = 0; i < words.size(); ++i) {
-    const std::uint32_t sum1 = sha256_rotr(e, 6) ^ sha256_rotr(e, 11) ^ sha256_rotr(e, 25);
-    const std::uint32_t ch = (e & f) ^ ((~e) & g);
-    const std::uint32_t temp1 = h + sum1 + ch + kSha256RoundConstants[i] + words[i];
-    const std::uint32_t sum0 = sha256_rotr(a, 2) ^ sha256_rotr(a, 13) ^ sha256_rotr(a, 22);
-    const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-    const std::uint32_t temp2 = sum0 + maj;
-
-    h = g;
-    g = f;
-    f = e;
-    e = d + temp1;
-    d = c;
-    c = b;
-    b = a;
-    a = temp1 + temp2;
-  }
-
-  state[0] += a;
-  state[1] += b;
-  state[2] += c;
-  state[3] += d;
-  state[4] += e;
-  state[5] += f;
-  state[6] += g;
-  state[7] += h;
-}
-
-std::array<unsigned char, 32> sha256_digest(std::string_view data) {
-  std::array<std::uint32_t, 8> state = {0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
-                                        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
-
-  std::size_t offset = 0;
-  while (offset + 64 <= data.size()) {
-    sha256_process_block(reinterpret_cast<const unsigned char*>(data.data() + offset), state);
-    offset += 64;
-  }
-
-  std::array<unsigned char, 128> tail = {};
-  const std::size_t remaining = data.size() - offset;
-  if (remaining > 0) {
-    std::memcpy(tail.data(), data.data() + offset, remaining);
-  }
-  tail[remaining] = 0x80U;
-  const std::uint64_t bit_len = static_cast<std::uint64_t>(data.size()) * 8U;
-  const std::size_t length_offset = remaining >= 56 ? 120 : 56;
-  sha256_store_be64(bit_len, tail.data() + length_offset);
-  sha256_process_block(tail.data(), state);
-  if (remaining >= 56) {
-    sha256_process_block(tail.data() + 64, state);
-  }
-
-  std::array<unsigned char, 32> out = {};
-  for (std::size_t i = 0; i < state.size(); ++i) {
-    sha256_store_be32(state[i], out.data() + (i * 4));
-  }
-  return out;
-}
-
 RtResult<std::string> hmac_sha256_hex_result(std::string_view key, const RtBytes& data) {
   try {
-    ZeroizingArray<64> key_block;
-    if (key.size() > key_block.size()) {
-      ZeroizingArray<32> hashed_key;
-      hashed_key.bytes = sha256_digest(key);
-      std::memcpy(key_block.data(), hashed_key.data(), hashed_key.size());
+    // RFC 2104. Stream the message separately from the fixed-size pads.
+    ZeroizingArray<64> pad;
+    if (key.size() > pad.size()) {
+      if (nebula_crypto_sha256_parts(reinterpret_cast<const std::uint8_t*>(key.data()),
+                                     key.size(), nullptr, 0, pad.data()) != 0) {
+        return make_err<std::string>("hmac_sha256 key digest failed");
+      }
     } else if (!key.empty()) {
-      std::memcpy(key_block.data(), key.data(), key.size());
+      std::memcpy(pad.data(), key.data(), key.size());
     }
 
-    std::string inner;
-    StringZeroizer inner_zeroizer(inner);
-    inner.reserve(key_block.size() + data.data.size());
-    for (unsigned char byte : key_block.bytes) {
-      inner.push_back(static_cast<char>(byte ^ 0x36U));
+    for (auto& byte : pad.bytes) byte ^= 0x36U;
+    ZeroizingArray<32> inner;
+    if (nebula_crypto_sha256_parts(pad.data(), pad.size(),
+                                   reinterpret_cast<const std::uint8_t*>(data.data.data()),
+                                   data.data.size(), inner.data()) != 0) {
+      return make_err<std::string>("hmac_sha256 inner digest failed");
     }
-    inner.append(data.data);
-    ZeroizingArray<32> inner_digest;
-    inner_digest.bytes = sha256_digest(inner);
 
-    std::string outer;
-    StringZeroizer outer_zeroizer(outer);
-    outer.reserve(key_block.size() + inner_digest.size());
-    for (unsigned char byte : key_block.bytes) {
-      outer.push_back(static_cast<char>(byte ^ 0x5cU));
-    }
-    outer.append(reinterpret_cast<const char*>(inner_digest.data()), inner_digest.size());
+    for (auto& byte : pad.bytes) byte ^= 0x36U ^ 0x5cU;
     ZeroizingArray<32> digest;
-    digest.bytes = sha256_digest(outer);
-    std::string hex = bytes_to_hex_view(digest.data(), digest.size());
-    return make_ok(std::move(hex));
+    if (nebula_crypto_sha256_parts(pad.data(), pad.size(), inner.data(), inner.size(),
+                                   digest.data()) != 0) {
+      return make_err<std::string>("hmac_sha256 outer digest failed");
+    }
+    return make_ok(bytes_to_hex_view(digest.data(), digest.size()));
   } catch (const std::exception& ex) {
     return make_err<std::string>("hmac_sha256 allocation failed: " + std::string(ex.what()));
   }
@@ -624,6 +501,16 @@ RtResult<RtBytes> ml_dsa_sign_result(const RtBytes& secret_key_bytes, const RtBy
   return sig;
 }
 
+bool ml_dsa_verify(const RtBytes& public_key, const RtBytes& message, const RtBytes& signature) {
+  require_exact_bytes_or_panic(public_key, NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES, "MlDsa65PublicKey");
+  require_exact_bytes_or_panic(signature, NEBULA_CRYPTO_ML_DSA_65_SIGNATURE_BYTES, "MlDsa65Signature");
+  return nebula_crypto_ml_dsa_65_verify(reinterpret_cast<const std::uint8_t*>(message.data.data()),
+                                        message.data.size(),
+                                        reinterpret_cast<const std::uint8_t*>(signature.data.data()),
+                                        signature.data.size(),
+                                        reinterpret_cast<const std::uint8_t*>(public_key.data.data())) == 0;
+}
+
 } // namespace
 
 // Keep the original overloads linkable by existing generated C++.
@@ -644,14 +531,31 @@ RtResult<RtBytes> __nebula_crypto_random_bytes(std::int64_t len) {
 }
 
 RtResult<RtBytes> __nebula_crypto_blake3_derive_key(std::string context, RtBytes material, std::int64_t out_len) {
+  StringZeroizer wipe_material(material.data);
+  return blake3_derive_key_result(context, material, out_len);
+}
+
+RtResult<RtBytes> __nebula_crypto_blake3_derive_key(const std::string& context, const RtBytes& material, std::int64_t out_len) {
   return blake3_derive_key_result(context, material, out_len);
 }
 
 RtResult<std::string> __nebula_crypto_hmac_sha256_hex(std::string key, RtBytes data) {
+  StringZeroizer wipe_key(key);
+  StringZeroizer wipe_data(data.data);
+  return hmac_sha256_hex_result(key, data);
+}
+
+RtResult<std::string> __nebula_crypto_hmac_sha256_hex(const std::string& key, const RtBytes& data) {
   return hmac_sha256_hex_result(key, data);
 }
 
 bool __nebula_crypto_constant_time_equal_text(std::string lhs, std::string rhs) {
+  StringZeroizer wipe_lhs(lhs);
+  StringZeroizer wipe_rhs(rhs);
+  return constant_time_text_equal(lhs, rhs);
+}
+
+bool __nebula_crypto_constant_time_equal_text(const std::string& lhs, const std::string& rhs) {
   return constant_time_text_equal(lhs, rhs);
 }
 
@@ -669,6 +573,12 @@ RtResult<RtBytes> __nebula_crypto_chacha20_poly1305_seal(RtBytes key,
                                                           RtBytes nonce,
                                                           RtBytes aad,
                                                           RtBytes plaintext) {
+  StringZeroizer wipe_key(key.data);
+  StringZeroizer wipe_plaintext(plaintext.data);
+  return chacha20_poly1305_seal_result(key, nonce, aad, plaintext);
+}
+
+RtResult<RtBytes> __nebula_crypto_chacha20_poly1305_seal(const RtBytes& key, const RtBytes& nonce, const RtBytes& aad, const RtBytes& plaintext) {
   return chacha20_poly1305_seal_result(key, nonce, aad, plaintext);
 }
 
@@ -676,6 +586,11 @@ RtResult<RtBytes> __nebula_crypto_chacha20_poly1305_open(RtBytes key,
                                                           RtBytes nonce,
                                                           RtBytes aad,
                                                           RtBytes ciphertext) {
+  StringZeroizer wipe_key(key.data);
+  return chacha20_poly1305_open_result(key, nonce, aad, ciphertext);
+}
+
+RtResult<RtBytes> __nebula_crypto_chacha20_poly1305_open(const RtBytes& key, const RtBytes& nonce, const RtBytes& aad, const RtBytes& ciphertext) {
   return chacha20_poly1305_open_result(key, nonce, aad, ciphertext);
 }
 
@@ -698,10 +613,20 @@ RtResult<RtBytes> __nebula_crypto_ml_kem_768_keypair_from_bytes(RtBytes bytes) {
 }
 
 RtBytes __nebula_crypto_ml_kem_768_keypair_public_key(RtBytes self) {
+  StringZeroizer wipe_self(self.data);
+  return ml_kem_keypair_public_key_or_panic(self);
+}
+
+RtBytes __nebula_crypto_ml_kem_768_keypair_public_key(const RtBytes& self) {
   return ml_kem_keypair_public_key_or_panic(self);
 }
 
 RtBytes __nebula_crypto_ml_kem_768_keypair_secret_key(RtBytes self) {
+  StringZeroizer wipe_self(self.data);
+  return ml_kem_keypair_secret_key_or_panic(self);
+}
+
+RtBytes __nebula_crypto_ml_kem_768_keypair_secret_key(const RtBytes& self) {
   return ml_kem_keypair_secret_key_or_panic(self);
 }
 
@@ -757,6 +682,10 @@ RtResult<RtBytes> __nebula_crypto_ml_kem_768_encapsulate(RtBytes public_key) {
   return ml_kem_encapsulate_result(public_key);
 }
 
+RtResult<RtBytes> __nebula_crypto_ml_kem_768_encapsulate(const RtBytes& public_key) {
+  return ml_kem_encapsulate_result(public_key);
+}
+
 RtBytes __nebula_crypto_ml_kem_768_encapsulation_to_bytes(RtBytes self) {
   return export_secret_bytes_or_panic(
       std::move(self),
@@ -772,14 +701,29 @@ RtResult<RtBytes> __nebula_crypto_ml_kem_768_encapsulation_from_bytes(RtBytes by
 }
 
 RtBytes __nebula_crypto_ml_kem_768_encapsulation_ciphertext(RtBytes self) {
+  StringZeroizer wipe_self(self.data);
+  return ml_kem_encapsulation_ciphertext_or_panic(self);
+}
+
+RtBytes __nebula_crypto_ml_kem_768_encapsulation_ciphertext(const RtBytes& self) {
   return ml_kem_encapsulation_ciphertext_or_panic(self);
 }
 
 RtBytes __nebula_crypto_ml_kem_768_encapsulation_shared_secret(RtBytes self) {
+  StringZeroizer wipe_self(self.data);
+  return ml_kem_encapsulation_shared_secret_or_panic(self);
+}
+
+RtBytes __nebula_crypto_ml_kem_768_encapsulation_shared_secret(const RtBytes& self) {
   return ml_kem_encapsulation_shared_secret_or_panic(self);
 }
 
 RtResult<RtBytes> __nebula_crypto_ml_kem_768_decapsulate(RtBytes secret_key, RtBytes ciphertext) {
+  StringZeroizer wipe_secret_key(secret_key.data);
+  return ml_kem_decapsulate_result(secret_key, ciphertext);
+}
+
+RtResult<RtBytes> __nebula_crypto_ml_kem_768_decapsulate(const RtBytes& secret_key, const RtBytes& ciphertext) {
   return ml_kem_decapsulate_result(secret_key, ciphertext);
 }
 
@@ -802,10 +746,20 @@ RtResult<RtBytes> __nebula_crypto_ml_dsa_65_keypair_from_bytes(RtBytes bytes) {
 }
 
 RtBytes __nebula_crypto_ml_dsa_65_keypair_public_key(RtBytes self) {
+  StringZeroizer wipe_self(self.data);
+  return ml_dsa_keypair_public_key_or_panic(self);
+}
+
+RtBytes __nebula_crypto_ml_dsa_65_keypair_public_key(const RtBytes& self) {
   return ml_dsa_keypair_public_key_or_panic(self);
 }
 
 RtBytes __nebula_crypto_ml_dsa_65_keypair_secret_key(RtBytes self) {
+  StringZeroizer wipe_self(self.data);
+  return ml_dsa_keypair_secret_key_or_panic(self);
+}
+
+RtBytes __nebula_crypto_ml_dsa_65_keypair_secret_key(const RtBytes& self) {
   return ml_dsa_keypair_secret_key_or_panic(self);
 }
 
@@ -840,15 +794,18 @@ RtResult<RtBytes> __nebula_crypto_ml_dsa_65_signature_from_bytes(RtBytes bytes) 
 }
 
 RtResult<RtBytes> __nebula_crypto_ml_dsa_65_sign(RtBytes secret_key, RtBytes message) {
+  StringZeroizer wipe_secret_key(secret_key.data);
+  return ml_dsa_sign_result(secret_key, message);
+}
+
+RtResult<RtBytes> __nebula_crypto_ml_dsa_65_sign(const RtBytes& secret_key, const RtBytes& message) {
   return ml_dsa_sign_result(secret_key, message);
 }
 
 bool __nebula_crypto_ml_dsa_65_verify(RtBytes public_key, RtBytes message, RtBytes signature) {
-  require_exact_bytes_or_panic(public_key, NEBULA_CRYPTO_ML_DSA_65_PUBLIC_KEY_BYTES, "MlDsa65PublicKey");
-  require_exact_bytes_or_panic(signature, NEBULA_CRYPTO_ML_DSA_65_SIGNATURE_BYTES, "MlDsa65Signature");
-  return nebula_crypto_ml_dsa_65_verify(reinterpret_cast<const std::uint8_t*>(message.data.data()),
-                                        message.data.size(),
-                                        reinterpret_cast<const std::uint8_t*>(signature.data.data()),
-                                        signature.data.size(),
-                                        reinterpret_cast<const std::uint8_t*>(public_key.data.data())) == 0;
+  return ml_dsa_verify(public_key, message, signature);
+}
+
+bool __nebula_crypto_ml_dsa_65_verify(const RtBytes& public_key, const RtBytes& message, const RtBytes& signature) {
+  return ml_dsa_verify(public_key, message, signature);
 }
