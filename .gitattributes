@@ -3,3 +3,7 @@
 # platform. Disable end-of-line conversion so Windows checkouts (autocrlf)
 # do not rewrite LF->CRLF and change the digest.
 *.pem -text
+
+# Both app bundles verify the exact update manifest bytes before staging.
+examples/thin_host_gui_host_shell/deploy/update/manifest.preview.json -text
+examples/thin_host_media_player/deploy/update/manifest.preview.json -text
