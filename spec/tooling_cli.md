@@ -67,6 +67,14 @@ Nebula CLI is defined by three orthogonal axes:
   `RequestFailed` (`-32803`) with its original ID and the source error. The server
   keeps the current text for the next incremental edit. Diagnostic-based actions
   can still run without a complete token stream.
+  Reference queries honor `context.includeDeclaration` and keep local bindings in
+  their owning function. References and renames cover the loaded sources and
+  their open callers. Renaming `p.len()` to `size` also changes `Point_len` to
+  `Point_size` at the definition and direct calls. A rename started on the full
+  name must retain the receiver prefix when method calls use it. An enum pattern
+  refers to the variant of the matched type. Rename requires a typed current
+  document and excludes bundled standard library declarations. Invalid names,
+  conflicting declarations and local capture at direct uses yield no edits.
 
 Current 1.0 GA scope:
 - dependency resolution guaranteed for exact-version local-registry, `path`, `git`, and Linux

@@ -93,7 +93,16 @@ public:
   }
 
   const SymbolDefinition *resolve(const SourceFile *source, std::string_view path,
-                                  int line_zero_based, int column_zero_based) const {
+                                  int line_zero_based, int column_zero_based,
+                                  bool function_declaration = false) const {
+    // A zero-payload variant may share its spelling with a function.
+    if (function_declaration) {
+      for (const auto *symbol : globals_) {
+        if (symbol->kind == SymbolKind::Function && symbol->span.source_path == path)
+          return symbol;
+      }
+      return nullptr;
+    }
     const Position cursor{line_zero_based + 1, column_zero_based + 1};
     auto it = std::lower_bound(locals_.begin(), locals_.end(), cursor,
                                [](const Local &binding, Position point) {

@@ -1,0 +1,11 @@
+id = "TST-406-lsp-method-edits"
+suite = "test"
+description = "References and edits cover direct calls and mapped methods on the selected receiver"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-406-lsp-method-edits/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["mapped-method-edits-ok"]

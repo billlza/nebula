@@ -1,5 +1,6 @@
 #include "cli_shared.hpp"
 #include "host_process.hpp"
+#include "lsp_edits.hpp"
 #include "lsp_reference_sites.hpp"
 #include "lsp_symbols.hpp"
 #include "project.hpp"
@@ -33,8 +34,11 @@ namespace {
 using nebula::cli::lsp::DocumentSymbols;
 using nebula::cli::lsp::named_symbols;
 using nebula::cli::lsp::ReferenceSite;
+using nebula::cli::lsp::resolve_semantic_reference;
+using nebula::cli::lsp::SemanticTarget;
 using nebula::cli::lsp::SymbolDefinition;
 using nebula::cli::lsp::SymbolKind;
+using nebula::cli::lsp::SymbolUse;
 using nebula::cli::lsp::TokenReferences;
 using nebula::cli::lsp::visit_reference_sites;
 using nebula::cli::lsp::visit_source_block_exprs;
@@ -1905,16 +1909,22 @@ int lsp_severity_for(const Diagnostic& d) {
   return out;
 }
 
-[[maybe_unused]] std::optional<std::string> identifier_at_position(const std::string& path,
-                                                                   const std::string& text,
-                                                                   int line_zero_based,
-                                                                   int char_zero_based) {
+struct LspIdentifier {
+  std::string name;
+  bool function_declaration;
+};
+
+std::optional<LspIdentifier> identifier_at_position(const std::string& path,
+                                                    const std::string& text,
+                                                    int line_zero_based,
+                                                    int char_zero_based) {
   Lexer lex(text, path);
-  auto toks = lex.lex_all();
-  for (const auto& tok : toks) {
-    if (tok.kind != nebula::frontend::TokenKind::Ident) continue;
-    if (lsp_position_matches(tok.span, line_zero_based, char_zero_based)) {
-      return tok.lexeme;
+  const auto tokens = lex.lex_all();
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const auto& token = tokens[i];
+    if (token.kind != nebula::frontend::TokenKind::Ident) continue;
+    if (lsp_position_matches(token.span, line_zero_based, char_zero_based)) {
+      return LspIdentifier{token.lexeme, nebula::cli::lsp::declares_function(tokens, i)};
     }
   }
   return std::nullopt;
@@ -2957,14 +2967,13 @@ const LspDocumentState* find_document_state(
   return &it->second;
 }
 
-const SymbolDefinition* resolve_symbol_definition(const std::vector<SymbolDefinition>& symbols,
-                                                  const std::vector<nebula::frontend::SourceFile>& sources,
-                                                  const std::string& ident,
-                                                  const std::string& path,
-                                                  int line_zero_based,
-                                                  int char_zero_based) {
+const SymbolDefinition* resolve_symbol_definition(
+    const std::vector<SymbolDefinition>& symbols, const std::vector<SourceFile>& sources,
+    const std::string& ident, const std::string& path, int line_zero_based, int char_zero_based,
+    bool function_declaration = false) {
   return named_symbols(symbols, ident, path).resolve(find_source_by_path(sources, path), path,
-                                                   line_zero_based, char_zero_based);
+                                                    line_zero_based, char_zero_based,
+                                                    function_declaration);
 }
 
 bool spans_equal(const nebula::frontend::Span& lhs, const nebula::frontend::Span& rhs) {
@@ -3123,42 +3132,52 @@ std::optional<nebula::frontend::LocalBindingId> find_local_binding_id_in_block(
   return std::nullopt;
 }
 
-std::optional<nebula::frontend::LocalBindingId> find_local_binding_id_for_symbol(
-    const TProgram& program,
-    const SymbolDefinition& symbol) {
+// Type checking starts a new binding-ID sequence in each function.
+struct LocalBinding {
+  const TBlock& body;
+  nebula::frontend::LocalBindingId id;
+};
+
+std::optional<LocalBinding> find_local_binding(const TProgram& program,
+                                               const SymbolDefinition& symbol) {
   if (!symbol.local) return std::nullopt;
   for (const auto& item : program.items) {
-    if (!std::holds_alternative<TFunction>(item.node)) continue;
-    const auto& fn = std::get<TFunction>(item.node);
-    for (const auto& param : fn.params) {
-      if (param.name == symbol.name && spans_equal(param.span, symbol.span)) {
-        return param.binding_id;
-      }
+    const auto* fn = std::get_if<TFunction>(&item.node);
+    if (!fn || !fn->body) continue;
+    for (const auto& param : fn->params) {
+      if (param.name == symbol.name && spans_equal(param.span, symbol.span))
+        return LocalBinding{*fn->body, param.binding_id};
     }
-    if (!fn.body.has_value()) continue;
-    if (auto found = find_local_binding_id_in_block(*fn.body, symbol); found.has_value()) return found;
+    if (auto id = find_local_binding_id_in_block(*fn->body, symbol))
+      return LocalBinding{*fn->body, *id};
   }
   return std::nullopt;
 }
 
+cli_json::Value json_range_from_span(const std::string& text, const nebula::frontend::Span& span);
+
+void append_reference_location(cli_json::Value::Array& out,
+                               std::set<std::tuple<std::string, int, int, int, int>>& seen,
+                               const std::string& path,
+                               const std::string& text,
+                               const nebula::frontend::Span& span) {
+  const auto key = std::make_tuple(path, span.start.line, span.start.col, span.end.line, span.end.col);
+  if (!seen.insert(key).second) return;
+  cli_json::Value::Object item;
+  item["uri"] = cli_json::Value(path_to_uri(path));
+  item["range"] = json_range_from_span(text, span);
+  out.push_back(cli_json::Value(std::move(item)));
+}
+
 void append_local_reference_locations(cli_json::Value::Array& out,
                                       std::set<std::tuple<std::string, int, int, int, int>>& seen,
-                                      const TProgram& program,
+                                      const LocalBinding& binding,
                                       const std::string& path,
-                                      const std::string& text,
-                                      nebula::frontend::LocalBindingId binding_id) {
+                                      const std::string& text) {
+  const auto binding_id = binding.id;
   if (binding_id == nebula::frontend::kInvalidLocalBindingId) return;
-  auto append_span = [&](const nebula::frontend::Span& span) {
-    const auto key = std::make_tuple(path, span.start.line, span.start.col, span.end.line, span.end.col);
-    if (!seen.insert(key).second) return;
-    cli_json::Value::Object item;
-    item["uri"] = cli_json::Value(path_to_uri(path));
-    item["range"] = json_range_value(
-        std::max(0, span.start.line - 1),
-        source_col_one_based_to_lsp_character(text, span.start.line, span.start.col),
-        std::max(0, span.end.line - 1),
-        source_col_one_based_to_lsp_character(text, span.end.line, span.end.col));
-    out.push_back(cli_json::Value(std::move(item)));
+  const auto append_span = [&](const nebula::frontend::Span& span) {
+    append_reference_location(out, seen, path, text, span);
   };
   auto append_stmt = [&](const TStmt& stmt, auto&& self) -> void {
     std::visit(
@@ -3184,32 +3203,25 @@ void append_local_reference_locations(cli_json::Value::Array& out,
           }
         },
         stmt.node);
-
-    visit_typed_stmt_exprs(stmt, [&](const TExpr& expr) {
-      std::visit(
-          [&](auto&& expr_node) {
-            using E = std::decay_t<decltype(expr_node)>;
-            if constexpr (std::is_same_v<E, TExpr::VarRef>) {
-              if (expr_node.binding_id == binding_id) append_span(expr.span);
-            } else if constexpr (std::is_same_v<E, TExpr::FieldRef>) {
-              if (expr_node.base_binding_id == binding_id) append_span(expr.span);
-            } else if constexpr (std::is_same_v<E, TExpr::Call>) {
-              if (expr_node.kind == TExpr::CallKind::Indirect &&
-                  expr_node.callee_binding_id == binding_id) {
-                append_span(expr.span);
-              }
-            }
-          },
-          expr.node);
-    });
   };
-
-  for (const auto& item : program.items) {
-    if (!std::holds_alternative<TFunction>(item.node)) continue;
-    const auto& fn = std::get<TFunction>(item.node);
-    if (!fn.body.has_value()) continue;
-    for (const auto& stmt : fn.body->stmts) append_stmt(stmt, append_stmt);
-  }
+  for (const auto& stmt : binding.body.stmts) append_stmt(stmt, append_stmt);
+  visit_typed_block_exprs(binding.body, [&](const TExpr& expr) {
+    std::visit(
+        [&](auto&& expr_node) {
+          using E = std::decay_t<decltype(expr_node)>;
+          if constexpr (std::is_same_v<E, TExpr::VarRef>) {
+            if (expr_node.binding_id == binding_id) append_span(expr.span);
+          } else if constexpr (std::is_same_v<E, TExpr::FieldRef>) {
+            if (expr_node.base_binding_id == binding_id) append_span(expr.span);
+          } else if constexpr (std::is_same_v<E, TExpr::Call>) {
+            if (expr_node.kind == TExpr::CallKind::Indirect &&
+                expr_node.callee_binding_id == binding_id) {
+              append_span(expr.span);
+            }
+          }
+        },
+        expr.node);
+  });
 }
 
 using AsyncExplainEntry = nebula::passes::AsyncExplainEntry;
@@ -3951,52 +3963,6 @@ std::optional<Program> parse_lsp_program(const std::string& path, const std::str
   }
 }
 
-struct SemanticTarget {
-  enum class Kind : std::uint8_t { Symbol, EnumVariant };
-
-  Kind kind = Kind::Symbol;
-  QualifiedName symbol{};
-  std::string variant_name;
-  std::optional<std::uint32_t> variant_index;
-};
-
-std::optional<SemanticTarget> resolve_semantic_reference(const TExpr& expr,
-                                                         ReferenceSite::Kind kind,
-                                                         const std::string& ident) {
-  return std::visit(
-      [&](auto&& node) -> std::optional<SemanticTarget> {
-        using N = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<N, TExpr::Call>) {
-          if (node.resolved_callee.has_value()) {
-            return SemanticTarget{SemanticTarget::Kind::Symbol, *node.resolved_callee, {}, std::nullopt};
-          }
-        } else if constexpr (std::is_same_v<N, TExpr::Construct>) {
-          if (!node.resolved_type.has_value()) return std::nullopt;
-          if (node.variant_name.has_value()) {
-            return SemanticTarget{SemanticTarget::Kind::EnumVariant,
-                                  *node.resolved_type,
-                                  *node.variant_name,
-                                  node.variant_index};
-          }
-          return SemanticTarget{SemanticTarget::Kind::Symbol, *node.resolved_type, {}, std::nullopt};
-        } else if constexpr (std::is_same_v<N, TExpr::VarRef>) {
-          if (node.top_level_symbol.has_value()) {
-            return SemanticTarget{SemanticTarget::Kind::Symbol, *node.top_level_symbol, {}, std::nullopt};
-          }
-        }
-        if (kind == ReferenceSite::Kind::PatternVariant &&
-            expr.ty.kind == nebula::frontend::Ty::Kind::Enum &&
-            expr.ty.qualified_name.has_value()) {
-          return SemanticTarget{SemanticTarget::Kind::EnumVariant,
-                                *expr.ty.qualified_name,
-                                ident,
-                                std::nullopt};
-        }
-        return std::nullopt;
-      },
-      expr.node);
-}
-
 const SymbolDefinition* symbol_for_reference(const TExpr& expr, ReferenceSite::Kind kind,
                                                const auto& symbols,
                                                const std::string& ident) {
@@ -4071,13 +4037,14 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
       resolve_semantic_symbol_definition(sources,
                                          compiled,
                                          symbols,
-                                         *ident,
+                                         ident->name,
                                          path,
                                          semantic_text,
                                          line_zero_based,
                                          char_zero_based);
   if (symbol == nullptr) {
-    symbol = resolve_symbol_definition(symbols, sources, *ident, path, line_zero_based, char_zero_based);
+    symbol = resolve_symbol_definition(symbols, sources, ident->name, path, line_zero_based,
+                                       char_zero_based, ident->function_declaration);
   }
   if (symbol == nullptr) return std::nullopt;
 
@@ -4164,14 +4131,14 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
           resolve_semantic_symbol_definition(sources,
                                              result,
                                              symbols,
-                                             *ident,
+                                             ident->name,
                                              path,
                                              semantic_text,
                                              line_zero_based,
                                              char_zero_based);
       if (symbol == nullptr) {
-        symbol = resolve_symbol_definition(symbols, sources, *ident, path, line_zero_based,
-                                           char_zero_based);
+        symbol = resolve_symbol_definition(symbols, sources, ident->name, path, line_zero_based,
+                                           char_zero_based, ident->function_declaration);
       }
       if (symbol != nullptr) {
         cli_json::Value::Object contents;
@@ -4236,7 +4203,6 @@ void lsp_publish_diagnostics(const std::string& uri,
 }
 
 std::int64_t lsp_document_symbol_kind(SymbolKind kind);
-cli_json::Value json_range_from_span(const std::string& text, const nebula::frontend::Span& span);
 const std::string* find_source_text_by_path(const std::vector<nebula::frontend::SourceFile>& sources,
                                             const std::string& path);
 const SymbolDefinition* resolve_semantic_symbol_definition(
@@ -4248,17 +4214,12 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
     const std::string& text,
     int line_zero_based,
     int char_zero_based);
-const SymbolDefinition* resolve_symbol_definition(const std::vector<SymbolDefinition>& symbols,
-                                                  const std::vector<nebula::frontend::SourceFile>& sources,
-                                                  const std::string& ident,
-                                                  const std::string& path,
-                                                  int line_zero_based,
-                                                  int char_zero_based);
 std::optional<cli_json::Value> references_result_json(
     const std::string& path,
     const std::string& text,
     int line_zero_based,
     int char_zero_based,
+    bool include_declaration,
     const std::unordered_map<std::string, LspDocumentState>* docs);
 
 cli_json::Value json_lsp_diagnostic(const std::string& text, const Diagnostic& d) {
@@ -4516,113 +4477,113 @@ std::optional<cli_json::Value> signature_help_result_json(
   return cli_json::Value(std::move(out));
 }
 
-bool is_valid_lsp_identifier(std::string_view name) {
-  if (name.empty()) return false;
-  const unsigned char first = static_cast<unsigned char>(name.front());
-  if (!(std::isalpha(first) || first == '_')) return false;
-  for (char ch : name) {
-    const unsigned char value = static_cast<unsigned char>(ch);
-    if (!(std::isalnum(value) || value == '_')) return false;
-  }
-  return true;
-}
-
-bool lsp_symbol_identity_matches(const SymbolDefinition& lhs, const SymbolDefinition& rhs) {
-  if (lhs.kind != rhs.kind) return false;
-  if (lhs.kind == SymbolKind::EnumVariant) {
-    return lhs.name == rhs.name &&
-           lhs.owner_qualified_name == rhs.owner_qualified_name &&
-           lhs.variant_index == rhs.variant_index;
-  }
-  return lhs.qualified_name == rhs.qualified_name && lhs.name == rhs.name;
-}
-
-bool lsp_symbol_supports_precise_rename(const SymbolDefinition& symbol) {
-  if (symbol.local) return false;
-  return symbol.kind == SymbolKind::Function || symbol.kind == SymbolKind::EnumVariant;
-}
-
-std::optional<nebula::frontend::Span> find_symbol_definition_identifier_span(const SourceFile& source,
-                                                                              const SymbolDefinition& symbol) {
-  try {
-    Lexer lex(source.text, source.path);
-    auto tokens = lex.lex_all();
-    for (const auto& token : tokens) {
-      if (token.kind != nebula::frontend::TokenKind::Ident) continue;
-      if (token.lexeme != symbol.name) continue;
-      if (token.span.start.offset < symbol.span.start.offset ||
-          token.span.end.offset > symbol.span.end.offset) {
-        continue;
+std::optional<TokenReferences> index_references(const std::optional<Program>& parsed,
+                                                 const TProgram* typed,
+                                                 std::span<const nebula::frontend::Token> tokens) {
+  std::optional<TokenReferences> references;
+  if (parsed && typed) {
+    references.emplace(*parsed, tokens);
+    for (const auto& item : typed->items) {
+      const auto* function = std::get_if<TFunction>(&item.node);
+      if (function && function->body) {
+        visit_typed_block_exprs(*function->body, [&](const TExpr& expr) { references->add(expr); });
       }
-      return token.span;
     }
-  } catch (const nebula::frontend::FrontendError&) {
-    return std::nullopt;
-  } catch (...) {
-    return std::nullopt;
   }
-  return std::nullopt;
+  return references;
 }
 
-void append_unique_rename_span(std::vector<nebula::frontend::Span>& out,
-                               std::set<std::tuple<std::string, int, int, int, int>>& seen,
-                               const nebula::frontend::Span& span) {
-  const auto key = std::make_tuple(
-      normalized_path_string(span.source_path), span.start.line, span.start.col, span.end.line, span.end.col);
-  if (!seen.insert(key).second) return;
-  out.push_back(span);
+const SymbolDefinition* symbol_at_identifier_token(
+    const SourceFile* current,
+    const DocumentSymbols& symbols,
+    const std::string& path,
+    const std::optional<TokenReferences>& references,
+    std::span<const nebula::frontend::Token> tokens, std::size_t index) {
+  const auto& token = tokens[index];
+  if (references) {
+    const auto& site = references->site(index);
+    if (const auto* expr = references->lookup(site)) {
+      if (const auto* semantic = symbol_for_reference(*expr, site.kind, symbols, token.lexeme))
+        return semantic;
+    }
+  }
+  return symbols.lookup(token.lexeme).resolve(current, path, token.span.start.line - 1,
+                                               token.span.start.col - 1,
+                                               nebula::cli::lsp::declares_function(tokens, index));
 }
 
-std::vector<nebula::frontend::Span> collect_precise_rename_spans_for_symbol(
+std::vector<SymbolUse> collect_symbol_uses(
     const std::vector<SourceFile>& sources,
     const CompilePipelineResult& compiled,
     const std::vector<SymbolDefinition>& symbols,
-    const SymbolDefinition& target) {
-  std::vector<nebula::frontend::Span> out;
-  std::set<std::tuple<std::string, int, int, int, int>> seen;
-  const std::string target_path = normalized_path_string(target.span.source_path);
-
+    const SymbolDefinition& target,
+    const std::unordered_map<std::string, LspDocumentState>* docs) {
+  using nebula::frontend::TokenKind;
+  std::vector<SymbolUse> out;
   for (const auto& source : sources) {
-    if (normalized_path_string(source.path) == target_path) {
-      if (const auto decl_span = find_symbol_definition_identifier_span(source, target); decl_span.has_value()) {
-        append_unique_rename_span(out, seen, *decl_span);
-      }
+    if (!nebula::cli::lsp::may_use(target, source)) continue;
+
+    const auto* typed = compiled.typed_programs
+                            ? find_typed_program_by_path(sources, *compiled.typed_programs, source.path)
+                            : nullptr;
+    const SourceFile* definition = find_source_by_path(sources, target.span.source_path);
+    LspDocumentInput caller{};
+    CompilePipelineResult extra;
+    if (!typed && source.path != target.span.source_path) {
+      caller = load_lsp_document(source.path, source.text, docs);
+      definition = find_source_by_path(caller.sources, target.span.source_path);
+      if (!definition) continue;
+      extra = compile_lsp_document(source.path, caller);
+      if (extra.typed_programs)
+        typed = find_typed_program_by_path(caller.sources, *extra.typed_programs, source.path);
     }
-
-    const auto parsed_program = parse_lsp_program(source.path, source.text);
-    const TProgram* typed_program =
-        (compiled.typed_programs != nullptr)
-            ? find_typed_program_by_path(sources, *compiled.typed_programs, source.path)
-            : nullptr;
-
-    try {
-      Lexer lex(source.text, source.path);
-      auto tokens = lex.lex_all();
-      for (const auto& token : tokens) {
-        if (token.kind != nebula::frontend::TokenKind::Ident) continue;
-        if (token.lexeme != target.name) continue;
-        const int line_zero_based = std::max(0, token.span.start.line - 1);
-        const int char_zero_based = std::max(0, token.span.start.col - 1);
-        const SymbolDefinition* symbol = nullptr;
-        if (parsed_program.has_value() && typed_program != nullptr) {
-          symbol = resolve_semantic_symbol_definition(
-              *parsed_program, *typed_program, symbols, token.lexeme, line_zero_based, char_zero_based);
-        }
-        if (symbol == nullptr) {
-          symbol = resolve_symbol_definition(
-              symbols, sources, token.lexeme, source.path, line_zero_based, char_zero_based);
-        }
-        if (symbol == nullptr) continue;
-        if (!lsp_symbol_identity_matches(*symbol, target)) continue;
-        append_unique_rename_span(out, seen, token.span);
+    if (!definition) continue;
+    Lexer lex(source.text, source.path);
+    const auto tokens = lex.lex_all();
+    const auto parsed = parse_lsp_program(source.path, source.text);
+    const auto references = index_references(parsed, typed, tokens);
+    std::optional<DocumentSymbols> index;
+    if (target.kind != SymbolKind::Function && target.kind != SymbolKind::EnumVariant)
+      index.emplace(symbols, source.path);
+    bool declaration_found = false;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+      const auto& token = tokens[i];
+      if (token.kind != TokenKind::Ident) continue;
+      const auto& span = token.span;
+      const bool method = i > 0 && i + 1 < tokens.size() && tokens[i - 1].kind == TokenKind::Dot &&
+                          tokens[i + 1].kind == TokenKind::LParen;
+      std::size_t prefix = 0;
+      if (method) {
+        const auto mapped = nebula::cli::lsp::method_prefix(target, token.lexeme);
+        if (!mapped) continue;
+        prefix = *mapped;
+      } else if (token.lexeme != target.name) {
+        continue;
       }
-    } catch (const nebula::frontend::FrontendError&) {
-      continue;
-    } catch (...) {
-      continue;
+      if (!declaration_found && source.path == target.span.source_path &&
+          span.start.offset >= target.span.start.offset && span.end.offset <= target.span.end.offset) {
+        declaration_found = true;
+        out.push_back({source, span, 0, true});
+        continue;
+      }
+      if (!index) {
+        if (!references)
+          throw nebula::frontend::FrontendError("reference could not be resolved", span);
+        const auto& site = references->site(i);
+        if (!site.expression && !method) continue;  // A field, module name or another declaration.
+        const auto* expr = references->lookup(site);
+        if (!expr || (method && site.kind != ReferenceSite::Kind::Method))
+          throw nebula::frontend::FrontendError("reference has no typed expression", span);
+        const auto resolved = resolve_semantic_reference(*expr, site.kind, token.lexeme);
+        if (resolved && nebula::cli::lsp::matches_reference(target, *definition, *resolved))
+          out.push_back({source, span, prefix});
+        continue;
+      }
+      const auto* symbol = symbol_at_identifier_token(&source, *index, source.path, references, tokens, i);
+      if (symbol && nebula::cli::lsp::same_symbol(*symbol, target))
+        out.push_back({source, span});
     }
   }
-
   return out;
 }
 
@@ -4633,45 +4594,39 @@ std::optional<cli_json::Value> rename_result_json(
     int char_zero_based,
     const std::string& new_name,
     const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
-  if (!is_valid_lsp_identifier(new_name)) return std::nullopt;
+  if (!nebula::cli::lsp::valid_identifier(new_name)) return std::nullopt;
 
+  const auto ident = identifier_at_position(path, text, line_zero_based, char_zero_based);
+  if (!ident) return std::nullopt;
   auto loaded = load_lsp_document(path, text, docs);
   if (!loaded.ok) return std::nullopt;
   const auto compiled = compile_lsp_document(path, loaded);
+  // Never edit current text using spans from a previous successful parse.
+  if (compiled.has_error || !compiled.typed_programs) return std::nullopt;
   auto sources = merge_lsp_request_sources(std::move(loaded.sources), path, docs);
-  auto symbols = collect_symbol_definitions(sources);
-  append_recovered_current_file_symbols(symbols, sources, path, text, docs);
-
-  std::string semantic_text = text;
-  if (!parse_lsp_program(path, text).has_value()) {
-    if (const auto* doc = find_document_state(docs, path);
-        doc != nullptr && !doc->last_good_parse_text.empty()) {
-      semantic_text = doc->last_good_parse_text;
-    }
-  }
-
-  const auto ident = identifier_at_position(path, text, line_zero_based, char_zero_based);
-  if (!ident.has_value()) return std::nullopt;
+  const auto symbols = collect_symbol_definitions(sources);
   const auto* symbol = resolve_semantic_symbol_definition(
-      sources, compiled, symbols, *ident, path, semantic_text, line_zero_based, char_zero_based);
+      sources, compiled, symbols, ident->name, path, text, line_zero_based, char_zero_based);
   if (symbol == nullptr) {
-    symbol = resolve_symbol_definition(symbols, sources, *ident, path, line_zero_based, char_zero_based);
+    symbol = resolve_symbol_definition(symbols, sources, ident->name, path, line_zero_based,
+                                       char_zero_based, ident->function_declaration);
   }
-  if (symbol == nullptr || !lsp_symbol_supports_precise_rename(*symbol)) return std::nullopt;
+  if (!symbol || symbol->local || symbol->package_name == "std" ||
+      (symbol->kind != SymbolKind::Function && symbol->kind != SymbolKind::EnumVariant)) return std::nullopt;
 
-  const auto spans = collect_precise_rename_spans_for_symbol(sources, compiled, symbols, *symbol);
-  if (spans.empty()) return std::nullopt;
-
+  const auto uses = collect_symbol_uses(sources, compiled, symbols, *symbol, docs);
+  const auto selected = std::find_if(uses.begin(), uses.end(), [&](const SymbolUse& use) {
+    return use.source.path == path && lsp_position_matches(use.span, line_zero_based, char_zero_based);
+  });
+  if (selected == uses.end()) return std::nullopt;
+  const auto full = nebula::cli::lsp::replacement_name(*symbol, symbols, uses, *selected, new_name);
+  if (!full) return std::nullopt;
   std::map<std::string, cli_json::Value::Array> changes;
-  for (const auto& span : spans) {
-    std::string source_text;
-    if (const auto* text_for_path = find_source_text_by_path(sources, span.source_path); text_for_path != nullptr) {
-      source_text = *text_for_path;
-    }
+  for (const auto& use : uses) {
     cli_json::Value::Object edit;
-    edit["range"] = json_range_from_span(source_text, span);
-    edit["newText"] = cli_json::Value(new_name);
-    changes[path_to_uri(span.source_path)].push_back(cli_json::Value(std::move(edit)));
+    edit["range"] = json_range_from_span(use.source.text, use.span);
+    edit["newText"] = cli_json::Value(full->substr(use.prefix_size));
+    changes[path_to_uri(use.source.path)].push_back(cli_json::Value(std::move(edit)));
   }
 
   cli_json::Value::Object out;
@@ -4888,23 +4843,6 @@ void append_semantic_token(std::vector<SemanticTokenEntry>& out,
   if (length > 0) out.push_back({span.start.line - 1, start, length, type, 0});
 }
 
-const SymbolDefinition* symbol_at_identifier_token(
-    const SourceFile* current,
-    const DocumentSymbols& symbols,
-    const std::string& path,
-    const std::optional<TokenReferences>& references,
-    const nebula::frontend::Token& token, std::size_t index) {
-  if (references) {
-    const auto& site = references->site(index);
-    if (const auto* expr = references->lookup(site)) {
-      if (const auto* semantic = symbol_for_reference(*expr, site.kind, symbols, token.lexeme))
-        return semantic;
-    }
-  }
-  return symbols.lookup(token.lexeme).resolve(current, path, token.span.start.line - 1,
-                                               token.span.start.col - 1);
-}
-
 std::optional<cli_json::Value> semantic_tokens_result_json(
     const std::string& path,
     const std::string& text,
@@ -4939,16 +4877,7 @@ std::optional<cli_json::Value> semantic_tokens_result_json(
 
   Lexer lex(text, path);
   auto tokens = lex.lex_all();
-  std::optional<TokenReferences> references;
-  if (parsed && typed) {
-    references.emplace(*parsed, tokens);
-    for (const auto& item : typed->items) {
-      const auto* function = std::get_if<TFunction>(&item.node);
-      if (function && function->body) {
-        visit_typed_block_exprs(*function->body, [&](const TExpr& expr) { references->add(expr); });
-      }
-    }
-  }
+  const auto references = index_references(parsed, typed, tokens);
   const DocumentSymbols index(symbols, path);
   const auto* current = find_source_by_path(sources, path);
   SemanticTokenColumns columns(text);
@@ -4976,7 +4905,7 @@ std::optional<cli_json::Value> semantic_tokens_result_json(
       continue;
     }
 
-    if (const auto* symbol = symbol_at_identifier_token(current, index, path, references, token, i)) {
+    if (const auto* symbol = symbol_at_identifier_token(current, index, path, references, tokens, i)) {
       switch (symbol->kind) {
       case SymbolKind::Function:
         append_semantic_token(entries,
@@ -5256,24 +5185,12 @@ std::optional<cli_json::Value> document_symbols_result_json(
   return lhs.end.col < rhs.end.col;
 }
 
-void append_reference_location(cli_json::Value::Array& out,
-                               std::set<std::tuple<std::string, int, int, int, int>>& seen,
-                               const std::string& path,
-                               const std::string& text,
-                               const nebula::frontend::Span& span) {
-  const auto key = std::make_tuple(path, span.start.line, span.start.col, span.end.line, span.end.col);
-  if (!seen.insert(key).second) return;
-  cli_json::Value::Object item;
-  item["uri"] = cli_json::Value(path_to_uri(path));
-  item["range"] = json_range_from_span(text, span);
-  out.push_back(cli_json::Value(std::move(item)));
-}
-
 std::optional<cli_json::Value> references_result_json(
     const std::string& path,
     const std::string& text,
     int line_zero_based,
     int char_zero_based,
+    bool include_declaration,
     const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
   const auto ident = identifier_at_position(path, text, line_zero_based, char_zero_based);
   if (!ident.has_value()) return cli_json::Value(cli_json::Value::Array{});
@@ -5297,13 +5214,14 @@ std::optional<cli_json::Value> references_result_json(
       resolve_semantic_symbol_definition(sources,
                                          compiled,
                                          symbols,
-                                         *ident,
+                                         ident->name,
                                          path,
                                          semantic_text,
                                          line_zero_based,
                                          char_zero_based);
   if (symbol == nullptr) {
-    symbol = resolve_symbol_definition(symbols, sources, *ident, path, line_zero_based, char_zero_based);
+    symbol = resolve_symbol_definition(symbols, sources, ident->name, path, line_zero_based,
+                                       char_zero_based, ident->function_declaration);
   }
   if (symbol == nullptr) return cli_json::Value(cli_json::Value::Array{});
 
@@ -5315,35 +5233,26 @@ std::optional<cli_json::Value> references_result_json(
     definition_text = *source_text;
   }
   if (symbol->local) {
-    append_reference_location(out,
-                              seen,
-                              symbol->span.source_path,
-                              definition_text.empty() ? text : definition_text,
-                              symbol->span);
+    if (include_declaration) {
+      append_reference_location(out, seen, symbol->span.source_path,
+                                definition_text.empty() ? text : definition_text, symbol->span);
+    }
     if (compiled.typed_programs) {
       if (const TProgram* typed_program =
               find_typed_program_by_path(sources, *compiled.typed_programs, symbol->span.source_path);
           typed_program != nullptr) {
-        if (auto binding_id = find_local_binding_id_for_symbol(*typed_program, *symbol);
-            binding_id.has_value()) {
-          append_local_reference_locations(out, seen, *typed_program, symbol->span.source_path,
-                                           definition_text.empty() ? text : definition_text, *binding_id);
+        if (auto binding = find_local_binding(*typed_program, *symbol)) {
+          append_local_reference_locations(out, seen, *binding, symbol->span.source_path,
+                                           definition_text.empty() ? text : definition_text);
         }
       }
     }
     return cli_json::Value(std::move(out));
   }
 
-  for (const auto& span : collect_precise_rename_spans_for_symbol(sources, compiled, symbols, *symbol)) {
-    std::string source_text;
-    if (const auto* text_for_path = find_source_text_by_path(sources, span.source_path); text_for_path != nullptr) {
-      source_text = *text_for_path;
-    }
-    append_reference_location(out,
-                              seen,
-                              span.source_path,
-                              source_text.empty() ? text : source_text,
-                              span);
+  for (const auto& use : collect_symbol_uses(sources, compiled, symbols, *symbol, docs)) {
+    if (include_declaration || !use.declaration)
+      append_reference_location(out, seen, use.source.path, use.source.text, use.span);
   }
 
   return cli_json::Value(std::move(out));
@@ -6897,7 +6806,13 @@ int cmd_lsp(const std::vector<std::string>& args, const CliOptions& opt) {
             if (const auto character =
                     lsp_character_to_source_col_one_based(text, *line, *lsp_character);
                 character.has_value()) {
-              if (auto result = references_result_json(path, text, *line, *character - 1, &docs);
+              const auto* include = cli_json::value_at(request.root, {"params", "context", "includeDeclaration"});
+              if (include && !include->is_bool()) {
+                lsp_write_error(id_json, -32602, "includeDeclaration must be a boolean");
+                return false;
+              }
+              if (auto result = references_result_json(path, text, *line, *character - 1,
+                                                       !include || *include->as_bool(), &docs);
                   result.has_value()) {
                 lsp_write_response(id_json, *result);
                 return false;
