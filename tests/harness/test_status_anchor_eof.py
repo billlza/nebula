@@ -50,14 +50,21 @@ class AnchorCompletionTests(unittest.TestCase):
     def test_leader_exit_alone_cannot_seal_the_domain(self) -> None:
         # Retain one real writer after the owned leader exits. Neither an empty
         # process snapshot nor the end of the wait budget proves pipe closure.
+        # Match the launcher's ordering. The leader must still exist during
+        # the first snapshot. A separate stdin pipe releases it after capture.
+        command = "import sys; sys.exit(0 if sys.stdin.buffer.read(1) == b'x' else 1)"
         with subprocess.Popen(
-            [sys.executable, "-I", "-S", "-c", "pass"],
+            [sys.executable, "-I", "-S", "-c", command],
+            stdin=subprocess.PIPE,
             start_new_session=True,
             pass_fds=(self.writer.fileno(),),
         ) as leader:
             domain, _ = runner._capture_posix_descendant_domain(
                 leader, anchor=(self.read_fd, None, None)
             )
+            assert leader.stdin is not None
+            self.assertEqual(leader.stdin.write(b"x"), 1)
+            leader.stdin.close()
             self.assertTrue(runner._wait_for_posix_leader_exit(leader, 5))
             with self.assertRaisesRegex(runner.InvocationError, "still has writers"):
                 runner._audit_posix_descendant_domain(
@@ -70,6 +77,7 @@ class AnchorCompletionTests(unittest.TestCase):
                 ),
                 (),
             )
+            self.assertEqual(leader.wait(timeout=5), 0)
 
     def test_missing_pipe_is_an_error(self) -> None:
         with self.assertRaisesRegex(runner.InvocationError, "not owned"):

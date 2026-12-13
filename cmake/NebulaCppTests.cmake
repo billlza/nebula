@@ -157,7 +157,7 @@ add_test(
   COMMAND nebula-hosted-artifact-transaction-tests
 )
 
-foreach(component IN ITEMS result bytes json http)
+foreach(component IN ITEMS result bytes json http file_io)
   set(runtime_test "nebula-runtime-${component}-tests")
   add_executable(${runtime_test} tests/cpp/runtime_${component}_test.cpp)
   target_include_directories(${runtime_test} PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})

@@ -2,6 +2,7 @@
 
 #include "runtime/native_socket.hpp"
 #include "runtime/bytes.hpp"
+#include "runtime/file_io.hpp"
 #include "runtime/http_route.hpp"
 #include "runtime/json_encoding.hpp"
 #include "runtime/region_allocator.hpp"
@@ -1442,95 +1443,6 @@ inline Result<std::int64_t, std::string> env_get_int_or(const std::string& name,
   return env_get_int(name);
 }
 
-inline bool utf8_continuation_byte(unsigned char byte) {
-  return (byte & 0xC0u) == 0x80u;
-}
-
-inline bool is_valid_utf8(std::string_view text) {
-  std::size_t i = 0;
-  while (i < text.size()) {
-    const unsigned char lead = static_cast<unsigned char>(text[i]);
-    if (lead <= 0x7Fu) {
-      i += 1;
-      continue;
-    }
-    if (lead >= 0xC2u && lead <= 0xDFu) {
-      if (i + 1 >= text.size()) return false;
-      if (!utf8_continuation_byte(static_cast<unsigned char>(text[i + 1]))) return false;
-      i += 2;
-      continue;
-    }
-    if (lead == 0xE0u) {
-      if (i + 2 >= text.size()) return false;
-      const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
-      const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
-      if (b1 < 0xA0u || b1 > 0xBFu || !utf8_continuation_byte(b2)) return false;
-      i += 3;
-      continue;
-    }
-    if (lead >= 0xE1u && lead <= 0xECu) {
-      if (i + 2 >= text.size()) return false;
-      if (!utf8_continuation_byte(static_cast<unsigned char>(text[i + 1])) ||
-          !utf8_continuation_byte(static_cast<unsigned char>(text[i + 2]))) {
-        return false;
-      }
-      i += 3;
-      continue;
-    }
-    if (lead == 0xEDu) {
-      if (i + 2 >= text.size()) return false;
-      const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
-      const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
-      if (b1 < 0x80u || b1 > 0x9Fu || !utf8_continuation_byte(b2)) return false;
-      i += 3;
-      continue;
-    }
-    if (lead >= 0xEEu && lead <= 0xEFu) {
-      if (i + 2 >= text.size()) return false;
-      if (!utf8_continuation_byte(static_cast<unsigned char>(text[i + 1])) ||
-          !utf8_continuation_byte(static_cast<unsigned char>(text[i + 2]))) {
-        return false;
-      }
-      i += 3;
-      continue;
-    }
-    if (lead == 0xF0u) {
-      if (i + 3 >= text.size()) return false;
-      const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
-      const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
-      const unsigned char b3 = static_cast<unsigned char>(text[i + 3]);
-      if (b1 < 0x90u || b1 > 0xBFu || !utf8_continuation_byte(b2) || !utf8_continuation_byte(b3)) {
-        return false;
-      }
-      i += 4;
-      continue;
-    }
-    if (lead >= 0xF1u && lead <= 0xF3u) {
-      if (i + 3 >= text.size()) return false;
-      if (!utf8_continuation_byte(static_cast<unsigned char>(text[i + 1])) ||
-          !utf8_continuation_byte(static_cast<unsigned char>(text[i + 2])) ||
-          !utf8_continuation_byte(static_cast<unsigned char>(text[i + 3]))) {
-        return false;
-      }
-      i += 4;
-      continue;
-    }
-    if (lead == 0xF4u) {
-      if (i + 3 >= text.size()) return false;
-      const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
-      const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
-      const unsigned char b3 = static_cast<unsigned char>(text[i + 3]);
-      if (b1 < 0x80u || b1 > 0x8Fu || !utf8_continuation_byte(b2) || !utf8_continuation_byte(b3)) {
-        return false;
-      }
-      i += 4;
-      continue;
-    }
-    return false;
-  }
-  return true;
-}
-
 inline std::string fs_error(std::string_view prefix,
                             const std::string& path,
                             const std::error_code& ec) {
@@ -1539,6 +1451,7 @@ inline std::string fs_error(std::string_view prefix,
 }
 
 inline Result<bool, std::string> fs_exists(const std::string& path) {
+  if (file_io::contains_null(path)) return err_result<bool>(file_io::invalid_path_message);
   std::error_code ec;
   const bool value = hostfs::exists(hostfs::path(path), ec);
   if (ec) return err_result<bool>(fs_error("failed to stat path", path, ec));
@@ -1546,6 +1459,7 @@ inline Result<bool, std::string> fs_exists(const std::string& path) {
 }
 
 inline Result<bool, std::string> fs_is_file(const std::string& path) {
+  if (file_io::contains_null(path)) return err_result<bool>(file_io::invalid_path_message);
   std::error_code ec;
   const bool value = hostfs::is_regular_file(hostfs::path(path), ec);
   if (ec) return err_result<bool>(fs_error("failed to stat path", path, ec));
@@ -1553,6 +1467,7 @@ inline Result<bool, std::string> fs_is_file(const std::string& path) {
 }
 
 inline Result<bool, std::string> fs_is_dir(const std::string& path) {
+  if (file_io::contains_null(path)) return err_result<bool>(file_io::invalid_path_message);
   std::error_code ec;
   const bool value = hostfs::is_directory(hostfs::path(path), ec);
   if (ec) return err_result<bool>(fs_error("failed to stat path", path, ec));
@@ -1560,20 +1475,24 @@ inline Result<bool, std::string> fs_is_dir(const std::string& path) {
 }
 
 inline Result<Bytes, std::string> fs_read_bytes(const std::string& path) {
+  if (file_io::contains_null(path)) return err_result<Bytes>(file_io::invalid_path_message);
   const hostfs::path file_path(path);
   std::error_code ec;
-  if (!hostfs::exists(file_path, ec)) {
-    if (ec) return err_result<Bytes>(fs_error("failed to stat path", path, ec));
+  const auto status = hostfs::status(file_path, ec);
+  if (status.type() == hostfs::file_type::not_found)
     return err_result<Bytes>("path does not exist: " + path);
-  }
-  if (!hostfs::is_regular_file(file_path, ec)) {
-    if (ec) return err_result<Bytes>(fs_error("failed to stat path", path, ec));
+  if (ec) return err_result<Bytes>(fs_error("failed to stat path", path, ec));
+  if (!hostfs::is_regular_file(status))
     return err_result<Bytes>("path is not a regular file: " + path);
+  file_io::File input;
+  if (auto open_error = input.open(file_path, file_io::Mode::Read)) {
+    return err_result<Bytes>(fs_error("failed to open file for read", path, open_error));
   }
-  std::ifstream in(file_path, std::ios::binary);
-  if (!in) return err_result<Bytes>("failed to open file for read: " + path);
-  std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (!in.good() && !in.eof()) return err_result<Bytes>("failed to read file: " + path);
+  std::string data;
+  const auto read_error = input.read_regular(data);
+  const auto close_error = input.close();
+  if (read_error) return err_result<Bytes>(fs_error("failed to read file", path, read_error));
+  if (close_error) return err_result<Bytes>(fs_error("failed to close file", path, close_error));
   return ok_result(Bytes{std::move(data)});
 }
 
@@ -1583,18 +1502,28 @@ inline Result<std::string, std::string> fs_read_string(const std::string& path) 
     return err_result<std::string>(
         result_err_ref(bytes));
   }
-  auto data = result_ok_ref(bytes).data;
+  auto data = result_ok_move(bytes).data;
   if (!is_valid_utf8(data)) return err_result<std::string>("file is not valid UTF-8: " + path);
   return ok_result(std::move(data));
 }
 
-inline Result<void, std::string> fs_write_bytes(const std::string& path, Bytes data) {
-  const hostfs::path file_path(path);
-  std::ofstream out(file_path, std::ios::binary | std::ios::trunc);
-  if (!out) return err_void_result("failed to open file for write: " + path);
-  out.write(data.data.data(), static_cast<std::streamsize>(data.data.size()));
-  if (!out) return err_void_result("failed to write file: " + path);
+inline Result<void, std::string> fs_finish_write(file_io::File& output,
+                                                 const std::string& path,
+                                                 std::string_view data) {
+  const auto write_error = output.write_all(data);
+  const auto close_error = output.close();
+  if (write_error) return err_void_result(fs_error("failed to write file", path, write_error));
+  if (close_error) return err_void_result(fs_error("failed to close file", path, close_error));
   return ok_void_result();
+}
+
+inline Result<void, std::string> fs_write_bytes(const std::string& path, Bytes data) {
+  if (file_io::contains_null(path)) return err_void_result(file_io::invalid_path_message);
+  file_io::File output;
+  if (auto ec = output.open(hostfs::path(path), file_io::Mode::Overwrite)) {
+    return err_void_result(fs_error("failed to open file for write", path, ec));
+  }
+  return fs_finish_write(output, path, data.data);
 }
 
 inline Result<void, std::string> fs_write_string(const std::string& path, std::string text) {
@@ -1602,6 +1531,7 @@ inline Result<void, std::string> fs_write_string(const std::string& path, std::s
 }
 
 inline Result<void, std::string> fs_create_dir_all(const std::string& path) {
+  if (file_io::contains_null(path)) return err_void_result(file_io::invalid_path_message);
   const hostfs::path dir_path(path);
   std::error_code ec;
   if (hostfs::exists(dir_path, ec)) {
@@ -3437,24 +3367,32 @@ inline Result<void, std::string> fs_replace_file_atomic(const hostfs::path& from
 }
 
 inline Result<void, std::string> fs_write_bytes_atomic(const std::string& path, Bytes data) {
+  if (file_io::contains_null(path)) return err_void_result(file_io::invalid_path_message);
   const hostfs::path file_path(path);
   const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-  const hostfs::path temp_path = file_path.string() + ".tmp-" + std::to_string(nonce);
-  {
-    std::ofstream out(temp_path, std::ios::binary | std::ios::trunc);
-    if (!out) return err_void_result("failed to open file for atomic write: " + temp_path.string());
-    out.write(data.data.data(), static_cast<std::streamsize>(data.data.size()));
-    if (!out) return err_void_result("failed to write file: " + temp_path.string());
-    out.flush();
-    if (!out) return err_void_result("failed to flush file: " + temp_path.string());
+  // The suffix is only a name candidate. Exclusive creation establishes
+  // ownership even when concurrent writers observe the same clock tick.
+  for (unsigned attempt = 0; attempt < 64; ++attempt) {
+    const auto temporary = path + ".tmp-" + std::to_string(nonce) + "-" + std::to_string(attempt);
+    const hostfs::path temp_path(temporary);
+    file_io::File output;
+    if (auto ec = output.open(temp_path, file_io::Mode::CreateNew)) {
+      if (ec == std::errc::file_exists) continue;
+      return err_void_result(fs_error("failed to open file for atomic write", temporary, ec));
+    }
+    auto result = fs_finish_write(output, temporary, data.data);
+    if (result.ok) result = fs_replace_file_atomic(temp_path, file_path);
+    if (result.ok) return result;
+
+    std::error_code cleanup;
+    hostfs::remove(temp_path, cleanup);
+    if (cleanup) {
+      return err_void_result(result_err_ref(result) + "; " +
+                             fs_error("failed to remove temporary file", temporary, cleanup));
+    }
+    return result;
   }
-  auto replaced = fs_replace_file_atomic(temp_path, file_path);
-  if (result_is_err(replaced)) {
-    std::error_code cleanup_ec;
-    hostfs::remove(temp_path, cleanup_ec);
-    return replaced;
-  }
-  return ok_void_result();
+  return err_void_result("could not reserve a unique temporary file for: " + path);
 }
 
 inline Result<void, std::string> fs_write_string_atomic(const std::string& path, std::string text) {
@@ -3462,6 +3400,7 @@ inline Result<void, std::string> fs_write_string_atomic(const std::string& path,
 }
 
 inline Result<void, std::string> fs_remove_file(const std::string& path) {
+  if (file_io::contains_null(path)) return err_void_result(file_io::invalid_path_message);
   const hostfs::path file_path(path);
   std::error_code ec;
   if (!hostfs::exists(file_path, ec)) {
@@ -3480,6 +3419,7 @@ inline Result<void, std::string> fs_remove_file(const std::string& path) {
 }
 
 inline Result<JsonValue, std::string> fs_list_dir(const std::string& path) {
+  if (file_io::contains_null(path)) return err_result<JsonValue>(file_io::invalid_path_message);
   const hostfs::path dir_path(path);
   std::error_code ec;
   if (!hostfs::exists(dir_path, ec)) {

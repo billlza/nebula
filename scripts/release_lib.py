@@ -36,6 +36,7 @@ class ReleaseTarget:
 
 RUNTIME_HEADER_PATHS = (
     "include/runtime/bytes.hpp",
+    "include/runtime/file_io.hpp",
     "include/runtime/http_route.hpp",
     "include/runtime/json_encoding.hpp",
     "include/runtime/native_socket.hpp",

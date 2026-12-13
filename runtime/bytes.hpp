@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
@@ -16,6 +17,104 @@ struct Bytes {
   Bytes() = default;
   explicit Bytes(std::string value) : data(std::move(value)) {}
 };
+
+inline bool utf8_continuation_byte(unsigned char byte) {
+  return (byte & 0xC0u) == 0x80u;
+}
+
+inline bool is_valid_utf8(std::string_view text) {
+  std::size_t i = 0;
+  while (i < text.size()) {
+    const unsigned char lead = static_cast<unsigned char>(text[i]);
+    if (lead <= 0x7Fu) {
+      // Skip complete ASCII words without alignment assumptions. Stop
+      // before the first multibyte sequence and validate it below.
+      do {
+        if (text.size() - i < sizeof(std::uint64_t)) break;
+        std::uint64_t word;
+        std::memcpy(&word, text.data() + i, sizeof(word));
+        if ((word & 0x8080808080808080ULL) != 0) break;
+        i += sizeof(word);
+      } while (i < text.size());
+      while (i < text.size() && static_cast<unsigned char>(text[i]) <= 0x7Fu) ++i;
+      continue;
+    }
+    if (lead >= 0xC2u && lead <= 0xDFu) {
+      if (i + 1 >= text.size()) return false;
+      if (!utf8_continuation_byte(static_cast<unsigned char>(text[i + 1]))) return false;
+      i += 2;
+      continue;
+    }
+    if (lead == 0xE0u) {
+      if (i + 2 >= text.size()) return false;
+      const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+      const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
+      if (b1 < 0xA0u || b1 > 0xBFu || !utf8_continuation_byte(b2)) return false;
+      i += 3;
+      continue;
+    }
+    if (lead >= 0xE1u && lead <= 0xECu) {
+      if (i + 2 >= text.size()) return false;
+      if (!utf8_continuation_byte(static_cast<unsigned char>(text[i + 1])) ||
+          !utf8_continuation_byte(static_cast<unsigned char>(text[i + 2]))) {
+        return false;
+      }
+      i += 3;
+      continue;
+    }
+    if (lead == 0xEDu) {
+      if (i + 2 >= text.size()) return false;
+      const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+      const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
+      if (b1 < 0x80u || b1 > 0x9Fu || !utf8_continuation_byte(b2)) return false;
+      i += 3;
+      continue;
+    }
+    if (lead >= 0xEEu && lead <= 0xEFu) {
+      if (i + 2 >= text.size()) return false;
+      if (!utf8_continuation_byte(static_cast<unsigned char>(text[i + 1])) ||
+          !utf8_continuation_byte(static_cast<unsigned char>(text[i + 2]))) {
+        return false;
+      }
+      i += 3;
+      continue;
+    }
+    if (lead == 0xF0u) {
+      if (i + 3 >= text.size()) return false;
+      const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+      const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
+      const unsigned char b3 = static_cast<unsigned char>(text[i + 3]);
+      if (b1 < 0x90u || b1 > 0xBFu || !utf8_continuation_byte(b2) || !utf8_continuation_byte(b3)) {
+        return false;
+      }
+      i += 4;
+      continue;
+    }
+    if (lead >= 0xF1u && lead <= 0xF3u) {
+      if (i + 3 >= text.size()) return false;
+      if (!utf8_continuation_byte(static_cast<unsigned char>(text[i + 1])) ||
+          !utf8_continuation_byte(static_cast<unsigned char>(text[i + 2])) ||
+          !utf8_continuation_byte(static_cast<unsigned char>(text[i + 3]))) {
+        return false;
+      }
+      i += 4;
+      continue;
+    }
+    if (lead == 0xF4u) {
+      if (i + 3 >= text.size()) return false;
+      const unsigned char b1 = static_cast<unsigned char>(text[i + 1]);
+      const unsigned char b2 = static_cast<unsigned char>(text[i + 2]);
+      const unsigned char b3 = static_cast<unsigned char>(text[i + 3]);
+      if (b1 < 0x80u || b1 > 0x8Fu || !utf8_continuation_byte(b2) || !utf8_continuation_byte(b3)) {
+        return false;
+      }
+      i += 4;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
 
 inline Bytes bytes_from_string(std::string s) {
   return Bytes{std::move(s)};
