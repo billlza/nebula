@@ -1,6 +1,6 @@
 #include "local_registry_filesystem_internal.hpp"
 
-#include "local_registry_staged_file.hpp"
+#include "staged_file.hpp"
 
 #include <array>
 #include <cerrno>

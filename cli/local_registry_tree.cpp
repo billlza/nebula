@@ -1,6 +1,7 @@
 #include "local_registry_tree.hpp"
 
 #include "local_registry_filesystem_internal.hpp"
+#include "staged_file.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -111,8 +112,7 @@ bool ensure_plain_staging_parent(const fs::path &staging_root, const fs::path &r
 
 bool write_generated_file(const fs::path &staging_root, const fs::path &relative,
                           std::string_view contents, std::string &detail) {
-  return registry_fs::write_new_regular_file(
-    staging_root / relative, std::span<const char>(contents.data(), contents.size()), detail);
+  return write_new_regular_file(staging_root / relative, contents, detail);
 }
 
 registry_fs::BoundedFileCopyResult

@@ -54,7 +54,7 @@
     },
     {
       "path": "cli/build_run.cpp",
-      "maximum_logical_lines": 1465
+      "maximum_logical_lines": 1460
     },
     {
       "path": "cli/compiler_process.cpp",
@@ -78,7 +78,7 @@
     },
     {
       "path": "cli/hosted_artifact_transaction.cpp",
-      "maximum_logical_lines": 3067
+      "maximum_logical_lines": 3057
     },
     {
       "path": "cli/hosted_native_dependencies.cpp",
@@ -90,7 +90,7 @@
     },
     {
       "path": "cli/hosted_toolchain.cpp",
-      "maximum_logical_lines": 966
+      "maximum_logical_lines": 883
     },
     {
       "path": "cli/json.cpp",

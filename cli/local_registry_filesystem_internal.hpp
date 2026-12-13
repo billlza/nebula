@@ -4,7 +4,6 @@
 #include "local_registry_types.hpp"
 
 #include <filesystem>
-#include <span>
 #include <string>
 #include <string_view>
 
@@ -23,8 +22,6 @@ void append_detail(std::string &detail, std::string_view addition);
                                          const LocalRegistryTreeLimits &limits,
                                          std::string &detail);
 [[nodiscard]] bool cleanup_tree(const std::filesystem::path &path, std::string &detail);
-[[nodiscard]] bool write_new_regular_file(const std::filesystem::path &path,
-                                          std::span<const char> contents, std::string &detail);
 
 struct BoundedFileCopyResult {
   LocalRegistryTransactionErrorCode code = LocalRegistryTransactionErrorCode::None;

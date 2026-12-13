@@ -75,7 +75,6 @@ set(NEBULA_CLI_SOURCES
   cli/parse.cpp
   cli/build_run.cpp
   cli/freestanding_object_system.cpp
-  cli/local_registry_file_io.cpp
   cli/local_registry_filesystem.cpp
   cli/local_registry_lock.cpp
   cli/local_registry_source_copy.cpp
@@ -194,6 +193,7 @@ add_library(nebula-cli-support STATIC
   cli/log_value.cpp
   cli/path_security.cpp
   cli/pipeline_disk_cache.cpp
+  cli/staged_file.cpp
   cli/termination_signal.cpp
   cli/tool_lookup.cpp
   cli/verified_executable_lease.cpp

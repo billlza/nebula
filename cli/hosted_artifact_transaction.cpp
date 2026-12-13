@@ -1,5 +1,6 @@
 #include "hosted_artifact_transaction.hpp"
 #include "path_security.hpp"
+#include "staged_file.hpp"
 #if defined(_WIN32)
 #include "windows_object_identity.hpp"
 #include "windows_private_security.hpp"
@@ -1448,8 +1449,12 @@ bool validate_sealed_metadata_policy(const PublicationEntry &entry, std::string 
 
 std::optional<AdoptedFile> observe_regular_file(const fs::path &path, bool hash,
                                                 bool require_private, bool flush_before_observation,
-                                                bool capture_security_metadata,
-                                                std::string &detail) {
+                                                bool capture_security_metadata, std::string &detail,
+                                                const StagingDirectory *sealing = nullptr) {
+  if (sealing && !spelling_equal(sealing->path, path.parent_path())) {
+    detail = "output is outside its staging directory";
+    return std::nullopt;
+  }
 #if defined(_WIN32)
   const DWORD access = GENERIC_READ | (flush_before_observation ? GENERIC_WRITE : 0U);
   HANDLE handle = ::CreateFileW(path.c_str(), access, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -1563,18 +1568,18 @@ std::optional<AdoptedFile> observe_regular_file(const fs::path &path, bool hash,
   }
   return AdoptedFile{final_identity, std::move(digest), std::move(security)};
 #else
-  const int descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC
-#ifdef O_NOFOLLOW
-                                                | O_NOFOLLOW
-#endif
-  );
+  const int descriptor =
+    sealing ? open_staged_for_sealing(path, sealing->identity.device, sealing->identity.file, detail)
+            : ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (descriptor < 0) {
-    detail = "failed to open staged output: " + std::string(std::strerror(errno));
+    if (!sealing)
+      detail = "failed to open staged output: " + std::string(std::strerror(errno));
     return std::nullopt;
   }
   struct stat before_status{};
   if (::fstat(descriptor, &before_status) != 0 || !S_ISREG(before_status.st_mode) ||
-      (require_private && before_status.st_nlink != 1)) {
+      (require_private && before_status.st_nlink != 1) ||
+      (sealing && (before_status.st_mode & (S_IWGRP | S_IWOTH)) != 0)) {
     detail = require_private ? "staged output is not a private regular file"
                              : "observed input is not a plain regular file";
     close_descriptor_with_detail(descriptor, detail);
@@ -2292,20 +2297,16 @@ HostedArtifactTransaction::adopt_existing_staged_outputs_for_cleanup() {
     if (index == impl_->metadata_index)
       continue;
     PublicationEntry &entry = impl_->entries[index];
-    const auto directory =
-      std::find_if(impl_->staging_directories.begin(), impl_->staging_directories.end(),
-                   [&](const StagingDirectory &candidate) {
-                     return spelling_equal(candidate.path, entry.staged.parent_path());
-                   });
-    if (directory == impl_->staging_directories.end()) {
+    const auto &directory = impl_->staging_directories.at(index);
+    if (!spelling_equal(directory.path, entry.staged.parent_path())) {
       impl_->state = HostedArtifactTransactionState::Failed;
       return failure_result(HostedArtifactTransactionErrorCode::InvalidState, "adopt-staged-output",
                             entry.staged,
                             "staged output is not mapped to a transaction-owned directory");
     }
-    const InspectedPath current_directory = inspect_path(directory->path);
+    const InspectedPath current_directory = inspect_path(directory.path);
     if (!current_directory.detail.empty() || !current_directory.exists ||
-        !same_object(current_directory.identity, directory->identity)) {
+        !same_object(current_directory.identity, directory.identity)) {
       impl_->state = HostedArtifactTransactionState::Failed;
       return failure_result(HostedArtifactTransactionErrorCode::ConcurrentModification,
                             "adopt-staged-output", entry.staged,
@@ -2653,7 +2654,9 @@ begin_hosted_artifact_transaction(const HostedArtifactTransactionPlan &plan) {
   // basenames stay unchanged for import-library naming. A private Windows
   // executable suffix cannot alias another entry or a public sibling.
   implementation->staging_directories.reserve(outputs.size());
-  for (const fs::path &output : outputs) {
+  implementation->entries.reserve(outputs.size());
+  for (std::size_t index = 0U; index < outputs.size(); ++index) {
+    const auto &output = outputs[index];
     const fs::path parent = output.parent_path();
     std::string detail;
     bool internal_cleanup_incomplete = false;
@@ -2673,31 +2676,16 @@ begin_hosted_artifact_transaction(const HostedArtifactTransactionPlan &plan) {
                                 "create-staging-directory", parent, detail);
       return result;
     }
-    implementation->staging_directories.push_back(std::move(*directory));
-  }
-
-  for (std::size_t index = 0U; index < outputs.size(); ++index) {
-    if (index >= implementation->staging_directories.size()) {
-      const std::string cleanup =
-        cleanup_begin_resources(implementation->staging_directories, implementation->locks);
-      result.error = make_error(
-        cleanup.empty() ? HostedArtifactTransactionErrorCode::Io
-                        : HostedArtifactTransactionErrorCode::CleanupIncomplete,
-        "map-staging-directory", outputs[index],
-        cleanup.empty() ? "internal staging directory mapping failed"
-                        : "internal staging mapping failed; cleanup incomplete: " + cleanup);
-      return result;
-    }
-    const StagingDirectory &directory = implementation->staging_directories[index];
     PublicationEntry entry;
-    entry.destination = outputs[index];
+    entry.destination = output;
     entry.initial_existed = initial_output_states[index].exists;
     if (entry.initial_existed)
       entry.initial_identity = initial_output_states[index].identity;
     const auto name = entry.destination.filename();
-    entry.staged = directory.path / (index == 0U ? plan.artifact_staging_name(name) : name);
-    entry.backup = directory.path / (name.string() + ".backup");
-    entry.rollback_quarantine = directory.path / (name.string() + ".rollback");
+    entry.staged = directory->path / (index == 0U ? plan.artifact_staging_name(name) : name);
+    entry.backup = directory->path / (name.string() + ".backup");
+    entry.rollback_quarantine = directory->path / (name.string() + ".rollback");
+    implementation->staging_directories.push_back(std::move(*directory));
     implementation->entries.push_back(std::move(entry));
   }
 
@@ -2733,7 +2721,8 @@ HostedArtifactTransactionResult HostedArtifactTransaction::seal(const ArtifactBu
     if (index == impl_->metadata_index)
       continue;
     std::string detail;
-    auto adopted = adopt_staged_file(impl_->entries[index].staged, true, detail);
+    auto adopted = observe_regular_file(impl_->entries[index].staged, true, true, true, false,
+                                        detail, &impl_->staging_directories.at(index));
     if (!adopted || !adopted->digest.has_value()) {
       impl_->state = HostedArtifactTransactionState::Failed;
       return failure_result(HostedArtifactTransactionErrorCode::StagedOutputInvalid,

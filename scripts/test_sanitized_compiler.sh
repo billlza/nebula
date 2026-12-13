@@ -8,6 +8,9 @@ cases=(
   nebula-freestanding-transaction-tests
   nebula-host-process-tests
   nebula-hosted-tool-batch-tests
+  nebula-staged-file-tests
+  nebula-hosted-artifact-transaction-tests
+  nebula-local-registry-file-copy-tests
   nebula-compiler-process-containment-tests
   nebula-termination-signal-tests
   nebula-verified-executable-lease-tests

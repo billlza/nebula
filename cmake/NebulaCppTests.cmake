@@ -81,7 +81,7 @@ add_test(
 add_executable(nebula-local-registry-transaction-tests
   tests/cpp/local_registry_transaction_test.cpp
   $<TARGET_OBJECTS:nebula-digests>
-  cli/local_registry_file_io.cpp
+  cli/staged_file.cpp
   cli/local_registry_filesystem.cpp
   cli/local_registry_lock.cpp
   cli/local_registry_source_copy.cpp
@@ -110,7 +110,7 @@ add_test(
 add_executable(nebula-local-registry-file-copy-tests
   tests/cpp/local_registry_file_copy_test.cpp
   $<TARGET_OBJECTS:nebula-digests>
-  cli/local_registry_file_io.cpp
+  cli/staged_file.cpp
   cli/local_registry_filesystem.cpp
   cli/local_registry_source_copy.cpp
 )
@@ -135,6 +135,7 @@ add_executable(nebula-hosted-artifact-transaction-tests
   cli/artifact_metadata.cpp
   cli/atomic_file.cpp
   cli/hosted_artifact_transaction.cpp
+  cli/staged_file.cpp
   cli/path_security.cpp
 )
 target_include_directories(nebula-hosted-artifact-transaction-tests PRIVATE
@@ -234,6 +235,12 @@ add_test(
   NAME nebula-hosted-object-workspace-tests
   COMMAND nebula-hosted-object-workspace-tests
 )
+
+add_executable(nebula-staged-file-tests tests/cpp/staged_file_test.cpp)
+target_include_directories(nebula-staged-file-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+nebula_enable_project_warnings(nebula-staged-file-tests)
+target_link_libraries(nebula-staged-file-tests PRIVATE nebula-cli-support)
+add_test(NAME nebula-staged-file-tests COMMAND nebula-staged-file-tests)
 
 add_executable(nebula-verified-executable-lease-tests
   tests/cpp/verified_executable_lease_test.cpp

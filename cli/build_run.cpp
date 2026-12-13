@@ -5,6 +5,7 @@
 #include "hosted_object_workspace.hpp"
 #include "log_value.hpp"
 #include "project.hpp"
+#include "staged_file.hpp"
 #include "termination_signal.hpp"
 #include "verified_executable_lease.hpp"
 
@@ -152,9 +153,10 @@ discover_native_dependencies(const CliOptions &opt,
     generated_probe_source += include;
     generated_probe_source.push_back('\n');
   }
-  if (!write_text_file(generated_probe, generated_probe_source)) {
+  std::string probe_detail;
+  if (!nebula::cli::write_new_regular_file(generated_probe, generated_probe_source, probe_detail)) {
     const nebula::cli::HostedObjectWorkspaceCleanupResult cleaned = workspace.cleanup();
-    std::string detail = "could not write generated dependency probe";
+    std::string detail = "could not write generated dependency probe: " + probe_detail;
     if (!cleaned.ok())
       detail += "; could not clean private native-dependency workspace: " + cleaned.detail;
     return {std::nullopt, 125, std::move(detail)};
@@ -353,6 +355,35 @@ static int adopt_staged_outputs_and_abort(nebula::cli::HostedArtifactTransaction
     return abort_transaction(transaction, 125, public_artifact, opt, stage);
   }
   return abort_transaction(transaction, primary_exit, public_artifact, opt, stage);
+}
+
+static int stage_generated_sources(nebula::cli::HostedArtifactTransaction &transaction,
+                                   const fs::path &artifact, const CliOptions &opt,
+                                   std::string_view cpp,
+                                   const std::optional<std::string> &header = std::nullopt) {
+  constexpr auto stage = nebula::frontend::DiagnosticStage::Build;
+  constexpr auto source = nebula::cli::StagedFileKind::GeneratedSource;
+  const auto &paths = transaction.staging_paths();
+  std::string detail;
+  const bool matching_header = header.has_value() == paths.generated_header.has_value();
+  if (!matching_header ||
+      !nebula::cli::write_new_regular_file(paths.generated_cpp, cpp, detail, source) ||
+      (header &&
+       !nebula::cli::write_new_regular_file(*paths.generated_header, *header, detail, source))) {
+    auto diagnostic =
+      make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-IO002",
+                    "failed to write a transaction-owned generated source", stage,
+                    nebula::frontend::DiagnosticRisk::High,
+                    matching_header ? detail : "generated header and staging plan disagree",
+                    "the public output set remains uncommitted");
+    emit_diagnostics({diagnostic}, opt, std::cerr);
+    return adopt_staged_outputs_and_abort(transaction, 1, artifact, opt, stage);
+  }
+  const auto adopted = transaction.adopt_existing_staged_outputs_for_cleanup();
+  if (adopted.ok())
+    return 0;
+  const int code = emit_transaction_error(adopted.error, artifact, opt, stage);
+  return abort_transaction(transaction, code, artifact, opt, stage);
 }
 
 static int emit_executable_lease_error(const nebula::cli::VerifiedExecutableLeaseError &error,
@@ -986,31 +1017,11 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
       0};
   }
 
-  const nebula::cli::HostedArtifactStagingPaths &staging = transaction->staging_paths();
-  if (!write_text_file(staging.generated_cpp, cpp) ||
-      (header_contents.has_value() &&
-       (!staging.generated_header.has_value() ||
-        !write_text_file(*staging.generated_header, *header_contents)))) {
-    auto diagnostic = make_cli_diag(
-      nebula::frontend::Severity::Error, "NBL-CLI-IO002",
-      "failed to write a transaction-owned generated source",
-      nebula::frontend::DiagnosticStage::Build, nebula::frontend::DiagnosticRisk::High,
-      "private hosted staging output is not writable", "the public output set remains uncommitted");
-    emit_diagnostics({diagnostic}, opt, std::cerr);
-    return {adopt_staged_outputs_and_abort(*transaction, 1, out_bin, opt,
-                                           nebula::frontend::DiagnosticStage::Build),
-            0};
-  }
-  const nebula::cli::HostedArtifactTransactionResult generated_adopted =
-    transaction->adopt_existing_staged_outputs_for_cleanup();
-  if (!generated_adopted.ok()) {
-    const int error_exit = emit_transaction_error(generated_adopted.error, out_bin, opt,
-                                                  nebula::frontend::DiagnosticStage::Build);
-    return {abort_transaction(*transaction, error_exit, out_bin, opt,
-                              nebula::frontend::DiagnosticStage::Build),
-            0};
-  }
+  const int stage_exit = stage_generated_sources(*transaction, out_bin, opt, cpp, header_contents);
+  if (stage_exit != 0)
+    return {stage_exit, 0};
 
+  const auto &staging = transaction->staging_paths();
   nebula::cli::HostedNativeDependencySnapshot compiled_native_dependencies;
   const int compile_exit =
     compile_cpp(opt, *hosted_toolchain, staging.generated_cpp, staging.artifact,
@@ -1398,26 +1409,11 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
                              nebula::frontend::DiagnosticStage::Build);
   }
 
-  const nebula::cli::HostedArtifactStagingPaths &staging = transaction->staging_paths();
-  if (!write_text_file(staging.generated_cpp, cpp)) {
-    auto d = make_cli_diag(
-      nebula::frontend::Severity::Error, "NBL-CLI-IO002",
-      "failed to write transaction-owned generated C++", nebula::frontend::DiagnosticStage::Build,
-      nebula::frontend::DiagnosticRisk::High, "private hosted staging output is not writable",
-      "the public generated source and artifact remain uncommitted");
-    emit_diagnostics({d}, opt, std::cerr);
-    return adopt_staged_outputs_and_abort(*transaction, 1, out_bin, opt,
-                                          nebula::frontend::DiagnosticStage::Build);
-  }
-  const nebula::cli::HostedArtifactTransactionResult generated_adopted =
-    transaction->adopt_existing_staged_outputs_for_cleanup();
-  if (!generated_adopted.ok()) {
-    const int error_exit = emit_transaction_error(generated_adopted.error, out_bin, opt,
-                                                  nebula::frontend::DiagnosticStage::Build);
-    return abort_transaction(*transaction, error_exit, out_bin, opt,
-                             nebula::frontend::DiagnosticStage::Build);
-  }
+  const int stage_exit = stage_generated_sources(*transaction, out_bin, opt, cpp);
+  if (stage_exit != 0)
+    return stage_exit;
 
+  const auto &staging = transaction->staging_paths();
   nebula::cli::HostedNativeDependencySnapshot compiled_native_dependencies;
   const int compile_exit = compile_cpp(
     opt, *hosted_toolchain, staging.generated_cpp, staging.artifact, CompileFlavor::Normal,

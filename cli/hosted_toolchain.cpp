@@ -4,14 +4,13 @@
 #include "host_process.hpp"
 #include "hosted_object_workspace.hpp"
 #include "path_security.hpp"
+#include "staged_file.hpp"
 #include "termination_signal.hpp"
 #include "tool_lookup.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -20,17 +19,6 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
-
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace nebula::cli {
 namespace {
@@ -232,79 +220,6 @@ struct ToolResolutionResult {
   std::string detail;
 };
 
-bool write_exclusive_probe_source(const std::filesystem::path &path, std::string_view contents,
-                                  std::string &detail) {
-  detail.clear();
-#if defined(_WIN32)
-  HANDLE file = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-  if (file == INVALID_HANDLE_VALUE) {
-    detail = "could not exclusively create the host archiver probe source: " +
-             std::system_category().message(static_cast<int>(::GetLastError()));
-    return false;
-  }
-  std::size_t offset = 0U;
-  while (offset < contents.size()) {
-    DWORD written = 0U;
-    const DWORD requested = static_cast<DWORD>(contents.size() - offset);
-    if (::WriteFile(file, contents.data() + offset, requested, &written, nullptr) == 0 ||
-        written == 0U) {
-      const DWORD error = written == 0U ? ERROR_WRITE_FAULT : ::GetLastError();
-      detail = "could not write the host archiver probe source: " +
-               std::system_category().message(static_cast<int>(error));
-      if (::CloseHandle(file) == 0) {
-        detail += "; could not close the probe source after the write failure: " +
-                  std::system_category().message(static_cast<int>(::GetLastError()));
-      }
-      return false;
-    }
-    offset += written;
-  }
-  if (::CloseHandle(file) == 0) {
-    detail = "could not close the host archiver probe source: " +
-             std::system_category().message(static_cast<int>(::GetLastError()));
-    return false;
-  }
-  return true;
-#else
-  int flags = O_WRONLY | O_CREAT | O_EXCL;
-#ifdef O_CLOEXEC
-  flags |= O_CLOEXEC;
-#endif
-#ifdef O_NOFOLLOW
-  flags |= O_NOFOLLOW;
-#endif
-  const int descriptor = ::open(path.c_str(), flags, S_IRUSR | S_IWUSR);
-  if (descriptor < 0) {
-    detail = "could not exclusively create the host archiver probe source: " +
-             std::string(std::strerror(errno));
-    return false;
-  }
-  std::size_t offset = 0U;
-  while (offset < contents.size()) {
-    const ssize_t written = ::write(descriptor, contents.data() + offset, contents.size() - offset);
-    if (written < 0 && errno == EINTR)
-      continue;
-    if (written <= 0) {
-      const int error = written == 0 ? EIO : errno;
-      detail =
-        "could not write the host archiver probe source: " + std::string(std::strerror(error));
-      if (::close(descriptor) != 0) {
-        detail += "; could not close the probe source after the write failure: " +
-                  std::string(std::strerror(errno));
-      }
-      return false;
-    }
-    offset += static_cast<std::size_t>(written);
-  }
-  if (::close(descriptor) != 0) {
-    detail = "could not close the host archiver probe source: " + std::string(std::strerror(errno));
-    return false;
-  }
-  return true;
-#endif
-}
-
 struct ExecutablePathResolutionResult {
   enum class Error : std::uint8_t {
     None,
@@ -454,9 +369,9 @@ ToolQueryResult probe_archiver_capability(const std::filesystem::path &compiler,
   const std::filesystem::path member = workspace.path() / "probe.o";
   const std::filesystem::path archive = workspace.path() / "probe.a";
   std::string source_detail;
-  if (!write_exclusive_probe_source(
+  if (!write_new_regular_file(
         source, "extern \"C\" int nebula_archiver_probe_symbol() { return 0; }\n", source_detail)) {
-    return fail_with_cleanup(std::move(source_detail));
+    return fail_with_cleanup("host archiver probe source: " + source_detail);
   }
 
   ToolQueryResult compilation = run_bounded_tool_query(
