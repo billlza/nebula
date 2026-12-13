@@ -40,7 +40,7 @@ jobs:
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
+        with: &ci-python
           python-version-file: tests/universe_os_gap_analysis/.python-version
 
       - name: Install Exact Gap Analysis Dependencies
@@ -72,8 +72,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
       - name: Build the strict release compiler
         run: |
           cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON -DCMAKE_BUILD_TYPE=Release
@@ -122,8 +121,7 @@ jobs:
       - name: Setup Python
         if: matrix.shell_kind == 'unix'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
 
       - name: Install Linux native UI build dependencies
         if: matrix.target == 'linux-x86_64'
@@ -141,6 +139,7 @@ jobs:
           update: true
           install: >-
             git
+            diffutils
             mingw-w64-clang-x86_64-clang
             mingw-w64-clang-x86_64-cmake
             mingw-w64-clang-x86_64-ninja
@@ -233,8 +232,7 @@ jobs:
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
 
       - name: Setup MSYS2 Bash
         uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
@@ -317,8 +315,7 @@ jobs:
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
 
       - name: Configure Strict ASan and UBSan Build
         run: |
@@ -343,8 +340,7 @@ jobs:
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
 
       - name: Check compiler regressions with debug symbols
         id: regressions
@@ -383,10 +379,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
 
-      - name: Setup Python
+      - name: Setup minimum supported registry Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
+
+      - name: Check the registry helper on Python 3.11
+        run: python3 -W error -m unittest discover -s tests/registry -p 'test*.py'
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: *ci-python
 
       - name: Validate TLS Root Bundle Metadata
         run: python3 scripts/sync_tls_root_bundle.py --check
@@ -440,8 +443,7 @@ jobs:
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
 
       - name: Configure
         run: cmake -S . -B build -DNEBULA_STRICT=ON -DNEBULA_WERROR=ON -DCMAKE_BUILD_TYPE=Release

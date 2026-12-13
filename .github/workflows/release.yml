@@ -50,7 +50,7 @@ jobs:
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
+        with: &ci-python
           python-version-file: tests/universe_os_gap_analysis/.python-version
 
       - name: Install Exact Gap Analysis Dependencies
@@ -117,8 +117,7 @@ jobs:
       - name: Setup Python
         if: matrix.shell_kind == 'unix'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
 
       - name: Install Linux native UI build dependencies
         if: matrix.target == 'linux-x86_64'
@@ -135,6 +134,8 @@ jobs:
           msystem: CLANG64
           update: true
           install: >-
+            git
+            diffutils
             mingw-w64-clang-x86_64-clang
             mingw-w64-clang-x86_64-cmake
             mingw-w64-clang-x86_64-ninja
@@ -626,8 +627,7 @@ jobs:
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
 
       - name: Download Platform Assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -776,8 +776,7 @@ jobs:
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: *ci-python
 
       - name: Download Release Bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

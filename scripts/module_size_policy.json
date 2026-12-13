@@ -22,7 +22,7 @@
   "legacy_files": [
     {
       "path": ".github/workflows/release.yml",
-      "maximum_logical_lines": 764
+      "maximum_logical_lines": 763
     },
     {
       "path": "benchmarks/app_platform/nebula/service_json_db_crud/src/main.nb",

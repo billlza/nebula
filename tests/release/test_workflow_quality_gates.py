@@ -194,6 +194,14 @@ class WorkflowQualityGateTests(unittest.TestCase):
         self.assertLess(windows_verify, windows_smoke)
         self.assertEqual(body.count("scripts/verify_release_reproducibility.py"), 2)
 
+    def test_windows_shell_contract_tools_are_explicit(self) -> None:
+        for workflow in (self.release, self.contract):
+            with self.subTest(release=workflow == self.release):
+                setup = workflow.split("- name: Setup MSYS2\n", 1)[1].split("- name:", 1)[0]
+                packages = setup.split("install: >-", 1)[1].split()
+                self.assertIn("git", packages)
+                self.assertIn("diffutils", packages)
+
     def test_sqlite_is_scoped_to_the_windows_contract_steps(self) -> None:
         for workflow in (self.release, self.contract):
             with self.subTest(release=workflow == self.release):
