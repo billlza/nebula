@@ -148,6 +148,8 @@ project(StagedConsumer CXX)
 include(cmake/StableBuildInput.cmake)
 nebula_copy_build_input("${CMAKE_CURRENT_SOURCE_DIR}/answer.hpp" "${CMAKE_CURRENT_BINARY_DIR}/include/answer.hpp")
 add_executable(view main.cpp)
+set_target_properties(view PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/linked products")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/seconds.txt" "${NEBULA_MAKE_SECONDS}")
 target_include_directories(view PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/executable-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:view>")
 """,
@@ -159,7 +161,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/executable-$<CONFIG>.txt" CONT
             timeout=60,
         )
 
-        def run(expected: int) -> None:
+        def run(expected: int) -> Path:
             subprocess.run(
                 ["cmake", "--build", build, "--target", "view", "--config", "Release"],
                 check=True,
@@ -171,12 +173,31 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/executable-$<CONFIG>.txt" CONT
             )
             self.assertEqual(result.stdout.strip(), f"answer={expected}")
             self.assertEqual(staged.read_bytes(), header.read_bytes())
+            return Path(executable)
 
-        run(1)
+        product = run(1)
+        seconds = (build / "seconds.txt").read_text(encoding="utf-8") == "ON"
         for value in (2, 3):
+            # Reproduce a link finishing one or more ticks after compilation.
+            # Make must relink even if a new object lands in the old link tick.
+            if seconds:
+                objects = list((build / "CMakeFiles/view.dir").rglob("*.o"))
+                self.assertTrue(objects)
+                for obj in objects:
+                    stamp = obj.stat()
+                    os.utime(
+                        obj, ns=(stamp.st_atime_ns, stamp.st_mtime_ns - 2_000_000_000)
+                    )
+                os.utime(product, None)
+            linked_at = product.stat().st_mtime_ns
             header.write_bytes(f"#define ANSWER {value}\n".encode())
             os.utime(header, ns=(before.st_atime_ns, before.st_mtime_ns))
             run(value)
+            if seconds:
+                self.assertGreater(
+                    staged.stat().st_mtime_ns // 1_000_000_000,
+                    linked_at // 1_000_000_000,
+                )
         staged.write_bytes(b"#define ANSWER 8\n")
         run(3)
         staged.unlink()

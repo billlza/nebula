@@ -35,21 +35,30 @@ function(nebula_copy_build_input source destination)
   endif()
 endfunction()
 
-# Apple's system Make compares whole seconds. If an existing object and its
-# newly copied header land in the same second, Make can run the old program.
-# Inspect the build tree only when a header was actually replaced.
+# Apple's Make compares whole seconds. A link can finish a tick after its
+# objects. A replacement header must sort after both, or Make can recompile
+# the object but leave the previous executable or library in place.
 function(_nebula_order_make_header header)
-  get_property(newest GLOBAL PROPERTY NEBULA_NEWEST_OBJECT)
+  get_property(newest DIRECTORY PROPERTY NEBULA_NEWEST_PRODUCT)
   if(NOT DEFINED newest)
     set(newest 0)
-    file(GLOB_RECURSE objects "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/*.o")
-    foreach(object IN LISTS objects)
-      file(TIMESTAMP "${object}" stamp "%s" UTC)
+    set(index "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/nebula-linked-products.txt")
+    file(GLOB_RECURSE products "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/*.o")
+    if(EXISTS "${index}")
+      file(STRINGS "${index}" linked ENCODING UTF-8)
+      list(APPEND products ${linked})
+    elseif(products)
+      # A build configured before the product index existed may still have
+      # outputs in custom directories. Cover this first upgrade tick as well.
+      file(TIMESTAMP "${header}" newest "%s" UTC)
+    endif()
+    foreach(product IN LISTS products)
+      file(TIMESTAMP "${product}" stamp "%s" UTC)
       if(stamp GREATER newest)
         set(newest "${stamp}")
       endif()
     endforeach()
-    set_property(GLOBAL PROPERTY NEBULA_NEWEST_OBJECT "${newest}")
+    set_property(DIRECTORY PROPERTY NEBULA_NEWEST_PRODUCT "${newest}")
   endif()
   file(TIMESTAMP "${header}" written "%s" UTC)
   if(written EQUAL newest)
@@ -69,7 +78,7 @@ function(_nebula_order_make_header header)
     file(TIMESTAMP "${header}" written "%s" UTC)
   endif()
   if(NOT written GREATER newest)
-    message(FATAL_ERROR "Cannot order ${header} after compiled objects. Check the system clock.")
+    message(FATAL_ERROR "Cannot order ${header} after build products. Check the system clock.")
   endif()
 endfunction()
 
@@ -95,12 +104,20 @@ function(_nebula_register_header_sync)
             -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
     BYPRODUCTS ${headers}
     VERBATIM)
+  set(products "")
   foreach(target IN LISTS consumers)
     get_target_property(kind "${target}" TYPE)
     if(kind MATCHES "^(EXECUTABLE|STATIC_LIBRARY|OBJECT_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY)$")
       add_dependencies("${target}" nebula-sync-headers)
+      if(NEBULA_MAKE_SECONDS AND NOT kind STREQUAL "OBJECT_LIBRARY")
+        string(APPEND products "$<TARGET_FILE:${target}>\n")
+      endif()
     endif()
   endforeach()
+  if(NEBULA_MAKE_SECONDS)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/nebula-linked-products.txt"
+         CONTENT "${products}")
+  endif()
 endfunction()
 
 if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
