@@ -31,8 +31,10 @@ namespace {
 using nebula::cli::project_detail::absolute_normalized;
 using nebula::cli::project_detail::acquire_locked_registry_read_leases;
 using nebula::cli::project_detail::acquire_registry_read_lease;
+using nebula::cli::project_detail::collect_package_build_inputs;
 using nebula::cli::project_detail::collect_package_source_files;
 using nebula::cli::project_detail::ensure_git_checkout;
+using nebula::cli::project_detail::finalize_build_inputs;
 using nebula::cli::project_detail::fingerprint_mismatch;
 using nebula::cli::project_detail::git_head_revision;
 using nebula::cli::project_detail::hash_project_text;
@@ -40,11 +42,11 @@ using nebula::cli::project_detail::local_package_fingerprints;
 using nebula::cli::project_detail::lockfile_cache_root;
 using nebula::cli::project_detail::module_name_from_path;
 using nebula::cli::project_detail::normalize_path_key;
-using nebula::cli::project_detail::resolve_module_file;
-using nebula::cli::project_detail::resolve_std_module_file;
 using nebula::cli::project_detail::path_is_within;
 using nebula::cli::project_detail::read_text_file;
 using nebula::cli::project_detail::registry_root_for_manifest;
+using nebula::cli::project_detail::resolve_module_file;
+using nebula::cli::project_detail::resolve_std_module_file;
 using nebula::cli::project_detail::restore_missing_locked_git_checkouts;
 using nebula::cli::project_detail::stable_hash_string;
 using nebula::cli::project_detail::validate_git_manifest_value;
@@ -2787,8 +2789,9 @@ bool load_project_input(const fs::path& input,
           return false;
         }
 
-        const std::string module_name = program.module_name.value_or(module_name_from_path(pkg, file));
-        const std::string qualified_module = pkg.name + "::" + module_name;
+        source.module_name =
+          program.module_name ? *program.module_name : module_name_from_path(pkg, file);
+        const std::string qualified_module = pkg.name + "::" + source.module_name;
         auto existing = module_to_path.find(qualified_module);
         if (existing != module_to_path.end() && existing->second != normalize_path_key(file)) {
           diags.push_back(make_cli_diag(
@@ -2802,7 +2805,6 @@ bool load_project_input(const fs::path& input,
         module_to_path[qualified_module] = normalize_path_key(file);
 
         source.package_name = pkg.name;
-        source.module_name = module_name;
         source.resolved_imports.clear();
         for (const auto& import_name : program.imports) {
           const auto dep_import = split_dependency_import(import_name);
@@ -3037,8 +3039,8 @@ bool load_project_input(const fs::path& input,
     }
 
     std::string collection_error;
-    std::vector<fs::path> identity_files =
-      collect_package_source_files(pkg, manifest_it->second, &collection_error);
+    const auto identity_files =
+      collect_package_build_inputs(pkg, manifest_it->second, collection_error);
     if (!collection_error.empty()) {
       diags.push_back(make_cli_diag(
         Severity::Error, "NBL-CLI-BUILD-IDENTITY",
@@ -3050,17 +3052,6 @@ bool load_project_input(const fs::path& input,
          "restore readable package directories and retry"}));
       return false;
     }
-    if (!pkg.manifest_path.empty())
-      identity_files.push_back(pkg.manifest_path);
-    std::sort(identity_files.begin(), identity_files.end(),
-              [](const fs::path &lhs, const fs::path &rhs) {
-                return lhs.generic_string() < rhs.generic_string();
-              });
-    identity_files.erase(
-      std::unique(identity_files.begin(), identity_files.end(),
-                  [](const fs::path &lhs, const fs::path &rhs) { return lhs == rhs; }),
-      identity_files.end());
-
     for (const fs::path &input_file : identity_files) {
       if (!path_is_within(input_file, pkg.root)) {
         diags.push_back(make_cli_diag(
@@ -3136,45 +3127,28 @@ bool load_project_input(const fs::path& input,
       BuildInputFileIdentity{control_file, digest.value->size, digest.value->sha256});
   }
 
-  for (const auto &source : out.sources) {
-    const fs::path source_path = absolute_normalized(fs::path(source.path));
-    const auto *source_bytes = reinterpret_cast<const std::uint8_t *>(source.text.data());
-    const nebula::cli::FileDigest loaded_digest{
-      source.text.size(),
-      nebula::cli::sha256_hex(std::span<const std::uint8_t>(source_bytes, source.text.size()))};
-    const nebula::cli::FileDigestResult disk_digest = nebula::cli::sha256_file(source_path);
-    if (!disk_digest.ok() || disk_digest.value->size != loaded_digest.size ||
-        disk_digest.value->sha256 != loaded_digest.sha256) {
-      diags.push_back(make_cli_diag(
-        Severity::Error, "NBL-CLI-BUILD-IDENTITY",
-        "loaded source changed before its build identity was frozen: " + source_path.string(),
-        stage, DiagnosticRisk::High,
-        disk_digest.ok() ? "on-disk bytes differ from the parsed source snapshot"
-                         : disk_digest.detail,
-        "Nebula refuses to compile one source snapshot under another snapshot's provenance"));
-      return false;
+  if (const auto conflict = finalize_build_inputs(out, cache_seed)) {
+    using Kind = nebula::cli::project_detail::BuildInputConflict::Kind;
+    const auto report = [&](const char *message, const char *impact) {
+      diags.push_back(make_cli_diag(Severity::Error, "NBL-CLI-BUILD-IDENTITY",
+                                    message + conflict->path.string(), stage, DiagnosticRisk::High,
+                                    conflict->detail, impact));
+    };
+    switch (conflict->kind) {
+    case Kind::ChangedSource:
+      report("loaded source changed before its build identity was frozen: ",
+             "Nebula refuses to compile one source snapshot under another snapshot's provenance");
+      break;
+    case Kind::ConflictingSource:
+      report("source produced inconsistent build-input snapshots: ",
+             "artifact provenance cannot represent a concurrent source mutation");
+      break;
+    case Kind::ConflictingInput:
+      report("build input changed while the project graph was being loaded: ",
+             "Nebula refuses to collapse concurrent file states into one artifact identity");
+      break;
     }
-    const auto existing = std::find_if(
-      out.build_input_identities.begin(), out.build_input_identities.end(),
-      [&](const BuildInputFileIdentity &identity) { return identity.path == source_path; });
-    if (existing != out.build_input_identities.end()) {
-      if (existing->size != loaded_digest.size || existing->sha256 != loaded_digest.sha256) {
-        diags.push_back(make_cli_diag(
-          Severity::Error, "NBL-CLI-BUILD-IDENTITY",
-          "source produced inconsistent build-input snapshots: " + source_path.string(), stage,
-          DiagnosticRisk::High,
-          "the same canonical source path was observed with different bytes during loading",
-          "artifact provenance cannot represent a concurrent source mutation"));
-        return false;
-      }
-    } else {
-      out.build_input_identities.push_back(
-        BuildInputFileIdentity{source_path, loaded_digest.size, loaded_digest.sha256});
-      cache_seed << "input.role=loaded_source\n";
-      cache_seed << "input.path=" << source_path.generic_string() << "\n";
-      cache_seed << "input.size=" << loaded_digest.size << "\n";
-      cache_seed << "input.sha256=" << loaded_digest.sha256 << "\n";
-    }
+    return false;
   }
   for (const auto& host : out.host_cxx_sources) cache_seed << "host_cxx=" << host.string() << "\n";
   for (const auto& input : out.native_inputs.sources) {
@@ -3201,30 +3175,6 @@ bool load_project_input(const fs::path& input,
     }
     cache_seed << source.text << "\n---\n";
   }
-  std::sort(out.build_input_identities.begin(), out.build_input_identities.end(),
-            [](const BuildInputFileIdentity &lhs, const BuildInputFileIdentity &rhs) {
-              return lhs.path.generic_string() < rhs.path.generic_string();
-            });
-  for (std::size_t index = 1U; index < out.build_input_identities.size(); ++index) {
-    const BuildInputFileIdentity &previous = out.build_input_identities[index - 1U];
-    const BuildInputFileIdentity &current = out.build_input_identities[index];
-    if (previous.path == current.path &&
-        (previous.size != current.size || previous.sha256 != current.sha256)) {
-      diags.push_back(make_cli_diag(
-        Severity::Error, "NBL-CLI-BUILD-IDENTITY",
-        "build input changed while the project graph was being loaded: " + current.path.string(),
-        stage, DiagnosticRisk::High,
-        "the same canonical input path produced different SHA-256 snapshots",
-        "Nebula refuses to collapse concurrent file states into one artifact identity"));
-      return false;
-    }
-  }
-  out.build_input_identities.erase(
-    std::unique(out.build_input_identities.begin(), out.build_input_identities.end(),
-                [](const BuildInputFileIdentity &lhs, const BuildInputFileIdentity &rhs) {
-                  return lhs.path == rhs.path;
-                }),
-    out.build_input_identities.end());
   for (const BuildInputFileIdentity &identity : out.build_input_identities) {
     cache_seed << "bound_input.path=" << identity.path.generic_string() << "\n";
     cache_seed << "bound_input.size=" << identity.size << "\n";

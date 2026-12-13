@@ -417,6 +417,8 @@ add_test(NAME nebula-nir-analysis-tests COMMAND nebula-nir-analysis-tests)
 
 add_executable(nebula-project-inputs-tests
   tests/cpp/project_inputs_test.cpp
+  cli/project_fingerprints.cpp
+  cli/project_package_sources.cpp
   cli/project_path_identity.cpp
   $<TARGET_OBJECTS:nebula-digests>
 )

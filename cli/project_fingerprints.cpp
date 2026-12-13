@@ -1,13 +1,18 @@
 #include "project_fingerprints_internal.hpp"
+#include "artifact_digest.hpp"
+#include "project_path_identity_internal.hpp"
 #include "project_package_sources_internal.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <limits>
 #include <memory>
 #include <sstream>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace nebula::cli::project_detail {
 namespace {
@@ -77,6 +82,46 @@ bool read_file(const std::filesystem::path &path, ReadMode mode, std::string &ou
   return true;
 }
 
+// Source traversal order is part of the cache key. Only use the index for
+// lookup, never for emission. Indices survive growth of the identity vector.
+std::optional<BuildInputConflict> bind_loaded_sources(::LoadedProjectInput &input,
+                                                      std::ostream &cache_seed) {
+  auto &identities = input.build_input_identities;
+  std::unordered_map<fs::path, std::size_t> first_identity;
+  first_identity.reserve(identities.size() + input.sources.size());
+  for (std::size_t i = 0; i < identities.size(); ++i)
+    first_identity.try_emplace(identities[i].path, i);
+
+  for (const auto &source : input.sources) {
+    const auto path = absolute_normalized(fs::path(source.path));
+    const auto *bytes = reinterpret_cast<const std::uint8_t *>(source.text.data());
+    const FileDigest loaded{source.text.size(), sha256_hex({bytes, source.text.size()})};
+    const auto disk = sha256_file(path);
+    if (!disk.ok() || *disk.value != loaded) {
+      return BuildInputConflict{BuildInputConflict::Kind::ChangedSource, path,
+                                disk.ok() ? "on-disk bytes differ from the parsed source snapshot"
+                                          : disk.detail};
+    }
+
+    const auto [entry, inserted] = first_identity.try_emplace(path, identities.size());
+    if (!inserted) {
+      const auto &first = identities[entry->second];
+      if (first.size != loaded.size || first.sha256 != loaded.sha256) {
+        return BuildInputConflict{BuildInputConflict::Kind::ConflictingSource, path,
+                                  "the same canonical source path was observed with different "
+                                  "bytes during loading"};
+      }
+      continue;
+    }
+    identities.push_back({path, loaded.size, loaded.sha256});
+    cache_seed << "input.role=loaded_source\n";
+    cache_seed << "input.path=" << path.generic_string() << "\n";
+    cache_seed << "input.size=" << loaded.size << "\n";
+    cache_seed << "input.sha256=" << loaded.sha256 << "\n";
+  }
+  return std::nullopt;
+}
+
 } // namespace
 
 bool read_text_file(const std::filesystem::path &path, std::string &out) {
@@ -85,6 +130,62 @@ bool read_text_file(const std::filesystem::path &path, std::string &out) {
 
 bool read_source_bytes(const std::filesystem::path &path, std::string &out) {
   return read_file(path, ReadMode::SourceBytes, out);
+}
+
+std::vector<fs::path> collect_package_build_inputs(const ::LockedPackage &package,
+                                                   const ::PackageManifest &manifest,
+                                                   std::string &detail) {
+  auto files = collect_package_source_files(package, manifest, &detail);
+  if (!detail.empty() || package.manifest_path.empty())
+    return files;
+
+  // The source collector already returns unique, generic-string ordered
+  // paths. A native include directory may already contain the manifest.
+  const auto key = package.manifest_path.generic_string();
+  const auto pos = std::lower_bound(
+    files.begin(), files.end(), key,
+    [](const fs::path &path, const std::string &value) { return path.generic_string() < value; });
+  if (pos == files.end() || *pos != package.manifest_path)
+    files.insert(pos, package.manifest_path);
+  return files;
+}
+
+std::optional<BuildInputConflict> finalize_build_inputs(::LoadedProjectInput &input,
+                                                        std::ostream &cache_seed) {
+  if (auto conflict = bind_loaded_sources(input, cache_seed))
+    return conflict;
+
+  // Earlier package and native inputs may contain several snapshots of one
+  // file. Check every observation before collapsing identical entries.
+  auto &identities = input.build_input_identities;
+  if (identities.size() < 2)
+    return std::nullopt;
+
+  // Preserve the cache's portable byte order without converting both paths
+  // on every comparison. The original index breaks ties in discovery order.
+  std::vector<std::pair<std::string, std::size_t>> order;
+  order.reserve(identities.size());
+  for (std::size_t i = 0; i < identities.size(); ++i)
+    order.emplace_back(identities[i].path.generic_string(), i);
+  std::sort(order.begin(), order.end());
+
+  std::vector<BuildInputFileIdentity> sorted;
+  sorted.reserve(identities.size());
+  for (const auto &item : order) {
+    auto &current = identities[item.second];
+    if (sorted.empty() || sorted.back().path != current.path) {
+      sorted.push_back(std::move(current));
+      continue;
+    }
+    const auto &previous = sorted.back();
+    if (previous.size != current.size || previous.sha256 != current.sha256) {
+      return BuildInputConflict{
+        BuildInputConflict::Kind::ConflictingInput, current.path,
+        "the same canonical input path produced different SHA-256 snapshots"};
+    }
+  }
+  identities = std::move(sorted);
+  return std::nullopt;
 }
 
 std::string stable_hash_string(std::string_view text) {

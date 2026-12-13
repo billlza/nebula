@@ -4,9 +4,11 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <iosfwd>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nebula::cli::project_detail {
 
@@ -14,6 +16,24 @@ namespace nebula::cli::project_detail {
 
 // On success the parser and the build identity consume the very same bytes.
 [[nodiscard]] bool read_source_bytes(const std::filesystem::path &path, std::string &out);
+
+// Includes the package manifest in cache order. A traversal error in
+// detail invalidates the entire collection.
+[[nodiscard]] std::vector<std::filesystem::path>
+collect_package_build_inputs(const ::LockedPackage &package, const ::PackageManifest &manifest,
+                             std::string &detail);
+
+struct BuildInputConflict {
+  enum class Kind { ChangedSource, ConflictingSource, ConflictingInput };
+  Kind kind;
+  std::filesystem::path path;
+  std::string detail;
+};
+
+// Verify the parsed bytes against disk and earlier observations, then order
+// and deduplicate the complete input set. Discard the load on any conflict.
+[[nodiscard]] std::optional<BuildInputConflict> finalize_build_inputs(::LoadedProjectInput &input,
+                                                                      std::ostream &cache_seed);
 
 // Schema v2 text checksums are compatibility values. They do not replace
 // the SHA-256 identities and stable snapshots used by the build and registry.
