@@ -8,18 +8,24 @@ forbidden by the caller's trusted-tool/cooperative-descendant policy.
 
 from __future__ import annotations
 
+import errno
+import logging
 import os
 import selectors
 import signal
 import subprocess
+import sys
 import time
+from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Callable
+from typing import BinaryIO
 
 from .execution_models import ExecutionOutcome
 from .execution_stream_capture import _StreamCollector
 
+_LOG = logging.getLogger(__name__)
 _READ_CHUNK_BYTES = 64 * 1024
 _CAPTURE_POLL_SECONDS = 0.05
 _TERMINATION_GRACE_SECONDS = 1.0
@@ -65,8 +71,10 @@ def run_process(
             None,
             None,
             None,
-            "required process-tree containment is unavailable on this platform; "
-            "the command was not started",
+            (
+                "required process-tree containment is unavailable on this platform; "
+                "the command was not started"
+            ),
         )
 
     deadline = time.monotonic() + timeout_seconds
@@ -117,22 +125,20 @@ def run_process(
             execution_error,
         )
         raise
-    if capture.error_detail is not None:
-        return (
-            ExecutionOutcome.EXECUTION_FAILED,
-            process.returncode,
-            capture.stdout,
-            capture.stderr,
-            capture.error_detail,
-        )
+    failure = capture.error_detail
     if capture.lingering_descendants:
+        reason = "local process exited while descendants remained in its isolated process group"
+        if failure is None:
+            failure = reason + "; that group was terminated"
+        else:
+            failure = f"{reason}. {failure}"
+    if failure is not None:
         return (
             ExecutionOutcome.EXECUTION_FAILED,
             process.returncode,
             capture.stdout,
             capture.stderr,
-            "local process exited while descendants remained in its isolated "
-            "process group; that group was terminated",
+            failure,
         )
     if capture.timed_out:
         return (
@@ -187,24 +193,22 @@ def _cleanup_after_unexpected_error(
     terminate: Callable[[subprocess.Popen[bytes]], None],
     execution_error: BaseException,
 ) -> None:
-    cleanup_error: BaseException | None = None
     try:
-        try:
-            terminate(process)
-        except BaseException:
-            _terminate_posix_process_group(process)
+        with ExitStack() as cleanup:
+            for stream in streams:
+                cleanup.callback(stream.close)
+            try:
+                terminate(process)
+            except BaseException:
+                # Reap the real child even if a custom termination hook failed.
+                # A successful reap must still report the hook failure.
+                _terminate_posix_process_group(process)
+                raise
     except BaseException as error:
-        cleanup_error = error
-
-    for stream in streams:
-        try:
-            stream.close()
-        except OSError as error:
-            cleanup_error = cleanup_error or error
-    if cleanup_error is not None:
-        raise RuntimeError(
-            f"unexpected process lifecycle failure also prevented cleanup: {cleanup_error}"
-        ) from execution_error
+        error.add_note(
+            "An unexpected process lifecycle failure was followed by a cleanup failure."
+        )
+        raise error from execution_error
 
 
 def _capture_lifecycle(
@@ -231,9 +235,7 @@ def _capture_lifecycle(
                 try:
                     lingering_descendants = _process_group_exists(process.pid)
                 except OSError as error:
-                    errors.append(
-                        f"process-group state could not be verified: {error}"
-                    )
+                    errors.append(f"process-group state could not be verified: {error}")
                     break
                 if lingering_descendants:
                     break
@@ -325,6 +327,12 @@ def _drain_ready(
     return None
 
 
+def _may_recheck_cleanup(platform: str, error: OSError) -> bool:
+    # Darwin can briefly report EPERM for a just-terminated process group.
+    # Only the cleanup loop may recheck. The final probe must be conclusive.
+    return platform == "darwin" and error.errno == errno.EPERM
+
+
 def _finish_termination(
     process: subprocess.Popen[bytes],
     selector: selectors.BaseSelector,
@@ -332,21 +340,25 @@ def _finish_termination(
     errors: list[str],
 ) -> None:
     cleanup_deadline = time.monotonic() + _TERMINATION_GRACE_SECONDS
-    group_remaining = True
-    while time.monotonic() < cleanup_deadline:
+    while (remaining := cleanup_deadline - time.monotonic()) > 0:
+        wait = min(remaining, _CAPTURE_POLL_SECONDS)
         if selector.get_map():
-            remaining = cleanup_deadline - time.monotonic()
-            capture_error = _drain_ready(
-                selector, min(remaining, _CAPTURE_POLL_SECONDS)
-            )
+            capture_error = _drain_ready(selector, wait)
             if capture_error is not None:
                 errors.append(capture_error)
         else:
-            time.sleep(_CAPTURE_POLL_SECONDS)
+            time.sleep(wait)
         process.poll()
         try:
             group_remaining = _process_group_exists(process.pid)
         except OSError as error:
+            if _may_recheck_cleanup(sys.platform, error):
+                _LOG.debug(
+                    "Rechecking process group %d after termination: %s",
+                    process.pid,
+                    error,
+                )
+                continue
             errors.append(f"process-group cleanup could not be verified: {error}")
             break
         if (
@@ -362,9 +374,9 @@ def _finish_termination(
         group_remaining = _process_group_exists(process.pid)
     except OSError as error:
         errors.append(f"process-group cleanup could not be verified: {error}")
-        group_remaining = True
-    if group_remaining:
-        errors.append("process group remained after termination")
+    else:
+        if group_remaining:
+            errors.append("process group remained after termination")
     if selector.get_map():
         error = RuntimeError(
             "output pipes remained open after process-group termination"
@@ -376,9 +388,7 @@ def _finish_termination(
             _close_stream(collector, None)
 
 
-def _close_remaining(
-    selector: selectors.BaseSelector, error: BaseException
-) -> None:
+def _close_remaining(selector: selectors.BaseSelector, error: BaseException) -> None:
     for key in tuple(selector.get_map().values()):
         collector = key.data
         assert isinstance(collector, _StreamCollector)

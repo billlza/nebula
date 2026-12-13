@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -103,10 +105,23 @@ class ExecutionProcessTests(unittest.TestCase):
         self.assertEqual(exit_status, 0)
         self.assertLess(elapsed, 3.0)
         self.assertIn("descendants remained", detail)
+        self.assertIn("that group was terminated", detail)
+        self.assertNotIn("cleanup could not be verified", detail)
         assert stdout is not None and stderr is not None
         self.assertIsNone(stdout.error)
         self.assertIsNone(stderr.error)
         self._assert_process_gone(int(stdout.stored.strip()))
+
+    def test_cleanup_recheck_is_specific_to_darwin_eperm(self) -> None:
+        for platform in ("darwin", "linux", "freebsd"):
+            for code in (errno.EPERM, errno.EACCES, errno.EIO, errno.ESRCH):
+                with self.subTest(platform=platform, code=code):
+                    observed = execution_process._may_recheck_cleanup(
+                        platform, OSError(code, os.strerror(code))
+                    )
+                    self.assertEqual(
+                        observed, platform == "darwin" and code == errno.EPERM
+                    )
 
     @unittest.skipUnless(os.name == "posix", "POSIX pipe selection is required")
     def test_large_streams_are_fully_hashed_but_prefix_bounded(self) -> None:
@@ -175,23 +190,23 @@ class ExecutionProcessTests(unittest.TestCase):
                 raise OSError("injected stderr selector setup failure")
             real_set_blocking(descriptor, blocking)
 
-        with tempfile.TemporaryDirectory() as directory:
-            with (
-                mock.patch.object(
-                    execution_process.subprocess,
-                    "Popen",
-                    side_effect=record_process,
-                ),
-                mock.patch.object(
-                    execution_process.os,
-                    "set_blocking",
-                    side_effect=fail_second_stream,
-                ),
-            ):
-                result = self._run(
-                    Path(directory),
-                    "import time; time.sleep(10)",
-                )
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(
+                execution_process.subprocess,
+                "Popen",
+                side_effect=record_process,
+            ),
+            mock.patch.object(
+                execution_process.os,
+                "set_blocking",
+                side_effect=fail_second_stream,
+            ),
+        ):
+            result = self._run(
+                Path(directory),
+                "import time; time.sleep(10)",
+            )
 
         self.assertEqual(len(spawned), 1)
         process = spawned[0]
@@ -212,21 +227,21 @@ class ExecutionProcessTests(unittest.TestCase):
             spawned.append(process)
             return process
 
-        with tempfile.TemporaryDirectory() as directory:
-            with (
-                mock.patch.object(
-                    execution_process.subprocess,
-                    "Popen",
-                    side_effect=record_process,
-                ),
-                mock.patch.object(
-                    execution_process,
-                    "_capture_lifecycle",
-                    side_effect=RuntimeError("injected unexpected capture failure"),
-                ),
-            ):
-                with self.assertRaisesRegex(RuntimeError, "unexpected capture"):
-                    self._run(Path(directory), "import time; time.sleep(10)")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(
+                execution_process.subprocess,
+                "Popen",
+                side_effect=record_process,
+            ),
+            mock.patch.object(
+                execution_process,
+                "_capture_lifecycle",
+                side_effect=RuntimeError("injected unexpected capture failure"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "unexpected capture"),
+        ):
+            self._run(Path(directory), "import time; time.sleep(10)")
 
         self.assertEqual(len(spawned), 1)
         process = spawned[0]
@@ -234,6 +249,35 @@ class ExecutionProcessTests(unittest.TestCase):
         self.assertTrue(process.stderr.closed)
         self.assertIsNotNone(process.returncode)
         self._assert_process_gone(process.pid)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process groups are required")
+    def test_cleanup_preserves_both_execution_and_termination_failures(self) -> None:
+        failure = RuntimeError("capture failed")
+
+        def failed_termination(process: subprocess.Popen[bytes]) -> None:
+            raise RuntimeError("termination callback failed")
+
+        with subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            start_new_session=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as process:
+            assert process.stdout is not None and process.stderr is not None
+            with self.assertRaisesRegex(
+                RuntimeError, "termination callback failed"
+            ) as raised:
+                execution_process._cleanup_after_unexpected_error(
+                    process,
+                    (process.stdout, process.stderr),
+                    failed_termination,
+                    failure,
+                )
+            self.assertIs(raised.exception.__cause__, failure)
+            self.assertTrue(process.stdout.closed)
+            self.assertTrue(process.stderr.closed)
+            self.assertIsNotNone(process.returncode)
+            self._assert_process_gone(process.pid)
 
     def test_non_posix_runtime_refuses_to_start_without_containment(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
