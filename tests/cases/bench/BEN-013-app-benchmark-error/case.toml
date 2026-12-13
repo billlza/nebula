@@ -1,0 +1,48 @@
+id = "BEN-013-app-benchmark-error"
+suite = "bench"
+description = "A failed state transition must not be published as measured throughput"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 - <<'PY'
+import os
+import shutil
+from pathlib import Path
+
+repo = Path(os.environ["NEBULA_REPO_ROOT"])
+work = Path("work")
+project = Path("benchmarks/app_platform/nebula/state_sync_latency")
+for package in (project, "examples/thin_host_app_core/packages/counter_core", "official/nebula-thin-host-bridge"):
+    source = repo / package
+    dest = work / package
+    shutil.copytree(source / "src", dest / "src")
+    shutil.copyfile(source / "nebula.toml", dest / "nebula.toml")
+    if (source / "native").is_dir():
+        shutil.copytree(source / "native", dest / "native")
+
+main = work / project / "src/main.nb"
+text = main.read_text(encoding="utf-8")
+current = '"sync-3", state2.revision()'
+if text.count(current) != 1:
+    raise SystemExit("the tested state-sync transition has changed")
+main.write_text(text.replace(current, '"sync-3", state0.revision()'), encoding="utf-8")
+PY
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/benchmarks/app_platform/nebula/state_sync_latency"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/benchmarks/app_platform/nebula/state_sync_latency"]
+expect_rc = 1
+expect_stdout_contains = ["stale thin-host command state_revision"]
+forbid_stdout_contains = ["NEBULA_BENCH "]
+must_not_exist = ["benchmark_results/latency.csv"]

@@ -28,7 +28,7 @@ fn bench_state_sync_latency() -> Void {
       verify_snapshot_text(query_snapshot_text(state))
     }
     Err(msg) => {
-      print(msg)
+      panic(msg)
     }
   }
 }

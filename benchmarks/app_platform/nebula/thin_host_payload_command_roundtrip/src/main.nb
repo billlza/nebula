@@ -22,7 +22,7 @@ fn bench_thin_host_payload_command_roundtrip() -> Void {
       verify_snapshot_text(query_snapshot_text(next_state))
     }
     Err(msg) => {
-      print(msg)
+      panic(msg)
     }
   }
 }

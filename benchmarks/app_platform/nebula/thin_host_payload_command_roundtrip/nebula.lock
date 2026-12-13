@@ -15,8 +15,8 @@ source_kind = "root"
 source_hint = ""
 resolved_rev = ""
 manifest_hash = "f4661fc933f1e55e"
-source_fingerprint = "5e7263bc152659eb"
-integrity_fingerprint = "a0e6fa7f26408a1a"
+source_fingerprint = "9e4ec284db89d8bf"
+integrity_fingerprint = "111b1fba2474e2ad"
 is_root = 1
 dependencies = ["bridge=nebula-thin-host-bridge", "counter=thin-host-counter-core"]
 

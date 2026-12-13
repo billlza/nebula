@@ -57,7 +57,7 @@ fn bench_cli_cold_start() -> Void {
   match run_cli_cold_start() {
     Ok(_) => {}
     Err(msg) => {
-      print(msg)
+      panic(msg)
     }
   }
 }

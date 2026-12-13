@@ -15,8 +15,8 @@ source_kind = "root"
 source_hint = ""
 resolved_rev = ""
 manifest_hash = "466a40790a10bb85"
-source_fingerprint = "68db7f014e0d390f"
-integrity_fingerprint = "1095cfc3bd04dca6"
+source_fingerprint = "ffc88a4f6fb7fe6b"
+integrity_fingerprint = "9b26a38c1e8cf8c3"
 is_root = 1
 dependencies = ["core=release-control-plane-core", "ctlapp=release-control-plane-ctl"]
 
