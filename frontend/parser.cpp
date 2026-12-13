@@ -15,38 +15,21 @@ namespace nebula::frontend {
 Parser::Parser(std::vector<Token> tokens) : toks_(std::move(tokens)) {}
 
 namespace {
-std::string join_dotted_path(const std::vector<std::string>& segments) {
-  std::string out;
-  for (std::size_t i = 0; i < segments.size(); ++i) {
-    if (i) out.push_back('.');
-    out += segments[i];
-  }
-  return out;
-}
-
-bool is_compound_assign_op(TokenKind kind) {
-  return kind == TokenKind::PlusEqual || kind == TokenKind::MinusEqual ||
-         kind == TokenKind::StarEqual || kind == TokenKind::SlashEqual ||
-         kind == TokenKind::PercentEqual;
-}
-
-Expr::BinOp compound_to_binop(TokenKind kind) {
+std::optional<Expr::BinOp> compound_to_binop(TokenKind kind) {
   switch (kind) {
   case TokenKind::PlusEqual: return Expr::BinOp::Add;
   case TokenKind::MinusEqual: return Expr::BinOp::Sub;
   case TokenKind::StarEqual: return Expr::BinOp::Mul;
   case TokenKind::SlashEqual: return Expr::BinOp::Div;
   case TokenKind::PercentEqual: return Expr::BinOp::Mod;
-  default: return Expr::BinOp::Add;
+  default: return std::nullopt;
   }
 }
 
 ExprPtr make_var_name_expr(const Token& name) {
   auto lhs = std::make_unique<Expr>();
-  Expr::Name lhs_name;
-  lhs_name.ident = name.lexeme;
   lhs->span = name.span;
-  lhs->node = std::move(lhs_name);
+  lhs->node = Expr::Name{name.lexeme};
   return lhs;
 }
 
@@ -54,45 +37,17 @@ Span make_span(const SourcePos& start, const SourcePos& end, const SourcePath& s
   return Span{start, end, source_path};
 }
 
-std::vector<std::string> split_dotted_path(std::string_view path) {
-  std::vector<std::string> out;
-  std::size_t start = 0;
-  while (start < path.size()) {
-    const std::size_t dot = path.find('.', start);
-    const std::size_t end = (dot == std::string_view::npos) ? path.size() : dot;
-    if (end > start) out.push_back(std::string(path.substr(start, end - start)));
-    if (dot == std::string_view::npos) break;
-    start = dot + 1;
-  }
-  return out;
-}
-
-ExprPtr make_field_expr(ExprPtr base, std::string field_name, SourcePos end) {
+ExprPtr make_field_expr(ExprPtr base, const Token& member) {
   auto lhs = std::make_unique<Expr>();
-  Expr::Field lhs_field;
-  lhs_field.base = std::move(base);
-  lhs_field.field = std::move(field_name);
-  lhs->span = make_span(lhs_field.base->span.start, end, lhs_field.base->span.source_path);
-  lhs->node = std::move(lhs_field);
+  lhs->span = make_span(base->span.start, member.span.end, base->span.source_path);
+  lhs->node = Expr::Field{std::move(base), member.lexeme, member.span};
   return lhs;
-}
-
-ExprPtr make_field_chain_expr(const Token& base, std::string field_path, SourcePos end) {
-  ExprPtr out = make_var_name_expr(base);
-  for (auto& segment : split_dotted_path(field_path)) {
-    out = make_field_expr(std::move(out), segment, end);
-  }
-  return out;
 }
 
 ExprPtr make_binary_expr(Expr::BinOp op, ExprPtr lhs, ExprPtr rhs) {
   auto out = std::make_unique<Expr>();
-  Expr::Binary bin;
-  bin.op = op;
-  bin.lhs = std::move(lhs);
-  bin.rhs = std::move(rhs);
-  out->span = make_span(bin.lhs->span.start, bin.rhs->span.end, bin.lhs->span.source_path);
-  out->node = std::move(bin);
+  out->span = make_span(lhs->span.start, rhs->span.end, lhs->span.source_path);
+  out->node = Expr::Binary{op, std::move(lhs), std::move(rhs)};
   return out;
 }
 
@@ -810,77 +765,40 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
   //   Ident ('.' Ident)+ ('=' | op=) Expr
   if (at(TokenKind::Ident)) {
     std::size_t lookahead = 1;
-    std::vector<std::string> path_segments;
     while (peek(lookahead).kind == TokenKind::Dot && peek(lookahead + 1).kind == TokenKind::Ident) {
-      path_segments.push_back(peek(lookahead + 1).lexeme);
       lookahead += 2;
     }
 
     const TokenKind tail = peek(lookahead).kind;
-    if (tail == TokenKind::Equal || is_compound_assign_op(tail)) {
+    const auto compound = compound_to_binop(tail);
+    if (tail == TokenKind::Equal || compound) {
       const Token& base = bump();
-      SourcePos path_end = base.span.end;
-      for (std::size_t i = 0; i < path_segments.size(); ++i) {
-        expect(TokenKind::Dot, "`.`");
-        const Token& segment = expect(TokenKind::Ident, "field name");
-        path_end = segment.span.end;
+      auto lhs = compound ? make_var_name_expr(base) : nullptr;
+      std::string path;
+      for (std::size_t i = 1; i < lookahead; i += 2) {
+        expect(TokenKind::Dot, "field separator");
+        const Token& member = expect(TokenKind::Ident, "field name");
+        if (!path.empty()) path.push_back('.');
+        path += member.lexeme;
+        if (compound) lhs = make_field_expr(std::move(lhs), member);
       }
+      expect(tail, "assignment operator");
 
-      if (path_segments.empty()) {
-        if (tail == TokenKind::Equal) {
-          expect(TokenKind::Equal, "`=`");
-          ExprPtr value = parse_expr();
-          Stmt::AssignVar n;
-          n.name = base.lexeme;
-          n.value = std::move(value);
-          s.node = std::move(n);
-          s.span = make_span(start.span.start, std::get<Stmt::AssignVar>(s.node).value->span.end,
-                             start.span.source_path);
-          return s;
-        }
-
-        const TokenKind op = bump().kind;
-        ExprPtr value = make_binary_expr(compound_to_binop(op), make_var_name_expr(base), parse_expr());
-        Stmt::AssignVar n;
-        n.name = base.lexeme;
-        n.value = std::move(value);
-        s.node = std::move(n);
-        s.span = make_span(start.span.start, std::get<Stmt::AssignVar>(s.node).value->span.end,
-                           start.span.source_path);
-        return s;
+      auto value = parse_expr();
+      if (compound) value = make_binary_expr(*compound, std::move(lhs), std::move(value));
+      s.span = make_span(start.span.start, value->span.end, start.span.source_path);
+      if (path.empty()) {
+        s.node = Stmt::AssignVar{base.lexeme, std::move(value)};
+      } else {
+        s.node = Stmt::AssignField{base.lexeme, std::move(path), std::move(value)};
       }
-
-      const std::string field_path = join_dotted_path(path_segments);
-      if (tail == TokenKind::Equal) {
-        expect(TokenKind::Equal, "`=`");
-        ExprPtr value = parse_expr();
-        Stmt::AssignField n;
-        n.base = base.lexeme;
-        n.field = field_path;
-        n.value = std::move(value);
-        s.node = std::move(n);
-        s.span = make_span(start.span.start, std::get<Stmt::AssignField>(s.node).value->span.end,
-                           start.span.source_path);
-        return s;
-      }
-
-      const TokenKind op = bump().kind;
-      ExprPtr value = make_binary_expr(compound_to_binop(op),
-                                       make_field_chain_expr(base, field_path, path_end), parse_expr());
-      Stmt::AssignField n;
-      n.base = base.lexeme;
-      n.field = field_path;
-      n.value = std::move(value);
-      s.node = std::move(n);
-      s.span = make_span(start.span.start, std::get<Stmt::AssignField>(s.node).value->span.end,
-                         start.span.source_path);
       return s;
     }
   }
 
   // Expr statement
   ExprPtr e = parse_expr();
-  if (at(TokenKind::Equal) || is_compound_assign_op(peek().kind)) {
+  if (at(TokenKind::Equal) || compound_to_binop(peek().kind)) {
     throw ParseError(
         "assignment target must be a rooted name or rooted field chain; temporary-base assignment is not supported",
         peek().span);
@@ -1079,12 +997,7 @@ ExprPtr Parser::parse_primary() {
       e->node = std::move(c);
       base = std::move(e);
     } else {
-      auto e = std::make_unique<Expr>();
-      Expr::Name n;
-      n.ident = ident.lexeme;
-      e->span = ident.span;
-      e->node = std::move(n);
-      base = std::move(e);
+      base = make_var_name_expr(ident);
     }
   } else {
     throw ParseError("expected expression", t.span);
@@ -1106,7 +1019,7 @@ ExprPtr Parser::parse_primary() {
         e->node = std::move(c);
         base = std::move(e);
       } else {
-        base = make_field_expr(std::move(base), member.lexeme, member.span.end);
+        base = make_field_expr(std::move(base), member);
       }
       continue;
     }

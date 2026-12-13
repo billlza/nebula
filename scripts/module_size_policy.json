@@ -226,7 +226,7 @@
     },
     {
       "path": "frontend/parser.cpp",
-      "maximum_logical_lines": 1014
+      "maximum_logical_lines": 934
     },
     {
       "path": "frontend/typecheck.cpp",

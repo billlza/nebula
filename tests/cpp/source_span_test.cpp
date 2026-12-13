@@ -82,6 +82,53 @@ void check_numbers() {
   }
 }
 
+void check_assignment_spans() {
+  constexpr std::pair<std::string_view, Expr::BinOp> operators[] = {
+      {"+=", Expr::BinOp::Add}, {"-=", Expr::BinOp::Sub}, {"*=", Expr::BinOp::Mul},
+      {"/=", Expr::BinOp::Div}, {"%=", Expr::BinOp::Mod},
+  };
+  for (const auto &[symbol, op] : operators) {
+    const auto text = "fn f() {\n  root . branch\n    .leaf " + std::string(symbol) +
+                      " bump()\n  count " + std::string(symbol) +
+                      " 1\n  root.branch.leaf = count\n  count = root.branch.leaf\n"
+                      "  root.branch.go()\n}";
+    const auto tree = Parser(Lexer(text, "fields.nb").lex_all()).parse_program();
+    const auto &stmts = std::get<Function>(tree.items.at(0).node).body.value().stmts;
+    require(stmts.size() == 5, "assignment parsing consumed another statement");
+    const auto &assignment = std::get<Stmt::AssignField>(stmts[0].node);
+    const auto &value = std::get<Expr::Binary>(assignment.value->node);
+    const auto &leaf = std::get<Expr::Field>(value.lhs->node);
+    const auto &branch = std::get<Expr::Field>(leaf.base->node);
+    const auto slice = [&](const Span &span) {
+      require(span.source_path == "fields.nb" && span.start.offset <= span.end.offset &&
+                  span.end.offset <= text.size(),
+              "field location escaped the source");
+      return std::string_view(text).substr(span.start.offset, span.end.offset - span.start.offset);
+    };
+    require(assignment.base == "root" && assignment.field == "branch.leaf" && value.op == op &&
+                std::get<Expr::Call>(value.rhs->node).callee == "bump" &&
+                slice(value.rhs->span) == "bump()" && slice(stmts[0].span) == slice(assignment.value->span),
+            "field assignment changed its operands");
+    require(slice(value.lhs->span) == "root . branch\n    .leaf" &&
+                slice(leaf.base->span) == "root . branch" && slice(branch.base->span) == "root",
+            "intermediate field location extends to another member");
+    require(slice(branch.field_span) == "branch" && slice(leaf.field_span) == "leaf" &&
+                leaf.field_span.start.line == 3 && leaf.field_span.start.col == 6,
+            "compound assignment lost the member token location");
+    const auto &variable = std::get<Expr::Binary>(std::get<Stmt::AssignVar>(stmts[1].node).value->node);
+    require(variable.op == op && slice(variable.lhs->span) == "count" &&
+                std::get<Expr::IntLit>(variable.rhs->node).value == 1,
+            "variable assignment changed its operator or operands");
+    const auto &plain = std::get<Stmt::AssignField>(stmts[2].node);
+    const auto &read = std::get<Expr::Field>(std::get<Stmt::AssignVar>(stmts[3].node).value->node);
+    const auto &call = std::get<Expr::MethodCall>(std::get<Stmt::ExprStmt>(stmts[4].node).expr->node);
+    require(plain.field == "branch.leaf" && slice(plain.value->span) == "count" &&
+                slice(read.field_span) == "leaf" && call.method == "go" &&
+                slice(std::get<Expr::Field>(call.base->node).field_span) == "branch",
+            "plain assignments or method calls lost their member locations");
+  }
+}
+
 void check_recursion_error() {
   const auto path = std::string(100, 'p') + "/depth.nb";
   const auto text = "fn main() -> Int { return " + std::string(600, '+') + "1 }";
@@ -100,6 +147,7 @@ int main() {
   try {
     check_shared_storage();
     check_numbers();
+    check_assignment_spans();
     check_recursion_error();
     std::cout << "source-span-storage-ok\n";
     return EXIT_SUCCESS;
