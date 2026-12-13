@@ -6,6 +6,7 @@ description = "nebula-ui exposes generic typed view-model/action/hit-test/patch 
 kind = "shell"
 run = """
 python3 - <<'PY'
+import json
 import os
 import shutil
 import subprocess
@@ -251,6 +252,19 @@ fn verify_model_negative_contracts() -> Void {
                    "typed UI view model requires non-negative spacing")
 }
 
+fn print_snapshot() -> Void {
+  let input = TypedActionSlot("action\\"one", 1, "input", "accessible\\tinput")
+  let button = TypedActionSlot("action\\\\two", 2, "button", "button\\ntext")
+  let model = TypedUiViewModel("title\\nnext", "text\\\\", "edit\\"me", 9223372036854775807, input, button)
+  match typed_snapshot_text(model) {
+    Ok(text) => { print(text) }
+    Err(msg) => {
+      print(msg)
+      fail()
+    }
+  }
+}
+
 fn main() -> Int {
   verify_action_index()
   verify_hit_test()
@@ -258,6 +272,7 @@ fn main() -> Int {
   verify_slot_negative_contracts()
   verify_index_negative_contracts()
   verify_model_negative_contracts()
+  print_snapshot()
   print("nebula-ui-typed-view-model-contract-ok")
   return 0
 }
@@ -268,8 +283,19 @@ check = subprocess.run([binary, "check", str(app)], check=True, capture_output=T
 if "warning:" in check.stdout or "warning:" in check.stderr:
     raise SystemExit(f"typed UI model check emitted warnings:\\n{check.stdout}\\n{check.stderr}")
 run = subprocess.run([binary, "run", str(app), "--run-gate", "none"], check=True, capture_output=True, text=True)
-if "nebula-ui-typed-view-model-contract-ok" not in run.stdout:
-    raise SystemExit(run.stdout)
+def node(component, props, *children):
+    return dict(schema="nebula-ui.tree.v1", component=component, props=props, children=children)
+
+column = node(
+    "Column", {"spacing": 9223372036854775807},
+    node("Text", {"text": "text\\\\"}),
+    node("Input", {"value": 'edit"me', "action": 'action"one', "accessibility_label": "accessible\\tinput"}),
+    node("Button", {"text": "button\\ntext", "action": "action\\\\two"}),
+)
+window = node("Window", {"title": "title\\nnext"}, column)
+expected = json.dumps(window, ensure_ascii=False, separators=(",", ":"))
+if run.stdout.splitlines() != [expected, "nebula-ui-typed-view-model-contract-ok"]:
+    raise SystemExit(f"unexpected typed snapshot output: {run.stdout!r}")
 print("nebula-ui-typed-view-model-contract-ok")
 PY
 """

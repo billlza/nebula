@@ -3,9 +3,7 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
-#include <initializer_list>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -13,49 +11,17 @@
 
 namespace {
 
-// Only schema fragments, encoded payloads, numbers and booleans are verbatim.
-// Quoted fields use the runtime JSON encoder for UTF-8 and control bytes.
-// These views are read only during the synchronous encode_envelope call.
-struct WirePart {
-  std::string_view text;
-  bool quoted = false;
-};
-
-WirePart json_string(std::string_view value) {
-  return {value, true};
-}
-
-std::string encode_envelope(std::initializer_list<WirePart> parts) {
-  std::string out;
-  // A lower bound: escaping may grow the result, but plain fields fit once.
-  std::size_t size = 0;
-  for (const auto& part : parts) {
-    const std::size_t quotes = part.quoted ? 2 : 0;
-    if (quotes > out.max_size() - size || part.text.size() > out.max_size() - size - quotes)
-      throw std::length_error("thin-host envelope exceeds string capacity");
-    size += quotes + part.text.size();
-  }
-  out.reserve(size);
-  for (const auto& part : parts) {
-    if (!part.quoted) {
-      out.append(part.text);
-      continue;
-    }
-    out.push_back('"');
-    nebula::rt::json_append_escaped_string(out, part.text);
-    out.push_back('"');
-  }
-  return out;
-}
+using nebula::rt::json_wire::encoded;
+using nebula::rt::json_wire::string_field;
 
 std::string encode_command(std::string_view kind, std::string_view correlation_id,
                            std::int64_t state_revision, std::optional<std::string_view> payload) {
   const auto revision = std::to_string(state_revision);
-  return encode_envelope({
-      {R"({"schema":"thin-host-bridge.command.v1","kind":)"}, json_string(kind),
-      {R"(,"correlation_id":)"}, json_string(correlation_id),
-      {R"(,"state_revision":)"}, {revision},
-      {payload ? R"(,"payload":)" : ""}, {payload.value_or("")}, {"}"}});
+  return nebula::rt::json_wire::encode({
+      encoded(R"({"schema":"thin-host-bridge.command.v1","kind":)"), string_field(kind),
+      encoded(R"(,"correlation_id":)"), string_field(correlation_id),
+      encoded(R"(,"state_revision":)"), encoded(revision),
+      encoded(payload ? R"(,"payload":)" : ""), encoded(payload.value_or("")), encoded("}")});
 }
 
 struct FieldSpan {
@@ -397,12 +363,12 @@ std::string __nebula_thin_host_encode_event_payload_text(std::string kind,
                                                          std::string correlation_id,
                                                          std::int64_t state_revision) {
   const auto revision = std::to_string(state_revision);
-  return encode_envelope({
-      {R"({"schema":"thin-host-bridge.event.v1","kind":)"}, json_string(kind),
-      {R"(,"payload":)"}, {payload_text},
-      {R"(,"terminal":)"}, {terminal ? "true" : "false"},
-      {R"(,"correlation_id":)"}, json_string(correlation_id),
-      {R"(,"state_revision":)"}, {revision}, {"}"}});
+  return nebula::rt::json_wire::encode({
+      encoded(R"({"schema":"thin-host-bridge.event.v1","kind":)"), string_field(kind),
+      encoded(R"(,"payload":)"), encoded(payload_text),
+      encoded(R"(,"terminal":)"), encoded(terminal ? "true" : "false"),
+      encoded(R"(,"correlation_id":)"), string_field(correlation_id),
+      encoded(R"(,"state_revision":)"), encoded(revision), encoded("}")});
 }
 
 std::string __nebula_thin_host_encode_event_text(std::string kind,
@@ -419,10 +385,10 @@ std::string __nebula_thin_host_encode_snapshot_payload_text(std::string screen,
                                                             std::string payload_text,
                                                             std::int64_t state_revision) {
   const auto revision = std::to_string(state_revision);
-  return encode_envelope({
-      {R"({"schema":"thin-host-bridge.snapshot.v1","screen":)"}, json_string(screen),
-      {R"(,"payload":)"}, {payload_text},
-      {R"(,"state_revision":)"}, {revision}, {"}"}});
+  return nebula::rt::json_wire::encode({
+      encoded(R"({"schema":"thin-host-bridge.snapshot.v1","screen":)"), string_field(screen),
+      encoded(R"(,"payload":)"), encoded(payload_text),
+      encoded(R"(,"state_revision":)"), encoded(revision), encoded("}")});
 }
 
 std::string __nebula_thin_host_encode_snapshot_text(std::string screen,

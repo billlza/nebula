@@ -1,3 +1,4 @@
+#include "runtime/json_encoding.hpp"
 #include "runtime/nebula_runtime.hpp"
 
 #include <array>
@@ -42,6 +43,26 @@ bool check_width(std::size_t width) {
     if (json_get_string(doc, key).ok || json_get_bool(doc, key).ok) return false;
   }
   return !json_get_value(doc, "absent").ok;
+}
+
+bool check_wire_fields() {
+  using namespace std::string_view_literals;
+  using json_wire::encoded;
+  using json_wire::string_field;
+  constexpr auto value = "a\0\"\\\r\n\t"sv;
+  const auto wire = json_wire::encode({
+      encoded(R"({"name":)"), string_field(value),
+      encoded(R"(,"items":)"), encoded(" [1, 2] "),
+      encoded(R"(,"empty":)"), string_field(""),
+      encoded(R"(,"copy":)"), string_field(value), encoded("}")});
+  constexpr auto expected =
+      R"({"name":"a\u0000\"\\\r\n\t","items": [1, 2] ,"empty":"","copy":"a\u0000\"\\\r\n\t"})";
+  if (wire != expected) return false;
+  const auto parsed = json_parse(wire);
+  if (!parsed.ok) return false;
+  const auto& object = result_ok_ref(parsed);
+  return equals(json_get_string(object, "name"), std::string(value)) &&
+         equals(json_get_string(object, "copy"), std::string(value));
 }
 
 bool check_string_escaping() {
@@ -168,6 +189,10 @@ bool check_builder_boundary() {
 } // namespace
 
 int main() {
+  if (!check_wire_fields()) {
+    std::cerr << "JSON field encoding changed escaped strings or serialized fragments\n";
+    return 1;
+  }
   if (!check_string_escaping()) {
     std::cerr << "JSON string escaping or decode marker changed\n";
     return 1;

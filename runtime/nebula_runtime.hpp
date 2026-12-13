@@ -3,6 +3,7 @@
 #include "runtime/native_socket.hpp"
 #include "runtime/bytes.hpp"
 #include "runtime/http_route.hpp"
+#include "runtime/json_encoding.hpp"
 #include "runtime/region_allocator.hpp"
 
 #include <algorithm>
@@ -3022,69 +3023,6 @@ inline JsonValueView json_embedded_view(const JsonValue& value, std::size_t star
 
 inline JsonValue make_structured_json_value(JsonStructuredValue value) {
   return JsonValue{std::make_shared<const JsonStructuredValue>(std::move(value))};
-}
-
-// Skip a complete word only if all eight bytes are ordinary JSON string data.
-// Subtraction sets a high bit for a byte below the threshold. A borrow can
-// flag an extra lane only if a previous byte already requires escaping.
-inline bool json_plain_word(std::string_view text) {
-  if (text.size() < sizeof(std::uint64_t)) return false;
-  std::uint64_t word;
-  std::memcpy(&word, text.data(), sizeof(word));
-  constexpr std::uint64_t ones = 0x0101010101010101ULL;
-  constexpr std::uint64_t high = 0x8080808080808080ULL;
-  const auto quote = word ^ ('"' * ones);
-  const auto slash = word ^ ('\\' * ones);
-  const auto control = (word - 0x20 * ones) & ~word;
-  const auto quoted = ((quote - ones) & ~quote) | ((slash - ones) & ~slash);
-  return ((control | quoted) & high) == 0;
-}
-
-inline bool json_needs_escape(unsigned char ch) {
-  return ch < 0x20 || ch == '"' || ch == '\\';
-}
-
-inline bool json_append_escaped_range(std::string& out, std::string_view text) {
-  bool escaped = false;
-  std::size_t i = 0;
-  while (i < text.size()) {
-    if (!json_needs_escape(static_cast<unsigned char>(text[i]))) {
-      const auto start = i++;
-      while (json_plain_word(text.substr(i)))
-        i += sizeof(std::uint64_t);
-      while (i < text.size() && !json_needs_escape(static_cast<unsigned char>(text[i]))) ++i;
-      out.append(text.data() + start, i - start);
-      if (i == text.size()) break;
-    }
-    escaped = true;
-    const auto ch = static_cast<unsigned char>(text[i++]);
-    switch (ch) {
-    case '\\': out += "\\\\"; break;
-    case '"': out += "\\\""; break;
-    case '\b': out += "\\b"; break;
-    case '\f': out += "\\f"; break;
-    case '\n': out += "\\n"; break;
-    case '\r': out += "\\r"; break;
-    case '\t': out += "\\t"; break;
-    default: {
-      constexpr char digits[] = "0123456789abcdef";
-      const char escaped[] = {'\\', 'u', '0', '0', digits[ch >> 4], digits[ch & 15]};
-      out.append(escaped, sizeof(escaped));
-      break;
-    }
-    }
-  }
-  return escaped;
-}
-
-inline bool json_append_escaped_string(std::string& out, std::string_view text) {
-  // Preserve the source when an append would invalidate a view into out.
-  const std::less<const char*> before;
-  if (!text.empty() && !before(text.data(), out.data()) &&
-      before(text.data(), out.data() + out.size())) [[unlikely]] {
-    return json_append_escaped_range(out, std::string(text));
-  }
-  return json_append_escaped_range(out, text);
 }
 
 inline std::string json_materialize_structured(const JsonStructuredValue& value) {
