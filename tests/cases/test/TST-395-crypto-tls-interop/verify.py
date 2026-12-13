@@ -176,6 +176,7 @@ tls = {{path = {json.dumps(str(packages / "nebula-tls"))}}}
         mtls=False,
         client_version=None,
         present_identity=False,
+        full_record=False,
     ) -> None:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ctx.maximum_version = getattr(
@@ -231,7 +232,9 @@ tls = {{path = {json.dumps(str(packages / "nebula-tls"))}}}
                                 )
                             received = peer.recv(1024)
                             if received == b"hello":
-                                peer.sendall(b"loopback-ok")
+                                # A TLS record can be larger than the application read buffer.
+                                data = b"0123456789abcdef" * 1024 if full_record else b"loopback-ok"
+                                peer.sendall(data)
                             return received
                     except ssl.SSLError as exc:
                         if ok:
@@ -244,6 +247,9 @@ tls = {{path = {json.dumps(str(packages / "nebula-tls"))}}}
                 SERVER_PORT=str(sock.getsockname()[1]),
                 EXPECTED_NAME=host,
             )
+            env.pop("VERIFY_FULL_RECORD", None)
+            if full_record:
+                env["VERIFY_FULL_RECORD"] = "1"
             env.pop("PRESENT_IDENTITY", None)
             if present_identity:
                 env["PRESENT_IDENTITY"] = "1"
@@ -265,7 +271,8 @@ tls = {{path = {json.dumps(str(packages / "nebula-tls"))}}}
         if ok:
             if result != b"hello" or sni != [host]:
                 raise AssertionError((label, result, sni))
-            if lines[2:] != [f"TLSv1.{version - 10}", "h2", "loopback-ok"]:
+            marker = "full-record-ok" if full_record else "loopback-ok"
+            if lines[2:] != [f"TLSv1.{version - 10}", "h2", marker]:
                 raise AssertionError((label, lines[2:]))
             info = json.loads(lines[1])
             expected = fingerprint(root / (cert + ".pem"))
@@ -314,6 +321,8 @@ tls = {{path = {json.dumps(str(packages / "nebula-tls"))}}}
         mtls=True,
         present_identity=True,
     )
+    test("TLS 1.2 receives a full record in 4 KiB reads", 12, "rsa", ok=True, full_record=True)
+    test("TLS 1.3 receives a full record in 4 KiB reads", 13, "ec", ok=True, full_record=True)
     test("TLS 1.2 rejects missing client identity", 12, "rsa", ok=False, mtls=True)
     test(
         "TLS 1.2 only rejects a TLS 1.3 only peer",

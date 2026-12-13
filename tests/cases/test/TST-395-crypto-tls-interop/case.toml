@@ -17,6 +17,8 @@ expect_stdout_contains = [
   "PASS TLS 1.3 ECDSA + h2 + SNI",
   "PASS TLS 1.2 mTLS with ECDSA client identity",
   "PASS TLS 1.3 mTLS with ECDSA client identity",
+  "PASS TLS 1.2 receives a full record in 4 KiB reads",
+  "PASS TLS 1.3 receives a full record in 4 KiB reads",
   "PASS TLS 1.2 rejects missing client identity",
   "PASS TLS 1.2 only rejects a TLS 1.3 only peer",
   "PASS TLS 1.3 only rejects a TLS 1.2 only peer",

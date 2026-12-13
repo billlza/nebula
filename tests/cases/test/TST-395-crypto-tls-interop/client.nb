@@ -44,6 +44,31 @@ fn verify_aead() -> Result<String, String> {
   return Ok("aead-ok")
 }
 
+fn record_payload() -> Bytes {
+  let block = from_string("0123456789abcdef")
+  let i = 0
+  while i < 10 {
+    block = concat(block, block)
+    i = i + 1
+  }
+  return block
+}
+
+async fn read_record(stream: TlsClientStream) -> Result<String, String> {
+  let data = from_string("")
+  while len(data) < 16384 {
+    match await TlsClientStream_read(stream, 4096) {
+      Err(msg) => { return Err(msg) }
+      Ok(part) => {
+        if is_empty(part) { return Err("unexpected EOF in TLS record") }
+        data = concat(data, part)
+      }
+    }
+  }
+  if !equal(data, record_payload()) { return Err("TLS record content mismatch") }
+  return Ok("full-record-ok")
+}
+
 async fn verify_tls() -> Result<String, String> {
   let ca_text = read_string("ca.pem")?
   let cfg = client_config_from_ca_pem_text(ca_text)?
@@ -69,6 +94,11 @@ async fn verify_tls() -> Result<String, String> {
       match await TlsClientStream_write_all(stream, from_string("hello")) {
         Err(msg) => { return Err(msg) }
         Ok(_) => {}
+      }
+      if has("VERIFY_FULL_RECORD") {
+        let result = await read_record(stream)
+        let _ = await TlsClientStream_close(stream)
+        return result
       }
       match await TlsClientStream_read(stream, 128) {
         Err(msg) => { return Err(msg) }

@@ -81,6 +81,10 @@ Current non-goals for this package revision:
 Design notes for this wave:
 
 - The package uses vendored mbedTLS behind a narrow runtime-backed handle layer instead of exposing raw crypto internals.
+- The receive buffer accepts up to 16 KiB of plaintext per TLS record, as specified in
+  [TLS 1.2](https://www.rfc-editor.org/rfc/rfc5246#section-6.2.1) and
+  [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446#section-5.1). Application reads can request
+  fewer bytes. The outgoing record limit remains 4 KiB. HTTP header and body limits are separate.
 - Default roots are bundled into the package at build time so client trust does not depend on ad hoc host CA file paths.
 - `ClientConfig` and `TlsClientStream` are opaque runtime-managed values; direct construction is rejected.
 - `dial_host(...)` is the narrow convenience path for real clients: it resolves the host through

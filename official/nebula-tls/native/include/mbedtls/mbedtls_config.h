@@ -21,7 +21,8 @@
 #define MBEDTLS_X509_CRT_PARSE_C
 #define MBEDTLS_X509_RSASSA_PSS_SUPPORT
 
-#define MBEDTLS_SSL_IN_CONTENT_LEN 4096
+/* Peers may send full TLS records even when the caller reads in smaller blocks. */
+#define MBEDTLS_SSL_IN_CONTENT_LEN 16384
 #define MBEDTLS_SSL_OUT_CONTENT_LEN 4096
 #define MBEDTLS_SSL_CIPHERSUITES \
   MBEDTLS_TLS1_3_AES_128_GCM_SHA256, \
