@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 from typing import NoReturn
 
+from private_test_files import write_private_text
 from process_containment import LongLivedProcess
 from service_probe import (
     ServiceProbeCleanupError,
@@ -101,24 +102,6 @@ class HttpResponseLimitError(RuntimeError):
 
 
 ServiceProcess = LongLivedProcess
-
-
-def write_private_text(path: Path, value: str) -> None:
-    if not isinstance(value, str):
-        raise TypeError("private file content must be a string")
-    descriptor = os.open(
-        path,
-        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-        stat.S_IRUSR | stat.S_IWUSR,
-    )
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-            descriptor = -1
-            handle.write(value)
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
-    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
 
 
 def _rewrite_path_dependencies(

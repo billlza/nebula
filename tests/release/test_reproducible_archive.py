@@ -9,7 +9,6 @@ import unittest
 import zipfile
 from pathlib import Path
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
@@ -19,24 +18,28 @@ from reproducible_archive import (
     write_reproducible_zip,
 )
 
+# Windows derives the execute bit from the executable suffix.
+TOOL = "tool.exe" if os.name == "nt" else "tool"
+
 
 class ReproducibleArchiveTests(unittest.TestCase):
     def _make_tree(self, parent: Path, reverse_order: bool, mtime: int) -> Path:
         root = parent / "bundle"
         root.mkdir(parents=True)
-        paths = [root / "bin" / "tool", root / "share" / "data.txt", root / "empty"]
+        paths = [root / "bin" / TOOL, root / "share" / "data.txt", root / "empty"]
         if reverse_order:
             paths.reverse()
         for path in paths:
-            if path.suffix or path.name == "tool":
+            if path.suffix or path.name == TOOL:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("tool\n" if path.name == "tool" else "data\n", encoding="utf-8")
+                path.write_text("tool\n" if path.name == TOOL else "data\n", encoding="utf-8")
             else:
                 path.mkdir(parents=True, exist_ok=True)
-        (root / "bin" / "tool").chmod(0o751)
+        (root / "bin" / TOOL).chmod(0o751)
         (root / "share" / "data.txt").chmod(0o640)
         for path in [*root.rglob("*"), root]:
-            os.utime(path, (mtime, mtime), follow_symlinks=False)
+            self.assertFalse(path.is_symlink())
+            os.utime(path, (mtime, mtime))
         return root
 
     def test_tar_gz_is_byte_reproducible_and_metadata_is_normalized(self) -> None:
@@ -60,9 +63,7 @@ class ReproducibleArchiveTests(unittest.TestCase):
                     self.assertEqual(member.gid, 0)
                     self.assertEqual(member.uname, "")
                     self.assertEqual(member.gname, "")
-                    if member.isdir():
-                        self.assertEqual(member.mode, 0o755)
-                    elif member.name.endswith("/bin/tool"):
+                    if member.isdir() or member.name.endswith("/bin/" + TOOL):
                         self.assertEqual(member.mode, 0o755)
                     else:
                         self.assertEqual(member.mode, 0o644)
@@ -86,7 +87,7 @@ class ReproducibleArchiveTests(unittest.TestCase):
                     self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
                     self.assertEqual(entry.create_system, 3)
                     mode = stat.S_IMODE(entry.external_attr >> 16)
-                    if entry.is_dir() or entry.filename.endswith("/bin/tool"):
+                    if entry.is_dir() or entry.filename.endswith("/bin/" + TOOL):
                         self.assertEqual(mode, 0o755)
                     else:
                         self.assertEqual(mode, 0o644)
@@ -118,9 +119,8 @@ class ReproducibleArchiveTests(unittest.TestCase):
         self.assertEqual(archive_epoch({}), 0)
         self.assertEqual(archive_epoch({"SOURCE_DATE_EPOCH": "1234"}), 1234)
         for raw in ("", "-1", "+1", "1.5", " 1", "4294967296"):
-            with self.subTest(raw=raw):
-                with self.assertRaises(ValueError):
-                    archive_epoch({"SOURCE_DATE_EPOCH": raw})
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                archive_epoch({"SOURCE_DATE_EPOCH": raw})
 
 
 if __name__ == "__main__":

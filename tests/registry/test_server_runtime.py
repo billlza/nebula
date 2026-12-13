@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import select
 import socket
 import sys
 import tempfile
@@ -9,7 +10,6 @@ import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
-
 
 REGISTRY_DIR = Path(__file__).resolve().parents[2] / "tooling" / "registry"
 sys.path.insert(0, str(REGISTRY_DIR))
@@ -104,50 +104,58 @@ class RequestHeaderBoundaryTests(unittest.TestCase):
         )
         self.assertGreater(sum(map(len, header_fields)) + 2, MAX_REQUEST_HEADER_BYTES)
 
-        with tempfile.TemporaryDirectory() as directory:
-            with running_registry(Path(directory), handler=TrackingRegistryHandler) as server:
-                response = raw_round_trip(
-                    server.server_port,
-                    b"GET /v1/packages HTTP/1.1\r\n"
-                    + b"".join(header_fields)
-                    + b"\r\n",
-                )
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            running_registry(Path(directory), handler=TrackingRegistryHandler) as server,
+        ):
+            response = raw_round_trip(
+                server.server_port,
+                b"GET /v1/packages HTTP/1.1\r\n"
+                + b"".join(header_fields)
+                + b"\r\n",
+            )
 
         self.assertIn(b" 431 ", response.split(b"\r\n", 1)[0])
         self.assertIn(b"Connection: close\r\n", response)
         self.assertFalse(TrackingRegistryHandler.authorization_attempted.is_set())
 
     def test_continuous_slow_drip_cannot_extend_absolute_header_deadline(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            with running_registry(
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            running_registry(
                 Path(directory),
                 timeout_seconds=0.20,
                 handler=TrackingRegistryHandler,
-            ) as server:
-                started = time.monotonic()
-                with socket.create_connection(
-                    ("127.0.0.1", server.server_port), timeout=2.0
-                ) as connection:
-                    connection.settimeout(2.0)
-                    connection.sendall(
-                        b"GET /v1/packages HTTP/1.1\r\nHost: localhost\r\nX-Slow: "
-                    )
-                    for _ in range(12):
-                        time.sleep(0.04)
-                        try:
-                            connection.sendall(b"a")
-                        except (BrokenPipeError, ConnectionResetError):
-                            break
-                    response = bytearray()
-                    while True:
-                        try:
-                            chunk = connection.recv(65536)
-                        except ConnectionResetError:
-                            break
-                        if not chunk:
-                            break
-                        response.extend(chunk)
-                elapsed = time.monotonic() - started
+            ) as server,
+        ):
+            started = time.monotonic()
+            with socket.create_connection(
+                ("127.0.0.1", server.server_port), timeout=2.0
+            ) as connection:
+                connection.settimeout(2.0)
+                connection.sendall(
+                    b"GET /v1/packages HTTP/1.1\r\nHost: localhost\r\nX-Slow: "
+                )
+                for _ in range(12):
+                    # Read the timeout response as soon as it arrives. A
+                    # further write to a closing peer can discard the 408.
+                    ready, _, _ = select.select([connection], [], [], 0.04)
+                    if ready:
+                        break
+                    try:
+                        connection.sendall(b"a")
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                        break
+                response = bytearray()
+                while True:
+                    try:
+                        chunk = connection.recv(65536)
+                    except (ConnectionResetError, ConnectionAbortedError):
+                        break
+                    if not chunk:
+                        break
+                    response.extend(chunk)
+            elapsed = time.monotonic() - started
 
         self.assertLess(elapsed, 1.0)
         self.assertIn(b" 408 ", bytes(response).split(b"\r\n", 1)[0])

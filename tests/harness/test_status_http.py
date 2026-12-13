@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from pathlib import Path
+import os
 import stat
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEST_LIB_ROOT = REPO_ROOT / "tests" / "lib"
@@ -16,11 +16,11 @@ if str(TEST_LIB_ROOT) not in sys.path:
     sys.path.insert(0, str(TEST_LIB_ROOT))
 
 from concurrent_json_http import (
+    MAX_BATCH_REQUESTS,
+    MAX_CONCURRENT_REQUESTS,
     ConcurrentJsonHttpClient,
     JsonResponse,
     JsonResponseError,
-    MAX_BATCH_REQUESTS,
-    MAX_CONCURRENT_REQUESTS,
 )
 from release_control_plane_lease_context import LeaseScenarioContext, LeaseTokens
 from release_control_plane_lease_scenario import run_lease_concurrency_case
@@ -79,15 +79,13 @@ class ConcurrentJsonHttpClientTests(unittest.TestCase):
         with mock.patch(
             "concurrent_json_http.http_request",
             return_value=(200, "[]", []),
-        ):
-            with self.assertRaisesRegex(JsonResponseError, "expected object"):
-                self.client.post("/v1/test", {})
+        ), self.assertRaisesRegex(JsonResponseError, "expected object"):
+            self.client.post("/v1/test", {})
         with mock.patch(
             "concurrent_json_http.http_request",
             return_value=(200, "not-json", []),
-        ):
-            with self.assertRaisesRegex(JsonResponseError, "invalid JSON"):
-                self.client.post("/v1/test", {})
+        ), self.assertRaisesRegex(JsonResponseError, "invalid JSON"):
+            self.client.post("/v1/test", {})
 
     def test_scenario_boundaries_and_token_roles_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nebula-lease-helper-") as temp_dir:
@@ -151,7 +149,12 @@ class ConcurrentJsonHttpClientTests(unittest.TestCase):
                     )
 
             dsn_file = root / "postgres.dsn"
-            self.assertEqual(0o600, stat.S_IMODE(dsn_file.stat().st_mode))
+            if os.name == "nt":
+                from private_test_files import require_controlled_path
+
+                require_controlled_path(dsn_file, private=True)
+            else:
+                self.assertEqual(0o600, stat.S_IMODE(dsn_file.stat().st_mode))
             self.assertEqual(
                 "postgresql://secret@example.test/nebula",
                 dsn_file.read_text(encoding="utf-8"),

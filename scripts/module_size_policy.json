@@ -410,7 +410,7 @@
     },
     {
       "path": "tests/lib/release_control_plane_workspace.py",
-      "maximum_logical_lines": 543
+      "maximum_logical_lines": 528
     },
     {
       "path": "tests/lib/service_probe.py",
