@@ -386,7 +386,7 @@
     },
     {
       "path": "tests/fixtures/runner_process_tree_probe.py",
-      "maximum_logical_lines": 1702
+      "maximum_logical_lines": 1693
     },
     {
       "path": "tests/fixtures/service_probe_file_probe.py",

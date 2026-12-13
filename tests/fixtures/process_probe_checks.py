@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -25,6 +26,47 @@ if os.name == "nt":
     _ERROR_INVALID_PARAMETER = 87
     _WAIT_OBJECT_0 = 0
     _WAIT_TIMEOUT = 258
+
+
+def publish_state(path: Path, value: str) -> None:
+    """Make a complete record visible before another process can read it."""
+
+    remaining = memoryview(value.encode("utf-8"))
+    # A reader may start as soon as the final name appears. Close the staging
+    # file before replacing the destination, including on Windows.
+    pending = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=f".{path.name}.", mode="wb", buffering=0, delete=False
+        ) as output:
+            pending = Path(output.name)
+            while remaining:
+                written = output.write(remaining)
+                if written is None or written <= 0:
+                    raise OSError(f"incomplete probe record: {path}")
+                remaining = remaining[written:]
+        pending.replace(path)
+    except BaseException as error:
+        if pending is not None:
+            try:
+                pending.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                error.add_note(f"could not remove {pending}: {cleanup_error}")
+        raise
+
+
+def assert_stable_heartbeat(heartbeat: Path, interval: float) -> None:
+    """An empty or malformed file does not prove that the writer stopped."""
+
+    first = heartbeat.read_text(encoding="utf-8")
+    if not first.isascii() or not first.isdecimal():
+        raise RuntimeError(f"{heartbeat} is not a complete heartbeat counter")
+    time.sleep(interval)
+    second = heartbeat.read_text(encoding="utf-8")
+    if first != second:
+        raise RuntimeError(
+            f"{heartbeat} changed after cleanup: {first!r} -> {second!r}"
+        )
 
 
 def process_alive(pid: int) -> bool:
@@ -93,13 +135,7 @@ def assert_detached_child(domain_path: Path, heartbeat: Path, interval: float) -
             or parent_sid == child_pid
         ):
             raise RuntimeError(f"detached-session proof drifted: {domain!r}")
-    first = heartbeat.read_text(encoding="utf-8")
-    time.sleep(interval)
-    second = heartbeat.read_text(encoding="utf-8")
-    if first != second:
-        raise RuntimeError(
-            f"{heartbeat} changed after cleanup: {first!r} -> {second!r}"
-        )
+    assert_stable_heartbeat(heartbeat, interval)
 
 
 def verify_windows_job_retry(owner) -> None:

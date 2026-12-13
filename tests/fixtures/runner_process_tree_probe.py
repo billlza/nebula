@@ -39,14 +39,15 @@ def _heartbeat_child(prefix: str) -> NoReturn:
     ready = _path(prefix, "ready")
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if os.name == "nt":
-        _path(prefix, "domain").write_text(
-            json.dumps({"child_pid": os.getpid(), "parent_pid": os.getppid()}), encoding="utf-8"
+        checks.publish_state(
+            _path(prefix, "domain"),
+            json.dumps({"child_pid": os.getpid(), "parent_pid": os.getppid()}),
         )
-    heartbeat.write_text("0", encoding="utf-8")
+    checks.publish_state(heartbeat, "0")
     ready.write_text("ready", encoding="utf-8")
     counter = 1
     while True:
-        heartbeat.write_text(str(counter), encoding="utf-8")
+        checks.publish_state(heartbeat, str(counter))
         counter += 1
         time.sleep(HEARTBEAT_INTERVAL_SECONDS)
 
@@ -59,7 +60,7 @@ def _contained_heartbeat_child(prefix: str) -> NoReturn:
     heartbeat = _path(prefix, "heartbeat")
     ready = _path(prefix, "ready")
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    heartbeat.write_text("0", encoding="utf-8")
+    checks.publish_state(heartbeat, "0")
     ready.write_text("ready", encoding="utf-8")
     print(
         json.dumps({"event": "contained_heartbeat_ready"}, separators=(",", ":")),
@@ -68,7 +69,7 @@ def _contained_heartbeat_child(prefix: str) -> NoReturn:
     )
     counter = 1
     while True:
-        heartbeat.write_text(str(counter), encoding="utf-8")
+        checks.publish_state(heartbeat, str(counter))
         counter += 1
         time.sleep(HEARTBEAT_INTERVAL_SECONDS)
 
@@ -90,7 +91,8 @@ def _nested_session_parent(prefix: str) -> NoReturn:
         time.sleep(0.01)
     if not ready.exists():
         raise RuntimeError(f"{prefix} nested-session heartbeat did not become ready")
-    _path(prefix, "domain").write_text(
+    checks.publish_state(
+        _path(prefix, "domain"),
         json.dumps(
             {
                 "parent_pid": os.getpid(),
@@ -102,7 +104,6 @@ def _nested_session_parent(prefix: str) -> NoReturn:
             },
             sort_keys=True,
         ),
-        encoding="utf-8",
     )
     while True:
         time.sleep(30)
@@ -195,7 +196,8 @@ def _start_nested_session_exit(prefix: str, return_code: int) -> int:
         child_record = containment_module._read_posix_process_record(child.pid)
         if child_record is None:
             raise RuntimeError(f"{prefix} child disappeared before identity capture")
-        domain_path.write_text(
+        checks.publish_state(
+            domain_path,
             json.dumps(
                 {
                     "child_pid": child.pid,
@@ -205,7 +207,6 @@ def _start_nested_session_exit(prefix: str, return_code: int) -> int:
                 },
                 sort_keys=True,
             ),
-            encoding="utf-8",
         )
         print(f"{prefix}-cleanup-child-started", flush=True)
         handed_to_containment = True
@@ -266,7 +267,8 @@ def _immediate_detached_child(
             f"pid={pid} pgid={process_group} sid={session} parent_sid={parent_session}"
         )
     heartbeat = _path(prefix, "heartbeat")
-    _path(prefix, "domain").write_text(
+    checks.publish_state(
+        _path(prefix, "domain"),
         json.dumps(
             {
                 "child_pid": pid,
@@ -276,16 +278,15 @@ def _immediate_detached_child(
             },
             sort_keys=True,
         ),
-        encoding="utf-8",
     )
-    heartbeat.write_text("0", encoding="utf-8")
+    checks.publish_state(heartbeat, "0")
     os.write(ready_fd, b"R")
     os.close(ready_fd)
     if late_spawn:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
     counter = 1
     while True:
-        heartbeat.write_text(str(counter), encoding="utf-8")
+        checks.publish_state(heartbeat, str(counter))
         counter += 1
         time.sleep(HEARTBEAT_INTERVAL_SECONDS)
 
@@ -394,9 +395,7 @@ def _start_native_anchor_detached_exit(prefix: str) -> int:
             start_new_session=True,
             pass_fds=anchor_fds,
         )
-        pending_pid_path = pid_path.with_name(pid_path.name + ".pending")
-        pending_pid_path.write_text(str(child.pid), encoding="ascii")
-        pending_pid_path.replace(pid_path)
+        checks.publish_state(pid_path, str(child.pid))
         deadline = time.monotonic() + READY_TIMEOUT_SECONDS
         while not ack_path.is_file() and time.monotonic() < deadline:
             if child.poll() is not None:
@@ -430,9 +429,8 @@ def _run_native_anchor_oracle() -> int:
     prefix = "native-apple-anchor"
     pid_path = _path(prefix, "pid")
     ack_path = _path(prefix, "ack")
-    pending_pid_path = pid_path.with_name(pid_path.name + ".pending")
     pid_path.parent.mkdir(parents=True, exist_ok=True)
-    for path in (pid_path, ack_path, pending_pid_path):
+    for path in (pid_path, ack_path):
         if path.exists():
             path.unlink()
 
@@ -790,14 +788,7 @@ def _verify_stopped(prefix: str) -> int:
     heartbeat = _path(prefix, "heartbeat")
     if not heartbeat.exists():
         raise RuntimeError(f"{prefix} heartbeat was never created")
-    first = heartbeat.read_text(encoding="utf-8")
-    time.sleep(VERIFY_INTERVAL_SECONDS)
-    second = heartbeat.read_text(encoding="utf-8")
-    if first != second:
-        raise RuntimeError(
-            f"{prefix} descendant remained active after containment cleanup: "
-            f"{first!r} -> {second!r}"
-        )
+    checks.assert_stable_heartbeat(heartbeat, VERIFY_INTERVAL_SECONDS)
     print(f"{prefix}-cleanup-ok")
     return 0
 
