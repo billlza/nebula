@@ -1,0 +1,94 @@
+module main
+import std::bytes
+import std::http
+import std::http_json
+import std::json
+
+fn owned_result(body: String) -> Response {
+  let reply = ok_text(body)
+  return reply
+}
+
+fn replace(ref reply: Response) -> Void {
+  reply = not_found_text("replaced")
+}
+
+fn status_of(reply: Response) -> Int {
+  return reply.status
+}
+
+fn mark(ref calls: Int) -> String {
+  calls = calls + 1
+  return "before\x00after"
+}
+
+fn projected_text() -> Int {
+  let calls = 0
+  let local = ok_text(mark(calls))
+  if calls != 1 || local.status != 200 { return 1 }
+  if local.content_type != "text/plain; charset=utf-8" { return 2 }
+  if to_string(local.body) != "before\x00after" { return 3 }
+
+  let copy = local.content_type
+  copy = "rewritten"
+  if local.content_type == copy { return 10 }
+
+  if calls != 1 { return 14 }
+  return 0
+}
+
+fn text_statuses() -> Int {
+  let code = 301
+  let body = "not a short string and must remain a snapshot"
+  let dynamic = text_response(code, body)
+  body = "changed"
+  if dynamic.status != 301 || to_string(dynamic.body) != "not a short string and must remain a snapshot" { return 4 }
+  let client = bad_request_text("")
+  let method = method_not_allowed_text("method")
+  let missing = not_found_text("path")
+  let failure = internal_error_text("server")
+  if client.status != 400 || method.status != 405 || missing.status != 404 || failure.status != 500 { return 5 }
+
+  return 0
+}
+
+fn owning_values() -> Int {
+  let changed = ok_text("original")
+  replace(changed)
+  if changed.status != 404 || to_string(changed.body) != "replaced" { return 6 }
+  let reassigned = ok_text("original")
+  reassigned = bad_request_text("replacement")
+  if reassigned.status != 400 { return 7 }
+  let edited = ok_text("original")
+  edited.status = 202
+  if edited.status != 202 { return 15 }
+  let passed = ok_text("whole")
+  if status_of(passed) != 200 { return 8 }
+  let owned = owned_result("returned")
+  if to_string(owned.body) != "returned" { return 9 }
+  return 0
+}
+
+fn projected_json() -> Int {
+  let document = object1("name", string_value("record"))
+  let json_reply = ok_json(document)
+  let created = json_response(201, document)
+  document = object1("name", string_value("changed"))
+  if json_reply.content_type != "application/json; charset=utf-8" || json_reply.status != 200 { return 11 }
+  if created.status != 201 || to_string(created.body) != "{\"name\":\"record\"}" { return 12 }
+  if to_string(json_reply.body) != to_string(created.body) { return 13 }
+  return 0
+}
+
+fn main() -> Int {
+  let projected = projected_text()
+  if projected != 0 { return projected }
+  let statuses = text_statuses()
+  if statuses != 0 { return statuses }
+  let owning = owning_values()
+  if owning != 0 { return owning }
+  let encoded = projected_json()
+  if encoded != 0 { return encoded }
+  print("http-response-fields-ok")
+  return 0
+}

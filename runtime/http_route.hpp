@@ -1,10 +1,39 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace nebula::rt {
+
+struct HttpRouteParams2 {
+  std::string first;
+  std::string second;
+};
+
+struct HttpRouteParams3 {
+  std::string first;
+  std::string second;
+  std::string third;
+};
+
+struct HttpRoutePatternSegment {
+  bool parameter = false;
+  std::string text;
+};
+
+struct HttpRoutePattern {
+  std::string pattern;
+  std::vector<HttpRoutePatternSegment> segments;
+  std::size_t param_count = 0;
+};
+
+struct HttpRouteCaptureViews {
+  std::array<std::string_view, 3> values{};
+};
 
 // The compiler and runtime must recognize exactly the same single-parameter
 // patterns. The prefix and suffix borrow the pattern, including any NUL bytes.

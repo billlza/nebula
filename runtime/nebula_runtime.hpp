@@ -727,32 +727,6 @@ struct HttpClientResponse {
         headers(std::move(headers_value)) {}
 };
 
-struct HttpRouteParams2 {
-  std::string first;
-  std::string second;
-};
-
-struct HttpRouteParams3 {
-  std::string first;
-  std::string second;
-  std::string third;
-};
-
-struct HttpRoutePatternSegment {
-  bool parameter = false;
-  std::string text;
-};
-
-struct HttpRoutePattern {
-  std::string pattern;
-  std::vector<HttpRoutePatternSegment> segments;
-  std::size_t param_count = 0;
-};
-
-struct HttpRouteCaptureViews {
-  std::array<std::string_view, 3> values{};
-};
-
 enum class JsonValueKind : std::uint8_t {
   Unknown,
   String,
@@ -4453,8 +4427,28 @@ inline Result<std::string, std::string> build_http_extra_response_header_block3(
       result_ok_move(third));
 }
 
+// These are the three public fields of std::http::Response. The body is
+// always an owned snapshot. Only the media type has static storage.
+struct HttpResponseFields {
+  std::int64_t status;
+  const std::string& content_type;
+  Bytes body;
+};
+
+inline constexpr char kHttpTextType[] = "text/plain; charset=utf-8";
+
+inline HttpResponseFields http_response_fields(std::int64_t status, std::string body) {
+  static const std::string type = kHttpTextType;
+  return {status, type, bytes_from_string(std::move(body))};
+}
+
+inline HttpResponseFields http_response_fields(std::int64_t status, const JsonValue& body) {
+  static const std::string type = "application/json; charset=utf-8";
+  return {status, type, Bytes{body.text}};
+}
+
 inline HttpResponse http_text_response(std::int64_t status, std::string body) {
-  return HttpResponse(status, "text/plain; charset=utf-8", bytes_from_string(std::move(body)));
+  return HttpResponse(status, kHttpTextType, bytes_from_string(std::move(body)));
 }
 
 inline HttpResponse http_ok_text(std::string body) {

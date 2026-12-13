@@ -986,36 +986,6 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             return "nebula::rt::HttpResponse(" + emit_expr(ctx, *n.args[0]) + ", " +
                    emit_expr(ctx, *n.args[1]) + ", " + emit_expr(ctx, *n.args[2]) + ")";
           }
-          if (is_direct_std_call(n, "http", "text_response") && n.args.size() == 2) {
-            return "nebula::rt::HttpResponse(" + emit_expr(ctx, *n.args[0]) +
-                   ", \"text/plain; charset=utf-8\", nebula::rt::bytes_from_string(" +
-                   emit_expr(ctx, *n.args[1]) + "))";
-          }
-          if (is_direct_std_call(n, "http", "ok_text") && n.args.size() == 1) {
-            return "nebula::rt::HttpResponse(200, \"text/plain; charset=utf-8\", "
-                   "nebula::rt::bytes_from_string(" +
-                   emit_expr(ctx, *n.args[0]) + "))";
-          }
-          if (is_direct_std_call(n, "http", "bad_request_text") && n.args.size() == 1) {
-            return "nebula::rt::HttpResponse(400, \"text/plain; charset=utf-8\", "
-                   "nebula::rt::bytes_from_string(" +
-                   emit_expr(ctx, *n.args[0]) + "))";
-          }
-          if (is_direct_std_call(n, "http", "method_not_allowed_text") && n.args.size() == 1) {
-            return "nebula::rt::HttpResponse(405, \"text/plain; charset=utf-8\", "
-                   "nebula::rt::bytes_from_string(" +
-                   emit_expr(ctx, *n.args[0]) + "))";
-          }
-          if (is_direct_std_call(n, "http", "not_found_text") && n.args.size() == 1) {
-            return "nebula::rt::HttpResponse(404, \"text/plain; charset=utf-8\", "
-                   "nebula::rt::bytes_from_string(" +
-                   emit_expr(ctx, *n.args[0]) + "))";
-          }
-          if (is_direct_std_call(n, "http", "internal_error_text") && n.args.size() == 1) {
-            return "nebula::rt::HttpResponse(500, \"text/plain; charset=utf-8\", "
-                   "nebula::rt::bytes_from_string(" +
-                   emit_expr(ctx, *n.args[0]) + "))";
-          }
           if (is_direct_std_call(n, "http", "__nebula_rt_http_route_param1") &&
               n.args.size() == 2) {
             if (auto route = single_param_route_literal(*n.args[0]); route.has_value()) {
@@ -1297,6 +1267,25 @@ static std::optional<std::string> emit_json_array_builder_self_push(const EmitCt
          emit_expr(ctx, *call.args[1]) + ")";
 }
 
+// Preserve an owning response for calls, returns, writes and mutable references.
+// Only direct standard-library constructors have a known immutable media type.
+static std::optional<std::string> emit_response_fields(const EmitCtx& ctx, const Expr::Call& call) {
+  std::string status;
+  if (call.args.size() == 2 && (is_direct_std_call(call, "http", "text_response") ||
+                                 is_direct_std_call(call, "http_json", "json_response"))) {
+    status = emit_expr(ctx, *call.args.front());
+  } else if (call.args.size() == 1) {
+    if (is_direct_std_call(call, "http", "ok_text") ||
+        is_direct_std_call(call, "http_json", "ok_json")) status = "200";
+    else if (is_direct_std_call(call, "http", "bad_request_text")) status = "400";
+    else if (is_direct_std_call(call, "http", "not_found_text")) status = "404";
+    else if (is_direct_std_call(call, "http", "method_not_allowed_text")) status = "405";
+    else if (is_direct_std_call(call, "http", "internal_error_text")) status = "500";
+  }
+  if (status.empty()) return std::nullopt;
+  return "nebula::rt::http_response_fields(" + status + ", " + emit_expr(ctx, *call.args.back()) + ")";
+}
+
 static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
   const StorageDecision* dec = lookup_decision(ctx.rep_owner, ctx.fn_name, st.var);
   const RepKind rep = dec ? dec->rep : RepKind::Stack;
@@ -1305,6 +1294,13 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
 
   if (std::holds_alternative<Expr::Call>(st.value->node)) {
     const auto& call = std::get<Expr::Call>(st.value->node);
+    if (matches_std_type(st.ty, "http", "Response") && rep == RepKind::Stack &&
+        ctx.uses.fields_only(st.var)) {
+      if (const auto fields = emit_response_fields(ctx, call)) {
+        out.line("const auto& " + st.name + " = " + *fields + ";");
+        return;
+      }
+    }
     if (is_direct_std_call(call, "json", "stringify") && call.args.size() == 1 &&
         ctx.uses.parse_only(st.var)) {
       const std::string source_name =

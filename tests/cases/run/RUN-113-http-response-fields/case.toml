@@ -1,0 +1,6 @@
+id = "RUN-113-http-response-fields"
+suite = "run"
+command = "run"
+source = "fixtures/http_response_fields.nb"
+expect_rc = 0
+expect_stdout_contains = ["http-response-fields-ok"]

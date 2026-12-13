@@ -118,7 +118,7 @@
     },
     {
       "path": "codegen/cpp_backend.cpp",
-      "maximum_logical_lines": 2250
+      "maximum_logical_lines": 2243
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
@@ -314,7 +314,7 @@
     },
     {
       "path": "runtime/nebula_runtime.hpp",
-      "maximum_logical_lines": 5777
+      "maximum_logical_lines": 5770
     },
     {
       "path": "scripts/app_platform_bench.py",

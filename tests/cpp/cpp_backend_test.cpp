@@ -4,6 +4,7 @@
 #include <barrier>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -82,6 +83,46 @@ bool check_harness_linkage() {
   return library.find("\nauto " + helper + "() -> void {") != std::string::npos;
 }
 
+bool check_response_fields() {
+  Program program;
+  auto& fn = std::get<Function>(program.items.emplace_back().node);
+  fn.name = "status_code";
+  fn.qualified_name = {"sample", "main", fn.name};
+  fn.ret = Ty::Int();
+  auto& stmts = fn.body.emplace().stmts;
+  const auto expr = [](Ty ty, auto node) {
+    auto value = std::make_unique<Expr>();
+    value->ty = std::move(ty);
+    value->node = std::move(node);
+    return value;
+  };
+  auto response = Ty::Struct("Response");
+  response.qualified_name = nebula::frontend::QualifiedName{"std", "http", "Response"};
+  Expr::Call call;
+  call.callee = "ok_text";
+  call.resolved_callee = nebula::frontend::QualifiedName{"std", "http", call.callee};
+  call.args.push_back(expr(Ty::String(), Expr::StringLit{"hello"}));
+  stmts.emplace_back().node = Stmt::Let{1, "reply", response, expr(response, std::move(call))};
+  stmts.emplace_back().node = Stmt::Return{expr(Ty::Int(), Expr::FieldRef{1, "reply", "status"})};
+
+  const auto projected = [&] {
+    const auto code = nebula::codegen::emit_cpp23(program, {});
+    return code.find("nebula::rt::http_response_fields(") != std::string::npos;
+  };
+  if (!projected()) return false;
+  auto& target = std::get<Expr::Call>(std::get<Stmt::Let>(stmts.front().node).value->node);
+  target.resolved_callee->package_name = "application";
+  if (projected()) return false;
+  target.resolved_callee->package_name = "std";
+  Stmt extra;
+  extra.node = Stmt::Let{2, "copy", response,
+                         expr(response, Expr::VarRef{1, "reply", std::nullopt})};
+  stmts.insert(stmts.begin() + 1, std::move(extra));
+  if (projected()) return false;
+  stmts[1].node = Stmt::AssignField{1, "reply", "status", Ty::Int(), expr(Ty::Int(), Expr::IntLit{201})};
+  return !projected();
+}
+
 bool check_hash_parameter_abi() {
   Program program;
   auto& fn = std::get<Function>(program.items.emplace_back().node);
@@ -115,6 +156,10 @@ bool check_hash_parameter_abi() {
 int main() {
   if (!check_harness_linkage()) {
     std::cerr << "unexpected linkage or missing harness call\n";
+    return EXIT_FAILURE;
+  }
+  if (!check_response_fields()) {
+    std::cerr << "unexpected response field projection\n";
     return EXIT_FAILURE;
   }
   if (!check_hash_parameter_abi()) {
