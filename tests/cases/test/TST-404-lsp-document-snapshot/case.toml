@@ -1,0 +1,11 @@
+id = "TST-404-lsp-document-snapshot"
+suite = "test"
+description = "Keep reference bindings stable across workspace changes and use UTF-16 positions for editor requests"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-404-lsp-document-snapshot/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["lsp-document-snapshot-ok"]

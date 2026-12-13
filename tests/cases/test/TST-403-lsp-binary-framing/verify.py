@@ -1,33 +1,12 @@
 """Exercise exact LSP byte framing for both stdio and replay-file input."""
 
-import json
 import os
-import re
 import subprocess
+import sys
 from pathlib import Path
 
-
-def frame(message: dict) -> bytes:
-    # CRLF between JSON tokens counts as two bytes, just as in a request file.
-    body = (
-        json.dumps(message, ensure_ascii=False, indent=2).replace("\n", "\r\n").encode()
-    )
-    return f"Content-Length: {len(body)}\r\n\r\n".encode() + body
-
-
-def responses(data: bytes) -> list[dict]:
-    decoded = []
-    while data:
-        match = re.match(rb"Content-Length: ([0-9]+)\r\n\r\n", data)
-        if not match:
-            raise AssertionError(f"invalid LSP frame delimiter: {data[:48]!r}")
-        size = int(match.group(1))
-        data = data[match.end() :]
-        if len(data) < size:
-            raise AssertionError(f"truncated response ({len(data)} of {size} bytes)")
-        decoded.append(json.loads(data[:size].decode("utf-8")))
-        data = data[size:]
-    return decoded
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from lsp_frames import frame, responses
 
 
 def check(driver: list[str], packet: bytes) -> None:

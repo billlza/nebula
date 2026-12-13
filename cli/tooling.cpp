@@ -1819,58 +1819,55 @@ std::string normalized_path_string(const fs::path& path) {
   return normalized;
 }
 
-std::vector<nebula::frontend::SourceFile> overlay_open_documents(
-    std::vector<nebula::frontend::SourceFile> sources,
+// The lexer, typechecker and document table must agree on the spelling of
+// source paths. Keep the snapshot in compilation order, including open buffers.
+struct LspDocumentInput {
+  bool ok;
+  std::vector<SourceFile> sources;
+  std::vector<Diagnostic> diags;
+};
+
+LspDocumentInput load_lsp_document(
+    const std::string& path, const std::string& text,
     const std::unordered_map<std::string, LspDocumentState>* docs) {
-  if (docs == nullptr) return sources;
-  for (auto& source : sources) {
-    auto it = docs->find(normalized_path_string(source.path));
-    if (it != docs->end()) source.text = it->second.text;
+  auto loaded = load_compile_input(path, nebula::frontend::DiagnosticStage::Build,
+                                   g_lsp_std_root, g_lsp_backend_sdk_root);
+  if (!loaded.ok) {
+    for (auto& diag : loaded.diags) {
+      if (!diag.span.source_path.empty())
+        diag.span.source_path = normalized_path_string(diag.span.source_path);
+    }
+    return {false, {}, std::move(loaded.diags)};
   }
-  return sources;
+  const auto requested = normalized_path_string(path);
+  for (auto& source : loaded.compile_sources) {
+    source.path = normalized_path_string(source.path);
+    if (source.path == requested) {
+      source.text = text;
+    } else if (docs != nullptr) {
+      if (auto it = docs->find(source.path); it != docs->end()) source.text = it->second.text;
+    }
+  }
+  return {true, std::move(loaded.compile_sources), {}};
 }
 
-CompilePipelineResult compile_lsp_document(const std::string& path,
-                                          const std::string& text,
-                                          const std::unordered_map<std::string, LspDocumentState>* docs =
-                                              nullptr) {
-  auto loaded = load_compile_input(path,
-                                   nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root,
-                                   g_lsp_backend_sdk_root);
-  if (!loaded.ok) {
+CompilePipelineResult compile_lsp_document(const std::string& path, const LspDocumentInput& input) {
+  if (!input.ok) {
     CompilePipelineResult out;
-    out.diags = loaded.diags;
+    out.has_error = true;
+    out.diags = input.diags;
     return out;
   }
-
-  loaded.compile_sources = overlay_open_documents(std::move(loaded.compile_sources), docs);
-  bool replaced = false;
-  for (auto& source : loaded.compile_sources) {
-    if (normalized_path_string(source.path) == normalized_path_string(path)) {
-      source.text = text;
-      replaced = true;
-      break;
-    }
-  }
-
-  if (replaced) {
-    std::ostringstream cache_seed;
-    for (const auto& source : loaded.compile_sources) {
-      cache_seed << source.path << "\n" << source.text << "\n---\n";
-    }
-    loaded.cache_key_source = cache_seed.str();
-  }
-
   CompilePipelineOptions popt;
   popt.mode = BuildMode::Debug;
   popt.profile = AnalysisProfile::Deep;
   popt.analysis_tier = AnalysisTier::Smart;
   popt.include_lint = true;
   popt.source_path = path;
-  popt.cache_key_source = loaded.cache_key_source;
+  // Use the pipeline's source-derived key, including the overlaid text and
+  // resolved imports, instead of the on-disk project fingerprint.
   popt.stage = nebula::frontend::DiagnosticStage::Build;
-  return run_compile_pipeline(loaded.compile_sources, popt);
+  return run_compile_pipeline(input.sources, popt);
 }
 
 int lsp_severity_for(const Diagnostic& d) {
@@ -2946,17 +2943,6 @@ void append_recovered_current_file_symbols(std::vector<SymbolDefinition>& symbol
   append_last_good_current_file_symbols(symbols, sources, path, docs);
 }
 
-std::vector<nebula::frontend::SourceFile> overlay_compile_sources(
-    std::vector<nebula::frontend::SourceFile> sources,
-    const std::string& path,
-    const std::string& text) {
-  const std::string requested_path = normalized_path_string(path);
-  for (auto& source : sources) {
-    if (normalized_path_string(source.path) == requested_path) source.text = text;
-  }
-  return sources;
-}
-
 const nebula::frontend::SourceFile* find_source_by_path(
     const std::vector<nebula::frontend::SourceFile>& sources,
     const std::string& path) {
@@ -3024,7 +3010,7 @@ const SymbolDefinition* resolve_symbol_definition(const std::vector<SymbolDefini
   const SymbolDefinition* best_local = nullptr;
   for (const auto& symbol : symbols) {
     if (symbol.name != ident || !symbol.local) continue;
-    if (fs::absolute(symbol.span.source_path).lexically_normal() != requested_path) continue;
+    if (normalized_path_string(symbol.span.source_path) != requested_path) continue;
     if (!lsp_position_matches(symbol.visibility, line_zero_based, char_zero_based)) continue;
     if (symbol.span.start.line > line) continue;
     if (symbol.span.start.line == line && symbol.span.start.col > col) continue;
@@ -4363,16 +4349,12 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
   const auto ident = identifier_at_position(path, text, line_zero_based, char_zero_based);
   if (!ident.has_value()) return std::nullopt;
 
-  auto loaded = load_compile_input(path,
-                                   nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root,
-                                   g_lsp_backend_sdk_root);
+  auto loaded = load_lsp_document(path, text, docs);
   if (!loaded.ok) return std::nullopt;
-  auto sources = overlay_open_documents(std::move(loaded.compile_sources), docs);
-  sources = overlay_compile_sources(std::move(sources), path, text);
+  const auto& sources = loaded.sources;
   auto symbols = collect_symbol_definitions(sources);
   append_recovered_current_file_symbols(symbols, sources, path, text, docs);
-  auto compiled = compile_lsp_document(path, text, docs);
+  const auto compiled = compile_lsp_document(path, loaded);
   std::string semantic_text = text;
   if (!parse_lsp_program(path, text).has_value()) {
     if (const auto* doc = find_document_state(docs, path);
@@ -4422,7 +4404,8 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
     int line_zero_based,
     int char_zero_based,
     const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
-  auto result = compile_lsp_document(path, text, docs);
+  const auto loaded = load_lsp_document(path, text, docs);
+  const auto result = compile_lsp_document(path, loaded);
   for (const auto& d : result.diags) {
     if (d.span.source_path != path) continue;
     if (!lsp_position_matches(d.span, line_zero_based, char_zero_based)) continue;
@@ -4445,24 +4428,17 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
     out["contents"] = cli_json::Value(std::move(contents));
     return cli_json::Value(std::move(out));
   }
-  auto loaded = load_compile_input(path,
-                                   nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root,
-                                   g_lsp_backend_sdk_root);
-  std::vector<SourceFile> sources;
+  const auto& sources = loaded.sources;
   std::optional<AsyncExplainEntry> async_hover;
   std::optional<TransportExplainEntry> transport_hover;
   if (loaded.ok) {
-    sources = overlay_open_documents(std::move(loaded.compile_sources), docs);
-    sources = overlay_compile_sources(std::move(sources), path, text);
-    std::vector<AsyncExplainEntry> async_entries;
     if (result.async_explain) {
-      async_entries = result.async_explain->entries;
+      async_hover = async_entry_at_position(result.async_explain->entries, path,
+                                             line_zero_based, char_zero_based);
     } else {
-      async_entries = collect_async_explain_entries(sources);
+      async_hover = async_entry_at_position(collect_async_explain_entries(sources), path,
+                                             line_zero_based, char_zero_based);
     }
-    async_hover =
-        async_entry_at_position(async_entries, path, line_zero_based, char_zero_based);
     auto transport_entries = collect_transport_explain_entries(sources);
     transport_hover =
         transport_entry_at_position(transport_entries, path, line_zero_based, char_zero_based);
@@ -4472,7 +4448,6 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
     if (loaded.ok) {
       auto symbols = collect_symbol_definitions(sources);
       append_recovered_current_file_symbols(symbols, sources, path, text, docs);
-      auto compiled = compile_lsp_document(path, text, docs);
       std::string semantic_text = text;
       if (!parse_lsp_program(path, text).has_value()) {
         if (const auto* doc = find_document_state(docs, path);
@@ -4482,7 +4457,7 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
       }
       const auto* symbol =
           resolve_semantic_symbol_definition(sources,
-                                             compiled,
+                                             result,
                                              symbols,
                                              *ident,
                                              path,
@@ -4532,7 +4507,8 @@ void lsp_publish_diagnostics(const std::string& uri,
                              const std::string& path,
                              const std::string& text,
                              const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
-  auto result = compile_lsp_document(path, text, docs);
+  const auto loaded = load_lsp_document(path, text, docs);
+  const auto result = compile_lsp_document(path, loaded);
   cli_json::Value::Array diagnostics;
   for (const auto& d : result.diags) {
     if (!d.span.source_path.empty() && d.span.source_path != path) continue;
@@ -4617,17 +4593,15 @@ void merge_workspace_source(std::map<std::string, SourceFile>& merged, SourceFil
 }
 
 std::vector<SourceFile> collect_lsp_workspace_sources(
-    const std::unordered_map<std::string, LspDocumentState>* docs) {
+    const std::unordered_map<std::string, LspDocumentState>* docs,
+    std::string_view already_loaded = {}) {
   std::map<std::string, SourceFile> merged;
   if (docs == nullptr) return {};
   for (const auto& [path, doc] : *docs) {
-    auto loaded = load_compile_input(path,
-                                     nebula::frontend::DiagnosticStage::Build,
-                                     g_lsp_std_root,
-                                     g_lsp_backend_sdk_root);
+    if (path == already_loaded) continue;
+    auto loaded = load_lsp_document(path, doc.text, docs);
     if (loaded.ok) {
-      auto sources = overlay_open_documents(std::move(loaded.compile_sources), docs);
-      for (auto& source : sources) merge_workspace_source(merged, std::move(source));
+      for (auto& source : loaded.sources) merge_workspace_source(merged, std::move(source));
       continue;
     }
 
@@ -4648,21 +4622,18 @@ std::vector<SourceFile> collect_lsp_workspace_sources(
   return out;
 }
 
-std::vector<SourceFile> merge_lsp_request_sources(std::vector<SourceFile> sources,
-                                                  const std::string& path,
-                                                  const std::string& text,
-                                                  const std::unordered_map<std::string, LspDocumentState>* docs) {
-  sources = overlay_open_documents(std::move(sources), docs);
-  sources = overlay_compile_sources(std::move(sources), path, text);
-
-  std::map<std::string, SourceFile> merged;
-  for (auto& source : sources) merge_workspace_source(merged, std::move(source));
-  for (auto& source : collect_lsp_workspace_sources(docs)) merge_workspace_source(merged, std::move(source));
-
-  std::vector<SourceFile> out;
-  out.reserve(merged.size());
-  for (auto& [_, source] : merged) out.push_back(std::move(source));
-  return out;
+// TProgram indices refer to the compiler's ordered source list. Unrelated
+// documents must follow this prefix, even when their names sort before it.
+std::vector<SourceFile> merge_lsp_request_sources(
+    std::vector<SourceFile> sources, const std::string& path,
+    const std::unordered_map<std::string, LspDocumentState>* docs) {
+  if (docs == nullptr || docs->empty() || (docs->size() == 1 && docs->contains(path))) return sources;
+  std::unordered_set<std::string> known;
+  for (const auto& source : sources) known.insert(source.path);
+  for (auto& source : collect_lsp_workspace_sources(docs, path)) {
+    if (!known.contains(source.path)) sources.push_back(std::move(source));
+  }
+  return sources;
 }
 
 std::optional<cli_json::Value> workspace_symbols_result_json(
@@ -4750,7 +4721,7 @@ std::optional<SignatureHelpSite> signature_help_site_at_position(const std::stri
     return SignatureHelpSite{
         site.callee,
         std::max(0, site.callee_span.start.line - 1),
-        source_col_one_based_to_lsp_character(text, site.callee_span.start.line, site.callee_span.start.col),
+        std::max(0, site.callee_span.start.col - 1),
         site.method_context,
         site.active_parameter};
   }
@@ -4790,16 +4761,12 @@ std::optional<cli_json::Value> signature_help_result_json(
   const auto site = signature_help_site_at_position(path, text, line_zero_based, char_zero_based);
   if (!site.has_value()) return std::nullopt;
 
-  auto loaded = load_compile_input(path,
-                                   nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root,
-                                   g_lsp_backend_sdk_root);
+  auto loaded = load_lsp_document(path, text, docs);
   if (!loaded.ok) return std::nullopt;
-  auto sources = overlay_open_documents(std::move(loaded.compile_sources), docs);
-  sources = overlay_compile_sources(std::move(sources), path, text);
+  const auto& sources = loaded.sources;
   auto symbols = collect_symbol_definitions(sources);
   append_recovered_current_file_symbols(symbols, sources, path, text, docs);
-  auto compiled = compile_lsp_document(path, text, docs);
+  const auto compiled = compile_lsp_document(path, loaded);
 
   std::string semantic_text = text;
   if (!parse_lsp_program(path, text).has_value()) {
@@ -4930,8 +4897,7 @@ std::vector<nebula::frontend::Span> collect_precise_rename_spans_for_symbol(
         if (token.kind != nebula::frontend::TokenKind::Ident) continue;
         if (token.lexeme != target.name) continue;
         const int line_zero_based = std::max(0, token.span.start.line - 1);
-        const int char_zero_based =
-            source_col_one_based_to_lsp_character(source.text, token.span.start.line, token.span.start.col);
+        const int char_zero_based = std::max(0, token.span.start.col - 1);
         const SymbolDefinition* symbol = nullptr;
         if (parsed_program.has_value() && typed_program != nullptr) {
           symbol = resolve_semantic_symbol_definition(
@@ -4964,15 +4930,12 @@ std::optional<cli_json::Value> rename_result_json(
     const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
   if (!is_valid_lsp_identifier(new_name)) return std::nullopt;
 
-  auto loaded = load_compile_input(path,
-                                   nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root,
-                                   g_lsp_backend_sdk_root);
+  auto loaded = load_lsp_document(path, text, docs);
   if (!loaded.ok) return std::nullopt;
-  auto sources = merge_lsp_request_sources(std::move(loaded.compile_sources), path, text, docs);
+  const auto compiled = compile_lsp_document(path, loaded);
+  auto sources = merge_lsp_request_sources(std::move(loaded.sources), path, docs);
   auto symbols = collect_symbol_definitions(sources);
   append_recovered_current_file_symbols(symbols, sources, path, text, docs);
-  auto compiled = compile_lsp_document(path, text, docs);
 
   std::string semantic_text = text;
   if (!parse_lsp_program(path, text).has_value()) {
@@ -5084,7 +5047,8 @@ std::optional<cli_json::Value> code_actions_result_json(
     const std::optional<LspRequestedRange>& requested_range,
     const std::vector<std::string>& only_kinds,
     const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
-  auto result = compile_lsp_document(path, text, docs);
+  const auto loaded = load_lsp_document(path, text, docs);
+  const auto result = compile_lsp_document(path, loaded);
   cli_json::Value::Array out;
   const auto quickfix_allowed = [&only_kinds](std::string_view kind) {
     if (only_kinds.empty()) return true;
@@ -5195,43 +5159,29 @@ void append_semantic_token(std::vector<SemanticTokenEntry>& out,
   out.push_back({line, start, length, type, 0});
 }
 
-std::optional<SymbolDefinition> symbol_at_identifier_token(
+const SymbolDefinition* symbol_at_identifier_token(
     const std::vector<SourceFile>& sources,
-    const CompilePipelineResult& compiled,
     const std::vector<SymbolDefinition>& symbols,
     const std::string& path,
-    const std::string& text,
-    const std::string& semantic_text,
+    const std::optional<Program>& parsed,
+    const TProgram* typed,
     const nebula::frontend::Token& token) {
-  const int line_zero_based = std::max(0, token.span.start.line - 1);
-  const int char_zero_based =
-      source_col_one_based_to_lsp_character(text, token.span.start.line, token.span.start.col);
-  if (const auto* semantic = resolve_semantic_symbol_definition(
-          sources, compiled, symbols, token.lexeme, path, semantic_text, line_zero_based, char_zero_based);
-      semantic != nullptr) {
-    return *semantic;
+  const int line = std::max(0, token.span.start.line - 1);
+  const int col = std::max(0, token.span.start.col - 1);
+  if (parsed && typed) {
+    if (const auto* semantic = resolve_semantic_symbol_definition(
+            *parsed, *typed, symbols, token.lexeme, line, col)) return semantic;
   }
-  if (const auto* fallback =
-          resolve_symbol_definition(symbols, sources, token.lexeme, path, line_zero_based, char_zero_based);
-      fallback != nullptr) {
-    return *fallback;
-  }
-  return std::nullopt;
+  return resolve_symbol_definition(symbols, sources, token.lexeme, path, line, col);
 }
 
 std::optional<cli_json::Value> semantic_tokens_result_json(
     const std::string& path,
     const std::string& text,
     const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
-  auto loaded = load_compile_input(path,
-                                   nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root,
-                                   g_lsp_backend_sdk_root);
-  std::vector<SourceFile> sources;
-  if (loaded.ok) {
-    sources = overlay_open_documents(std::move(loaded.compile_sources), docs);
-    sources = overlay_compile_sources(std::move(sources), path, text);
-  } else {
+  auto loaded = load_lsp_document(path, text, docs);
+  auto& sources = loaded.sources;
+  if (!loaded.ok) {
     SourceFile current;
     current.path = path;
     current.text = text;
@@ -5244,13 +5194,16 @@ std::optional<cli_json::Value> semantic_tokens_result_json(
   }
   auto symbols = collect_symbol_definitions(sources);
   append_recovered_current_file_symbols(symbols, sources, path, text, docs);
-  auto compiled = compile_lsp_document(path, text, docs);
+  const auto compiled = compile_lsp_document(path, loaded);
 
-  std::string semantic_text = text;
-  if (!parse_lsp_program(path, text).has_value()) {
+  const auto* typed = !compiled.has_error && compiled.typed_programs
+                          ? find_typed_program_by_path(sources, *compiled.typed_programs, path)
+                          : nullptr;
+  auto parsed = typed ? parse_lsp_program(path, text) : std::nullopt;
+  if (typed && !parsed) {
     if (const auto* doc = find_document_state(docs, path);
         doc != nullptr && !doc->last_good_parse_text.empty()) {
-      semantic_text = doc->last_good_parse_text;
+      parsed = parse_lsp_program(path, doc->last_good_parse_text);
     }
   }
 
@@ -5280,9 +5233,7 @@ std::optional<cli_json::Value> semantic_tokens_result_json(
       continue;
     }
 
-    const auto symbol =
-        symbol_at_identifier_token(sources, compiled, symbols, path, text, semantic_text, token);
-    if (symbol.has_value()) {
+    if (const auto* symbol = symbol_at_identifier_token(sources, symbols, path, parsed, typed, token)) {
       switch (symbol->kind) {
       case SymbolKind::Function:
         append_semantic_token(entries,
@@ -5401,15 +5352,9 @@ std::optional<cli_json::Value> completion_result_json(
     int line_zero_based,
     int char_zero_based,
     const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
-  auto loaded = load_compile_input(path,
-                                   nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root,
-                                   g_lsp_backend_sdk_root);
-  std::vector<SourceFile> sources;
-  if (loaded.ok) {
-    sources = overlay_open_documents(std::move(loaded.compile_sources), docs);
-    sources = overlay_compile_sources(std::move(sources), path, text);
-  } else {
+  auto loaded = load_lsp_document(path, text, docs);
+  auto& sources = loaded.sources;
+  if (!loaded.ok) {
     SourceFile current;
     current.path = path;
     current.text = text;
@@ -5595,15 +5540,12 @@ std::optional<cli_json::Value> references_result_json(
   const auto ident = identifier_at_position(path, text, line_zero_based, char_zero_based);
   if (!ident.has_value()) return cli_json::Value(cli_json::Value::Array{});
 
-  auto loaded = load_compile_input(path,
-                                   nebula::frontend::DiagnosticStage::Build,
-                                   g_lsp_std_root,
-                                   g_lsp_backend_sdk_root);
+  auto loaded = load_lsp_document(path, text, docs);
   if (!loaded.ok) return cli_json::Value(cli_json::Value::Array{});
-  auto sources = merge_lsp_request_sources(std::move(loaded.compile_sources), path, text, docs);
+  const auto compiled = compile_lsp_document(path, loaded);
+  auto sources = merge_lsp_request_sources(std::move(loaded.sources), path, docs);
   auto symbols = collect_symbol_definitions(sources);
   append_recovered_current_file_symbols(symbols, sources, path, text, docs);
-  auto compiled = compile_lsp_document(path, text, docs);
 
   std::string semantic_text = text;
   if (!parse_lsp_program(path, text).has_value()) {
@@ -7345,10 +7287,11 @@ int cmd_lsp(const std::vector<std::string>& args, const CliOptions& opt) {
             if (!read_source(path, text, diags, nebula::frontend::DiagnosticStage::Build)) text.clear();
           }
           if (!text.empty()) {
-            if (auto result = rename_result_json(path, text, *line, *lsp_character, *new_name, &docs);
-                result.has_value()) {
-              lsp_write_response(id_json, *result);
-              return false;
+            if (const auto col = lsp_character_to_source_col_one_based(text, *line, *lsp_character)) {
+              if (auto result = rename_result_json(path, text, *line, *col - 1, *new_name, &docs)) {
+                lsp_write_response(id_json, *result);
+                return false;
+              }
             }
           }
         } else {
