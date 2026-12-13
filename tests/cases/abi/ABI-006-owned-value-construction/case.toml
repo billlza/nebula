@@ -1,0 +1,71 @@
+id = "ABI-006-owned-value-construction"
+suite = "abi"
+description = "Check field construction, value copies, ownership and template instantiation in hosted C++"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 -W error - <<'PY'
+import os
+from pathlib import Path
+import re
+import subprocess
+
+case = Path(os.environ["NEBULA_TESTS_ROOT"]) / "cases/abi/ABI-006-owned-value-construction"
+out = Path("work/values").resolve()
+image = out / ("value.exe" if os.name == "nt" else "value.out")
+build = subprocess.run(
+    [os.environ["NEBULA_BINARY"], "build", str(case / "value.nb"),
+     "--out-dir", str(out), "-o", str(image)],
+    capture_output=True, text=True, timeout=180, check=False,
+)
+if build.returncode or "warning:" in build.stdout + build.stderr:
+    raise AssertionError(f"unexpected field build: {build!r}")
+run = subprocess.run([image], capture_output=True, text=True, timeout=30, check=True)
+if run.stdout != "owned-value-construction-ok\n" or run.stderr:
+    raise AssertionError(f"unexpected field values: {run!r}")
+
+cpp = (out / "value.cpp").read_text(encoding="utf-8")
+def name(local):
+    symbol, = re.findall(r"struct (__nebula_ty_[0-9a-f]+_" + local + r") \{", cpp)
+    return symbol
+
+packet = name("Packet")
+for needle in (f"NEBULA_ALLOC(R, {packet},", f"std::make_unique<{packet}>(", f"std::make_shared<{packet}>("):
+    if needle not in cpp:
+        raise AssertionError(f"missing construction path {needle}")
+
+# Include the real translation unit. Also instantiate its generic definition
+# with a copy-counting value whose construction can be checked at compile time.
+probe = out / "construction.cpp"
+probe.write_text(f"""
+#include "value.cpp"
+#include <type_traits>
+using Label = {name("Label")};
+using Packet = {packet};
+template<class T> using Box = {name("Box")}<T>;
+static_assert(std::is_constructible_v<Label, std::string>);
+static_assert(std::is_constructible_v<Packet, Label, std::int64_t>);
+static_assert(std::is_constructible_v<Box<Packet>, Packet>);
+#if defined(__cpp_aggregate_paren_init)
+static_assert(std::is_aggregate_v<Label> && std::is_aggregate_v<Packet>);
+struct Counted {{
+  int transfers = 0;
+  constexpr Counted() = default;
+  constexpr Counted(const Counted& v) : transfers(v.transfers + 1) {{}}
+  constexpr Counted(Counted&& v) : transfers(v.transfers + 1) {{}}
+}};
+static_assert(Box<Counted>(Counted{{}}).payload.transfers == 0);
+#endif
+""", encoding="utf-8")
+subprocess.run(
+    ["clang++", "-std=c++2b", "-fsyntax-only", "-Werror", "-iquote",
+     os.environ["NEBULA_REPO_ROOT"], str(probe)],
+    timeout=90, check=True,
+)
+print("owned-value-construction-ok")
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["owned-value-construction-ok"]

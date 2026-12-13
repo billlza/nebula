@@ -1,0 +1,37 @@
+struct Label {
+  text: String
+}
+
+struct Packet {
+  label: Label
+  seq: Int
+}
+
+struct Box<T> {
+  payload: T
+}
+
+fn in_region() -> Int {
+  region R {
+    let local = Packet(Label("region"), 27)
+    if local.label.text != "region" { return 0 }
+    return local.seq
+  }
+}
+
+fn main() -> Int {
+  let original = Label("value that must outlive the copy")
+  let packet = Packet(original, 5)
+  let boxed = Box(packet)
+  let copy = boxed
+  copy.payload.label.text = "edited"
+  if boxed.payload.label.text != "value that must outlive the copy" { return 1 }
+  if original.text != boxed.payload.label.text || copy.payload.label.text != "edited" { return 2 }
+  if in_region() != 27 { return 3 }
+  let owned = unique Packet(Label("heap"), 8)
+  let shared_value = shared Packet(Label("shared"), 13)
+  if owned.label.text != "heap" || shared_value.label.text != "shared" { return 4 }
+  if owned.seq + shared_value.seq != 21 { return 5 }
+  print("owned-value-construction-ok")
+  return 0
+}

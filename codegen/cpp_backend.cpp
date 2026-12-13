@@ -1484,6 +1484,17 @@ static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
       s.node);
 }
 
+static std::string template_head(const std::vector<std::string>& params) {
+  std::string head = "template <";
+  for (std::size_t i = 0; i < params.size(); ++i) {
+    if (i) head += ", ";
+    head += "typename ";
+    head += params[i];
+  }
+  head += ">";
+  return head;
+}
+
 static void emit_struct_def(Cpp& out, const StructDef& s) {
   if (is_nebula_crypto_bytes_backed_struct_name(s.qualified_name) ||
       is_nebula_tls_handle_struct_name(s.qualified_name) ||
@@ -1516,21 +1527,20 @@ static void emit_struct_def(Cpp& out, const StructDef& s) {
     return;
   }
   const std::string cpp_name = emitted_cpp_type_name_for(s);
-  if (!s.type_params.empty()) {
-    std::string tmpl = "template <";
-    for (std::size_t i = 0; i < s.type_params.size(); ++i) {
-      if (i) tmpl += ", ";
-      tmpl += "typename " + s.type_params[i];
-    }
-    tmpl += ">";
-    out.line(tmpl);
-  }
+  if (!s.type_params.empty()) out.line(template_head(s.type_params));
   out.line("struct " + cpp_name + " {");
   out.indent++;
   for (const auto& f : s.fields) {
     out.line(cpp_decl(f.ty, f.name) + ";");
   }
   if (!s.fields.empty()) {
+    // A by-value constructor adds a transfer for each owned argument. With
+    // parenthesized aggregate initialization, the same call sites initialize
+    // the members directly, including make_unique, make_shared and Region::make.
+    const bool direct = std::any_of(s.fields.begin(), s.fields.end(), [](const auto& field) {
+      return is_string_or_aggregate(field.ty) || field.ty.kind == Ty::Kind::TypeParam;
+    });
+    if (direct) out.line("#ifndef __cpp_aggregate_paren_init");
     std::ostringstream sig;
     sig << cpp_name << "(";
     for (std::size_t i = 0; i < s.fields.size(); ++i) {
@@ -1540,10 +1550,12 @@ static void emit_struct_def(Cpp& out, const StructDef& s) {
     sig << ") : ";
     for (std::size_t i = 0; i < s.fields.size(); ++i) {
       if (i) sig << ", ";
-      sig << s.fields[i].name << "(" << ctor_field_init_expr(s.fields[i].ty, s.fields[i].name + "_") << ")";
-      }
-      sig << " {}";
+      const auto& field = s.fields[i];
+      sig << field.name << "(" << ctor_field_init_expr(field.ty, field.name + "_") << ")";
+    }
+    sig << " {}";
     out.line(sig.str());
+    if (direct) out.line("#endif");
   } else {
     out.line(cpp_name + "() = default;");
   }
@@ -1561,15 +1573,7 @@ static void emit_enum_def(Cpp& out, const EnumDef& e, const BoxedPayloads& boxed
     return;
   }
   const std::string cpp_name = emitted_cpp_type_name_for(e);
-  if (!e.type_params.empty()) {
-    std::string tmpl = "template <";
-    for (std::size_t i = 0; i < e.type_params.size(); ++i) {
-      if (i) tmpl += ", ";
-      tmpl += "typename " + e.type_params[i];
-    }
-    tmpl += ">";
-    out.line(tmpl);
-  }
+  if (!e.type_params.empty()) out.line(template_head(e.type_params));
   const std::string enum_id = nebula::nir::defined_type_identity(e);
   out.line("struct " + cpp_name + " {");
   out.indent++;
@@ -1905,12 +1909,7 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
                           const EmitOptions& opt, const FunctionSymbolMap& function_symbols,
                           const Function& fn, const BoxedPayloads& boxed) {
   if (!fn.type_params.empty()) {
-    std::string tmpl = "template <";
-    for (std::size_t i = 0; i < fn.type_params.size(); ++i) {
-      if (i) tmpl += ", ";
-      tmpl += "typename " + fn.type_params[i];
-    }
-    tmpl += ">";
+    const auto tmpl = template_head(fn.type_params);
     declarations.line(tmpl);
     if (!fn.is_extern) out.line(tmpl);
   }
@@ -2044,15 +2043,7 @@ static std::string make_header_guard(std::string_view header_stem) {
 
 static void emit_type_forward_decl(Cpp& out, const std::vector<std::string>& type_params,
                                    const std::string& cpp_name) {
-  if (!type_params.empty()) {
-    std::string tmpl = "template <";
-    for (std::size_t i = 0; i < type_params.size(); ++i) {
-      if (i) tmpl += ", ";
-      tmpl += "typename " + type_params[i];
-    }
-    tmpl += ">";
-    out.line(tmpl);
-  }
+  if (!type_params.empty()) out.line(template_head(type_params));
   out.line("struct " + cpp_name + ";");
 }
 

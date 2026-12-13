@@ -62,7 +62,13 @@ new representations become accepted evidence.
 Current hosted behavior:
 
 - generated C++ struct fields appear in Nebula source order
-- constructor parameters and initializer list follow the same order
+- positional construction initializes fields in source order
+- for structs with string, struct, enum or type parameter fields, hosts with
+  `__cpp_aggregate_paren_init` initialize aggregate members directly. Other hosts
+  use the explicit by-value constructor. Scalar-only structs keep their explicit
+  constructor with parameters and initializers in declaration order.
+- this selection applies to ordinary hosted structs. Runtime-provided types,
+  enum payloads and the C export restrictions retain their existing representation.
 - type names are stable only through the compiler's generated C++ identity scheme, not through a
   public ABI name
 - padding, alignment, standard-layout status, and cross-compiler binary compatibility are not
