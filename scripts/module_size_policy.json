@@ -282,7 +282,7 @@
     },
     {
       "path": "official/nebula-thin-host-bridge/native/bridge.cpp",
-      "maximum_logical_lines": 536
+      "maximum_logical_lines": 499
     },
     {
       "path": "official/nebula-tls/native/bridge.cpp",

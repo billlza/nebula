@@ -1,23 +1,22 @@
 id = "TST-324-thin-host-bridge-payload-fast-path-smoke"
 suite = "test"
-description = "thin-host bridge decodes generated command payloads through indexed JsonValue traversal"
+description = "thin-host bridge preserves wire encoding and decodes generated command payloads through indexed JsonValue traversal"
 
 [[steps]]
 kind = "shell"
 run = """
 python3 - <<'PY'
+import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
 repo = Path(os.environ["NEBULA_REPO_ROOT"])
 binary = os.environ["NEBULA_BINARY"]
-root = Path("work/thin_host_bridge_payload_fast_path")
-app = root / "app"
-shutil.rmtree(root, ignore_errors=True)
+app = Path("work/thin_host_bridge_payload_fast_path/app")
 (app / "src").mkdir(parents=True, exist_ok=True)
 
+bridge_path = json.dumps((repo / "official" / "nebula-thin-host-bridge").as_posix(), ensure_ascii=False)
 (app / "nebula.toml").write_text(f'''schema_version = 1
 
 [package]
@@ -27,7 +26,7 @@ entry = "src/main.nb"
 src_dir = "src"
 
 [dependencies]
-bridge = {{ path = "{repo / 'official' / 'nebula-thin-host-bridge'}" }}
+bridge = {{ path = {bridge_path} }}
 ''', encoding="utf-8")
 (app / "src" / "main.nb").write_text(r'''module main
 import bridge::host_bridge
@@ -37,12 +36,27 @@ import std::result
 fn main() -> Void {
   match run_smoke() {
     Ok(_) => {
+      print_wire_samples()
       print("thin-host-bridge-payload-fast-path-ok")
     }
     Err(msg) => {
       print(msg)
     }
   }
+}
+
+fn print_wire_samples() -> Void {
+  let kind = "send\\"line\\n"
+  let correlation = "left\\\\right\\t"
+  let revision = 9223372036854775807
+  let raw = " [1, 2] "
+  let payload = string_value("say \\"hello\\"")
+  print(encode_command_text_with_context(kind, correlation, revision))
+  print(encode_command_payload_text_unchecked_with_context(kind, raw, correlation, revision))
+  print(encode_event_text_with_context(kind, payload, false, correlation, revision))
+  print(encode_event_payload_text_unchecked_with_context(kind, raw, true, correlation, revision))
+  print(encode_snapshot_text_with_revision(kind, payload, revision))
+  print(encode_snapshot_payload_text_unchecked_with_revision(kind, raw, revision))
 }
 
 fn run_smoke() -> Result<Bool, String> {
@@ -99,6 +113,25 @@ print(run.stdout, end="")
 print(run.stderr, end="")
 if "thin-host-bridge-payload-fast-path-ok" not in run.stdout:
     raise SystemExit("payload fast-path smoke did not report ok")
+# Preserve schema order, escaping and the exact bytes of an unchecked payload.
+kind = json.dumps('send"line\\n')
+correlation = json.dumps("left\\\\right\\t")
+payload = json.dumps('say "hello"')
+revision = 2**63 - 1
+meta = f',"correlation_id":{correlation},"state_revision":{revision}'
+command = f'{{"schema":"thin-host-bridge.command.v1","kind":{kind}{meta}'
+event = f'{{"schema":"thin-host-bridge.event.v1","kind":{kind},"payload":'
+snapshot = f'{{"schema":"thin-host-bridge.snapshot.v1","screen":{kind},"payload":'
+expected = [
+    command + "}",
+    command + ',"payload": [1, 2] }',
+    event + payload + ',"terminal":false' + meta + "}",
+    event + ' [1, 2] ,"terminal":true' + meta + "}",
+    snapshot + payload + f',"state_revision":{revision}}}',
+    snapshot + f' [1, 2] ,"state_revision":{revision}}}',
+]
+if run.stdout.splitlines() != expected + ["thin-host-bridge-payload-fast-path-ok"]:
+    raise SystemExit(f"unexpected thin-host wire output: {run.stdout!r}")
 PY
 """
 expect_rc = 0
