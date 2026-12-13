@@ -1844,8 +1844,6 @@ static void collect_calls_in_expr(const Expr& e, std::unordered_set<std::string>
         if constexpr (std::is_same_v<N, Expr::Call>) {
           if (n.kind == nebula::nir::CallKind::Direct) out.insert(nebula::nir::call_target_identity(n));
           for (const auto& a : n.args) collect_calls_in_expr(*a, out);
-        } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
-          // no nested calls
         } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
           collect_calls_in_expr(*n.base, out);
         } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
@@ -1864,7 +1862,6 @@ static void collect_calls_in_expr(const Expr& e, std::unordered_set<std::string>
         } else if constexpr (std::is_same_v<N, Expr::Match>) {
           collect_calls_in_expr(*n.subject, out);
           for (const auto& arm : n.arms) collect_calls_in_expr(*arm->value, out);
-        } else {
         }
       },
       e.node);
@@ -1911,9 +1908,8 @@ static std::vector<const Function*> topo_sort_functions(const Program& p) {
   // v0.1 best-effort: attempt to order functions so callees appear before callers.
   std::unordered_map<std::string, const Function*> fns;
   for (const auto& it : p.items) {
-    if (std::holds_alternative<Function>(it.node)) {
-      const auto& fn = std::get<Function>(it.node);
-      fns.insert({nebula::nir::function_identity(fn), &fn});
+    if (const auto* fn = std::get_if<Function>(&it.node)) {
+      fns.emplace(nebula::nir::function_identity(*fn), fn);
     }
   }
 
@@ -1923,8 +1919,7 @@ static std::vector<const Function*> topo_sort_functions(const Program& p) {
     std::unordered_set<std::string> calls;
     if (fn->body.has_value()) collect_calls_in_block(*fn->body, calls);
     for (const auto& callee : calls) {
-      if (fns.count(callee) == 0) continue;
-      if (callee == name) continue;
+      if (callee == name || !fns.contains(callee)) continue;
       edges[name].insert(callee);
     }
     indeg[name] = 0;
@@ -1948,8 +1943,10 @@ static std::vector<const Function*> topo_sort_functions(const Program& p) {
   while (!q.empty()) {
     std::string u = q.back();
     q.pop_back();
-    ordered.push_back(fns[u]);
-    for (const auto& v : edges[u]) {
+    ordered.push_back(fns.at(u));
+    const auto successors = edges.find(u);
+    if (successors == edges.end()) continue;
+    for (const auto& v : successors->second) {
       if (--indeg[v] == 0) q.push_back(v);
     }
   }
@@ -2001,7 +1998,10 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
   const Stmt::Return* const_json_return = const_json_return_stmt(fn);
   const std::string ret_cpp = const_json_return ? "const " + cpp_type(fn.ret) + "&"
                                                : function_return_cpp_type(ctx);
-  std::string sig = "auto " + name + "(";
+  // Single-translation-unit drivers need no out-of-line copies of unused helpers.
+  const bool driver = opt.main_mode == MainMode::RunTests || opt.main_mode == MainMode::RunBench;
+  const bool internal = driver && !has_annotation(fn.annotations, "export");
+  std::string sig = (internal ? "inline auto " : "auto ") + name + "(";
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     if (i) sig += ", ";
     sig += cpp_param_decl(fn, fn.params[i], ctx.uses);

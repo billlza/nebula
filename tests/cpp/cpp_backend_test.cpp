@@ -1,4 +1,5 @@
 #include "codegen/cpp_backend.hpp"
+#include "codegen/symbol_names.hpp"
 
 #include <barrier>
 #include <cstdlib>
@@ -7,6 +8,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
 using namespace nebula::nir;
@@ -29,6 +31,47 @@ Program list_types(bool recursive) {
   }
   return program;
 }
+
+bool check_harness_linkage() {
+  using nebula::codegen::emitted_cpp_function_name;
+  using nebula::codegen::EmitOptions;
+  using nebula::codegen::MainMode;
+  Program program;
+  const auto add = [&](std::string name, bool external, std::vector<std::string> annotations) {
+    auto& fn = std::get<Function>(program.items.emplace_back().node);
+    fn.name = std::move(name);
+    fn.qualified_name = {"sample", "main", fn.name};
+    fn.annotations = std::move(annotations);
+    fn.is_extern = external;
+    if (!external) fn.body.emplace();
+    return emitted_cpp_function_name(fn);
+  };
+  const auto helper = add("helper", false, {});
+  const auto exported = add("interface_entry", false, {"export", "abi_c"});
+  const auto imported = add("native_entry", true, {});
+  const auto test = add("example_test", false, {"test"});
+  const auto bench = add("example_bench", false, {"bench"});
+
+  for (const auto mode : {MainMode::None, MainMode::CallMainIfPresent,
+                          MainMode::RunTests, MainMode::RunBench}) {
+    EmitOptions options;
+    options.main_mode = mode;
+    const auto cpp = nebula::codegen::emit_cpp23(program, {}, options);
+    const bool driver = mode == MainMode::RunTests || mode == MainMode::RunBench;
+    const std::string prefix = driver ? "\ninline auto " : "\nauto ";
+    for (const auto& name : {helper, test, bench}) {
+      const auto signature = prefix + name + "() -> void";
+      if (cpp.find(signature + ";") == std::string::npos ||
+          cpp.find(signature + " {") == std::string::npos) return false;
+    }
+    if (cpp.find("\nauto " + exported + "() -> void {") == std::string::npos ||
+        cpp.find("\nvoid " + imported + "();") == std::string::npos) return false;
+    if (mode == MainMode::RunTests && cpp.find(test + "();") == std::string::npos) return false;
+    if (mode == MainMode::RunBench && cpp.find(bench + "();") == std::string::npos) return false;
+  }
+  return true;
+}
+
 bool check_hash_parameter_abi() {
   Program program;
   auto& fn = std::get<Function>(program.items.emplace_back().node);
@@ -60,6 +103,10 @@ bool check_hash_parameter_abi() {
 } // namespace
 
 int main() {
+  if (!check_harness_linkage()) {
+    std::cerr << "unexpected linkage or missing harness call\n";
+    return EXIT_FAILURE;
+  }
   if (!check_hash_parameter_abi()) {
     std::cerr << "unexpected hash parameter ABI\n";
     return EXIT_FAILURE;
