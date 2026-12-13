@@ -3,5 +3,12 @@ suite = "test"
 
 [[steps]]
 kind = "shell"
-run = "! rg -n '1\\.0\\.0' \"$NEBULA_REPO_ROOT/README.md\" \"$NEBULA_REPO_ROOT/spec\" \"$NEBULA_REPO_ROOT/tests/README.md\" \"$NEBULA_REPO_ROOT/packaging/homebrew/nebula.rb.in\" \"$NEBULA_REPO_ROOT/scripts/install.sh\" \"$NEBULA_REPO_ROOT/scripts/install.ps1\""
+run = """
+cd "$NEBULA_REPO_ROOT" || exit 1
+if grep -rnF '1.0.0' README.md spec tests/README.md packaging/homebrew/nebula.rb.in scripts/install.sh scripts/install.ps1; then
+  exit 1
+else
+  test "$?" -eq 1
+fi
+"""
 expect_rc = 0

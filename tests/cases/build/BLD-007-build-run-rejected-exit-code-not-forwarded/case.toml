@@ -3,14 +3,15 @@ suite = "build"
 
 [[steps]]
 kind = "shell"
-run = "printf '#!/bin/sh\\nexit 137\\n' > artifacts/exit137.sh && chmod +x artifacts/exit137.sh"
+run = 'python3 -W error "$NEBULA_TESTS_ROOT/lib/exit_fixture.py" artifacts/exit137.exe 137'
 expect_rc = 0
-must_exist = ["artifacts/exit137.sh"]
+must_exist = ["artifacts/exit137.exe"]
 
 [[steps]]
 kind = "nebula"
 command = "build"
 source = "fixtures/smoke.nb"
-args = ["--run", "--diag-format", "json", "--no-build", "-o", "artifacts/exit137.sh"]
+args = ["--run", "--diag-format", "json", "--no-build", "-o", "artifacts/exit137.exe"]
 expect_rc = 2
 expect_stdout_contains = ["unknown option: --run"]
+forbid_stdout_contains = ["exit-fixture-ran-137"]

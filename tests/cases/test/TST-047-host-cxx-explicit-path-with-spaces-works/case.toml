@@ -8,12 +8,52 @@ expect_rc = 0
 
 [[steps]]
 kind = "shell"
-run = "$NEBULA_BINARY new work/cxx_space_app >/dev/null"
+run = '"$NEBULA_BINARY" new work/cxx_space_app >/dev/null'
 expect_rc = 0
 
 [[steps]]
 kind = "shell"
-run = "real_clang=$(command -v clang++) && printf '#!/bin/sh\nexec \"%s\" \"$@\"\n' \"$real_clang\" > 'work/cxx-space-bin/clang++ with spaces' && chmod +x 'work/cxx-space-bin/clang++ with spaces' && CXX=\"$PWD/work/cxx-space-bin/clang++ with spaces\" $NEBULA_BINARY run work/cxx_space_app --run-gate none > work/cxx-space.out 2>&1"
+run = '''
+set -eu
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    python3 -W error - <<'PYTHON'
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+compiler = Path(shutil.which("clang++")).absolute()
+# Keep the driver beside its real DLLs, linker and target libraries.
+alias = Path("work/cxx-space-bin/host compiler").absolute()
+subprocess.run([os.environ["COMSPEC"], "/d", "/c", "mklink", "/j", str(alias), str(compiler.parent)], check=True)
+try:
+    driver = alias / compiler.name
+    if not driver.samefile(compiler):
+        raise RuntimeError("the spaced path did not resolve to the host compiler")
+    with Path("work/cxx-space.out").open("wb") as output:
+        result = subprocess.run(
+            [os.environ["NEBULA_BINARY"], "run", "work/cxx_space_app", "--run-gate", "none"],
+            env=dict(os.environ, CXX=str(driver)),
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+    if result.returncode:
+        print(Path("work/cxx-space.out").read_text(encoding="utf-8"))
+        result.check_returncode()
+finally:
+    alias.rmdir()
+PYTHON
+    ;;
+  *)
+    real_clang=$(command -v clang++)
+    wrapper="$PWD/work/cxx-space-bin/clang++ with spaces"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$real_clang" > "$wrapper"
+    chmod +x "$wrapper"
+    CXX="$wrapper" "$NEBULA_BINARY" run work/cxx_space_app --run-gate none > work/cxx-space.out 2>&1
+    ;;
+esac
+'''
 expect_rc = 0
 
 [[steps]]
