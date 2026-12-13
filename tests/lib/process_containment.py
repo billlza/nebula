@@ -152,6 +152,19 @@ class ContainedCommandResult:
     containment_complete: bool
 
 
+def _check_output_failures(
+    failures: Sequence[tuple[str, BaseException]], snapshot: Callable[[], str]
+) -> None:
+    if not failures:
+        return
+    errors = [error for _, error in failures]
+    cause = errors[0]
+    if len(errors) > 1:
+        cause = BaseExceptionGroup("command output failures", errors)
+    detail = "; ".join(f"{operation}: {error}" for operation, error in failures)
+    raise InvocationError(detail, output=snapshot()) from cause
+
+
 class BoundedOutputCollector:
     """Drain a binary pipe continuously while retaining a bounded head and tail."""
 
@@ -167,15 +180,15 @@ class BoundedOutputCollector:
             raise ValueError("max_captured_bytes must be >= 1")
         self._stream = stream
         self._fd = stream.fileno()
-        self._max_captured_bytes = max_captured_bytes
         self._chunk_observer = chunk_observer
         self._head_limit = (max_captured_bytes + 1) // 2
         self._tail_limit = max_captured_bytes - self._head_limit
         self._head = bytearray()
         self._tail = bytearray()
+        self._ring: memoryview | None = None
+        self._tail_next = 0
         self._total_bytes = 0
-        self._read_error: BaseException | None = None
-        self._close_errors: list[BaseException] = []
+        self._failures: list[tuple[str, BaseException]] = []
         self._lock = threading.Lock()
         self._stop_requested = threading.Event()
         self._finished = threading.Event()
@@ -211,17 +224,45 @@ class BoundedOutputCollector:
     def _retain(self, chunk: bytes) -> None:
         with self._lock:
             self._total_bytes += len(chunk)
-            head_remaining = self._head_limit - len(self._head)
-            if head_remaining > 0:
-                head_chunk = chunk[:head_remaining]
-                self._head.extend(head_chunk)
-                chunk = chunk[len(head_chunk) :]
-            if self._tail_limit == 0 or not chunk:
+            if self._total_bytes <= self._head_limit:
+                self._head.extend(chunk)
                 return
-            self._tail.extend(chunk)
-            excess = len(self._tail) - self._tail_limit
-            if excess > 0:
-                del self._tail[:excess]
+            limit = self._tail_limit
+            ring = self._ring
+            if ring is None:
+                remaining = self._head_limit - len(self._head)
+                if remaining:
+                    self._head.extend(chunk[:remaining])
+                    chunk = chunk[remaining:]
+                if not limit:
+                    return
+                # Grow only as data arrives. At overflow, pin the storage and
+                # overwrite the oldest bytes without compacting the entire tail.
+                space = limit - len(self._tail)
+                if len(chunk) <= space:
+                    self._tail.extend(chunk)
+                    return
+                if len(chunk) >= limit:
+                    self._tail = bytearray(chunk[-limit:])
+                    self._ring = memoryview(self._tail)
+                    return
+                self._tail.extend(chunk[:space])
+                chunk = chunk[space:]
+                ring = self._ring = memoryview(self._tail)
+
+            if len(chunk) >= limit:
+                ring[:] = chunk[-limit:]
+                self._tail_next = 0
+                return
+            start = self._tail_next
+            end = start + len(chunk)
+            if end <= limit:
+                ring[start:end] = chunk
+            else:
+                split = limit - start
+                ring[start:] = chunk[:split]
+                ring[: end - limit] = chunk[split:]
+            self._tail_next = end % limit
 
     def _drain(self) -> None:
         self._drain_entered.set()
@@ -254,19 +295,23 @@ class BoundedOutputCollector:
                 if self._chunk_observer is not None:
                     self._chunk_observer(chunk)
         except BaseException as exc:
-            self._read_error = exc
+            # Transfer any worker failure to the owner after both resources close.
+            self._failures.append(("failed while draining command output", exc))
         finally:
-            if selector is not None:
-                try:
-                    selector.close()
-                except BaseException as exc:
-                    self._close_errors.append(exc)
-            try:
-                self._stream.close()
-            except BaseException as exc:
-                self._close_errors.append(exc)
-            finally:
-                self._finished.set()
+            self._close_resources(selector)
+
+    def _close_resources(self, selector: selectors.BaseSelector | None = None) -> None:
+        try:
+            for resource in (selector, self._stream):
+                if resource is not None:
+                    try:
+                        resource.close()
+                    except BaseException as exc:
+                        self._failures.append(
+                            ("failed to close command output resources", exc)
+                        )
+        finally:
+            self._finished.set()
 
     @property
     def total_bytes(self) -> int:
@@ -284,7 +329,12 @@ class BoundedOutputCollector:
     def snapshot(self) -> str:
         with self._lock:
             head = bytes(self._head)
-            tail = bytes(self._tail)
+            cursor = self._tail_next
+            tail = (
+                b"".join((self._ring[cursor:], self._ring[:cursor]))
+                if cursor and self._ring is not None
+                else bytes(self._tail)
+            )
             total_bytes = self._total_bytes
         retained_bytes = len(head) + len(tail)
         if total_bytes == retained_bytes:
@@ -300,31 +350,18 @@ class BoundedOutputCollector:
     def abort(self) -> None:
         self._stop_requested.set()
         if not self._start_attempted or self._start_failed_before_thread:
-            try:
-                self._stream.close()
-            except BaseException as exc:
-                self._close_errors.append(exc)
-            self._finished.set()
+            self._close_resources()
         if not self._finished.wait(OUTPUT_DRAIN_ABORT_TIMEOUT_SECONDS):
             raise InvocationError(
                 "command output drain thread did not stop after cancellation",
                 output=self.snapshot(),
             )
+        self._join_and_check()
+
+    def _join_and_check(self) -> None:
         if self._thread.ident is not None:
             self._thread.join()
-        errors: list[str] = []
-        if self._read_error is not None:
-            errors.append(f"failed while draining command output: {self._read_error}")
-        if self._close_errors:
-            errors.append(
-                "failed to close command output resources: "
-                + "; ".join(str(exc) for exc in self._close_errors)
-            )
-        if errors:
-            raise InvocationError(
-                "; ".join(errors),
-                output=self.snapshot(),
-            )
+        _check_output_failures(self._failures, self.snapshot)
 
     def finish(self, timeout_sec: float = OUTPUT_DRAIN_TIMEOUT_SECONDS) -> str:
         if (
@@ -349,20 +386,7 @@ class BoundedOutputCollector:
                 "command output pipe remained open after process termination",
                 output=self.snapshot(),
             )
-        self._thread.join()
-        errors: list[str] = []
-        if self._read_error is not None:
-            errors.append(f"failed while draining command output: {self._read_error}")
-        if self._close_errors:
-            errors.append(
-                "failed to close command output resources: "
-                + "; ".join(str(exc) for exc in self._close_errors)
-            )
-        if errors:
-            raise InvocationError(
-                "; ".join(errors),
-                output=self.snapshot(),
-            )
+        self._join_and_check()
         return self.snapshot()
 
 
@@ -393,43 +417,27 @@ class _CapturedStreams:
         separator = "" if not stdout or stdout.endswith("\n") else "\n"
         return f"{stdout}{separator}[nebula-command-stderr]\n{stderr}"
 
-    def finish(self) -> tuple[str, str]:
-        errors: list[str] = []
-        try:
-            stdout = self.stdout.finish()
-        except InvocationError as exc:
-            stdout = exc.output
-            errors.append(f"stdout: {exc}")
-        stderr = ""
-        if self.stderr is not None:
+    def _complete(self, *, cancel: bool) -> tuple[str, str]:
+        failures: list[tuple[str, InvocationError]] = []
+        output = ["", ""]
+        for index, stream in enumerate((self.stdout, self.stderr)):
+            if stream is None:
+                continue
             try:
-                stderr = self.stderr.finish()
+                if cancel:
+                    stream.abort()
+                else:
+                    output[index] = stream.finish()
             except InvocationError as exc:
-                stderr = exc.output
-                errors.append(f"stderr: {exc}")
-        if errors:
-            raise InvocationError(
-                "; ".join(errors),
-                output=self.combined_snapshot(),
-            )
-        return stdout, stderr
+                failures.append(("stdout" if index == 0 else "stderr", exc))
+        _check_output_failures(failures, self.combined_snapshot)
+        return output[0], output[1]
+
+    def finish(self) -> tuple[str, str]:
+        return self._complete(cancel=False)
 
     def abort(self) -> None:
-        errors: list[str] = []
-        try:
-            self.stdout.abort()
-        except InvocationError as exc:
-            errors.append(f"stdout: {exc}")
-        if self.stderr is not None:
-            try:
-                self.stderr.abort()
-            except InvocationError as exc:
-                errors.append(f"stderr: {exc}")
-        if errors:
-            raise InvocationError(
-                "; ".join(errors),
-                output=self.combined_snapshot(),
-            )
+        self._complete(cancel=True)
 
 
 class LongLivedProcess:
