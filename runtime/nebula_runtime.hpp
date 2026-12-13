@@ -5630,7 +5630,7 @@ inline nebula::rt::Bytes __nebula_rt_bytes_from_string(std::string s) {
 }
 
 inline std::string __nebula_rt_bytes_to_string(nebula::rt::Bytes b) {
-  return nebula::rt::bytes_to_string(std::move(b));
+  return nebula::rt::bytes_to_string_value(std::move(b));
 }
 
 inline std::int64_t __nebula_rt_bytes_len(nebula::rt::Bytes b) {

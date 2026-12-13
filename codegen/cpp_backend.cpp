@@ -973,9 +973,6 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             }
             return "nebula::rt::bytes_from_string(" + emit_expr(ctx, *n.args[0]) + ")";
           }
-          if (is_direct_std_call(n, "bytes", "to_string") && n.args.size() == 1) {
-            return "nebula::rt::bytes_to_string(" + emit_expr(ctx, *n.args[0]) + ")";
-          }
           if (is_direct_std_call(n, "bytes", "concat") && n.args.size() == 2) {
             return detail::emit_bytes_concat_chain(e, ctx.uses, ctx.function_symbols, ctx.temp_counter,
               [&](const Expr& part) { return emit_expr(ctx, part); });

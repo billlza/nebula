@@ -124,6 +124,16 @@ inline std::string bytes_to_string(const Bytes& b) {
   return b.data;
 }
 
+// Let generated calls preserve the value category of the argument. Keep
+// bytes_to_string itself unambiguous for native callers taking its address.
+inline std::string bytes_to_string_value(const Bytes& b) {
+  return bytes_to_string(b);
+}
+
+inline std::string bytes_to_string_value(Bytes&& b) noexcept {
+  return std::move(b.data);
+}
+
 inline bool bytes_equal_string(const Bytes& b, std::string_view text) {
   return b.data == text;
 }

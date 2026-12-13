@@ -34,6 +34,23 @@ bool verify_concatenation() {
   return bytes_equal_string(many, expected) && bytes_to_string(many) == expected;
 }
 
+bool verify_string_values() {
+  const auto borrowed = &bytes_to_string;
+  for (const auto length : {0, 7, 23, 4096}) {
+    std::string expected;
+    for (int i = 0; i < length; ++i) expected.push_back(static_cast<char>(i));
+    Bytes named = bytes_from_string(expected);
+    const auto snapshot = bytes_to_string_value(named);
+    if (named.data != expected || borrowed(named) != expected) return false;
+    named.data.append("!");
+    if (snapshot != expected) return false;
+    if (bytes_to_string_value(bytes_from_string(expected)) != expected) return false;
+    const Bytes frozen = bytes_from_string(expected);
+    if (bytes_to_string_value(frozen) != expected || frozen.data != expected) return false;
+  }
+  return true;
+}
+
 bool verify_view_slices() {
   std::string data;
   for (int i = 0; i < 256; ++i) data.push_back(static_cast<char>(i));
@@ -57,6 +74,10 @@ bool verify_view_slices() {
 } // namespace
 
 int main() {
+  if (!verify_string_values()) {
+    std::cerr << "byte conversion changed a named input or returned different content\n";
+    return 1;
+  }
   if (!verify_concatenation() || !verify_view_slices()) {
     std::cerr << "byte concatenation changed the source, length or content\n";
     return 1;

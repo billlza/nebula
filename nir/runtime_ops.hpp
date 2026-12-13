@@ -50,7 +50,7 @@ inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
     }
     if (qualified->module_name == "bytes") {
       if (qualified->local_name == "from_string") return "nebula::rt::bytes_from_string";
-      if (qualified->local_name == "to_string") return "nebula::rt::bytes_to_string";
+      if (qualified->local_name == "to_string") return "nebula::rt::bytes_to_string_value";
       if (qualified->local_name == "len") return "nebula::rt::bytes_len";
       if (qualified->local_name == "is_empty") return "nebula::rt::bytes_is_empty";
       if (qualified->local_name == "concat") return "nebula::rt::bytes_concat";
