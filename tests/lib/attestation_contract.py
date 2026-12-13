@@ -13,6 +13,10 @@ PREDICATE = "https://spdx.dev/Document/v2.3"
 VERIFIED = (
     "Verified checksum, provenance, and SBOM attestations with gh before installation."
 )
+PREVIOUS_FILES = {
+    "share/nebula/install-manifest.txt": b"prior.txt\n",
+    "prior.txt": b"previous installation",
+}
 
 
 def create_recorder(directory: Path) -> None:
@@ -61,7 +65,70 @@ def record(args: list[str]) -> int:
     return int(os.environ.get("NEBULA_TEST_REJECT_BUNDLE") == bundle.name)
 
 
-def run_installer(reject: bool) -> int:
+def invoke_installer(
+    repo: Path,
+    root: Path,
+    version: str,
+    prefix: Path,
+    *,
+    attestations_flag: bool = False,
+    env: dict[str, str] | None = None,
+) -> tuple[int, str]:
+    if os.name == "nt":
+        command = [
+            "pwsh",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(repo / "scripts/install.ps1"),
+            "-Version",
+            version,
+            "-InstallPrefix",
+            str(prefix),
+            "-BaseUrl",
+            str(root),
+        ]
+        if attestations_flag:
+            command.append("-VerifyAttestations")
+    else:
+        command = [
+            "bash",
+            str(repo / "scripts/install.sh"),
+            "--version",
+            version,
+            "--prefix",
+            str(prefix),
+            "--base-url",
+            str(root),
+        ]
+        if attestations_flag:
+            command.append("--verify-attestations")
+    run = subprocess.run(
+        command, env=env, text=True, capture_output=True, check=False, timeout=60
+    )
+    output = run.stdout + run.stderr
+    print(output, end="")
+    return run.returncode, output
+
+
+def prepare_previous_install(prefix: Path) -> None:
+    (prefix / "share/nebula").mkdir(parents=True)
+    for name, content in PREVIOUS_FILES.items():
+        (prefix / name).write_bytes(content)
+
+
+def check_previous_install(prefix: Path) -> None:
+    paths = {p.relative_to(prefix).as_posix(): p for p in prefix.rglob("*")}
+    if paths.keys() != {"share", "share/nebula", *PREVIOUS_FILES}:
+        raise AssertionError("verification failure changed the installation layout")
+    if any(p.is_symlink() for p in (prefix, *paths.values())):
+        raise AssertionError("verification failure replaced installation paths")
+    for name, content in PREVIOUS_FILES.items():
+        if paths[name].read_bytes() != content:
+            raise AssertionError(f"verification failure changed {name}")
+
+
+def run_installer(mode: str) -> int:
     repo = Path(os.environ["NEBULA_REPO_ROOT"])
     sys.path.insert(0, str(repo / "scripts"))
     from release_lib import (
@@ -74,8 +141,6 @@ def run_installer(reject: bool) -> int:
 
     target = ensure_supported_target(host_target())
     root = Path("work/installer").resolve()
-    tools = root / "commands"
-    create_recorder(tools)
     version = (repo / "VERSION").read_text(encoding="utf-8").strip()
     subprocess.run(
         [
@@ -89,11 +154,29 @@ def run_installer(reject: bool) -> int:
             str(root),
         ],
         check=True,
+        timeout=120,
     )
     asset = root / archive_name(version, target)
+    checksum = sha256_file(asset)
+    if mode == "checksum":
+        # Change exactly one digit, keeping the package and checksum syntax valid.
+        checksum = ("1" if checksum[0] == "0" else "0") + checksum[1:]
     (root / "SHA256SUMS.txt").write_text(
-        f"{sha256_file(asset)}  {asset.name}\n", encoding="utf-8"
+        f"{checksum}  {asset.name}\n", encoding="utf-8"
     )
+    if mode == "checksum":
+        prefix = root / "prefix-checksum"
+        prepare_previous_install(prefix)
+        rc, output = invoke_installer(repo, root, version, prefix)
+        if rc != 1 or f"checksum mismatch for {asset.name}" not in output:
+            raise AssertionError(f"expected checksum rejection, got exit {rc}")
+        check_previous_install(prefix)
+        print("installer-checksum-rejected")
+        return rc
+
+    reject = mode == "failure"
+    tools = root / "commands"
+    create_recorder(tools)
     stem = staging_dir_name(version, target)
     checks = [
         ("SHA256SUMS.txt", "SHA256SUMS.txt.intoto.jsonl"),
@@ -114,48 +197,12 @@ def run_installer(reject: bool) -> int:
         if stop:
             env["NEBULA_INSTALL_VERIFY_ATTESTATIONS"] = "1"
             env["NEBULA_TEST_REJECT_BUNDLE"] = checks[stop - 1][1]
-            manifest = prefix / "share/nebula/install-manifest.txt"
-            manifest.parent.mkdir(parents=True)
-            manifest.write_bytes(b"prior.txt\n")
-            (prefix / "prior.txt").write_bytes(b"previous installation")
-        if os.name == "nt":
-            command = [
-                "pwsh",
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(repo / "scripts/install.ps1"),
-                "-Version",
-                version,
-                "-InstallPrefix",
-                str(prefix),
-                "-BaseUrl",
-                str(root),
-            ]
-            if not stop:
-                command.append("-VerifyAttestations")
-        else:
-            command = [
-                "bash",
-                str(repo / "scripts/install.sh"),
-                "--version",
-                version,
-                "--prefix",
-                str(prefix),
-                "--base-url",
-                str(root),
-            ]
-            if not stop:
-                command.append("--verify-attestations")
-        run = subprocess.run(
-            command, env=env, text=True, capture_output=True, check=False
+            prepare_previous_install(prefix)
+        rc, output = invoke_installer(
+            repo, root, version, prefix, attestations_flag=not stop, env=env
         )
-        output = run.stdout + run.stderr
-        print(output, end="")
-        if run.returncode != int(reject):
-            raise AssertionError(
-                f"unexpected installer exit {run.returncode} at check {stop}"
-            )
+        if rc != int(reject):
+            raise AssertionError(f"unexpected installer exit {rc} at check {stop}")
         lines = log.read_text(encoding="utf-8").splitlines()
         expected = checks[:stop] if stop else checks
         for line, (subject, bundle) in zip(lines, expected, strict=True):
@@ -169,13 +216,7 @@ def run_installer(reject: bool) -> int:
         if stop:
             if VERIFIED in output or binary.exists():
                 raise AssertionError("a rejected bundle reached installation")
-            if (
-                manifest.read_bytes() != b"prior.txt\n"
-                or (prefix / "prior.txt").read_bytes() != b"previous installation"
-            ):
-                raise AssertionError(
-                    "verification failure changed the existing installation"
-                )
+            check_previous_install(prefix)
             print(f"installer-rejected-{stop}")
         elif (
             VERIFIED not in output
@@ -187,7 +228,7 @@ def run_installer(reject: bool) -> int:
             )
         else:
             print("installer-verifier-contract-ok")
-    return run.returncode
+    return rc
 
 
 if __name__ == "__main__":
@@ -196,7 +237,9 @@ if __name__ == "__main__":
             raise SystemExit(record(args))
         case ["create", path]:
             create_recorder(Path(path))
-        case ["install", ("success" | "failure") as mode]:
-            raise SystemExit(run_installer(mode == "failure"))
+        case ["install", ("success" | "failure" | "checksum") as mode]:
+            raise SystemExit(run_installer(mode))
         case _:
-            raise SystemExit("expected create DIRECTORY or install success|failure")
+            raise SystemExit(
+                "expected create DIRECTORY or install success|failure|checksum"
+            )
