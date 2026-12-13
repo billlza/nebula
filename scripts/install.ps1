@@ -129,6 +129,9 @@ function Run-AttestationVerify([string]$Subject, [string]$Bundle, [string[]]$Ext
     "--bundle", $Bundle
   ) + $ExtraArgs
   & gh @args
+  if ($LASTEXITCODE -ne 0) {
+    throw "Attestation verification failed for $Subject (gh exit $LASTEXITCODE)"
+  }
 }
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("nebula-install-" + [System.Guid]::NewGuid().ToString("N"))
@@ -238,8 +241,11 @@ try {
 
   $binaryDest = Join-Path $installBinDir "nebula.exe"
 
-  Write-Output "Installed Nebula to $binaryDest"
   & $binaryDest --version
+  if ($LASTEXITCODE -ne 0) {
+    throw "Installed compiler version check failed (exit $LASTEXITCODE)"
+  }
+  Write-Output "Installed Nebula to $binaryDest"
   Write-Output "Verified archive integrity against SHA256SUMS.txt before installation."
   if ($VerifyAttestations) {
     Write-Output "Verified checksum, provenance, and SBOM attestations with gh before installation."

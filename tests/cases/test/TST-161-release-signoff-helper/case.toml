@@ -107,12 +107,12 @@ expect_rc = 0
 
 [[steps]]
 kind = "shell"
-run = "mkdir -p work/fake-gh-signoff\ncat > work/fake-gh-signoff/gh <<'EOF'\n#!/usr/bin/env python3\nimport os\nimport sys\nfrom pathlib import Path\nPath(os.environ['NEBULA_TEST_GH_LOG']).open('a', encoding='utf-8').write('gh ' + ' '.join(sys.argv[1:]) + '\\n')\nraise SystemExit(0)\nEOF\nchmod +x work/fake-gh-signoff/gh"
+run = "python3 -W error \"$NEBULA_TESTS_ROOT/lib/attestation_contract.py\" create work/fake-gh-signoff"
 expect_rc = 0
 
 [[steps]]
 kind = "shell"
-run = "NEBULA_TEST_GH_LOG=\"$PWD/work/release_signoff/gh.log\" PATH=\"$PWD/work/fake-gh-signoff:$PATH\" python3 \"$NEBULA_REPO_ROOT/scripts/release_signoff.py\" --artifact-dir work/release_signoff --verify-attestations --json-out work/release_signoff/signoff-verify.json --markdown-out work/release_signoff/signoff-verify.md"
+run = "NEBULA_TEST_GH_LOG=\"work/release_signoff/gh.log\" PATH=\"$PWD/work/fake-gh-signoff:$PATH\" python3 \"$NEBULA_REPO_ROOT/scripts/release_signoff.py\" --artifact-dir work/release_signoff --verify-attestations --json-out work/release_signoff/signoff-verify.json --markdown-out work/release_signoff/signoff-verify.md"
 expect_rc = 0
 must_exist = ["work/release_signoff/signoff-verify.json", "work/release_signoff/signoff-verify.md", "work/release_signoff/gh.log"]
 
