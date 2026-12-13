@@ -3,7 +3,11 @@
 #include <array>
 #include <cstdint>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 
 namespace {
@@ -40,6 +44,112 @@ bool check_width(std::size_t width) {
   return !json_get_value(doc, "absent").ok;
 }
 
+bool check_string_escaping() {
+  constexpr std::array<std::string_view, 32> controls{
+      "\\u0000", "\\u0001", "\\u0002", "\\u0003", "\\u0004", "\\u0005", "\\u0006", "\\u0007",
+      "\\b", "\\t", "\\n", "\\u000b", "\\f", "\\r", "\\u000e", "\\u000f",
+      "\\u0010", "\\u0011", "\\u0012", "\\u0013", "\\u0014", "\\u0015", "\\u0016", "\\u0017",
+      "\\u0018", "\\u0019", "\\u001a", "\\u001b", "\\u001c", "\\u001d", "\\u001e", "\\u001f"};
+  for (unsigned byte = 0; byte < 256; ++byte) {
+    std::string token(1, static_cast<char>(byte));
+    if (byte < controls.size()) token = controls[byte];
+    if (byte == '"') token = "\\\"";
+    if (byte == '\\') token = "\\\\";
+    for (std::size_t pos = 0; pos < 25; ++pos) {
+      const std::string prefix(pos, 'a');
+      const std::string suffix(24 - pos, 'b');
+      const std::string input = prefix + static_cast<char>(byte) + suffix;
+      const std::string expected = prefix + token + suffix;
+      auto value = json_string_value(input);
+      if (value.text != '"' + expected + '"' ||
+          value.parsed.string_needs_decode != (token.size() != 1)) return false;
+      if (byte < 128 && !equals(json_as_string(value), input)) return false;
+    }
+  }
+  for (std::size_t length = 0; length < 34; ++length) {
+    const std::string plain(length, 'x');
+    std::string out = "prior:";
+    if (json_append_escaped_string(out, plain) || out != "prior:" + plain) return false;
+    const auto value = json_string_value(plain + "\n\t\r\\\"\b\f");
+    if (value.text != '"' + plain + "\\n\\t\\r\\\\\\\"\\b\\f\"") return false;
+  }
+  const std::string unicode = "héllo 世界 🪐";
+  std::string same = "header:" + unicode + "\n" + std::string(100, 'x') + '"';
+  const auto original = same;
+  return json_append_escaped_string(same, std::string_view(same).substr(7)) &&
+         same == original + unicode + "\\n" + std::string(100, 'x') + "\\\"";
+}
+
+bool check_reused_inputs() {
+  const std::string key = "line\n\"\\";
+  const std::string text = std::string(4096, 'x') + '\0' + "end";
+  const auto value = json_string_value(text);
+  const auto object = json_object4(key, value, "b", value, "c", value, "d", value);
+  if (object.text != json_object4_text(key, value, "b", value, "c", value, "d", value) ||
+      !equals(json_get_string(object, key), text)) return false;
+  auto builder = json_array_builder();
+  if (json_array_build(builder).text != "[]" || json_array0().text != "[]") return false;
+  for (int i = 0; i < 3; ++i) builder = json_array_push(std::move(builder), object);
+  const auto array = json_array_build(builder);
+  if (array.text != json_array3(object, object, object).text ||
+      array.text != json_array_build(builder).text || !equals(json_array_len(array), std::int64_t{3}))
+    return false;
+  const auto last = json_array_get(array, 2);
+  if (!last.ok || !equals(json_get_string(std::get<0>(last.data).value, "d"), text)) return false;
+  return equals(json_as_string(value), text) && equals(json_get_string(object, "b"), text);
+}
+
+bool check_structured_values() {
+  JsonStructuredValue string, integer, boolean, object;
+  string.kind = JsonValueKind::String;
+  string.string_value = "line\nend";
+  integer.kind = JsonValueKind::Int;
+  integer.int_value = 347;
+  boolean.kind = JsonValueKind::Bool;
+  boolean.bool_value = true;
+  const auto text = make_structured_json_value(string);
+  const auto number = make_structured_json_value(integer);
+  const auto flag = make_structured_json_value(boolean);
+  if (json_stringify(text) != "\"line\\nend\"" || !equals(json_as_string(text), string.string_value))
+    return false;
+  const auto indexed = json_object3("s", text, "n", number, "b", flag);
+  if (!equals(json_get_string(indexed, "s"), string.string_value) ||
+      !equals(json_get_int(indexed, "n"), integer.int_value) ||
+      !equals(json_get_bool(indexed, "b"), true)) return false;
+  object.kind = JsonValueKind::Object;
+  if (!json_structured_object_push(object, "s", text) ||
+      !json_structured_object_push(object, "n", number) ||
+      !json_structured_object_push(object, "b", flag)) return false;
+  const auto nested = make_structured_json_value(object);
+  const auto array = json_array2(text, nested);
+  const auto item = json_array_get(array, 1);
+  return item.ok && nested.text == indexed.text &&
+         equals(json_get_string(nested, "s"), string.string_value) &&
+         equals(json_get_int(std::get<0>(item.data).value, "n"), integer.int_value);
+}
+
+bool check_invalid_construction() {
+  JsonStructuredValue missing;
+  missing.kind = JsonValueKind::Object;
+  for (const auto count : {1U, static_cast<unsigned>(missing.object_fields.size() + 1)}) {
+    missing.object_count = static_cast<std::uint8_t>(count);
+    try {
+      (void)make_structured_json_value(missing);
+      return false;
+    } catch (const std::invalid_argument& error) {
+      if (std::string_view(error.what()).empty()) return false;
+    }
+  }
+  auto size = std::numeric_limits<std::size_t>::max() - 1;
+  count_json_bytes(size, 1);
+  try {
+    count_json_bytes(size, 1);
+    return false;
+  } catch (const std::length_error&) {
+    return size == std::numeric_limits<std::size_t>::max();
+  }
+}
+
 bool check_builder_boundary() {
   const auto padded = json_parse(" \r\"eight\\n\"\t ");
   if (!padded.ok) return false;
@@ -58,6 +168,18 @@ bool check_builder_boundary() {
 } // namespace
 
 int main() {
+  if (!check_string_escaping()) {
+    std::cerr << "JSON string escaping or decode marker changed\n";
+    return 1;
+  }
+  if (!check_reused_inputs()) {
+    std::cerr << "JSON construction lost reused or escaped values\n";
+    return 1;
+  }
+  if (!check_structured_values() || !check_invalid_construction()) {
+    std::cerr << "JSON construction did not preserve structured values or reject invalid input\n";
+    return 1;
+  }
   for (const auto width : std::array<std::size_t, 8>{0, 1, 5, 7, 8, 9, 16, 64}) {
     if (!check_width(width)) {
       std::cerr << "JSON field index mismatch at object width " << width << '\n';

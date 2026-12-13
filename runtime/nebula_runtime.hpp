@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <limits>
@@ -825,8 +826,6 @@ struct JsonStructuredValue {
   bool bool_value = false;
   std::array<JsonStructuredField, kJsonInlineObjectFieldLimit> object_fields{};
   std::uint8_t object_count = 0;
-  mutable std::string materialized_text;
-  mutable bool materialized = false;
 };
 
 struct JsonValue {
@@ -854,10 +853,7 @@ struct JsonValue {
         parsed(std::move(parsed_value)),
         array_items(std::move(array_items_value)),
         has_array_items(true) {}
-  explicit JsonValue(std::shared_ptr<const JsonStructuredValue> structured_value)
-      : structured(std::move(structured_value)) {
-    if (structured != nullptr) parsed.kind = structured->kind;
-  }
+  explicit JsonValue(std::shared_ptr<const JsonStructuredValue> structured_value);
 };
 
 struct JsonArrayBuilder {
@@ -3146,9 +3142,10 @@ inline std::optional<JsonIndexedSlice> json_lookup_array_item_indexed(const Json
   return JsonIndexedSlice{raw, json_relative_view(item, item.raw_start)};
 }
 
-template <typename... Sizes>
-inline void reserve_json_object_text(std::string& out, Sizes... sizes) {
-  out.reserve((std::size_t{2} + ... + static_cast<std::size_t>(sizes)));
+inline void count_json_bytes(std::size_t& size, std::size_t extra) {
+  if (extra > std::numeric_limits<std::size_t>::max() - size)
+    throw std::length_error("JSON output is too large");
+  size += extra;
 }
 
 inline JsonValueView json_shifted_view(JsonValueView value, std::size_t offset) {
@@ -3159,7 +3156,7 @@ inline JsonValueView json_shifted_view(JsonValueView value, std::size_t offset) 
 
 inline JsonValueView json_embedded_view(const JsonValue& value, std::size_t start, std::size_t end) {
   // Retain the token boundaries inside parsed text with leading or trailing whitespace.
-  if (value.parsed.kind != JsonValueKind::Unknown && value.structured == nullptr) {
+  if (value.parsed.kind != JsonValueKind::Unknown) {
     return json_shifted_view(value.parsed, start);
   }
   JsonValueView view = value.parsed;
@@ -3172,60 +3169,70 @@ inline JsonValue make_structured_json_value(JsonStructuredValue value) {
   return JsonValue{std::make_shared<const JsonStructuredValue>(std::move(value))};
 }
 
-inline const std::string& json_materialize_structured(const JsonStructuredValue& value);
+// Skip a complete word only if all eight bytes are ordinary JSON string data.
+// Subtraction sets a high bit for a byte below the threshold. A borrow can
+// flag an extra lane only if a previous byte already requires escaping.
+inline bool json_plain_word(std::string_view text) {
+  if (text.size() < sizeof(std::uint64_t)) return false;
+  std::uint64_t word;
+  std::memcpy(&word, text.data(), sizeof(word));
+  constexpr std::uint64_t ones = 0x0101010101010101ULL;
+  constexpr std::uint64_t high = 0x8080808080808080ULL;
+  const auto quote = word ^ ('"' * ones);
+  const auto slash = word ^ ('\\' * ones);
+  const auto control = (word - 0x20 * ones) & ~word;
+  const auto quoted = ((quote - ones) & ~quote) | ((slash - ones) & ~slash);
+  return ((control | quoted) & high) == 0;
+}
 
-inline bool json_append_escaped_string(std::string& out, std::string_view text) {
+inline bool json_needs_escape(unsigned char ch) {
+  return ch < 0x20 || ch == '"' || ch == '\\';
+}
+
+inline bool json_append_escaped_range(std::string& out, std::string_view text) {
   bool escaped = false;
-  for (char ch : text) {
+  std::size_t i = 0;
+  while (i < text.size()) {
+    if (!json_needs_escape(static_cast<unsigned char>(text[i]))) {
+      const auto start = i++;
+      while (json_plain_word(text.substr(i)))
+        i += sizeof(std::uint64_t);
+      while (i < text.size() && !json_needs_escape(static_cast<unsigned char>(text[i]))) ++i;
+      out.append(text.data() + start, i - start);
+      if (i == text.size()) break;
+    }
+    escaped = true;
+    const auto ch = static_cast<unsigned char>(text[i++]);
     switch (ch) {
-    case '\\':
-      out += "\\\\";
-      escaped = true;
+    case '\\': out += "\\\\"; break;
+    case '"': out += "\\\""; break;
+    case '\b': out += "\\b"; break;
+    case '\f': out += "\\f"; break;
+    case '\n': out += "\\n"; break;
+    case '\r': out += "\\r"; break;
+    case '\t': out += "\\t"; break;
+    default: {
+      constexpr char digits[] = "0123456789abcdef";
+      const char escaped[] = {'\\', 'u', '0', '0', digits[ch >> 4], digits[ch & 15]};
+      out.append(escaped, sizeof(escaped));
       break;
-    case '"':
-      out += "\\\"";
-      escaped = true;
-      break;
-    case '\b':
-      out += "\\b";
-      escaped = true;
-      break;
-    case '\f':
-      out += "\\f";
-      escaped = true;
-      break;
-    case '\n':
-      out += "\\n";
-      escaped = true;
-      break;
-    case '\r':
-      out += "\\r";
-      escaped = true;
-      break;
-    case '\t':
-      out += "\\t";
-      escaped = true;
-      break;
-    default:
-      if (static_cast<unsigned char>(ch) < 0x20) {
-        constexpr char digits[] = "0123456789abcdef";
-        const unsigned char value = static_cast<unsigned char>(ch);
-        out += "\\u00";
-        out.push_back(digits[(value >> 4) & 0x0F]);
-        out.push_back(digits[value & 0x0F]);
-        escaped = true;
-      } else {
-        out.push_back(ch);
-      }
-      break;
+    }
     }
   }
   return escaped;
 }
 
-inline const std::string& json_materialize_structured(const JsonStructuredValue& value) {
-  if (value.materialized) return value.materialized_text;
+inline bool json_append_escaped_string(std::string& out, std::string_view text) {
+  // Preserve the source when an append would invalidate a view into out.
+  const std::less<const char*> before;
+  if (!text.empty() && !before(text.data(), out.data()) &&
+      before(text.data(), out.data() + out.size())) [[unlikely]] {
+    return json_append_escaped_range(out, std::string(text));
+  }
+  return json_append_escaped_range(out, text);
+}
 
+inline std::string json_materialize_structured(const JsonStructuredValue& value) {
   std::string out;
   switch (value.kind) {
   case JsonValueKind::String:
@@ -3238,66 +3245,61 @@ inline const std::string& json_materialize_structured(const JsonStructuredValue&
   case JsonValueKind::Bool: out = value.bool_value ? "true" : "false"; break;
   case JsonValueKind::Null: out = "null"; break;
   case JsonValueKind::Object: {
+    if (value.object_count > value.object_fields.size())
+      throw std::invalid_argument("invalid structured JSON field count");
     out.push_back('{');
     for (std::size_t i = 0; i < value.object_count; ++i) {
       if (i) out.push_back(',');
       out.push_back('"');
       json_append_escaped_string(out, value.object_fields[i].key);
       out += "\":";
+      if (!value.object_fields[i].value)
+        throw std::invalid_argument("missing structured JSON field value");
       out += json_materialize_structured(*value.object_fields[i].value);
     }
     out.push_back('}');
     break;
   }
   case JsonValueKind::Array: out = "[]"; break;
-  case JsonValueKind::Unknown: break;
+  case JsonValueKind::Unknown: throw std::invalid_argument("unknown structured JSON kind");
   }
-
-  value.materialized_text = std::move(out);
-  value.materialized = true;
-  return value.materialized_text;
+  return out;
 }
 
-inline void append_json_object_field(std::string& out,
-                                     JsonObjectIndex& object_fields,
-                                     bool& first,
-                                     std::string_view key,
-                                     JsonValue value) {
-  if (!first) out.push_back(',');
-  first = false;
-  out.push_back('"');
-  const std::size_t key_start = out.size();
-  const bool key_needs_decode = json_append_escaped_string(out, key);
-  const std::size_t key_end = out.size();
-  out += "\":";
-  const std::size_t value_start = out.size();
-  if (value.structured != nullptr && value.text.empty()) {
-    out += json_materialize_structured(*value.structured);
-  } else {
-    out += value.text;
-  }
-  JsonObjectField field;
-  field.key_start = key_start;
-  field.key_end = key_end;
-  field.key_needs_decode = key_needs_decode;
-  field.value = json_embedded_view(value, value_start, out.size());
-  object_fields.push_back(std::move(field));
-}
+struct JsonFieldInput {
+  std::string_view key;
+  const JsonValue& value;
+};
 
-inline void append_json_object_text_field(std::string& out,
-                                          bool& first,
-                                          std::string_view key,
-                                          JsonValue value) {
-  if (!first) out.push_back(',');
-  first = false;
-  out.push_back('"');
-  json_append_escaped_string(out, key);
-  out += "\":";
-  if (value.structured != nullptr && value.text.empty()) {
-    out += json_materialize_structured(*value.structured);
-  } else {
-    out += value.text;
+inline std::string json_encode_fields(std::initializer_list<JsonFieldInput> fields,
+                                      JsonObjectIndex* index) {
+  // The estimate covers all punctuation. Escaped keys can still expand.
+  std::size_t size = 2;
+  if (fields.size() > 1) count_json_bytes(size, fields.size() - 1);
+  for (const auto& field : fields) {
+    count_json_bytes(size, field.key.size());
+    count_json_bytes(size, field.value.text.size());
+    count_json_bytes(size, 3);
   }
+  std::string out;
+  out.reserve(size);
+  out.push_back('{');
+  for (const auto& [key, value] : fields) {
+    if (out.size() != 1) out.push_back(',');
+    out.push_back('"');
+    const std::size_t key_start = out.size();
+    const bool decode = json_append_escaped_string(out, key);
+    const std::size_t key_end = out.size();
+    out += "\":";
+    const std::size_t value_start = out.size();
+    out += value.text;
+    if (index != nullptr) {
+      index->push_back(JsonObjectField{key_start, key_end, decode,
+                                       json_embedded_view(value, value_start, out.size())});
+    }
+  }
+  out.push_back('}');
+  return out;
 }
 
 inline JsonValue finish_json_object(std::string text, JsonObjectIndex object_fields) {
@@ -3362,6 +3364,16 @@ inline Result<JsonValue, std::string> json_parse(std::string text) {
   return ok_result(JsonValue{std::move(text), parsed});
 }
 
+// A structured value needs the same token offsets, scalar data and escape
+// flags as parsed JSON before it can be embedded in another indexed value.
+inline JsonValue::JsonValue(std::shared_ptr<const JsonStructuredValue> structured_value) {
+  if (!structured_value) throw std::invalid_argument("missing structured JSON value");
+  auto indexed = json_parse(json_materialize_structured(*structured_value));
+  if (!indexed.ok) throw std::invalid_argument(result_err_ref(indexed));
+  *this = result_ok_move(indexed);
+  structured = std::move(structured_value);
+}
+
 inline Result<JsonValue, std::string> json_parse_bytes(Bytes bytes) {
   return json_parse(std::move(bytes.data));
 }
@@ -3411,286 +3423,100 @@ inline JsonValue json_null_value() {
   return JsonValue{"null", std::move(parsed)};
 }
 
-inline JsonValue json_object1(std::string_view key1, JsonValue value1) {
-  std::string out;
-  reserve_json_object_text(out, key1.size() + value1.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+// The input list and its references never outlive this synchronous encoding.
+inline JsonValue json_indexed_object(std::initializer_list<JsonFieldInput> fields) {
+  JsonObjectIndex index;
+  auto text = json_encode_fields(fields, &index);
+  return finish_json_object(std::move(text), std::move(index));
 }
 
-inline JsonValue json_object2(std::string_view key1,
-                              JsonValue value1,
-                              std::string_view key2,
-                              JsonValue value2) {
-  std::string out;
-  reserve_json_object_text(
-      out, key1.size() + value1.text.size() + 4, key2.size() + value2.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  append_json_object_field(out, object_fields, first, key2, std::move(value2));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+inline JsonValue json_object1(std::string_view key1, const JsonValue& value1) {
+  return json_indexed_object({{key1, value1}});
 }
 
-inline JsonValue json_object3(std::string_view key1,
-                              JsonValue value1,
-                              std::string_view key2,
-                              JsonValue value2,
-                              std::string_view key3,
-                              JsonValue value3) {
-  std::string out;
-  reserve_json_object_text(out,
-                           key1.size() + value1.text.size() + 4,
-                           key2.size() + value2.text.size() + 4,
-                           key3.size() + value3.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  append_json_object_field(out, object_fields, first, key2, std::move(value2));
-  append_json_object_field(out, object_fields, first, key3, std::move(value3));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+inline JsonValue json_object2(std::string_view key1, const JsonValue& value1,
+                              std::string_view key2, const JsonValue& value2) {
+  return json_indexed_object({{key1, value1}, {key2, value2}});
 }
 
-inline JsonValue json_object4(std::string_view key1,
-                              JsonValue value1,
-                              std::string_view key2,
-                              JsonValue value2,
-                              std::string_view key3,
-                              JsonValue value3,
-                              std::string_view key4,
-                              JsonValue value4) {
-  std::string out;
-  reserve_json_object_text(out,
-                           key1.size() + value1.text.size() + 4,
-                           key2.size() + value2.text.size() + 4,
-                           key3.size() + value3.text.size() + 4,
-                           key4.size() + value4.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  append_json_object_field(out, object_fields, first, key2, std::move(value2));
-  append_json_object_field(out, object_fields, first, key3, std::move(value3));
-  append_json_object_field(out, object_fields, first, key4, std::move(value4));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+inline JsonValue json_object3(std::string_view key1, const JsonValue& value1,
+                              std::string_view key2, const JsonValue& value2,
+                              std::string_view key3, const JsonValue& value3) {
+  return json_indexed_object({{key1, value1}, {key2, value2}, {key3, value3}});
 }
 
-inline std::string json_object4_text(std::string_view key1,
-                                     JsonValue value1,
-                                     std::string_view key2,
-                                     JsonValue value2,
-                                     std::string_view key3,
-                                     JsonValue value3,
-                                     std::string_view key4,
-                                     JsonValue value4) {
-  std::string out;
-  reserve_json_object_text(out,
-                           key1.size() + value1.text.size() + 4,
-                           key2.size() + value2.text.size() + 4,
-                           key3.size() + value3.text.size() + 4,
-                           key4.size() + value4.text.size() + 4);
-  bool first = true;
-  out.push_back('{');
-  append_json_object_text_field(out, first, key1, std::move(value1));
-  append_json_object_text_field(out, first, key2, std::move(value2));
-  append_json_object_text_field(out, first, key3, std::move(value3));
-  append_json_object_text_field(out, first, key4, std::move(value4));
-  out.push_back('}');
-  return out;
+inline JsonValue json_object4(std::string_view key1, const JsonValue& value1,
+                              std::string_view key2, const JsonValue& value2,
+                              std::string_view key3, const JsonValue& value3,
+                              std::string_view key4, const JsonValue& value4) {
+  return json_indexed_object({{key1, value1}, {key2, value2}, {key3, value3},
+                              {key4, value4}});
 }
 
-inline JsonValue json_object5(std::string_view key1,
-                              JsonValue value1,
-                              std::string_view key2,
-                              JsonValue value2,
-                              std::string_view key3,
-                              JsonValue value3,
-                              std::string_view key4,
-                              JsonValue value4,
-                              std::string_view key5,
-                              JsonValue value5) {
-  std::string out;
-  reserve_json_object_text(out,
-                           key1.size() + value1.text.size() + 4,
-                           key2.size() + value2.text.size() + 4,
-                           key3.size() + value3.text.size() + 4,
-                           key4.size() + value4.text.size() + 4,
-                           key5.size() + value5.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  append_json_object_field(out, object_fields, first, key2, std::move(value2));
-  append_json_object_field(out, object_fields, first, key3, std::move(value3));
-  append_json_object_field(out, object_fields, first, key4, std::move(value4));
-  append_json_object_field(out, object_fields, first, key5, std::move(value5));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+inline std::string json_object4_text(std::string_view key1, const JsonValue& value1,
+                                     std::string_view key2, const JsonValue& value2,
+                                     std::string_view key3, const JsonValue& value3,
+                                     std::string_view key4, const JsonValue& value4) {
+  return json_encode_fields({{key1, value1}, {key2, value2}, {key3, value3},
+                             {key4, value4}}, nullptr);
 }
 
-inline JsonValue json_object6(std::string_view key1,
-                              JsonValue value1,
-                              std::string_view key2,
-                              JsonValue value2,
-                              std::string_view key3,
-                              JsonValue value3,
-                              std::string_view key4,
-                              JsonValue value4,
-                              std::string_view key5,
-                              JsonValue value5,
-                              std::string_view key6,
-                              JsonValue value6) {
-  std::string out;
-  reserve_json_object_text(out,
-                           key1.size() + value1.text.size() + 4,
-                           key2.size() + value2.text.size() + 4,
-                           key3.size() + value3.text.size() + 4,
-                           key4.size() + value4.text.size() + 4,
-                           key5.size() + value5.text.size() + 4,
-                           key6.size() + value6.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  append_json_object_field(out, object_fields, first, key2, std::move(value2));
-  append_json_object_field(out, object_fields, first, key3, std::move(value3));
-  append_json_object_field(out, object_fields, first, key4, std::move(value4));
-  append_json_object_field(out, object_fields, first, key5, std::move(value5));
-  append_json_object_field(out, object_fields, first, key6, std::move(value6));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+inline JsonValue json_object5(std::string_view key1, const JsonValue& value1,
+                              std::string_view key2, const JsonValue& value2,
+                              std::string_view key3, const JsonValue& value3,
+                              std::string_view key4, const JsonValue& value4,
+                              std::string_view key5, const JsonValue& value5) {
+  return json_indexed_object({{key1, value1}, {key2, value2}, {key3, value3},
+                              {key4, value4}, {key5, value5}});
 }
 
-inline JsonValue json_object7(std::string_view key1,
-                              JsonValue value1,
-                              std::string_view key2,
-                              JsonValue value2,
-                              std::string_view key3,
-                              JsonValue value3,
-                              std::string_view key4,
-                              JsonValue value4,
-                              std::string_view key5,
-                              JsonValue value5,
-                              std::string_view key6,
-                              JsonValue value6,
-                              std::string_view key7,
-                              JsonValue value7) {
-  std::string out;
-  reserve_json_object_text(out,
-                           key1.size() + value1.text.size() + 4,
-                           key2.size() + value2.text.size() + 4,
-                           key3.size() + value3.text.size() + 4,
-                           key4.size() + value4.text.size() + 4,
-                           key5.size() + value5.text.size() + 4,
-                           key6.size() + value6.text.size() + 4,
-                           key7.size() + value7.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  append_json_object_field(out, object_fields, first, key2, std::move(value2));
-  append_json_object_field(out, object_fields, first, key3, std::move(value3));
-  append_json_object_field(out, object_fields, first, key4, std::move(value4));
-  append_json_object_field(out, object_fields, first, key5, std::move(value5));
-  append_json_object_field(out, object_fields, first, key6, std::move(value6));
-  append_json_object_field(out, object_fields, first, key7, std::move(value7));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+inline JsonValue json_object6(std::string_view key1, const JsonValue& value1,
+                              std::string_view key2, const JsonValue& value2,
+                              std::string_view key3, const JsonValue& value3,
+                              std::string_view key4, const JsonValue& value4,
+                              std::string_view key5, const JsonValue& value5,
+                              std::string_view key6, const JsonValue& value6) {
+  return json_indexed_object({{key1, value1}, {key2, value2}, {key3, value3},
+                              {key4, value4}, {key5, value5}, {key6, value6}});
 }
 
-inline JsonValue json_object8(std::string_view key1,
-                              JsonValue value1,
-                              std::string_view key2,
-                              JsonValue value2,
-                              std::string_view key3,
-                              JsonValue value3,
-                              std::string_view key4,
-                              JsonValue value4,
-                              std::string_view key5,
-                              JsonValue value5,
-                              std::string_view key6,
-                              JsonValue value6,
-                              std::string_view key7,
-                              JsonValue value7,
-                              std::string_view key8,
-                              JsonValue value8) {
-  std::string out;
-  reserve_json_object_text(out,
-                           key1.size() + value1.text.size() + 4,
-                           key2.size() + value2.text.size() + 4,
-                           key3.size() + value3.text.size() + 4,
-                           key4.size() + value4.text.size() + 4,
-                           key5.size() + value5.text.size() + 4,
-                           key6.size() + value6.text.size() + 4,
-                           key7.size() + value7.text.size() + 4,
-                           key8.size() + value8.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  append_json_object_field(out, object_fields, first, key2, std::move(value2));
-  append_json_object_field(out, object_fields, first, key3, std::move(value3));
-  append_json_object_field(out, object_fields, first, key4, std::move(value4));
-  append_json_object_field(out, object_fields, first, key5, std::move(value5));
-  append_json_object_field(out, object_fields, first, key6, std::move(value6));
-  append_json_object_field(out, object_fields, first, key7, std::move(value7));
-  append_json_object_field(out, object_fields, first, key8, std::move(value8));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+inline JsonValue json_object7(std::string_view key1, const JsonValue& value1,
+                              std::string_view key2, const JsonValue& value2,
+                              std::string_view key3, const JsonValue& value3,
+                              std::string_view key4, const JsonValue& value4,
+                              std::string_view key5, const JsonValue& value5,
+                              std::string_view key6, const JsonValue& value6,
+                              std::string_view key7, const JsonValue& value7) {
+  return json_indexed_object({{key1, value1}, {key2, value2}, {key3, value3},
+                              {key4, value4}, {key5, value5}, {key6, value6},
+                              {key7, value7}});
 }
 
-inline JsonValue json_object9(std::string_view key1,
-                              JsonValue value1,
-                              std::string_view key2,
-                              JsonValue value2,
-                              std::string_view key3,
-                              JsonValue value3,
-                              std::string_view key4,
-                              JsonValue value4,
-                              std::string_view key5,
-                              JsonValue value5,
-                              std::string_view key6,
-                              JsonValue value6,
-                              std::string_view key7,
-                              JsonValue value7,
-                              std::string_view key8,
-                              JsonValue value8,
-                              std::string_view key9,
-                              JsonValue value9) {
-  std::string out;
-  reserve_json_object_text(out,
-                           key1.size() + value1.text.size() + 4,
-                           key2.size() + value2.text.size() + 4,
-                           key3.size() + value3.text.size() + 4,
-                           key4.size() + value4.text.size() + 4,
-                           key5.size() + value5.text.size() + 4,
-                           key6.size() + value6.text.size() + 4,
-                           key7.size() + value7.text.size() + 4,
-                           key8.size() + value8.text.size() + 4,
-                           key9.size() + value9.text.size() + 4);
-  JsonObjectIndex object_fields;
-  bool first = true;
-  out.push_back('{');
-  append_json_object_field(out, object_fields, first, key1, std::move(value1));
-  append_json_object_field(out, object_fields, first, key2, std::move(value2));
-  append_json_object_field(out, object_fields, first, key3, std::move(value3));
-  append_json_object_field(out, object_fields, first, key4, std::move(value4));
-  append_json_object_field(out, object_fields, first, key5, std::move(value5));
-  append_json_object_field(out, object_fields, first, key6, std::move(value6));
-  append_json_object_field(out, object_fields, first, key7, std::move(value7));
-  append_json_object_field(out, object_fields, first, key8, std::move(value8));
-  append_json_object_field(out, object_fields, first, key9, std::move(value9));
-  out.push_back('}');
-  return finish_json_object(std::move(out), std::move(object_fields));
+inline JsonValue json_object8(std::string_view key1, const JsonValue& value1,
+                              std::string_view key2, const JsonValue& value2,
+                              std::string_view key3, const JsonValue& value3,
+                              std::string_view key4, const JsonValue& value4,
+                              std::string_view key5, const JsonValue& value5,
+                              std::string_view key6, const JsonValue& value6,
+                              std::string_view key7, const JsonValue& value7,
+                              std::string_view key8, const JsonValue& value8) {
+  return json_indexed_object({{key1, value1}, {key2, value2}, {key3, value3},
+                              {key4, value4}, {key5, value5}, {key6, value6},
+                              {key7, value7}, {key8, value8}});
+}
+
+inline JsonValue json_object9(std::string_view key1, const JsonValue& value1,
+                              std::string_view key2, const JsonValue& value2,
+                              std::string_view key3, const JsonValue& value3,
+                              std::string_view key4, const JsonValue& value4,
+                              std::string_view key5, const JsonValue& value5,
+                              std::string_view key6, const JsonValue& value6,
+                              std::string_view key7, const JsonValue& value7,
+                              std::string_view key8, const JsonValue& value8,
+                              std::string_view key9, const JsonValue& value9) {
+  return json_indexed_object({{key1, value1}, {key2, value2}, {key3, value3},
+                              {key4, value4}, {key5, value5}, {key6, value6},
+                              {key7, value7}, {key8, value8}, {key9, value9}});
 }
 
 inline JsonArrayBuilder json_array_builder() {
@@ -3702,73 +3528,47 @@ inline JsonArrayBuilder json_array_push(JsonArrayBuilder builder, JsonValue valu
   return builder;
 }
 
-inline void append_json_array_item(std::string& out,
-                                   JsonArrayIndex& array_items,
-                                   bool& first,
-                                   JsonValue value) {
-  if (!first) out.push_back(',');
-  first = false;
-  const std::size_t value_start = out.size();
-  if (value.structured != nullptr && value.text.empty()) {
-    out += json_materialize_structured(*value.structured);
-  } else {
+template <typename Range>
+inline JsonValue json_encode_array(const Range& values) {
+  std::size_t size = 2;
+  if (values.size() > 1) count_json_bytes(size, values.size() - 1);
+  for (const JsonValue& value : values) count_json_bytes(size, value.text.size());
+  std::string out;
+  out.reserve(size);
+  JsonArrayIndex index;
+  index.items.reserve(values.size());
+  out.push_back('[');
+  for (const JsonValue& value : values) {
+    if (!index.items.empty()) out.push_back(',');
+    const std::size_t start = out.size();
     out += value.text;
+    index.items.push_back(json_embedded_view(value, start, out.size()));
   }
-  array_items.items.push_back(json_embedded_view(value, value_start, out.size()));
+  out.push_back(']');
+  return finish_json_array(std::move(out), std::move(index));
 }
+
+using JsonArrayInputs = std::initializer_list<std::reference_wrapper<const JsonValue>>;
 
 inline JsonValue json_array0() {
-  JsonArrayIndex array_items;
-  return finish_json_array("[]", std::move(array_items));
+  return finish_json_array("[]", {});
 }
 
-inline JsonValue json_array1(JsonValue value1) {
-  std::string out;
-  JsonArrayIndex array_items;
-  array_items.items.reserve(1);
-  out.push_back('[');
-  bool first = true;
-  append_json_array_item(out, array_items, first, std::move(value1));
-  out.push_back(']');
-  return finish_json_array(std::move(out), std::move(array_items));
+inline JsonValue json_array1(const JsonValue& value1) {
+  return json_encode_array(JsonArrayInputs{value1});
 }
 
-inline JsonValue json_array2(JsonValue value1, JsonValue value2) {
-  std::string out;
-  JsonArrayIndex array_items;
-  array_items.items.reserve(2);
-  out.push_back('[');
-  bool first = true;
-  append_json_array_item(out, array_items, first, std::move(value1));
-  append_json_array_item(out, array_items, first, std::move(value2));
-  out.push_back(']');
-  return finish_json_array(std::move(out), std::move(array_items));
+inline JsonValue json_array2(const JsonValue& value1, const JsonValue& value2) {
+  return json_encode_array(JsonArrayInputs{value1, value2});
 }
 
-inline JsonValue json_array3(JsonValue value1, JsonValue value2, JsonValue value3) {
-  std::string out;
-  JsonArrayIndex array_items;
-  array_items.items.reserve(3);
-  out.push_back('[');
-  bool first = true;
-  append_json_array_item(out, array_items, first, std::move(value1));
-  append_json_array_item(out, array_items, first, std::move(value2));
-  append_json_array_item(out, array_items, first, std::move(value3));
-  out.push_back(']');
-  return finish_json_array(std::move(out), std::move(array_items));
+inline JsonValue json_array3(const JsonValue& value1, const JsonValue& value2,
+                             const JsonValue& value3) {
+  return json_encode_array(JsonArrayInputs{value1, value2, value3});
 }
 
-inline JsonValue json_array_build(JsonArrayBuilder builder) {
-  std::string out;
-  JsonArrayIndex array_items;
-  array_items.items.reserve(builder.items.size());
-  out.push_back('[');
-  bool first = true;
-  for (auto& item : builder.items) {
-    append_json_array_item(out, array_items, first, std::move(item));
-  }
-  out.push_back(']');
-  return finish_json_array(std::move(out), std::move(array_items));
+inline JsonValue json_array_build(const JsonArrayBuilder& builder) {
+  return json_encode_array(builder.items);
 }
 
 inline Result<JsonValue, std::string> json_get_value(const JsonValue& value, std::string_view key) {
