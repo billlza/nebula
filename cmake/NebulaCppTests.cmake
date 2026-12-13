@@ -165,6 +165,11 @@ foreach(component IN ITEMS result bytes json http)
   add_test(NAME ${runtime_test} COMMAND ${runtime_test})
 endforeach()
 unset(runtime_test)
+# Exercise the hosted C++23 string writer. The HTTP suite uses the same join
+# routine in the compiler's C++20 mode.
+if("cxx_std_23" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+  target_compile_features(nebula-runtime-bytes-tests PRIVATE cxx_std_23)
+endif()
 set_tests_properties(nebula-runtime-http-tests PROPERTIES TIMEOUT 45)
 if(WIN32)
   target_link_libraries(nebula-runtime-http-tests PRIVATE ws2_32)

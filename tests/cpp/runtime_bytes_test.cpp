@@ -34,10 +34,30 @@ bool verify_concatenation() {
   return bytes_equal_string(many, expected) && bytes_to_string(many) == expected;
 }
 
+bool verify_view_slices() {
+  std::string data;
+  for (int i = 0; i < 256; ++i) data.push_back(static_cast<char>(i));
+  const std::string_view input(data);
+  const std::string_view empty;
+  for (std::size_t end = 0; end <= input.size(); ++end) {
+    const auto prefix = input.substr(0, end);
+    std::string expected(prefix);
+    expected.append(prefix);
+    // Use the same backing store for overlapping, repeated and empty views.
+    for (std::size_t split = 0; split <= end; ++split) {
+      const auto left = prefix.substr(0, split);
+      const auto right = prefix.substr(split);
+      const auto joined = join_string_views({empty, left, right, empty, prefix, empty});
+      if (joined != expected) return false;
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 int main() {
-  if (!verify_concatenation()) {
+  if (!verify_concatenation() || !verify_view_slices()) {
     std::cerr << "byte concatenation changed the source, length or content\n";
     return 1;
   }

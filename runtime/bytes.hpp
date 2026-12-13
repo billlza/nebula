@@ -54,8 +54,21 @@ inline std::string join_string_views(std::initializer_list<std::string_view> par
       throw std::length_error("byte concatenation exceeds the maximum string length");
     total += part.size();
   }
+#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
+  // The checked sum is exact. Write into disjoint output storage without
+  // growing the string or maintaining a terminator after every fragment.
+  out.resize_and_overwrite(total, [parts, total](char* next, std::size_t) noexcept {
+    for (const auto part : parts) {
+      if (part.empty()) continue;
+      std::char_traits<char>::copy(next, part.data(), part.size());
+      next += part.size();
+    }
+    return total;
+  });
+#else
   out.reserve(total);
   for (const auto part : parts) out.append(part);
+#endif
   return out;
 }
 
