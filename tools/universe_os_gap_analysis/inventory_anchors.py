@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import PurePosixPath
 
+from .attestation_metadata import attestation_fields
 from .inventory_classification import SOURCE_SUFFIXES, TEXT_SUFFIXES
 from .inventory_types import InventoryError
 from .models import SourceCategory
+from .serialization import load_json_document
 
 _CASE_ID = re.compile(
     r"(?:^|/)((?:ABI|BEN|BLD|CHK|RUN|SAF|TST)-\d+(?:-[A-Za-z0-9-]+)?)(?:/|$)"
@@ -86,8 +87,12 @@ def extract_stable_anchors(
         anchors.update(_case_anchors(text, relative))
         if category in {SourceCategory.CI_WORKFLOW, SourceCategory.RELEASE_WORKFLOW}:
             anchors.update(_workflow_job_anchors(text))
-    if category is SourceCategory.ARTIFACT and suffix in {".json", ".nebmeta"}:
-        anchors.update(_artifact_metadata_anchors(payload, relative))
+    if category is SourceCategory.ARTIFACT:
+        if path.name.lower().endswith(".intoto.jsonl"):
+            fields = attestation_fields(relative, payload)
+            anchors.update(f"ArtifactMetadataKey:{key}" for key in fields)
+        elif suffix in {".json", ".nebmeta"}:
+            anchors.update(_artifact_metadata_anchors(payload, relative))
     return tuple(sorted(anchors))
 
 
@@ -231,8 +236,8 @@ def _artifact_metadata_anchors(payload: bytes, relative: str) -> tuple[str, ...]
         return tuple(sorted(anchors))
 
     try:
-        document = json.loads(payload)
-    except (UnicodeError, json.JSONDecodeError) as error:
+        document = load_json_document(payload)
+    except (ValueError, RecursionError) as error:
         raise InventoryError(
             "INV-ARTIFACT-METADATA",
             "artifact metadata is not valid UTF-8 JSON",

@@ -64,6 +64,8 @@ def classify_source_path(relative: str) -> SourceCategory | None:
             if "release" in lower_name
             else SourceCategory.CI_WORKFLOW
         )
+    if lower_parts and lower_parts[0] == "artifacts" and lower_name.endswith(".intoto.jsonl"):
+        return SourceCategory.ARTIFACT
     if _RELEASE_NOTES.fullmatch(name):
         return SourceCategory.RELEASE_NOTES
     if lower_name.startswith("readme"):

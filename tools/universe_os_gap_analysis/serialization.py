@@ -31,12 +31,49 @@ def _finite_number(text: str) -> float:
 def load_json_document(content: bytes) -> Any:
     """Read UTF-8 JSON without silently discarding duplicate fields or accepting infinities."""
 
-    return json.loads(
-        content.decode("utf-8"),
-        object_pairs_hook=_unique_members,
-        parse_constant=_finite_number,
-        parse_float=_finite_number,
-    )
+    return JsonDocumentDecoder().decode(content)
+
+
+class JsonDocumentDecoder:
+    """One strict JSON decoder per input, reusable across independent records."""
+
+    def __init__(self) -> None:
+        self._decoder = json.JSONDecoder(
+            object_pairs_hook=_unique_members,
+            parse_constant=_finite_number,
+            parse_float=_finite_number,
+        )
+
+    def decode(self, content: bytes | str) -> object:
+        # UTF-8 decoding already excludes raw surrogates. Callers passing
+        # Python strings directly do not have that guarantee.
+        if isinstance(content, str):
+            text = content
+            check_literals = not text.isascii()
+        else:
+            text = content.decode("utf-8")
+            check_literals = False
+        value: object = self._decoder.decode(text)
+        # An escaped lone surrogate can survive JSON decoding but prevent the
+        # inventory or report from being serialized as UTF-8. Inspect decoded
+        # strings so valid pairs and literal backslashes remain unambiguous.
+        if check_literals or ("\\" in text and ("\\ud" in text or "\\uD" in text)):
+            _check_unicode(value)
+        return value
+
+
+def _check_unicode(value: object) -> None:
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if not item.isascii():
+                item.encode("utf-8")
+        elif isinstance(item, dict):
+            pending.extend(item)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
 
 
 def to_primitive(value: Any) -> Any:

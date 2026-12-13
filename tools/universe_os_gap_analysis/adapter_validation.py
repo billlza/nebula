@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import json
-from typing import Iterable, Mapping, NoReturn
+from collections.abc import Iterable, Mapping
+from typing import NoReturn
 
 from .dependency_graph import dependency_cycle
 from .inventory_types import InventoryError
+from .serialization import JsonDocumentDecoder
 
 
 def fail(
@@ -37,19 +38,11 @@ def required_string(
 
 
 def strict_json(text: str, code: str, operation: str, path: str) -> object:
-    """Parse JSON while rejecting duplicate object keys."""
-
-    def reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError(f"duplicate JSON key: {key}")
-            result[key] = value
-        return result
+    """Parse assessment JSON, preserving the adapter operation and input path."""
 
     try:
-        return json.loads(text, object_pairs_hook=reject_duplicates)
-    except (json.JSONDecodeError, ValueError) as error:
+        return JsonDocumentDecoder().decode(text)
+    except (ValueError, RecursionError) as error:
         raise InventoryError(code, str(error), operation=operation, path=path) from error
 
 

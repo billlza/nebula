@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import PurePosixPath
-from typing import Mapping
 
 from .adapter_io import InventoriedSourceReader
 from .adapter_models import MetadataRecord, WorkflowJobDefinition
 from .adapter_release_metadata import release_manifest_record
 from .adapter_validation import fail, required_string, strict_json
+from .attestation_metadata import attestation_fields
 from .inventory_types import InventoryError
 from .models import ExecutionState, SourceCategory, SourceInventoryEntry
 
@@ -114,10 +115,7 @@ def _metadata_candidate(path: str) -> bool:
     name = PurePosixPath(path).name.lower()
     return (
         name == "release-manifest.json"
-        or name.endswith(".nebmeta")
-        or name.endswith(".spdx.json")
-        or name.endswith(".intoto.json")
-        or name.endswith(".intoto.jsonl")
+        or name.endswith((".nebmeta", ".spdx.json", ".intoto.json", ".intoto.jsonl"))
     )
 
 
@@ -180,39 +178,11 @@ def _native_metadata_record(path: str, name: str, payload: bytes) -> MetadataRec
 def _attestation_bundle_record(
     path: str, name: str, payload: bytes
 ) -> MetadataRecord:
-    try:
-        text = payload.decode("utf-8", errors="strict")
-    except UnicodeError as error:
-        raise InventoryError(
-            "INV-ARTIFACT-METADATA-DECODE",
-            "attestation metadata is not valid UTF-8",
-            operation="parse-artifact-metadata",
-            path=path,
-        ) from error
-    documents: list[object] = []
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        if not line.strip():
-            continue
-        documents.append(
-            strict_json(
-                line,
-                "INV-ARTIFACT-METADATA-PARSE",
-                f"parse-attestation-line-{line_number}",
-                path,
-            )
-        )
-    if not documents or not all(isinstance(item, dict) for item in documents):
-        fail(
-            "INV-ARTIFACT-METADATA-SCHEMA",
-            "attestation JSONL must contain one or more JSON objects",
-            "validate-attestation-metadata",
-            path,
-        )
     return MetadataRecord(
         source_path=path,
         metadata_kind="InTotoAttestationBundle",
         identity=name,
-        fields=tuple(sorted({str(key) for item in documents for key in item})),
+        fields=attestation_fields(path, payload),
         execution_state=ExecutionState.NOT_RUN,
         execution_detail=(
             "attestation history was hash-bound and parsed; no attestation was produced "
