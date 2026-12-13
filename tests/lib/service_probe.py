@@ -7,9 +7,10 @@ import signal
 import sys
 import threading
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, NoReturn, Protocol, Sequence
+from typing import Any, BinaryIO, Literal, NoReturn, Protocol
 
 from process_containment import (
     BoundedOutputCollector,
@@ -18,7 +19,6 @@ from process_containment import (
     ProcessContainmentPolicy,
     start_long_lived_process,
 )
-
 
 MAX_PENDING_OBSERVE_RECORD_BYTES = 1024 * 1024
 OBSERVE_FILE_READ_CHUNK_BYTES = 64 * 1024
@@ -400,6 +400,24 @@ class ServiceProbeOutput:
         ) from primary_error
 
 
+def _logged_observer(
+    monitor: ObserveEventMonitor, stream: BinaryIO, limit: int
+) -> Callable[[bytes], None]:
+    logged = 0
+
+    def feed(chunk: bytes) -> None:
+        nonlocal logged
+        if logged + len(chunk) > limit:
+            raise OSError(f"service log exceeded {limit} bytes")
+        if stream.write(chunk) != len(chunk):
+            raise OSError("short write to service log")
+        stream.flush()
+        logged += len(chunk)
+        monitor.feed(chunk)
+
+    return feed
+
+
 def start_process(
     cmd: Sequence[str | os.PathLike[str]],
     event_name: str,
@@ -408,13 +426,17 @@ def start_process(
     env: dict[str, str] | None = None,
     max_captured_bytes: int = SERVICE_PROBE_MAX_CAPTURED_OUTPUT_BYTES,
     thread_name_prefix: str = "nebula-service-probe",
+    stderr_log: BinaryIO | None = None,
 ) -> tuple[LongLivedProcess, ServiceProbeOutput]:
-    """Launch a service whose containment domain and binary pipes have one owner."""
+    """Own both pipes and the process group. Keep any supplied log open until finish()."""
 
     slot = _begin_service_launch()
     process: LongLivedProcess | None = None
     try:
         monitor = ObserveEventMonitor(event_name)
+        observer = monitor.feed
+        if stderr_log is not None:
+            observer = _logged_observer(monitor, stderr_log, max_captured_bytes)
         process = start_long_lived_process(
             cmd,
             containment_policy=(
@@ -426,7 +448,7 @@ def start_process(
             env=env,
             max_captured_bytes=max_captured_bytes,
             thread_name_prefix=thread_name_prefix,
-            stderr_chunk_observer=monitor.feed,
+            stderr_chunk_observer=observer,
         )
         if slot is not None:
             slot.owner = process
@@ -779,7 +801,7 @@ def wait_for_observe_event_in_file(log_path: Path,
                                    proc: PollableProcess | None = None) -> dict[str, Any]:
     deadline = time.monotonic() + service_start_timeout(timeout)
     offset = 0
-    pending = b""
+    monitor = ObserveEventMonitor(event_name)
     while time.monotonic() < deadline:
         process_exited = proc is not None and proc.poll() is not None
         drained_to_eof_after_exit = False
@@ -794,28 +816,12 @@ def wait_for_observe_event_in_file(log_path: Path,
                     if not chunk:
                         drained_to_eof_after_exit = process_exited
                         break
-                    pending += chunk
-                    while True:
-                        newline_index = pending.find(b"\n")
-                        if newline_index < 0:
-                            break
-                        record = pending[:newline_index]
-                        pending = pending[newline_index + 1 :]
-                        if len(record) > MAX_PENDING_OBSERVE_RECORD_BYTES:
-                            raise SystemExit(
-                                "observe record exceeded "
-                                f"{MAX_PENDING_OBSERVE_RECORD_BYTES} bytes in {log_path}"
-                            )
-                        for payload in collect_observe_events(
-                            record.decode("utf-8", errors="replace")
-                        ):
-                            if payload.get("event") == event_name:
-                                return payload
-                    if len(pending) > MAX_PENDING_OBSERVE_RECORD_BYTES:
-                        raise SystemExit(
-                            f"observe record exceeded {MAX_PENDING_OBSERVE_RECORD_BYTES} "
-                            f"bytes without a newline in {log_path}"
-                        )
+                    monitor.feed(chunk)
+                    if failure := monitor.failure():
+                        raise SystemExit(f"{failure} in {log_path}")
+                    payload = monitor.payload()
+                    if payload is not None:
+                        return payload
                     if proc is None:
                         break
                     process_exited = proc.poll() is not None
@@ -834,15 +840,11 @@ def service_start_timeout(requested: float) -> float:
     override = os.environ.get("NEBULA_SERVICE_START_TIMEOUT")
     if override:
         try:
-            parsed_override = float(override)
+            parsed_override = _validated_service_timeout(float(override))
         except ValueError as exc:
             raise ValueError(
                 "NEBULA_SERVICE_START_TIMEOUT must be a finite positive number"
             ) from exc
-        if not math.isfinite(parsed_override) or parsed_override <= 0:
-            raise ValueError(
-                "NEBULA_SERVICE_START_TIMEOUT must be a finite positive number"
-            )
         return max(requested_seconds, parsed_override)
     # CI runners are far slower to build and bind a service than dev machines.
     # Linux already had a generous floor; macOS CI (e.g. macos-14) is just as slow

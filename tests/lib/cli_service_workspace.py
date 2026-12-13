@@ -159,8 +159,10 @@ def http_request(host: str,
                  method: str,
                  path: str,
                  body: bytes | None = None,
-                 headers: dict[str, str] | None = None) -> tuple[int, str, list[tuple[str, str]]]:
-    conn = http.client.HTTPConnection(host, port, timeout=5)
+                 headers: dict[str, str] | None = None,
+                 *,
+                 timeout: float = 5.0) -> tuple[int, str, list[tuple[str, str]]]:
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
         conn.request(method, path, body=body, headers=headers or {})
         resp = conn.getresponse()

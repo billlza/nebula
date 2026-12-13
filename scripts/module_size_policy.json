@@ -406,7 +406,7 @@
     },
     {
       "path": "tests/lib/service_probe.py",
-      "maximum_logical_lines": 744
+      "maximum_logical_lines": 743
     }
   ]
 }
