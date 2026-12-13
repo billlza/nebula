@@ -79,6 +79,51 @@ WindowsDeletionOpen reopen_windows_file_for_deletion(HANDLE file) noexcept {
   }
 }
 
+WindowsRemovalCheck confirm_windows_file_removal(const std::filesystem::path &path,
+                                                const WindowsObjectIdentity &original,
+                                                std::uint64_t size) noexcept {
+  // An outstanding reader can keep a delete-marked name visible or make it
+  // temporarily inaccessible. Only an explicit missing-path result is success.
+  using State = WindowsRemovalState;
+  constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  for (unsigned attempt = 0;; ++attempt) {
+    const unsigned attempts = attempt + 1;
+    DWORD error = ERROR_SUCCESS;
+    const DWORD attributes = ::GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+      error = ::GetLastError();
+    } else if ((attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+      return {State::Replaced, ERROR_SUCCESS, attempts};
+    } else {
+      HANDLE observed = ::CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, sharing, nullptr,
+                                      OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (observed == INVALID_HANDLE_VALUE) {
+        error = ::GetLastError();
+      } else {
+        WindowsObjectIdentity current;
+        DWORD inspection = read_windows_object_identity(observed, current);
+        LARGE_INTEGER length{};
+        if (inspection == ERROR_SUCCESS && !::GetFileSizeEx(observed, &length))
+          inspection = ::GetLastError();
+        if (!::CloseHandle(observed))
+          return {State::Unconfirmed, ::GetLastError(), attempts};
+        if (inspection != ERROR_SUCCESS)
+          return {State::Unconfirmed, inspection, attempts};
+        if (current != original || static_cast<std::uint64_t>(length.QuadPart) != size)
+          return {State::Replaced, ERROR_SUCCESS, attempts};
+      }
+    }
+
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+      return {State::Absent, ERROR_SUCCESS, attempts};
+    if (attempt == kDeletionDelaysMs.size() ||
+        (error != ERROR_SUCCESS && error != ERROR_ACCESS_DENIED &&
+         error != ERROR_DELETE_PENDING && error != ERROR_SHARING_VIOLATION))
+      return {State::Unconfirmed, error, attempts};
+    ::Sleep(kDeletionDelaysMs[attempt]);
+  }
+}
+
 namespace {
 
 constexpr DWORD kDirectoryFlags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;

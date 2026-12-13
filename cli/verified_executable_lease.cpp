@@ -434,16 +434,6 @@ bool mark_windows_file_for_deletion(HANDLE handle, std::string &detail) {
   return false;
 }
 
-bool windows_path_is_absent(const fs::path &path, std::string &detail) {
-  if (::GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
-    return false;
-  const DWORD error = ::GetLastError();
-  if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-    return true;
-  detail = "failed to verify executable lease removal: " + windows_error(error);
-  return false;
-}
-
 AcquisitionRollbackResult
 rollback_acquired_snapshot(const fs::path &snapshot_path,
                            const WindowsFileIdentity &expected_identity,
@@ -525,11 +515,12 @@ rollback_acquired_snapshot(const fs::path &snapshot_path,
   if (reader_close_error != ERROR_SUCCESS)
     return {AcquisitionRollbackFailure::CloseDeletion, reader_close_error};
 
-  if (::GetFileAttributesW(snapshot_path.c_str()) != INVALID_FILE_ATTRIBUTES)
+  const auto removal = confirm_windows_file_removal(
+    snapshot_path, expected_identity.object, expected_identity.size);
+  if (removal.state == WindowsRemovalState::Replaced)
     return {AcquisitionRollbackFailure::IdentityChanged, ERROR_SUCCESS};
-  const DWORD absence_error = ::GetLastError();
-  if (absence_error != ERROR_FILE_NOT_FOUND && absence_error != ERROR_PATH_NOT_FOUND)
-    return {AcquisitionRollbackFailure::VerifyRemoval, absence_error};
+  if (removal.state == WindowsRemovalState::Unconfirmed)
+    return {AcquisitionRollbackFailure::VerifyRemoval, removal.error};
   return {};
 }
 
@@ -1199,11 +1190,17 @@ VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
   if (impl_->handle_phase == WindowsLeaseHandlePhase::ParentOnly) {
     std::optional<VerifiedExecutableLeaseResult> replacement_conflict;
     detail.clear();
-    if (!windows_path_is_absent(impl_->execution_path, detail)) {
-      if (!detail.empty()) {
-        return cleanup_failure(VerifiedExecutableLeaseErrorCode::CleanupIncomplete,
-                               impl_->execution_path, "verify-executable-lease-removal", detail);
-      }
+    const auto removal = confirm_windows_file_removal(
+      impl_->execution_path, impl_->snapshot_identity.object, impl_->snapshot_identity.size);
+    if (removal.state == WindowsRemovalState::Unconfirmed) {
+      detail = "failed to verify executable lease removal after " +
+               std::to_string(removal.attempts) + " attempt(s): " +
+               (removal.error == ERROR_SUCCESS ? "original file still present"
+                                                : windows_error(removal.error));
+      return cleanup_failure(VerifiedExecutableLeaseErrorCode::CleanupIncomplete,
+                             impl_->execution_path, "verify-executable-lease-removal", detail);
+    }
+    if (removal.state == WindowsRemovalState::Replaced) {
       replacement_conflict.emplace(cleanup_conflict_after_owned_cleanup(
         impl_->execution_path, "cleanup-executable-lease",
         "lease path now names a replacement object; replacement was preserved"));

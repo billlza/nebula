@@ -1,6 +1,7 @@
 #include "cli/artifact_digest.hpp"
 #include "cli/verified_executable_lease.hpp"
 #include "cli/verified_executable_lease_test_hooks.hpp"
+#include "verified_executable_lease_checks.hpp"
 
 #include <chrono>
 #include <cerrno>
@@ -32,38 +33,7 @@
 namespace {
 
 namespace fs = std::filesystem;
-
-#if defined(_WIN32)
-constexpr std::string_view kPostDeletionReplacement = "post-deletion-cleanup-replacement";
-DWORD post_deletion_replacement_error = ERROR_SUCCESS;
-
-void replace_deleted_lease_before_absence_check(const fs::path &lease_path) noexcept {
-  HANDLE replacement = ::CreateFileW(lease_path.c_str(), GENERIC_WRITE,
-                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                     nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (replacement == INVALID_HANDLE_VALUE) {
-    post_deletion_replacement_error = ::GetLastError();
-    return;
-  }
-
-  DWORD written = 0U;
-  if (::WriteFile(replacement, kPostDeletionReplacement.data(),
-                  static_cast<DWORD>(kPostDeletionReplacement.size()), &written, nullptr) == 0) {
-    post_deletion_replacement_error = ::GetLastError();
-  } else if (written != static_cast<DWORD>(kPostDeletionReplacement.size())) {
-    post_deletion_replacement_error = ERROR_WRITE_FAULT;
-  }
-  if (::CloseHandle(replacement) == 0 && post_deletion_replacement_error == ERROR_SUCCESS)
-    post_deletion_replacement_error = ::GetLastError();
-}
-#endif
-
-bool expect(bool condition, const std::string &message) {
-  if (condition)
-    return true;
-  std::cerr << "verified executable lease test failed: " << message << '\n';
-  return false;
-}
+using nebula::test::lease::expect;
 
 std::string process_summary(const nebula::cli::HostProcessResult &process) {
   return "started=" + std::to_string(process.started) +
@@ -368,36 +338,7 @@ int main(int argc, char **argv) {
   }
 
 #if defined(_WIN32)
-  auto post_deletion_replaced =
-    nebula::cli::begin_verified_executable_lease(public_executable, *public_digest.value);
-  ok &=
-    expect(post_deletion_replaced.ok(), "post-deletion replacement fixture must acquire a lease");
-  if (post_deletion_replaced.ok()) {
-    using namespace nebula::cli::verified_executable_lease_testing;
-    const fs::path private_path = post_deletion_replaced.lease->execution_path();
-    post_deletion_replacement_error = ERROR_SUCCESS;
-    inject_post_deletion_cleanup_setup_once(replace_deleted_lease_before_absence_check);
-    const auto conflict = post_deletion_replaced.lease->cleanup();
-    ok &= expect(!post_deletion_cleanup_setup_pending(),
-                 "post-deletion replacement hook must be consumed");
-    ok &= expect(post_deletion_replacement_error == ERROR_SUCCESS,
-                 "post-deletion replacement must be created; error=" +
-                   std::to_string(post_deletion_replacement_error));
-    ok &= expect(!conflict.ok() &&
-                   conflict.error.code ==
-                     nebula::cli::VerifiedExecutableLeaseErrorCode::ConcurrentModification &&
-                   conflict.owned_cleanup_complete() && !post_deletion_replaced.lease->active(),
-                 "cleanup must classify a post-deletion replacement as an owned-complete "
-                 "concurrent modification");
-    std::ifstream replacement(private_path, std::ios::binary);
-    const std::string contents((std::istreambuf_iterator<char>(replacement)),
-                               std::istreambuf_iterator<char>());
-    ok &= expect((replacement.good() || replacement.eof()) && contents == kPostDeletionReplacement,
-                 "cleanup must preserve the post-deletion replacement bytes");
-    replacement.close();
-    fs::remove(private_path, error);
-    ok &= expect(!error, "post-deletion replacement fixture must be removable");
-  }
+  ok &= nebula::test::lease::check_windows_cleanup(public_executable, *public_digest.value);
 #endif
 
   nebula::cli::FileDigest wrong_digest = *public_digest.value;

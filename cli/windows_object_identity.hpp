@@ -39,6 +39,20 @@ struct WindowsDeletionOpen final {
 // handle and must check its identity before setting the delete disposition.
 [[nodiscard]] WindowsDeletionOpen reopen_windows_file_for_deletion(HANDLE file) noexcept;
 
+enum class WindowsRemovalState : std::uint8_t { Absent, Replaced, Unconfirmed };
+
+struct WindowsRemovalCheck final {
+  WindowsRemovalState state;
+  DWORD error;
+  unsigned attempts;
+};
+
+// Only after a successful identity-bound disposition and handle close. Observe
+// the name without requesting write or delete access to anything now there.
+[[nodiscard]] WindowsRemovalCheck
+confirm_windows_file_removal(const std::filesystem::path &path,
+                             const WindowsObjectIdentity &original, std::uint64_t size) noexcept;
+
 // Lock out competing delete and rename operations until the caller has
 // verified the owner, object identity and directory contents.
 [[nodiscard]] HANDLE lock_windows_directory(const std::filesystem::path &path) noexcept;

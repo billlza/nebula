@@ -114,7 +114,7 @@
     },
     {
       "path": "cli/verified_executable_lease.cpp",
-      "maximum_logical_lines": 1680
+      "maximum_logical_lines": 1678
     },
     {
       "path": "codegen/cpp_backend.cpp",
@@ -382,7 +382,7 @@
     },
     {
       "path": "tests/cpp/verified_executable_lease_test.cpp",
-      "maximum_logical_lines": 481
+      "maximum_logical_lines": 426
     },
     {
       "path": "tests/fixtures/runner_process_tree_probe.py",

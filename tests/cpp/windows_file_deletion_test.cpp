@@ -74,6 +74,60 @@ bool exercise(const fs::path &path, HANDLE reader) {
   return ok;
 }
 
+bool exercise_marked_file(const fs::path &path) {
+  using nebula::cli::confirm_windows_file_removal;
+  using nebula::cli::WindowsRemovalState;
+  constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  HANDLE reader = ::CreateFileW(path.c_str(), GENERIC_READ, sharing, nullptr, CREATE_NEW,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (reader == INVALID_HANDLE_VALUE)
+    return check(false, "create last-reader fixture", ::GetLastError());
+
+  nebula::cli::WindowsObjectIdentity original;
+  const DWORD identity_error = nebula::cli::read_windows_object_identity(reader, original);
+  if (identity_error != ERROR_SUCCESS || !::DeleteFileW(path.c_str())) {
+    const auto error = identity_error != ERROR_SUCCESS ? identity_error : ::GetLastError();
+    close_handle(reader);
+    if (!::DeleteFileW(path.c_str()))
+      check(false, "remove failed reader fixture", ::GetLastError());
+    return check(false, "mark retained file for deletion", error);
+  }
+
+  const auto pending = confirm_windows_file_removal(path, original, 0);
+  // A filesystem may unlink the name immediately. A linked entry or an
+  // inaccessible name must not be reported as absent or as a replacement.
+  const auto attrs = ::GetFileAttributesW(path.c_str());
+  const auto error = attrs == INVALID_FILE_ATTRIBUTES ? ::GetLastError() : ERROR_SUCCESS;
+  const bool absent = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+  bool ok = check(absent ? pending.state == WindowsRemovalState::Absent
+                         : pending.state == WindowsRemovalState::Unconfirmed && pending.attempts == 9,
+                  "confirm only a missing name", pending.error);
+  bool closed = false;
+  std::thread release_reader([&] {
+    ::Sleep(45);
+    closed = close_handle(reader);
+  });
+  const auto drained = confirm_windows_file_removal(path, original, 0);
+  release_reader.join();
+  ok &= closed;
+  ok &= check(drained.state == WindowsRemovalState::Absent && drained.attempts <= 9,
+              "confirm removal after the last reader closes", drained.error);
+  const auto gone = confirm_windows_file_removal(path, original, 0);
+  ok &= check(gone.state == WindowsRemovalState::Absent && gone.attempts == 1,
+              "confirm absence immediately", gone.error);
+
+  if (!::CreateDirectoryW(path.c_str(), nullptr))
+    return check(false, "create replacement directory", ::GetLastError());
+  const auto replaced = confirm_windows_file_removal(path, original, 0);
+  ok &= check(replaced.state == WindowsRemovalState::Replaced && replaced.attempts == 1,
+              "report a replacement without waiting", replaced.error);
+  if (!::RemoveDirectoryW(path.c_str()))
+    ok &= check(false, "preserve replacement directory", ::GetLastError());
+  std::cout << "marked attempts=" << pending.attempts << " drained attempts=" << drained.attempts
+            << " absent attempts=" << gone.attempts << '\n';
+  return ok;
+}
+
 // A successful DeleteFile can leave the entry linked until its last reader
 // closes. Exercise this with real handles, separately from a file that nobody
 // has requested to delete.
@@ -161,6 +215,9 @@ int main() {
   bool ok = exercise(path, reader);
   if (!::DeleteFileW(path.c_str()))
     ok &= check(false, "remove reader fixture", ::GetLastError());
+  auto marked_path = path;
+  marked_path += L".marked";
+  ok &= exercise_marked_file(marked_path);
   auto directory_path = path;
   directory_path += L".dir";
   ok &= exercise_directory(directory_path);
