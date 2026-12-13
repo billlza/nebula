@@ -324,6 +324,16 @@ if(UNIX)
   )
 endif()
 
+add_executable(nebula-match-expression-tests tests/cpp/match_expression_test.cpp)
+target_include_directories(nebula-match-expression-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+# Keep the compiler at C++20 and exercise its recursive headers in the hosted
+# language mode whenever this compiler also implements C++23.
+if("cxx_std_23" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
+  target_compile_features(nebula-match-expression-tests PRIVATE cxx_std_23)
+endif()
+nebula_enable_project_warnings(nebula-match-expression-tests)
+add_test(NAME nebula-match-expression-tests COMMAND nebula-match-expression-tests)
+
 add_executable(nebula-cpp-backend-tests tests/cpp/cpp_backend_test.cpp)
 target_link_libraries(nebula-cpp-backend-tests PRIVATE nebula-cpp-backend Threads::Threads)
 nebula_enable_project_warnings(nebula-cpp-backend-tests)

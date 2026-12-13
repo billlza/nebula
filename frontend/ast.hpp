@@ -116,7 +116,7 @@ struct Expr {
                Prefix, Try, Await, Match>
       node;
 
-  Expr() : node(IntLit{}) {}
+  Expr();
 };
 
 struct Block {
@@ -164,6 +164,9 @@ struct MatchExprArm {
   Pattern pattern;
   ExprPtr value;
 };
+
+// Construct the variant after the owned MatchExprArm is complete.
+inline Expr::Expr() : node(IntLit{}) {}
 
 struct MatchArm {
   Span span{};

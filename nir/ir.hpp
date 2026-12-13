@@ -151,10 +151,13 @@ struct Expr {
                EnumIsVariant, EnumPayload, Construct, Binary, Unary, Prefix, Await, Match>
       node;
 
-  Expr() : node(IntLit{}) {}
+  Expr();
 };
 
 struct MatchExprArm : Expr::Match::Arm {};
+
+// Construct the variant after the owned MatchExprArm is complete.
+inline Expr::Expr() : node(IntLit{}) {}
 
 struct Block {
   Span span{};

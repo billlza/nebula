@@ -11,6 +11,7 @@ cases=(
   nebula-compiler-process-containment-tests
   nebula-termination-signal-tests
   nebula-verified-executable-lease-tests
+  nebula-match-expression-tests
   nebula-nir-analysis-tests
   nebula-cpp-backend-tests
   nebula-runtime-bytes-tests
