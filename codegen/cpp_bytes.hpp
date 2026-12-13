@@ -1,5 +1,6 @@
 #pragma once
 
+#include "codegen/constant_returns.hpp"
 #include "codegen/cpp_literals.hpp"
 #include "codegen/local_uses.hpp"
 #include "nir/runtime_ops.hpp"
@@ -15,7 +16,8 @@ namespace nebula::codegen::detail {
 // reassigned or passed by reference can be read after the other operands.
 template <typename Emit>
 std::string emit_bytes_concat_chain(const nir::Expr::Call& call, const LocalUses& uses,
-                                    std::uint64_t& counter, Emit emit) {
+                                    const FunctionSymbolMap& symbols, std::uint64_t& counter,
+                                    Emit emit) {
   using nir::Expr;
   std::vector<const Expr*> pending{call.args[1].get(), call.args[0].get()};
   std::string bindings;
@@ -45,6 +47,17 @@ std::string emit_bytes_concat_chain(const nir::Expr::Call& call, const LocalUses
           literal += text->value;
           continue;
         }
+        if (const auto* var = std::get_if<Expr::VarRef>(&nested->args.front()->node);
+            var && uses.immutable_local(var->var)) {
+          flush_literal();
+          append(var->name);
+          continue;
+        }
+      }
+      if (const auto* symbol = constant_callee(symbols, *nested)) {
+        flush_literal();
+        append(symbol->accessor() + "().data");
+        continue;
       }
     }
     flush_literal();

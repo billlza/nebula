@@ -1,6 +1,7 @@
 #include "codegen/cpp_backend.hpp"
 
 #include "codegen/cpp_bytes.hpp"
+#include "codegen/constant_returns.hpp"
 #include "codegen/cpp_literals.hpp"
 #include "codegen/hosted_externs.hpp"
 #include "codegen/local_uses.hpp"
@@ -409,7 +410,7 @@ static const StorageDecision* lookup_decision(const RepOwnerResult& rep_owner, c
   return &itv->second;
 }
 
-using FunctionSymbolMap = std::unordered_map<std::string, std::string>;
+using detail::FunctionSymbolMap;
 
 static std::string c_abi_export_name_for(const Function& fn) {
   const auto& q = fn.qualified_name;
@@ -431,10 +432,10 @@ static std::string c_abi_export_name_for(const Function& fn) {
 }
 
 static std::string emitted_cpp_name_for_identity(const FunctionSymbolMap& symbols,
-                                                 std::string_view identity,
+                                                 const std::string& identity,
                                                  std::string_view fallback_name) {
-  auto it = symbols.find(std::string(identity));
-  if (it != symbols.end()) return it->second;
+  const auto it = symbols.find(identity);
+  if (it != symbols.end()) return it->second.name;
   return std::string(fallback_name);
 }
 
@@ -503,7 +504,7 @@ struct EmitCtx {
   const std::string fn_name;
   const detail::LocalUses uses;
   std::vector<std::string> region_stack;
-  std::unordered_map<VarId, std::string> stringify_source_vars;
+  std::unordered_map<VarId, std::string> parse_result_exprs;
   std::vector<std::vector<VarId>> stringify_scope_stack;
   const Block* current_block = nullptr;
   const Stmt* current_stmt = nullptr;
@@ -790,51 +791,6 @@ static std::string function_return_cpp_type(EmitCtx& ctx) {
   return cpp_storage_type(fn.ret, dec.rep, dec.owner, dec.region);
 }
 
-static bool expr_is_const_json_expr(const Expr& e) {
-  return std::visit(
-      [&](auto&& n) -> bool {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::Call>) {
-          if (is_direct_std_call(n, "json", "string_value")) {
-            return n.args.size() == 1 && std::holds_alternative<Expr::StringLit>(n.args[0]->node);
-          }
-          if (is_direct_std_call(n, "json", "int_value")) {
-            return n.args.size() == 1 && std::holds_alternative<Expr::IntLit>(n.args[0]->node);
-          }
-          if (is_direct_std_call(n, "json", "bool_value")) {
-            return n.args.size() == 1 && std::holds_alternative<Expr::BoolLit>(n.args[0]->node);
-          }
-          if (is_direct_std_call(n, "json", "null_value")) {
-            return n.args.empty();
-          }
-          if (!n.args.empty() && n.args.size() <= 18 && n.args.size() % 2 == 0 &&
-              is_direct_std_call(n, "json", "object" + std::to_string(n.args.size() / 2))) {
-            for (std::size_t i = 0; i < n.args.size(); i += 2) {
-              if (!std::holds_alternative<Expr::StringLit>(n.args[i]->node)) return false;
-              if (!expr_is_const_json_expr(*n.args[i + 1])) return false;
-            }
-            return true;
-          }
-          return false;
-        } else {
-          return false;
-        }
-      },
-      e.node);
-}
-
-static const Stmt::Return* const_json_return_stmt(const Function& fn) {
-  if (fn.is_async || fn.is_extern) return nullptr;
-  if (!matches_std_type(fn.ret, "json", "Json") && cpp_type(fn.ret) != "nebula::rt::JsonValue") {
-    return nullptr;
-  }
-  if (!fn.params.empty() || !fn.body.has_value() || fn.body->stmts.size() != 1) return nullptr;
-  if (!std::holds_alternative<Stmt::Return>(fn.body->stmts[0].node)) return nullptr;
-  const auto& ret = std::get<Stmt::Return>(fn.body->stmts[0].node);
-  if (expr_is_const_json_expr(*ret.value)) return &ret;
-  return nullptr;
-}
-
 static std::string emit_construct_call(const EmitCtx& ctx, const std::string& type_name,
                                        const std::vector<nebula::nir::ExprPtr>& args) {
   std::ostringstream os;
@@ -995,15 +951,20 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           if (is_direct_std_call(n, "json", "parse") && n.args.size() == 1 &&
               std::holds_alternative<Expr::VarRef>(n.args[0]->node)) {
             const auto& var = std::get<Expr::VarRef>(n.args[0]->node);
-            auto it = ctx.stringify_source_vars.find(var.var);
-            if (it != ctx.stringify_source_vars.end()) {
-              return "nebula::rt::ok_result(" + it->second + ")";
+            auto it = ctx.parse_result_exprs.find(var.var);
+            if (it != ctx.parse_result_exprs.end()) {
+              return it->second;
             }
           }
           if (is_direct_std_call(n, "json", "parse") && n.args.size() == 1 &&
               std::holds_alternative<Expr::Call>(n.args[0]->node)) {
             const auto& inner = std::get<Expr::Call>(n.args[0]->node);
             if (is_direct_std_call(inner, "json", "stringify") && inner.args.size() == 1) {
+              if (const auto* source = std::get_if<Expr::Call>(&inner.args[0]->node)) {
+                if (const auto* cached = detail::constant_callee(ctx.function_symbols, *source)) {
+                  return cached->accessor() + "()";
+                }
+              }
               return "nebula::rt::ok_result(" + emit_expr(ctx, *inner.args[0]) + ")";
             }
           }
@@ -1021,7 +982,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             return "nebula::rt::bytes_to_string(" + emit_expr(ctx, *n.args[0]) + ")";
           }
           if (is_direct_std_call(n, "bytes", "concat") && n.args.size() == 2) {
-            return detail::emit_bytes_concat_chain(n, ctx.uses, ctx.temp_counter,
+            return detail::emit_bytes_concat_chain(n, ctx.uses, ctx.function_symbols, ctx.temp_counter,
               [&](const Expr& part) { return emit_expr(ctx, part); });
           }
           if (is_direct_std_call(n, "http", "response") && n.args.size() == 3) {
@@ -1121,6 +1082,8 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           std::string call;
           if (n.kind == nebula::nir::CallKind::Indirect) {
             call = n.callee;
+          } else if (const auto* symbol = detail::constant_callee(ctx.function_symbols, n)) {
+            return symbol->read_constant();
           } else if (auto runtime_name = nebula::nir::runtime_std_call_name(n)) {
             call = std::move(*runtime_name);
           } else {
@@ -1291,7 +1254,7 @@ static void emit_block(Cpp& out, EmitCtx& ctx, const Block& b) {
   ctx.current_block = previous_block;
   ctx.current_stmt = previous_stmt;
   for (VarId var : ctx.stringify_scope_stack.back()) {
-    ctx.stringify_source_vars.erase(var);
+    ctx.parse_result_exprs.erase(var);
   }
   ctx.stringify_scope_stack.pop_back();
 }
@@ -1378,10 +1341,17 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
         ctx.uses.parse_only(st.var)) {
       const std::string source_name =
           "__nebula_stringify_src_" + std::to_string(ctx.temp_counter++);
-      // A local or field may be overwritten before parse. Capture its value
-      // now, even when the only consumers use the JSON round-trip shortcut.
-      out.line("const auto " + source_name + " = " + emit_expr(ctx, *call.args[0]) + ";");
-      ctx.stringify_source_vars[st.var] = source_name;
+      // Only an immutable cached result outlives every parse. A local or
+      // field may be moved or overwritten, so keep its value snapshot.
+      const auto* source = std::get_if<Expr::Call>(&call.args[0]->node);
+      const auto* cached = source ? detail::constant_callee(ctx.function_symbols, *source) : nullptr;
+      if (cached) {
+        out.line("const auto& " + source_name + " = " + cached->accessor() + "();");
+        ctx.parse_result_exprs[st.var] = source_name;
+      } else {
+        out.line("const auto " + source_name + " = " + emit_expr(ctx, *call.args[0]) + ";");
+        ctx.parse_result_exprs[st.var] = "nebula::rt::ok_result(" + source_name + ")";
+      }
       if (!ctx.stringify_scope_stack.empty()) ctx.stringify_scope_stack.back().push_back(st.var);
       return;
     }
@@ -1487,7 +1457,7 @@ static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
         } else if constexpr (std::is_same_v<S, Stmt::Let>) {
           emit_let(out, ctx, st);
         } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
-          ctx.stringify_source_vars.erase(st.var);
+          ctx.parse_result_exprs.erase(st.var);
           if (auto moved_builder = emit_json_array_builder_self_push(ctx, st); moved_builder.has_value()) {
             out.line(st.name + " = " + *moved_builder + ";");
             return;
@@ -1983,7 +1953,8 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
     if (!fn.is_extern) out.line(tmpl);
   }
 
-  const std::string name = emitted_cpp_function_name(fn);
+  const auto& symbol = function_symbols.at(nebula::nir::function_identity(fn));
+  const auto& name = symbol.name;
   if (fn.is_extern) {
     std::string decl = cpp_type(fn.ret) + " " + name + "(";
     for (std::size_t i = 0; i < fn.params.size(); ++i) {
@@ -1995,9 +1966,23 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
   }
 
   EmitCtx ctx(rep_owner, opt, function_symbols, fn, boxed);
-  const Stmt::Return* const_json_return = const_json_return_stmt(fn);
-  const std::string ret_cpp = const_json_return ? "const " + cpp_type(fn.ret) + "&"
-                                               : function_return_cpp_type(ctx);
+  const std::string ret_cpp = function_return_cpp_type(ctx);
+  if (symbol.constant) {
+    // Direct reads may share a constant, but the function itself must still
+    // match a by-value Fn() callback and give each caller an owning result.
+    const auto storage = symbol.constant->json
+        ? "nebula::rt::Result<" + ret_cpp + ", std::string>" : ret_cpp;
+    const auto accessor = "inline auto " + symbol.accessor() + "() -> const " + storage + "&";
+    declarations.line(accessor + ";");
+    out.line(accessor + " {");
+    out.indent++;
+    auto value = emit_expr(ctx, *symbol.constant->expression);
+    if (symbol.constant->json) value = "nebula::rt::ok_result(" + value + ")";
+    out.line("static const auto value = " + value + ";");
+    out.line("return value;");
+    out.indent--;
+    out.line("}");
+  }
   // Single-translation-unit drivers need no out-of-line copies of unused helpers.
   const bool driver = opt.main_mode == MainMode::RunTests || opt.main_mode == MainMode::RunBench;
   const bool internal = driver && !has_annotation(fn.annotations, "export");
@@ -2011,9 +1996,8 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
   out.line(sig + " {");
   out.indent++;
 
-  if (const_json_return != nullptr) {
-    out.line("static const auto __nebula_cached = " + emit_expr(ctx, *const_json_return->value) + ";");
-    out.line("return __nebula_cached;");
+  if (symbol.constant) {
+    out.line("return " + symbol.read_constant() + ";");
   } else if (fn.body.has_value()) {
     emit_block(out, ctx, *fn.body);
   }
@@ -2224,7 +2208,9 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   FunctionSymbolMap function_symbols;
   function_symbols.reserve(ordered.size());
   for (const auto* fn : ordered) {
-    function_symbols.insert({nebula::nir::function_identity(*fn), emitted_cpp_function_name(*fn)});
+    function_symbols.emplace(nebula::nir::function_identity(*fn),
+                             detail::FunctionSymbol{emitted_cpp_function_name(*fn),
+                                                    detail::constant_return(*fn)});
   }
   {
     Cpp definitions;

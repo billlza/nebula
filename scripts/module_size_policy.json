@@ -118,7 +118,7 @@
     },
     {
       "path": "codegen/cpp_backend.cpp",
-      "maximum_logical_lines": 2311
+      "maximum_logical_lines": 2297
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",

@@ -1,0 +1,71 @@
+module main
+import std::bytes
+import std::json
+import std::result
+
+fn message() -> Json {
+  return object2("id", int_value(42), "user", string_value("nebula"))
+}
+
+fn marker() -> Bytes {
+  return from_string("0123456789abcdef0123456789abcdef")
+}
+
+fn call_json(load: Fn() -> Json) -> Json { return load() }
+fn call_bytes(load: Fn() -> Bytes) -> Bytes { return load() }
+
+fn touch(ref s: String) -> Bytes {
+  s = "after"
+  return from_string("!")
+}
+
+fn mutate_bytes(ref value: Bytes) -> Void {
+  value = from_string("new")
+}
+
+fn mutate_json(ref value: Json) -> Void {
+  value = object1("id", int_value(7))
+}
+
+fn side_effect() -> Bytes {
+  print("effect")
+  return from_string("side")
+}
+
+fn check() -> Result<Bool, String> {
+  let prefix = "☀"
+  let first = concat(from_string(prefix), concat(marker(), marker()))
+  let second = concat(call_bytes(marker), side_effect())
+  if to_string(first) != "☀0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" {
+    return Err("prefix or repeated literal changed")
+  }
+  if to_string(second) != "0123456789abcdef0123456789abcdefside" { return Err("callback changed") }
+  let value = "before"
+  let observed = concat(from_string(value), touch(value))
+  if to_string(observed) != "before!" || value != "after" { return Err("read was reordered") }
+
+  let owned = marker()
+  mutate_bytes(owned)
+  if len(owned) != 3 || len(marker()) != 32 { return Err("mutated byte cache") }
+  let doc = call_json(message)
+  if get_int(doc, "id")? != 42 { return Err("wrong callback result") }
+  let serialized = stringify(message())
+  let a = parse(serialized)?
+  if get_string(a, "user")? != "nebula" { return Err("missing cached field") }
+  mutate_json(a)
+  if get_int(a, "id")? != 7 { return Err("result did not own its value") }
+  let b = parse(serialized)?
+  if get_int(b, "id")? != 42 { return Err("changed cached parse") }
+  let c = parse(stringify(message()))?
+  return Ok(get_int(c, "id")? == 42)
+}
+
+fn main() -> Int {
+  match check() {
+    Ok(valid) => {
+      if valid { print("constant-returns-ok") return 0 }
+      return 1
+    }
+    Err(msg) => { print(msg) return 2 }
+  }
+}
