@@ -170,6 +170,13 @@ if(WIN32)
   target_link_libraries(nebula-runtime-http-tests PRIVATE ws2_32)
 endif()
 
+add_executable(nebula-ui-patch-reference-tests tests/cpp/ui_patch_reference_test.cpp)
+target_include_directories(nebula-ui-patch-reference-tests PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/app_platform/reference/cpp/common"
+)
+nebula_enable_project_warnings(nebula-ui-patch-reference-tests)
+add_test(NAME nebula-ui-patch-reference-tests COMMAND nebula-ui-patch-reference-tests)
+
 add_executable(nebula-crypto-storage-tests tests/cpp/crypto_storage_test.cpp)
 target_include_directories(nebula-crypto-storage-tests PRIVATE
   ${NEBULA_GENERATED_INCLUDE_DIR}

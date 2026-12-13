@@ -34,7 +34,7 @@
     },
     {
       "path": "benchmarks/app_platform/reference/cpp/common/ui_model.hpp",
-      "maximum_logical_lines": 760
+      "maximum_logical_lines": 748
     },
     {
       "path": "boot/protocol_abi_contract.cpp",

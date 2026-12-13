@@ -51,6 +51,80 @@ fn check_model(before: FastPreviewTree, after: FastPreviewTree, kind: String, nu
   return "model-ok"
 }
 
+// The field order and inputs match tests/cpp/ui_patch_reference_test.cpp.
+fn has_change(mask: Int, bit: Int) -> Bool {
+  return (mask / bit) % 2 == 1
+}
+
+fn changed_slot(before: TypedActionSlot, bits: Int, id: String, label: String) -> TypedActionSlot {
+  let slot = before
+  if has_change(bits, 1) { slot.action_id = id }
+  if has_change(bits, 2) { slot.action_code = slot.action_code + 10 }
+  if has_change(bits, 4) { slot.role = "other" }
+  if has_change(bits, 8) { slot.accessibility_label = label }
+  return slot
+}
+
+fn changed_model(original: TypedUiViewModel, mask: Int) -> TypedUiViewModel {
+  let model = original
+  if has_change(mask, 1) { model.title = "Ops!" }
+  if has_change(mask, 2) { model.text = "" }
+  if has_change(mask, 4) { model.editable_value = "" }
+  if has_change(mask, 8) { model.spacing = 13 }
+  model.primary_action = changed_slot(original.primary_action, mask / 16, "filter2", "Find!")
+  model.secondary_action = changed_slot(original.secondary_action, mask / 256, "update2", "Refresh!")
+  return model
+}
+
+fn changed_tree(tree: FastPreviewTree, mask: Int) -> FastPreviewTree {
+  let fast = tree
+  if has_change(mask, 1) { fast.title = "Ops!" }
+  if has_change(mask, 2) { fast.text = "" }
+  if has_change(mask, 4) { fast.input_value = "new" }
+  if has_change(mask, 8) { fast.spacing = 13 }
+  if has_change(mask, 16) { fast.input_action = "filter2" }
+  if has_change(mask, 32) { fast.input_accessibility_label = "Find!" }
+  if has_change(mask, 64) { fast.button_text = "Refresh!" }
+  if has_change(mask, 128) { fast.button_action = "update2" }
+  return fast
+}
+
+fn check_subset(tree: FastPreviewTree, mask: Int, kind: Int, code: Int, op: String, prop: Int) -> String {
+  let original = typed_view_model_from_fast(tree)
+  let model = changed_model(original, mask)
+  let plan = typed_patch_plan(original, model)
+  if typed_patch_kind_code(original, model) != kind || typed_patch_code(original, model) != code ||
+     plan.kind_code != kind || plan.prop_code != prop || plan.node_code != prop || plan.value != "" {
+    return "wrong typed patch"
+  }
+  if mask < 256 {
+    return check_model(tree, changed_tree(tree, mask), op, kind, code)
+  }
+  return "model-ok"
+}
+
+fn verify_subset(tree: FastPreviewTree, mask: Int) -> String {
+  if mask == 0 { return check_subset(tree, mask, 0, 0, "noop", 0) }
+  if mask == 4 { return check_subset(tree, mask, 1, 111, "props", 1) }
+  return check_subset(tree, mask, 2, 200, "replace-root", 0)
+}
+
+fn check_subsets() -> Int {
+  let tree = FastPreviewTree("Ops", "Title", "targets", "filter", "Find", "Refresh", "update", 12)
+  let mask = 0
+  while mask < 4096 {
+    let reply = verify_subset(tree, mask)
+    if reply != "model-ok" {
+      print(reply)
+      print(stringify(int_value(mask)))
+      return 1
+    }
+    mask = mask + 1
+  }
+  print("checked 4096 typed and 256 fast patch combinations")
+  return 0
+}
+
 fn check_trees() -> Void {
 """
 
@@ -189,7 +263,7 @@ ui = { path = "../ui" }
                 text += "  check_other_models(original)\n}\nfn check_other_models(original: FastPreviewTree) -> Void {\n"
             text += f'  print(check_model(original, FastPreviewTree({", ".join(map(encode, values))}), "{kind}", {number}, {code}))\n'
             models.append((change, mix))
-    text += "}\nfn main() -> Int {\n  check_trees()\n  check_models()\n  return 0\n}\n"
+    text += "}\nfn main() -> Int {\n  check_trees()\n  check_models()\n  return check_subsets()\n}\n"
     (app / "src/main.nb").write_text(text, encoding="utf-8")
     for cmd in ("update", "check", "build"):
         extra = ["--out-dir", str(root / "out")] if cmd == "build" else []
@@ -213,8 +287,10 @@ ui = { path = "../ui" }
         timeout=30,
     )
     lines = result.stdout.splitlines()
-    if len(lines) != len(trees) + len(models) or result.stderr:
+    if len(lines) != len(trees) + len(models) + 1 or result.stderr:
         raise AssertionError(f"unexpected program output {result!r}")
+    if lines.pop() != "checked 4096 typed and 256 fast patch combinations":
+        raise AssertionError("UI patch subset checks did not complete")
     failures = []
     for index, (before, after, expected) in enumerate(trees):
         line = lines[index]

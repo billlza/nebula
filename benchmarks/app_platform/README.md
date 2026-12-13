@@ -36,7 +36,10 @@ the fixed workloads and reference stacks that future APP-platform maturity claim
 - `ui_hit_test_dispatch`
   - layout hit-test to stable action id resolution
 - `ui_patch_apply`
-  - preview `ui.patch.v1` generation for small state changes
+  - classify a typed model change before materializing a JSON patch. Only the first
+    input value may change in a property patch. Both implementations require a full
+    replacement when another field changes, including simultaneous edits. Results
+    from the earlier C++ input-first shortcut are a separate baseline.
 - `ui_gpu_submit_smoke`
   - null GPU submit smoke over render-list command metadata
 

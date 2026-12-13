@@ -3,6 +3,7 @@
 #include "bench.hpp"
 
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -42,12 +43,6 @@ struct RenderCommand {
   Rect rect;
   std::string text;
   std::string action;
-};
-
-struct InputLookup {
-  bool found = false;
-  std::string node_id;
-  std::string value;
 };
 
 struct FastPreviewTree {
@@ -97,6 +92,8 @@ struct TypedActionSlot {
   int action_code = 0;
   std::string role;
   std::string accessibility_label;
+
+  bool operator==(const TypedActionSlot&) const = default;
 };
 
 struct TypedUiViewModel {
@@ -180,11 +177,11 @@ inline Node dashboard_tree() {
   return make_node("Window", {Prop{"title", "Local Ops", true}}, {std::move(column)});
 }
 
-inline const std::string& prop_value(const Node& node, const std::string& name) {
+inline const std::string& prop_value(const Node& node, std::string_view name) {
   for (const auto& prop : node.props) {
     if (prop.name == name) return prop.value;
   }
-  fail("missing UI prop: " + name);
+  fail("missing UI prop: " + std::string(name));
 }
 
 inline const std::string& dashboard_button_action(const Node& root) {
@@ -541,57 +538,35 @@ inline int typed_hit_test_action_code(const TypedUiLayout& layout, int x, int y)
   return 0;
 }
 
-inline FastPatch fast_patch(const FastPreviewTree& old_tree, const FastPreviewTree& new_tree) {
-  if (old_tree.input_value != new_tree.input_value) {
-    return FastPatch{"props", "0.0.1", "value", new_tree.input_value};
+inline int typed_patch_kind_code(const TypedUiViewModel& old_model, const TypedUiViewModel& new_model) {
+  if (old_model.title != new_model.title || old_model.text != new_model.text ||
+      old_model.spacing != new_model.spacing || old_model.primary_action != new_model.primary_action ||
+      old_model.secondary_action != new_model.secondary_action) {
+    return 2;
   }
+  return old_model.editable_value != new_model.editable_value ? 1 : 0;
+}
+
+inline int fast_patch_kind_code(const FastPreviewTree& old_tree, const FastPreviewTree& new_tree) {
   if (old_tree.title != new_tree.title || old_tree.text != new_tree.text ||
-      old_tree.input_action != new_tree.input_action ||
+      old_tree.spacing != new_tree.spacing || old_tree.input_action != new_tree.input_action ||
       old_tree.input_accessibility_label != new_tree.input_accessibility_label ||
-      old_tree.button_text != new_tree.button_text || old_tree.button_action != new_tree.button_action) {
-    return FastPatch{"replace-root", "0", "", ""};
-  }
-  return FastPatch{"noop", "", "", ""};
+      old_tree.button_text != new_tree.button_text || old_tree.button_action != new_tree.button_action)
+    return 2;
+  return old_tree.input_value != new_tree.input_value ? 1 : 0;
 }
 
 inline FastPatchPlan fast_patch_plan(const FastPreviewTree& old_tree, const FastPreviewTree& new_tree) {
-  const TypedUiViewModel old_model = typed_view_model_from_fast(old_tree);
-  const TypedUiViewModel new_model = typed_view_model_from_fast(new_tree);
-  if (old_model.editable_value != new_model.editable_value) {
-    return FastPatchPlan{1, 1, 1, new_model.editable_value};
-  }
-  if (old_model.title != new_model.title || old_model.text != new_model.text ||
-      old_model.spacing != new_model.spacing ||
-      old_model.primary_action.action_id != new_model.primary_action.action_id ||
-      old_model.primary_action.action_code != new_model.primary_action.action_code ||
-      old_model.primary_action.role != new_model.primary_action.role ||
-      old_model.primary_action.accessibility_label != new_model.primary_action.accessibility_label ||
-      old_model.secondary_action.action_id != new_model.secondary_action.action_id ||
-      old_model.secondary_action.action_code != new_model.secondary_action.action_code ||
-      old_model.secondary_action.role != new_model.secondary_action.role ||
-      old_model.secondary_action.accessibility_label != new_model.secondary_action.accessibility_label) {
-    return FastPatchPlan{2, 0, 0, ""};
-  }
-  return FastPatchPlan{0, 0, 0, ""};
+  const int kind = fast_patch_kind_code(old_tree, new_tree);
+  if (kind == 1) return FastPatchPlan{1, 1, 1, new_tree.input_value};
+  return FastPatchPlan{kind, 0, 0, ""};
 }
 
-inline int typed_patch_kind_code(const TypedUiViewModel& old_model, const TypedUiViewModel& new_model) {
-  if (old_model.editable_value != new_model.editable_value) {
-    return 1;
-  }
-  if (old_model.title != new_model.title || old_model.text != new_model.text ||
-      old_model.spacing != new_model.spacing ||
-      old_model.primary_action.action_id != new_model.primary_action.action_id ||
-      old_model.primary_action.action_code != new_model.primary_action.action_code ||
-      old_model.primary_action.role != new_model.primary_action.role ||
-      old_model.primary_action.accessibility_label != new_model.primary_action.accessibility_label ||
-      old_model.secondary_action.action_id != new_model.secondary_action.action_id ||
-      old_model.secondary_action.action_code != new_model.secondary_action.action_code ||
-      old_model.secondary_action.role != new_model.secondary_action.role ||
-      old_model.secondary_action.accessibility_label != new_model.secondary_action.accessibility_label) {
-    return 2;
-  }
-  return 0;
+inline FastPatch fast_patch(const FastPreviewTree& old_tree, const FastPreviewTree& new_tree) {
+  const int kind = fast_patch_kind_code(old_tree, new_tree);
+  if (kind == 1) return FastPatch{"props", "0.0.1", "value", new_tree.input_value};
+  if (kind == 2) return FastPatch{"replace-root", "0", "", ""};
+  return FastPatch{"noop", "", "", ""};
 }
 
 inline int patch_code_from_kind(int kind_code) {
@@ -609,7 +584,7 @@ inline int typed_patch_code(const TypedUiViewModel& old_model, const TypedUiView
 }
 
 inline int fast_patch_code(const FastPreviewTree& old_tree, const FastPreviewTree& new_tree) {
-  return typed_patch_code(typed_view_model_from_fast(old_tree), typed_view_model_from_fast(new_tree));
+  return patch_code_from_kind(fast_patch_kind_code(old_tree, new_tree));
 }
 
 inline int leaf_height(const std::string& component) {
@@ -751,23 +726,39 @@ inline std::string hit_test(const LayoutNode& node, int x, int y) {
   return "";
 }
 
-inline InputLookup first_input(const Node& node, const std::string& node_id) {
-  if (node.component == "Input") return InputLookup{true, node_id, prop_or(node.props, "value")};
-  for (std::size_t i = 0; i < node.children.size(); ++i) {
-    auto found = first_input(node.children[i], child_id(node_id, i));
-    if (found.found) return found;
+// A property patch is complete only when the first input's string value
+// is the sole difference. Visit the rest of the tree even after finding it.
+inline bool compare_patch_nodes(const Node& before, const Node& after, const std::string& id,
+                                bool& seen_input, std::string& patch) {
+  if (before.component != after.component || before.props.size() != after.props.size() ||
+      before.children.size() != after.children.size()) return false;
+  const bool first_input = !seen_input && before.component == "Input";
+  seen_input = seen_input || first_input;
+  bool seen_value = false;
+  for (std::size_t i = 0; i < before.props.size(); ++i) {
+    const auto& a = before.props[i];
+    const auto& b = after.props[i];
+    if (a.name != b.name || a.string_value != b.string_value) return false;
+    if (first_input && a.name == "value") {
+      if (seen_value) return false;
+      seen_value = true;
+    }
+    if (a.value == b.value) continue;
+    if (!first_input || a.name != "value" || !a.string_value) return false;
+    patch = "replace-prop:" + id + ":value=" + b.value;
   }
-  return InputLookup{};
+  for (std::size_t i = 0; i < before.children.size(); ++i) {
+    if (!compare_patch_nodes(before.children[i], after.children[i], child_id(id, i), seen_input, patch))
+      return false;
+  }
+  return true;
 }
 
 inline std::string patch_kind(const Node& old_tree, const Node& new_tree) {
-  const InputLookup old_input = first_input(old_tree, "0");
-  const InputLookup new_input = first_input(new_tree, "0");
-  if (old_input.found && new_input.found && old_input.node_id == new_input.node_id &&
-      old_input.value != new_input.value) {
-    return "replace-prop:" + new_input.node_id + ":value=" + new_input.value;
-  }
-  return stringify_dashboard(old_tree) == stringify_dashboard(new_tree) ? "noop" : "replace-root";
+  bool seen_input = false;
+  std::string patch = "noop";
+  if (!compare_patch_nodes(old_tree, new_tree, "0", seen_input, patch)) return "replace-root";
+  return patch;
 }
 
 inline std::uint64_t run_action_roundtrip() {
