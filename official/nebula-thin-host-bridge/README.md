@@ -26,6 +26,17 @@ Embedding note:
 - performance work must preserve fallback parsing and negative-path diagnostics; canonical fast
   paths are an implementation detail, not a narrower wire contract
 
+### Encoder ownership
+
+The six command, event and snapshot encoders consume their inputs synchronously and return
+new strings. They retain no views of a caller's strings or JSON storage. String fields pass
+through the JSON escaper. The unchecked payload helpers embed caller-serialized JSON verbatim.
+
+New compilers can use the read-only C++ overloads for the registered declarations in
+`host_bridge`. Each aggregate parameter must have a `@paramN_noescape` annotation and the
+result must have `@returns_fresh`. Older declarations and generated callers continue to use
+the by-value overloads. Both paths share the same encoder and wire format.
+
 Non-claims:
 
 - no GUI renderer

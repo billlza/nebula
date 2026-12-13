@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <iterator>
+#include <span>
 #include <string_view>
 #include <unordered_set>
 
@@ -15,19 +15,22 @@ namespace nebula::codegen::detail {
 // A noescape annotation alone says nothing about which C++ ABI a package
 // exports. Require the exact registered declaration and a read-only contract
 // on every aggregate input. Earlier packages retain their by-value calls.
-inline bool uses_readonly_crypto_bridge(const nir::Function& fn) {
+inline bool uses_readonly_package_bridge(const nir::Function& fn) {
+  using Kind = frontend::Ty::Kind;
   const auto& name = fn.qualified_name;
-  if (name.package_name != "nebula-crypto" || name.local_name != fn.name ||
-      !fn.type_params.empty() || fn.params.empty() || fn.annotations.empty()) {
+  const bool message = name.package_name == "nebula-thin-host-bridge";
+  if ((!message && name.package_name != "nebula-crypto") || name.local_name != fn.name ||
+      !fn.type_params.empty() || fn.params.empty() || fn.annotations.empty() ||
+      (message && fn.ret.kind != Kind::String)) {
     return false;
   }
 
   struct Signature {
     std::string_view module;
     std::string_view symbol;
-    std::array<std::string_view, 4> inputs;
+    std::array<std::string_view, 5> inputs;
   };
-  static constexpr Signature signatures[] = {
+  static constexpr Signature crypto[] = {
       {"hash", "__nebula_crypto_blake3", {"Bytes"}},
       {"hash", "__nebula_crypto_sha3_256", {"Bytes"}},
       {"hash", "__nebula_crypto_sha3_512", {"Bytes"}},
@@ -49,10 +52,20 @@ inline bool uses_readonly_crypto_bridge(const nir::Function& fn) {
       {"pqc.sign", "__nebula_crypto_ml_dsa_65_sign", {"MlDsa65SecretKey", "Bytes"}},
       {"pqc.sign", "__nebula_crypto_ml_dsa_65_verify", {"MlDsa65PublicKey", "Bytes", "MlDsa65Signature"}},
   };
-  const auto* signature = std::ranges::find_if(signatures, [&](const Signature& item) {
+  static constexpr Signature encoders[] = {
+      {"host_bridge", "__nebula_thin_host_encode_command_text", {"String", "String", "Int"}},
+      {"host_bridge", "__nebula_thin_host_encode_command_payload_text", {"String", "String", "String", "Int"}},
+      {"host_bridge", "__nebula_thin_host_encode_event_text", {"String", "Json", "Bool", "String", "Int"}},
+      {"host_bridge", "__nebula_thin_host_encode_event_payload_text", {"String", "String", "Bool", "String", "Int"}},
+      {"host_bridge", "__nebula_thin_host_encode_snapshot_text", {"String", "Json", "Int"}},
+      {"host_bridge", "__nebula_thin_host_encode_snapshot_payload_text", {"String", "String", "Int"}},
+  };
+  using Signatures = std::span<const Signature>;
+  const auto signatures = message ? Signatures{encoders} : Signatures{crypto};
+  const auto signature = std::ranges::find_if(signatures, [&](const Signature& item) {
     return name.module_name == item.module && fn.name == item.symbol;
   });
-  if (signature == std::end(signatures)) return false;
+  if (signature == signatures.end()) return false;
   const auto& inputs = signature->inputs;
   if (fn.params.size() > inputs.size() ||
       (fn.params.size() < inputs.size() && !inputs[fn.params.size()].empty())) {
@@ -60,14 +73,13 @@ inline bool uses_readonly_crypto_bridge(const nir::Function& fn) {
   }
 
   const auto contract = frontend::parse_external_escape_contract(fn.annotations, fn.params.size());
-  if (!contract.errors.empty()) return false;
-  using Kind = frontend::Ty::Kind;
+  if (!contract.errors.empty() || (message && !contract.returns_fresh)) return false;
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     const auto& param = fn.params[i];
     const auto expected = inputs[i];
     if (param.is_ref || expected.empty() || !param.ty.type_args.empty()) return false;
-    if (expected == "Int") {
-      if (param.ty.kind != Kind::Int) return false;
+    if (expected == "Int" || expected == "Bool") {
+      if (param.ty.kind != (expected == "Int" ? Kind::Int : Kind::Bool)) return false;
       continue;
     }
     if (contract.param_states[i] != frontend::ExternalEscapeState::NoEscape ||
@@ -78,8 +90,9 @@ inline bool uses_readonly_crypto_bridge(const nir::Function& fn) {
     }
     const auto& type = param.ty.qualified_name;
     if (param.ty.kind != Kind::Struct || !type || type->local_name != expected) return false;
-    if (expected == "Bytes") {
-      if (type->package_name != "std" || type->module_name != "bytes") return false;
+    if (expected == "Bytes" || expected == "Json") {
+      const auto module = expected == "Bytes" ? "bytes" : "json";
+      if (type->package_name != "std" || type->module_name != module) return false;
     } else if (type->package_name != name.package_name || type->module_name != name.module_name) {
       return false;
     }
@@ -89,7 +102,7 @@ inline bool uses_readonly_crypto_bridge(const nir::Function& fn) {
 
 inline bool extern_uses_hosted_const_ref_contract(const nir::Function& fn) {
   if (!fn.is_extern || fn.is_async) return false;
-  if (uses_readonly_crypto_bridge(fn)) return true;
+  if (uses_readonly_package_bridge(fn)) return true;
   // Only exact native-hosted preview surfaces that opt into the C++ const-ref ABI belong here.
   // Runtime std externs keep their by-value wrapper signatures unless their definitions move too.
   static const std::unordered_set<std::string_view> kConstRefExterns = {

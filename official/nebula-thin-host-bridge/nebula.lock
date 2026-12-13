@@ -1,6 +1,6 @@
 schema_version = 2
 root_package = "nebula-thin-host-bridge"
-root_manifest_hash = "be49c6a1d6d89b75"
+root_manifest_hash = "1c3a641357d453ef"
 toolchain_schema_version = 1
 cache_schema_version = 2
 
@@ -14,9 +14,10 @@ src_dir = "src"
 source_kind = "root"
 source_hint = ""
 resolved_rev = ""
-manifest_hash = "be49c6a1d6d89b75"
-source_fingerprint = "71dbd0d1ffa861bc"
-integrity_fingerprint = "4d7ed230deccc791"
+manifest_hash = "1c3a641357d453ef"
+source_fingerprint = "6ceb7ee0d13417de"
+integrity_fingerprint = "87b7e4fd948616fa"
 is_root = 1
 native_cxx_sources = ["native/bridge.cpp"]
+native_include_dirs = ["native/include"]
 dependencies = []

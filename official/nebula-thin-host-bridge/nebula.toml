@@ -8,3 +8,4 @@ src_dir = "src"
 
 [native]
 cxx_sources = ["native/bridge.cpp"]
+include_dirs = ["native/include"]

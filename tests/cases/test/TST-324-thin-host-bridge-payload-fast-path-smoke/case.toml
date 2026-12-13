@@ -108,7 +108,9 @@ subprocess.run([binary, "update", str(app)], check=True, capture_output=True, te
 check = subprocess.run([binary, "check", str(app)], capture_output=True, text=True, check=True)
 if "warning:" in check.stdout or "warning:" in check.stderr:
     raise SystemExit(f"bridge payload fast-path check emitted warnings:\\n{check.stdout}\\n{check.stderr}")
-run = subprocess.run([binary, "run", str(app), "--run-gate", "none"], capture_output=True, text=True, check=True)
+out = Path("work/generated")
+run = subprocess.run([binary, "run", str(app), "--run-gate", "none", "--out-dir", str(out)],
+                     capture_output=True, text=True, check=True)
 print(run.stdout, end="")
 print(run.stderr, end="")
 if "thin-host-bridge-payload-fast-path-ok" not in run.stdout:
@@ -132,6 +134,23 @@ expected = [
 ]
 if run.stdout.splitlines() != expected + ["thin-host-bridge-payload-fast-path-ok"]:
     raise SystemExit(f"unexpected thin-host wire output: {run.stdout!r}")
+
+# A successful link alone also accepts the compatibility overloads.
+cpp = (out / "main.cpp").read_text(encoding="utf-8")
+text, value, number = "const std::string&", "const nebula::rt::JsonValue&", "std::int64_t"
+for name, types in {
+    "command_text": [text, text, number],
+    "command_payload_text": [text, text, text, number],
+    "event_text": [text, value, "bool", text, number],
+    "event_payload_text": [text, text, "bool", text, number],
+    "snapshot_text": [text, value, number],
+    "snapshot_payload_text": [text, text, number],
+}.items():
+    prefix = "std::string __nebula_thin_host_encode_" + name + "("
+    signature, = [line for line in cpp.splitlines() if line.startswith(prefix) and line.endswith(");")]
+    arguments = signature[len(prefix):-2].split(", ")
+    if [arg.rsplit(" ", 1)[0] for arg in arguments] != types:
+        raise SystemExit(f"unexpected thin-host parameter types: {signature}")
 PY
 """
 expect_rc = 0

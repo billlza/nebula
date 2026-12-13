@@ -123,6 +123,45 @@ bool check_response_fields() {
   return !projected();
 }
 
+bool check_message_encoder_abi() {
+  Program program;
+  auto& fn = std::get<Function>(program.items.emplace_back().node);
+  fn.is_extern = true;
+  fn.name = "__nebula_thin_host_encode_event_text";
+  fn.qualified_name = {"nebula-thin-host-bridge", "host_bridge", fn.name};
+  fn.ret = Ty::String();
+  auto json = Ty::Struct("Json");
+  json.qualified_name = nebula::frontend::QualifiedName{"std", "json", "Json"};
+  fn.params = {{{}, 1, false, "kind", Ty::String()},
+               {{}, 2, false, "data", json},
+               {{}, 3, false, "terminal", Ty::Bool()},
+               {{}, 4, false, "id", Ty::String()},
+               {{}, 5, false, "revision", Ty::Int()}};
+  const auto emits = [&](bool borrowed) {
+    const std::string prefix = borrowed ? "const std::string& kind, const nebula::rt::JsonValue& data, "
+                                        : "std::string kind, nebula::rt::JsonValue data, ";
+    const std::string suffix = borrowed ? "bool terminal, const std::string& id, std::int64_t revision);"
+                                        : "bool terminal, std::string id, std::int64_t revision);";
+    return nebula::codegen::emit_cpp23(program, {}).find(fn.name + "(" + prefix + suffix) !=
+           std::string::npos;
+  };
+  if (!emits(false)) return false;
+  fn.annotations = {"param0_noescape", "param1_noescape", "param3_noescape"};
+  if (!emits(false)) return false;
+  fn.annotations.emplace_back("returns_fresh");
+  if (!emits(true)) return false;
+  fn.qualified_name.package_name = "application";
+  if (!emits(false)) return false;
+  fn.qualified_name.package_name = "nebula-thin-host-bridge";
+  fn.ret = Ty::Int();
+  if (!emits(false)) return false;
+  fn.ret = Ty::String();
+  fn.annotations.emplace_back("returns_param1");
+  if (!emits(false)) return false;
+  fn.annotations = {"returns_fresh", "param0_noescape", "param1_noescape"};
+  return emits(false);
+}
+
 bool check_hash_parameter_abi() {
   Program program;
   auto& fn = std::get<Function>(program.items.emplace_back().node);
@@ -202,6 +241,10 @@ int main() {
   }
   if (!check_crypto_parameter_abi()) {
     std::cerr << "unexpected multi-argument crypto parameter ABI\n";
+    return EXIT_FAILURE;
+  }
+  if (!check_message_encoder_abi()) {
+    std::cerr << "unexpected message encoder ABI\n";
     return EXIT_FAILURE;
   }
   if (!check_hash_parameter_abi()) {

@@ -147,11 +147,12 @@ src_dir = "src"
 source_kind = "path"
 source_hint = "../../official/nebula-thin-host-bridge"
 resolved_rev = ""
-manifest_hash = "be49c6a1d6d89b75"
-source_fingerprint = "71dbd0d1ffa861bc"
-integrity_fingerprint = "7dbd43cec6d65676"
+manifest_hash = "1c3a641357d453ef"
+source_fingerprint = "6ceb7ee0d13417de"
+integrity_fingerprint = "fce3802cf246e215"
 is_root = 0
 native_cxx_sources = ["native/bridge.cpp"]
+native_include_dirs = ["native/include"]
 dependencies = []
 
 [[package]]

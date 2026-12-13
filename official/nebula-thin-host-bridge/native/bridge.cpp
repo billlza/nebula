@@ -1,4 +1,5 @@
 #include "runtime/nebula_runtime.hpp"
+#include "nebula_thin_host_encoding.hpp"
 
 #include <array>
 #include <charconv>
@@ -11,18 +12,9 @@
 
 namespace {
 
-using nebula::rt::json_wire::encoded;
-using nebula::rt::json_wire::string_field;
-
-std::string encode_command(std::string_view kind, std::string_view correlation_id,
-                           std::int64_t state_revision, std::optional<std::string_view> payload) {
-  const auto revision = std::to_string(state_revision);
-  return nebula::rt::json_wire::encode({
-      encoded(R"({"schema":"thin-host-bridge.command.v1","kind":)"), string_field(kind),
-      encoded(R"(,"correlation_id":)"), string_field(correlation_id),
-      encoded(R"(,"state_revision":)"), encoded(revision),
-      encoded(payload ? R"(,"payload":)" : ""), encoded(payload.value_or("")), encoded("}")});
-}
+using nebula::thin_host::encode_command;
+using nebula::thin_host::encode_event;
+using nebula::thin_host::encode_snapshot;
 
 struct FieldSpan {
   std::size_t key_start = 0;
@@ -344,58 +336,67 @@ nebula::rt::JsonObjectField int_field(const FieldSpan& span, std::int64_t value)
 
 }  // namespace
 
-std::string __nebula_thin_host_encode_command_text(std::string kind,
-                                                   std::string correlation_id,
-                                                   std::int64_t state_revision) {
-  return encode_command(kind, correlation_id, state_revision, std::nullopt);
+// Original by-value ABI for existing generated programs and older compilers.
+std::string __nebula_thin_host_encode_command_text(std::string kind, std::string id, std::int64_t revision) {
+  return encode_command(kind, id, revision, std::nullopt);
 }
 
-std::string __nebula_thin_host_encode_command_payload_text(std::string kind,
-                                                           std::string payload_text,
-                                                           std::string correlation_id,
-                                                           std::int64_t state_revision) {
-  return encode_command(kind, correlation_id, state_revision, payload_text);
+std::string __nebula_thin_host_encode_command_payload_text(
+    std::string kind, std::string payload, std::string id, std::int64_t revision) {
+  return encode_command(kind, id, revision, payload);
 }
 
-std::string __nebula_thin_host_encode_event_payload_text(std::string kind,
-                                                         std::string payload_text,
-                                                         bool terminal,
-                                                         std::string correlation_id,
-                                                         std::int64_t state_revision) {
-  const auto revision = std::to_string(state_revision);
-  return nebula::rt::json_wire::encode({
-      encoded(R"({"schema":"thin-host-bridge.event.v1","kind":)"), string_field(kind),
-      encoded(R"(,"payload":)"), encoded(payload_text),
-      encoded(R"(,"terminal":)"), encoded(terminal ? "true" : "false"),
-      encoded(R"(,"correlation_id":)"), string_field(correlation_id),
-      encoded(R"(,"state_revision":)"), encoded(revision), encoded("}")});
+std::string __nebula_thin_host_encode_event_text(
+    std::string kind, nebula::rt::JsonValue payload, bool terminal, std::string id, std::int64_t revision) {
+  return encode_event(kind, payload.text, terminal, id, revision);
 }
 
-std::string __nebula_thin_host_encode_event_text(std::string kind,
-                                                 nebula::rt::JsonValue payload,
-                                                 bool terminal,
-                                                 std::string correlation_id,
-                                                 std::int64_t state_revision) {
-  return __nebula_thin_host_encode_event_payload_text(
-      std::move(kind), nebula::rt::json_stringify(std::move(payload)), terminal,
-      std::move(correlation_id), state_revision);
+std::string __nebula_thin_host_encode_event_payload_text(
+    std::string kind, std::string payload, bool terminal, std::string id, std::int64_t revision) {
+  return encode_event(kind, payload, terminal, id, revision);
 }
 
-std::string __nebula_thin_host_encode_snapshot_payload_text(std::string screen,
-                                                            std::string payload_text,
-                                                            std::int64_t state_revision) {
-  const auto revision = std::to_string(state_revision);
-  return nebula::rt::json_wire::encode({
-      encoded(R"({"schema":"thin-host-bridge.snapshot.v1","screen":)"), string_field(screen),
-      encoded(R"(,"payload":)"), encoded(payload_text),
-      encoded(R"(,"state_revision":)"), encoded(revision), encoded("}")});
+std::string __nebula_thin_host_encode_snapshot_text(
+    std::string screen, nebula::rt::JsonValue payload, std::int64_t revision) {
+  return encode_snapshot(screen, payload.text, revision);
 }
 
-std::string __nebula_thin_host_encode_snapshot_text(std::string screen,
-                                                    nebula::rt::JsonValue payload,
-                                                    std::int64_t state_revision) {
-  return __nebula_thin_host_encode_snapshot_payload_text(
-      std::move(screen), nebula::rt::json_stringify(std::move(payload)), state_revision);
+std::string __nebula_thin_host_encode_snapshot_payload_text(
+    std::string screen, std::string payload, std::int64_t revision) {
+  return encode_snapshot(screen, payload, revision);
+}
+
+// The compiler selects these overloads only for the registered read-only ABI.
+std::string __nebula_thin_host_encode_command_text(
+    const std::string& kind, const std::string& id, std::int64_t revision) {
+  return encode_command(kind, id, revision, std::nullopt);
+}
+
+std::string __nebula_thin_host_encode_command_payload_text(
+    const std::string& kind, const std::string& payload, const std::string& id, std::int64_t revision) {
+  return encode_command(kind, id, revision, payload);
+}
+
+std::string __nebula_thin_host_encode_event_text(
+    const std::string& kind, const nebula::rt::JsonValue& payload, bool terminal,
+    const std::string& id, std::int64_t revision) {
+  return encode_event(kind, payload.text, terminal, id, revision);
+}
+
+std::string __nebula_thin_host_encode_event_payload_text(
+    const std::string& kind, const std::string& payload, bool terminal,
+    const std::string& id, std::int64_t revision) {
+  return encode_event(kind, payload, terminal, id, revision);
+}
+
+std::string __nebula_thin_host_encode_snapshot_text(
+    const std::string& screen, const nebula::rt::JsonValue& payload, std::int64_t revision) {
+  return encode_snapshot(screen, payload.text, revision);
+}
+
+std::string __nebula_thin_host_encode_snapshot_payload_text(
+    const std::string& screen, const std::string& payload, std::int64_t revision) {
+  return encode_snapshot(screen, payload, revision);
 }
 
 nebula::rt::Result<nebula::rt::JsonValue, std::string>

@@ -29,22 +29,43 @@ struct ThinHostSnapshot {
   state_revision: Int
 }
 
+@returns_fresh
+@param0_noescape
+@param1_noescape
 extern fn __nebula_thin_host_encode_command_text(kind: String, correlation_id: String, state_revision: Int) -> String
+@returns_fresh
+@param0_noescape
+@param1_noescape
+@param2_noescape
 extern fn __nebula_thin_host_encode_command_payload_text(kind: String,
                                                          payload_text: String,
                                                          correlation_id: String,
                                                          state_revision: Int) -> String
+@returns_fresh
+@param0_noescape
+@param1_noescape
+@param3_noescape
 extern fn __nebula_thin_host_encode_event_text(kind: String,
                                                payload: Json,
                                                terminal: Bool,
                                                correlation_id: String,
                                                state_revision: Int) -> String
+@returns_fresh
+@param0_noescape
+@param1_noescape
 extern fn __nebula_thin_host_encode_snapshot_text(screen: String, payload: Json, state_revision: Int) -> String
+@returns_fresh
+@param0_noescape
+@param1_noescape
+@param3_noescape
 extern fn __nebula_thin_host_encode_event_payload_text(kind: String,
                                                        payload_text: String,
                                                        terminal: Bool,
                                                        correlation_id: String,
                                                        state_revision: Int) -> String
+@returns_fresh
+@param0_noescape
+@param1_noescape
 extern fn __nebula_thin_host_encode_snapshot_payload_text(screen: String,
                                                           payload_text: String,
                                                           state_revision: Int) -> String
