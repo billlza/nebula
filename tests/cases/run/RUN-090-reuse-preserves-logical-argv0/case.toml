@@ -5,6 +5,7 @@ suite = "run"
 kind = "shell"
 run = '''
 set -eu
+umask 077
 root="work/reuse-argv0"
 rm -rf "$root"
 mkdir -p "$root"

@@ -5,6 +5,7 @@ suite = "test"
 kind = "shell"
 run = '''
 set -eu
+umask 077
 rm -rf work/official-crypto-hmac
 mkdir -p work/official-crypto-hmac/app/src
 cp -R "$NEBULA_REPO_ROOT/official/nebula-crypto" work/official-crypto-hmac/pkg

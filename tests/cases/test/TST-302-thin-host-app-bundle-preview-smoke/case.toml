@@ -19,7 +19,8 @@ from thin_host_fixture import build_thin_host, copy_thin_host, run_thin_host
 
 app = copy_thin_host(repo, "thin_host_gui_host_shell")
 stage = Path("work/thin_host_gui_host_shell_bundle")
-(stage / "bin").mkdir(parents=True)
+stage.mkdir(mode=0o700)
+(stage / "bin").mkdir(mode=0o700)
 
 bundle_manifest_src = app / "deploy" / "bundle" / "manifest.preview.json"
 bundle_manifest = json.loads(bundle_manifest_src.read_text(encoding="utf-8"))

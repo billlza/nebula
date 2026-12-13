@@ -22,7 +22,7 @@ root = Path("work/media_player_jobs_outbox")
 entry = root / "thin-host-media-player"
 receipt_db = root / "receipts.db"
 jobs_db = Path("work/thin_host_media_player/jobs.db")
-root.mkdir(parents=True, exist_ok=True)
+root.mkdir(mode=0o700)
 
 build_thin_host(app, entry)
 

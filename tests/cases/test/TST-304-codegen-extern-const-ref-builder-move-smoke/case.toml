@@ -5,6 +5,7 @@ description = "C++ codegen emits allowlisted extern const-ref declarations and s
 [[steps]]
 kind = "shell"
 run = """
+umask 077
 python3 - <<'PY'
 from pathlib import Path
 

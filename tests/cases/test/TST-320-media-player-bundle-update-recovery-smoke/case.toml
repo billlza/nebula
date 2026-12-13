@@ -20,8 +20,9 @@ app = copy_thin_host(repo, "thin_host_media_player")
 root = Path("work/media_player_bundle_update")
 entry = root / "bin" / "thin-host-media-player"
 receipt_db = root / "state" / "receipts.db"
-entry.parent.mkdir(parents=True, exist_ok=True)
-receipt_db.parent.mkdir(parents=True, exist_ok=True)
+root.mkdir(mode=0o700)
+entry.parent.mkdir(mode=0o700)
+receipt_db.parent.mkdir(mode=0o700)
 
 bundle_path = app / "deploy" / "bundle" / "manifest.preview.json"
 bundle = json.loads(bundle_path.read_text(encoding="utf-8"))

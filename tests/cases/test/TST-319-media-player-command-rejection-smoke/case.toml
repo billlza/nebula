@@ -22,7 +22,7 @@ app = copy_thin_host(repo, "thin_host_media_player")
 root = Path("work/media_player_command_rejection")
 entry = root / "thin-host-media-player"
 receipt_db = root / "receipts.db"
-root.mkdir(parents=True, exist_ok=True)
+root.mkdir(mode=0o700)
 
 build_thin_host(app, entry)
 

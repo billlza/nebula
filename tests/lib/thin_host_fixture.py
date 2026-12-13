@@ -18,6 +18,10 @@ def copy_thin_host(
     root: Path = Path("work/host-src"),
 ) -> Path:
     app = Path("examples") / example
+    # copytree copies the leaf mode only. Its implicit parents would otherwise
+    # inherit the caller's mask and could be writable by the group.
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (root / app.parent).mkdir(mode=0o700, exist_ok=True)
     # Both the manifest and host.cpp resolve ../../official relative to app.
     shutil.copytree(repo / app, root / app)
     shutil.copytree(repo / "official", root / "official")
