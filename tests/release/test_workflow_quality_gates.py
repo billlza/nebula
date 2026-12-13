@@ -234,7 +234,7 @@ class WorkflowQualityGateTests(unittest.TestCase):
             "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
             "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
             "msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0",
-            "softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5",
+            "softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6",
         }
         used = set(re.findall(r"^\s*(?:- )?uses:\s*(.+)$", workflows, re.MULTILINE))
         self.assertEqual(used, expected)
