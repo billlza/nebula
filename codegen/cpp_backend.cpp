@@ -363,7 +363,7 @@ static std::string cpp_decl(const Ty& t, const std::string& name, bool is_ref = 
   return os.str();
 }
 
-static bool should_pass_param_by_const_ref(const Ty& t) {
+static bool is_string_or_aggregate(const Ty& t) {
   switch (t.kind) {
   case Ty::Kind::String:
   case Ty::Kind::Struct:
@@ -377,7 +377,7 @@ static std::string cpp_param_decl(const Function& fn, const Param& p, const deta
   if (uses.assigned(p.var)) {
     return cpp_decl(p.ty, p.name, false);
   }
-  if (!fn.is_async && should_pass_param_by_const_ref(p.ty)) {
+  if (!fn.is_async && is_string_or_aggregate(p.ty)) {
     return "const " + cpp_type(p.ty) + "& " + p.name;
   }
   return cpp_decl(p.ty, p.name, false);
@@ -385,14 +385,14 @@ static std::string cpp_param_decl(const Function& fn, const Param& p, const deta
 
 static std::string cpp_extern_param_decl(const Function& fn, const Param& p) {
   if (p.is_ref) return cpp_decl(p.ty, p.name, true);
-  if (detail::extern_uses_hosted_const_ref_contract(fn) && should_pass_param_by_const_ref(p.ty)) {
+  if (detail::extern_uses_hosted_const_ref_contract(fn) && is_string_or_aggregate(p.ty)) {
     return "const " + cpp_type(p.ty) + "& " + p.name;
   }
   return cpp_decl(p.ty, p.name, false);
 }
 
 static std::string ctor_field_init_expr(const Ty& t, const std::string& name) {
-  if (should_pass_param_by_const_ref(t)) {
+  if (is_string_or_aggregate(t)) {
     return "std::move(" + name + ")";
   }
   return name;
@@ -1238,15 +1238,6 @@ static void emit_block(Cpp& out, EmitCtx& ctx, const Block& b) {
   ctx.stringify_scope_stack.pop_back();
 }
 
-static bool ty_is_movable_value(const Ty& ty) {
-  switch (ty.kind) {
-  case Ty::Kind::String:
-  case Ty::Kind::Struct:
-  case Ty::Kind::Enum: return true;
-  default: return false;
-  }
-}
-
 static bool expr_is_synthetic_try_payload(const Expr& expr) {
   const auto* payload = std::get_if<Expr::EnumPayload>(&expr.node);
   if (payload == nullptr) return false;
@@ -1257,7 +1248,7 @@ static bool expr_is_synthetic_try_payload(const Expr& expr) {
 static const Expr::VarRef* expr_last_use_movable_local_ref(const EmitCtx& ctx, const Expr& expr) {
   const auto* var = std::get_if<Expr::VarRef>(&expr.node);
   if (var == nullptr || var->var == 0) return nullptr;
-  if (!ty_is_movable_value(expr.ty)) return nullptr;
+  if (!is_string_or_aggregate(expr.ty)) return nullptr;
   if (!ctx.uses.can_move(var->var, ctx.current_block, ctx.current_stmt)) return nullptr;
   if (member_access_uses_arrow(ctx, var->var)) return nullptr;
   return var;
@@ -1282,16 +1273,13 @@ static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e) {
 static bool should_bind_let_by_const_ref(const EmitCtx& ctx, const Stmt::Let& st) {
   if (is_synthetic_try_name(st.name) || expr_is_synthetic_try_payload(*st.value)) return false;
   if (ctx.uses.assigned(st.var)) return false;
-  if (std::holds_alternative<Expr::VarRef>(st.value->node) ||
-      std::holds_alternative<Expr::FieldRef>(st.value->node)) {
-    return false;
+  if (const auto* input = std::get_if<Expr::VarRef>(&st.value->node)) {
+    return ctx.uses.stable_input(input->var) &&
+           (st.ty.kind == Ty::Kind::String || matches_std_type(st.ty, "bytes", "Bytes") ||
+            matches_std_type(st.ty, "json", "Json"));
   }
-  switch (st.ty.kind) {
-  case Ty::Kind::String:
-  case Ty::Kind::Struct:
-  case Ty::Kind::Enum: return true;
-  default: return false;
-  }
+  if (std::holds_alternative<Expr::FieldRef>(st.value->node)) return false;
+  return is_string_or_aggregate(st.ty);
 }
 
 static std::optional<std::string> emit_json_array_builder_self_push(const EmitCtx& ctx,

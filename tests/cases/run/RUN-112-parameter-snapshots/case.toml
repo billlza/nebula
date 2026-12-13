@@ -1,0 +1,6 @@
+id = "RUN-112-parameter-snapshots"
+suite = "run"
+command = "run"
+source = "fixtures/parameter_snapshots.nb"
+expect_rc = 0
+expect_stdout_contains = ["parameter-snapshots-ok"]

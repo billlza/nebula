@@ -1,0 +1,71 @@
+module main
+import std::bytes
+import std::json
+import std::result
+
+struct Label {
+  text: String
+}
+
+fn replace(ref s: String) -> Bytes {
+  s = "updated"
+  return from_string("!")
+}
+
+fn from_parameter(s: String, block: Bytes, doc: Json) -> Result<Bool, String> {
+  let text = s
+  let part = block
+  let value = doc
+  let combined = concat(part, concat(from_string(text), concat(block, from_string(s))))
+  if to_string(combined) != "prefix:sampleprefix:sample" { return Ok(false) }
+  if get_int(value, "id")? != 72 { return Ok(false) }
+  let record = Label(text)
+  return Ok(record.text == s && to_string(part) == "prefix:")
+}
+
+fn changed_parameter(s: String) -> Bool {
+  let snapshot = s
+  let combined = concat(from_string(s), replace(s))
+  return snapshot == "sample" && to_string(combined) == "sample!" && s == "updated"
+}
+
+fn changed_snapshot(s: String) -> Bool {
+  let copy = s
+  let used = replace(copy)
+  return s == "sample" && copy == "updated" && len(used) == 1
+}
+
+fn changed_reference(ref s: String) -> String {
+  let snapshot = s
+  s = "after"
+  return snapshot
+}
+
+fn changed_values(block: Bytes, doc: Json) -> Result<Bool, String> {
+  let original_block = block
+  let original_doc = doc
+  block = from_string("new")
+  doc = object1("id", int_value(73))
+  let before = get_int(original_doc, "id")?
+  let after = get_int(doc, "id")?
+  return Ok(to_string(original_block) == "prefix:" && len(block) == 3 && before == 72 && after == 73)
+}
+
+fn main() -> Int {
+  let s = "sample"
+  let data = from_string("prefix:")
+  let object = object1("id", int_value(72))
+  match from_parameter(s, data, object) {
+    Ok(valid) => { if !valid { return 1 } }
+    Err(msg) => { print(msg) return 2 }
+  }
+  if !changed_parameter(s) || !changed_snapshot(s) { return 3 }
+  match changed_values(data, object) {
+    Ok(valid) => { if !valid { return 4 } }
+    Err(msg) => { print(msg) return 5 }
+  }
+  let saved = changed_reference(s)
+  if saved != "sample" || s != "after" { return 6 }
+  print("parameter-snapshots-ok")
+  return 0
+}

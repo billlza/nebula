@@ -11,8 +11,8 @@
 
 namespace nebula::codegen::detail {
 
-// Keep effectful operands in source order. Only a local that is never
-// reassigned or passed by reference can be read after the other operands.
+// Keep effectful operands in source order. Only immutable locals and stable
+// value parameters can be read after the other operands.
 template <typename Emit>
 std::string emit_bytes_concat_chain(const nir::Expr& expr, const LocalUses& uses,
                                     const FunctionSymbolMap& symbols, std::uint64_t& counter,
@@ -40,7 +40,7 @@ std::string emit_bytes_concat_chain(const nir::Expr& expr, const LocalUses& uses
           continue;
         }
         if (const auto* var = std::get_if<Expr::VarRef>(&nested->args.front()->node);
-            var && uses.immutable_local(var->var)) {
+            var && uses.stable_operand(var->var)) {
           flush_literal();
           append(var->name);
           continue;
@@ -54,7 +54,7 @@ std::string emit_bytes_concat_chain(const nir::Expr& expr, const LocalUses& uses
     }
     flush_literal();
     if (const auto* var = std::get_if<Expr::VarRef>(&part->node);
-        var && uses.immutable_local(var->var)) {
+        var && uses.stable_operand(var->var)) {
       append(var->name + ".data");
     } else {
       const auto name = "__nebula_bytes_part_" + std::to_string(counter++);

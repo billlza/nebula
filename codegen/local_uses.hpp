@@ -2,6 +2,7 @@
 
 #include "nir/runtime_ops.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <type_traits>
 #include <unordered_map>
@@ -71,6 +72,14 @@ public:
     if (!fn.body) return;
     uses_.reserve(fn.body->stmts.size() + fn.params.size());
     collect(*fn.body);
+
+    // A synchronous input outlives all of its local bindings. Keep snapshots
+    // across suspension, explicit mutable inputs and any write or ref use.
+    if (fn.is_async || std::ranges::any_of(fn.params, &nir::Param::is_ref)) return;
+    for (const auto& param : fn.params) {
+      const auto it = uses_.find(param.var);
+      if (it != uses_.end() && !it->second.assigned) it->second.stable_input = true;
+    }
   }
 
   bool assigned(nir::VarId id) const {
@@ -78,9 +87,15 @@ public:
     return it != uses_.end() && it->second.assigned;
   }
 
-  bool immutable_local(nir::VarId id) const {
+  bool stable_input(nir::VarId id) const {
     const auto it = uses_.find(id);
-    return it != uses_.end() && it->second.declared_in && !it->second.assigned;
+    return it != uses_.end() && it->second.stable_input;
+  }
+
+  bool stable_operand(nir::VarId id) const {
+    const auto it = uses_.find(id);
+    return it != uses_.end() && !it->second.assigned &&
+           (it->second.declared_in || it->second.stable_input);
   }
 
   bool parse_only(nir::VarId id) const {
@@ -105,6 +120,7 @@ private:
     bool multiple_reads = false;
     bool assigned = false;
     bool needs_value = false;
+    bool stable_input = false;
   };
   std::unordered_map<nir::VarId, Use> uses_;
 
