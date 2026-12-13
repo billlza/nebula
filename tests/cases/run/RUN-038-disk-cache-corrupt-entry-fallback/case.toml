@@ -22,3 +22,11 @@ expect_stdout_contains = [
   "NBL-CLI-CACHE-READ",
   "\"disk_misses\":1"
 ]
+
+[[steps]]
+kind = "nebula"
+command = "run"
+args = ["--preflight", "off", "--run-gate", "none", "--profile", "fast", "--disk-cache", "on", "--disk-cache-dir", "work/dcache_corrupt", "--cache-report", "on", "--cache-report-format", "json", "-o", "artifacts/dcache_corrupt.out"]
+expect_rc = 0
+expect_stdout_contains = ['"disk_hits":1', '"disk_misses":0']
+forbid_stdout_contains = ["NBL-CLI-CACHE-READ", "NBL-CLI-CACHE-WRITE"]

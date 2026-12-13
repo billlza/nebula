@@ -1360,11 +1360,8 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
   popt.target = opt.target;
   popt.include_lint = should_include_lint_in_build_stage(opt);
   popt.allow_cross_stage_reuse = (opt.cross_stage_reuse == CrossStageReuseMode::Safe);
-  popt.disk_cache_enabled = (opt.disk_cache == DiskCacheMode::On);
-  popt.disk_cache_ttl_sec = opt.disk_cache_ttl_sec;
-  popt.disk_cache_max_entries = opt.disk_cache_max_entries;
-  popt.disk_cache_dir = opt.disk_cache_dir;
-  popt.disk_cache_prune = opt.disk_cache_prune;
+  if (opt.disk_cache == DiskCacheMode::On)
+    popt.enable_disk_cache(opt, hosted_toolchain->nebula_executable().sha256);
   popt.budget_ms = opt.diag_budget_ms;
   popt.source_path = effective_file.string();
   popt.cache_key_source = loaded.cache_key_source;

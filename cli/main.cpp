@@ -2848,14 +2848,16 @@ static std::string source_identity_seed(std::string_view path, std::string_view 
   std::ostringstream os;
   os << "path=" << path << "\n";
   os << text;
-  return os.str();
+  return std::move(os).str();
 }
 
 static std::string compile_pipeline_cache_key(const std::string &src,
                                               const CompilePipelineOptions &opt) {
   std::ostringstream os;
-  os << "compiler_schema=" << kCompilePipelineCompilerSchemaVersion
-     << "|cache_schema=" << kCompilePipelineCacheSchemaVersion << "|h=" << hash_source(src)
+  os << "compiler_schema=" << kCompilePipelineCompilerSchemaVersion;
+  if (opt.disk_cache_compiler_sha256)
+    os << "|compiler_sha256=" << *opt.disk_cache_compiler_sha256;
+  os << "|cache_schema=" << kCompilePipelineCacheSchemaVersion << "|h=" << hash_source(src)
      << "|path_h=" << hash_source(opt.source_path) << "|mode=" << static_cast<int>(opt.mode)
      << "|profile=" << static_cast<int>(opt.profile)
      << "|tier=" << static_cast<int>(opt.analysis_tier) << "|strict=" << (opt.strict_region ? 1 : 0)
@@ -2864,7 +2866,7 @@ static std::string compile_pipeline_cache_key(const std::string &src,
      << "|runtime_profile=" << static_cast<int>(opt.runtime_profile)
      << "|target_h=" << hash_source(opt.target) << "|panic=" << static_cast<int>(opt.panic_policy)
      << "|budget=" << opt.budget_ms;
-  return os.str();
+  return std::move(os).str();
 }
 
 static std::string
@@ -2882,15 +2884,7 @@ compile_pipeline_cache_key(const std::vector<nebula::frontend::SourceFile> &sour
     }
     joined << source.text << "\n---\n";
   }
-  return compile_pipeline_cache_key(joined.str(), opt);
-}
-
-static std::string
-compile_pipeline_cache_key_with_stage(const std::vector<nebula::frontend::SourceFile> &sources,
-                                      const CompilePipelineOptions &opt) {
-  std::ostringstream os;
-  os << compile_pipeline_cache_key(sources, opt) << "|stage=" << static_cast<int>(opt.stage);
-  return os.str();
+  return compile_pipeline_cache_key(std::move(joined).str(), opt);
 }
 
 struct CompilePipelineCacheCounters {
@@ -3332,7 +3326,7 @@ static void refresh_disk_cache_entry_count(const CompilePipelineOptions &opt) {
 }
 
 static void prune_disk_cache_entries(const CompilePipelineOptions &opt, bool include_ttl_expired) {
-  if (!opt.disk_cache_enabled)
+  if (!opt.disk_cache_compiler_sha256)
     return;
   if (!ensure_disk_cache_dirs(opt))
     return;
@@ -3410,23 +3404,15 @@ static std::uint8_t stage_bit(nebula::frontend::DiagnosticStage stage) {
 
 static std::string stage_key_from_blind(const std::string &blind_key,
                                         nebula::frontend::DiagnosticStage stage) {
-  std::ostringstream os;
-  os << blind_key << "|stage=" << static_cast<int>(stage);
-  return os.str();
+  return blind_key + "|stage=" + std::to_string(static_cast<int>(stage));
 }
 
 static void retag_reused_diagnostics_for_stage(CompilePipelineResult &result,
                                                nebula::frontend::DiagnosticStage stage) {
-  std::vector<nebula::frontend::Diagnostic> rewritten;
-  rewritten.reserve(result.diags.size());
-  for (auto d : result.diags) {
-    if (stage != nebula::frontend::DiagnosticStage::Preflight && d.code == "NBL-PR001") {
-      continue;
-    }
-    d.stage = stage;
-    rewritten.push_back(std::move(d));
-  }
-  result.diags = std::move(rewritten);
+  if (stage != nebula::frontend::DiagnosticStage::Preflight)
+    std::erase_if(result.diags, [](const auto &diag) { return diag.code == "NBL-PR001"; });
+  for (auto &diag : result.diags)
+    diag.stage = stage;
 }
 
 CompilePipelineCacheStats get_compile_pipeline_cache_stats() {
@@ -3539,7 +3525,7 @@ CompilePipelineResult run_compile_pipeline(const std::string &src,
 CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::SourceFile> &sources,
                                            const CompilePipelineOptions &opt) {
   const std::string blind_key = compile_pipeline_cache_key(sources, opt);
-  const std::string key = compile_pipeline_cache_key_with_stage(sources, opt);
+  const std::string key = stage_key_from_blind(blind_key, opt.stage);
   auto it = g_pipeline_cache.find(key);
   if (it != g_pipeline_cache.end()) {
     ++g_pipeline_cache_counters.hits;
@@ -3554,6 +3540,16 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
     }
   }
 
+  auto remember = [&](const CompilePipelineResult &result) {
+    if (g_pipeline_cache.size() >= 256) {
+      g_pipeline_cache.clear();
+      g_pipeline_cache_cross_stage_index.clear();
+      ++g_pipeline_cache_counters.evictions;
+    }
+    g_pipeline_cache.insert_or_assign(key, result);
+    g_pipeline_cache_cross_stage_index[blind_key] |= stage_bit(opt.stage);
+  };
+
   std::vector<nebula::frontend::Diagnostic> disk_cache_notes;
   auto add_disk_cache_note = [&](std::string code, std::string message, std::string cause) {
     disk_cache_notes.push_back(
@@ -3562,7 +3558,17 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
                     "analysis cache fell back to local pipeline execution"));
   };
 
-  if (opt.disk_cache_enabled) {
+  // Cache I/O notes describe this attempt only. Never persist them as
+  // diagnostics of the user's source, including on cross-stage hits.
+  auto report_cache_notes = [&](CompilePipelineResult &out) {
+    if (disk_cache_notes.empty())
+      return;
+    append_diags(out.diags, disk_cache_notes, opt.stage);
+    sort_diagnostics_stable(out.diags);
+    summarize_diag_levels(out);
+  };
+
+  if (opt.disk_cache_compiler_sha256) {
     if (opt.disk_cache_prune) {
       std::error_code canon_ec;
       const fs::path canon = fs::weakly_canonical(opt.disk_cache_dir, canon_ec);
@@ -3622,13 +3628,7 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
               fs::last_write_time(path, fs::file_time_type::clock::now(), touch_ec);
               refresh_disk_cache_entry_count(opt);
 
-              if (g_pipeline_cache.size() >= 256) {
-                g_pipeline_cache.clear();
-                g_pipeline_cache_cross_stage_index.clear();
-                ++g_pipeline_cache_counters.evictions;
-              }
-              g_pipeline_cache.insert_or_assign(key, from_disk);
-              g_pipeline_cache_cross_stage_index[blind_key] |= stage_bit(opt.stage);
+              remember(from_disk);
               return from_disk;
             }
           } else {
@@ -3701,13 +3701,8 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
 
       retag_reused_diagnostics_for_stage(reused, opt.stage);
       summarize_diag_levels(reused);
-      if (g_pipeline_cache.size() >= 256) {
-        g_pipeline_cache.clear();
-        g_pipeline_cache_cross_stage_index.clear();
-        ++g_pipeline_cache_counters.evictions;
-      }
-      g_pipeline_cache.insert_or_assign(key, reused);
-      g_pipeline_cache_cross_stage_index[blind_key] |= stage_bit(opt.stage);
+      remember(reused);
+      report_cache_notes(reused);
       return reused;
     };
 
@@ -3725,13 +3720,9 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
   }
 
   auto finalize_and_store = [&](CompilePipelineResult &out) {
-    if (!disk_cache_notes.empty()) {
-      append_diags(out.diags, disk_cache_notes, opt.stage);
-      summarize_diag_levels(out);
-    }
     sort_diagnostics_stable(out.diags);
     summarize_diag_levels(out);
-    if (opt.disk_cache_enabled && opt.stage == nebula::frontend::DiagnosticStage::Build &&
+    if (opt.disk_cache_compiler_sha256 && opt.stage == nebula::frontend::DiagnosticStage::Build &&
         !out.has_error && !out.has_cached_cpp && out.nir_prog && out.rep_owner) {
       nebula::codegen::EmitOptions eopt;
       eopt.main_mode = nebula::codegen::MainMode::CallMainIfPresent;
@@ -3744,15 +3735,9 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
       out.has_cached_cpp = true;
     }
 
-    if (g_pipeline_cache.size() >= 256) {
-      g_pipeline_cache.clear();
-      g_pipeline_cache_cross_stage_index.clear();
-      ++g_pipeline_cache_counters.evictions;
-    }
-    g_pipeline_cache.insert_or_assign(key, out);
-    g_pipeline_cache_cross_stage_index[blind_key] |= stage_bit(opt.stage);
+    remember(out);
 
-    if (opt.disk_cache_enabled) {
+    if (opt.disk_cache_compiler_sha256) {
       if (!ensure_disk_cache_dirs(opt)) {
         append_diag(out.diags,
                     make_cli_diag(nebula::frontend::Severity::Note, "NBL-CLI-CACHE-IO",
@@ -3778,7 +3763,7 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
         }
         prune_disk_cache_entries(opt, false);
       }
-      refresh_disk_cache_entry_count(opt);
+      report_cache_notes(out);
     }
   };
 
@@ -4410,7 +4395,7 @@ fs::path chosen_artifact_path(const fs::path &source, const CliOptions &opt) {
   return default_cache_artifact_path(source, opt);
 }
 
-std::string hash_source(const std::string &src) {
+std::string hash_source(std::string_view src) {
   const auto *bytes = reinterpret_cast<const std::uint8_t *>(src.data());
   return nebula::cli::sha256_hex(std::span<const std::uint8_t>(bytes, src.size()));
 }
@@ -4449,7 +4434,7 @@ static ArtifactBuildKey artifact_build_key_from_identity(const CliOptions &opt,
                                                          AnalysisProfile resolved_profile,
                                                          std::string_view identity) {
   ArtifactBuildKey key;
-  key.build_inputs_sha256 = hash_source(std::string(identity));
+  key.build_inputs_sha256 = hash_source(identity);
   key.mode = (opt.mode == BuildMode::Release) ? "release" : "debug";
   switch (resolved_profile) {
   case AnalysisProfile::Auto:
@@ -4700,11 +4685,21 @@ int run_preflight_if_enabled(const fs::path &file,
   popt.panic_policy = opt.panic_policy;
   popt.include_lint = true;
   popt.allow_cross_stage_reuse = (opt.cross_stage_reuse == CrossStageReuseMode::Safe);
-  popt.disk_cache_enabled = (opt.disk_cache == DiskCacheMode::On);
-  popt.disk_cache_ttl_sec = opt.disk_cache_ttl_sec;
-  popt.disk_cache_max_entries = opt.disk_cache_max_entries;
-  popt.disk_cache_dir = opt.disk_cache_dir;
-  popt.disk_cache_prune = opt.disk_cache_prune;
+  if (opt.disk_cache == DiskCacheMode::On) {
+    // Preflight runs before toolchain resolution, including for --no-build.
+    const auto digest = nebula::cli::sha256_file(opt.self_executable);
+    if (!digest.ok()) {
+      auto diagnostic = make_cli_diag(
+        nebula::frontend::Severity::Error, "NBL-CLI-CACHE-IDENTITY",
+        "cannot identify the running compiler for the disk cache",
+        nebula::frontend::DiagnosticStage::Preflight, nebula::frontend::DiagnosticRisk::High,
+        digest.detail, "preflight cannot use an unverified compiler cache key",
+        {"verify the compiler installation or run without --disk-cache"});
+      emit_diagnostics({diagnostic}, opt, std::cerr);
+      return 1;
+    }
+    popt.enable_disk_cache(opt, digest.value->sha256);
+  }
   popt.budget_ms = opt.diag_budget_ms;
   popt.source_path = file.string();
   popt.cache_key_source = cache_key_source;

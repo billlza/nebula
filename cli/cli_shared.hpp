@@ -189,7 +189,9 @@ struct CompilePipelineOptions {
   bool warnings_as_errors = false;
   bool include_lint = true;
   bool allow_cross_stage_reuse = false;
-  bool disk_cache_enabled = false;
+  // The compiler identity is mandatory for both persistent stages. In-memory
+  // analysis within one process does not need to hash its own executable.
+  std::optional<std::string> disk_cache_compiler_sha256;
   bool disk_cache_prune = false;
   bool dump_ownership = false;
   bool dump_cfg_ir = false;
@@ -204,6 +206,14 @@ struct CompilePipelineOptions {
   std::string cache_key_source;
   std::string target = "host";
   nebula::frontend::DiagnosticStage stage = nebula::frontend::DiagnosticStage::Build;
+
+  void enable_disk_cache(const CliOptions &opt, const std::string &compiler_sha256) {
+    disk_cache_compiler_sha256 = compiler_sha256;
+    disk_cache_ttl_sec = opt.disk_cache_ttl_sec;
+    disk_cache_max_entries = opt.disk_cache_max_entries;
+    disk_cache_dir = opt.disk_cache_dir;
+    disk_cache_prune = opt.disk_cache_prune;
+  }
 };
 
 struct BuildInputFileIdentity {
@@ -337,7 +347,7 @@ resolve_hosted_tool_paths_or_emit(const CliOptions &opt, BuildArtifactKind artif
 bool write_text_file(const fs::path &path, const std::string &text);
 fs::path cpp_output_path(const fs::path &source, const CliOptions &opt, const std::string &suffix);
 fs::path chosen_artifact_path(const fs::path &source, const CliOptions &opt);
-std::string hash_source(const std::string &src);
+std::string hash_source(std::string_view src);
 struct ArtifactBuildKeyResult {
   std::optional<ArtifactBuildKey> value;
   std::string detail;

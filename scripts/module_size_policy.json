@@ -54,7 +54,7 @@
     },
     {
       "path": "cli/build_run.cpp",
-      "maximum_logical_lines": 1470
+      "maximum_logical_lines": 1467
     },
     {
       "path": "cli/compiler_process.cpp",
@@ -98,7 +98,7 @@
     },
     {
       "path": "cli/main.cpp",
-      "maximum_logical_lines": 4706
+      "maximum_logical_lines": 4697
     },
     {
       "path": "cli/parse.cpp",

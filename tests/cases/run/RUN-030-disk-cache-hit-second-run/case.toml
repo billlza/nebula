@@ -23,3 +23,30 @@ expect_stdout_contains = [
   "\"disk_misses\":0",
   "\"disk_writes\":0"
 ]
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 - <<'PY'
+import hashlib
+import os
+from pathlib import Path
+
+digest = hashlib.sha256()
+with Path(os.environ["NEBULA_BINARY"]).open("rb") as binary:
+    for chunk in iter(lambda: binary.read(1024 * 1024), b""):
+        digest.update(chunk)
+marker = b"|compiler_sha256=" + digest.hexdigest().encode("ascii") + b"|"
+entries = sorted(Path("work/dcache_hit").glob("*/entries/*.bin"))
+if len(entries) != 2:
+    raise SystemExit(f"expected separate preflight and build cache files, found {len(entries)}")
+for entry in entries:
+    with entry.open("rb") as stream:
+        header = stream.read(2048)
+    if marker not in header:
+        raise SystemExit(f"disk cache key lacks the active compiler identity: {entry.name}")
+print("compiler-bound-stages")
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["compiler-bound-stages"]
