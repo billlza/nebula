@@ -127,19 +127,16 @@ struct Builder {
             auto it = env.find(n.var);
             if (it == env.end()) return emit_undef(e.span);
             return it->second;
-          } else if constexpr (std::is_same_v<N, nir::Expr::FieldRef>) {
-            auto it = env.find(n.base_var);
-            if (it == env.end()) return emit_undef(e.span);
-            ValueId cur = it->second;
-            const auto path = split_field_path(n.field);
-            for (std::size_t i = 0; i < path.size(); ++i) {
-              Op o;
-              o.node = Op::LoadField{cur, path[i]};
-              cur = emit(std::move(o), (i + 1 == path.size()) ? e.ty : frontend::Ty::Unknown(), e.span);
+          } else if constexpr (std::is_same_v<N, nir::Expr::FieldRef> ||
+                               std::is_same_v<N, nir::Expr::TempFieldRef>) {
+            ValueId cur;
+            if constexpr (std::is_same_v<N, nir::Expr::FieldRef>) {
+              auto it = env.find(n.base_var);
+              if (it == env.end()) return emit_undef(e.span);
+              cur = it->second;
+            } else {
+              cur = lower_expr(*n.base);
             }
-            return cur;
-          } else if constexpr (std::is_same_v<N, nir::Expr::TempFieldRef>) {
-            ValueId cur = lower_expr(*n.base);
             const auto path = split_field_path(n.field);
             for (std::size_t i = 0; i < path.size(); ++i) {
               Op o;
@@ -163,10 +160,12 @@ struct Builder {
             Op o;
             o.node = Op::Bin{n.op, a, b};
             return emit(std::move(o), e.ty, e.span);
-          } else if constexpr (std::is_same_v<N, nir::Expr::Unary>) {
+          } else if constexpr (std::is_same_v<N, nir::Expr::Unary> ||
+                               std::is_same_v<N, nir::Expr::Await>) {
             ValueId inner = lower_expr(*n.inner);
             Op o;
-            o.node = Op::Unary{n.op, inner};
+            if constexpr (std::is_same_v<N, nir::Expr::Await>) o.node = Op::Await{inner};
+            else o.node = Op::Unary{n.op, inner};
             return emit(std::move(o), e.ty, e.span);
           } else if constexpr (std::is_same_v<N, nir::Expr::Call>) {
             std::vector<ValueId> args;
@@ -309,8 +308,6 @@ struct Builder {
             phi.incomings = std::move(incoming_values);
             bb(after).phis.push_back(std::move(phi));
             return phi_result;
-          } else {
-            return emit_undef(e.span);
           }
         },
         e.node);
@@ -604,6 +601,7 @@ static std::string op_name(const Op& op) {
         if constexpr (std::is_same_v<N, Op::ConstString>) return "const_str";
         if constexpr (std::is_same_v<N, Op::Bin>) return "binop";
         if constexpr (std::is_same_v<N, Op::Unary>) return "unary";
+        if constexpr (std::is_same_v<N, Op::Await>) return "await";
         if constexpr (std::is_same_v<N, Op::CmpLt>) return "cmp_lt";
         if constexpr (std::is_same_v<N, Op::Call>) return "call";
         if constexpr (std::is_same_v<N, Op::LoadField>) return "load_field";
@@ -737,6 +735,8 @@ std::string dump_cfg_ir(const FunctionCFG& f) {
             } else if constexpr (std::is_same_v<N, Op::Unary>) {
               os << "!";
               os << "%" << n.value;
+            } else if constexpr (std::is_same_v<N, Op::Await>) {
+              os << "%" << n.future;
             } else if constexpr (std::is_same_v<N, Op::CmpLt>) {
               os << "%" << n.lhs << " < %" << n.rhs;
             } else if constexpr (std::is_same_v<N, Op::Call>) {

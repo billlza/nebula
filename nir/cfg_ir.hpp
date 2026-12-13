@@ -56,6 +56,9 @@ struct Op {
     UnaryOp op{};
     ValueId value{};
   };
+  struct Await {
+    ValueId future{};
+  };
   struct CmpLt {
     ValueId lhs{};
     ValueId rhs{};
@@ -94,7 +97,7 @@ struct Op {
   };
   struct Undef {};
 
-  std::variant<Param, ConstInt, ConstBool, ConstFloat, ConstString, Bin, Unary, CmpLt, Call,
+  std::variant<Param, ConstInt, ConstBool, ConstFloat, ConstString, Bin, Unary, Await, CmpLt, Call,
                LoadField, EnumIsVariant, EnumPayload, StoreField, Construct, AllocHint, Undef>
       node;
 

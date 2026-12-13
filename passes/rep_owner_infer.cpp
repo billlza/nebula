@@ -1,5 +1,7 @@
 #include "passes/rep_owner_infer.hpp"
 
+#include "nir/visit.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <string_view>
@@ -271,43 +273,24 @@ static bool is_value_copy_field_ty(const Ty& ty) {
   }
 }
 
-// `escape_ctx` makes the walk field-sensitive: in an escape position (e.g. a
-// return), reading a scalar field `base.f` leaks only a copy of the scalar, not
-// the base object, so `base` is NOT collected. Aggregate/unknown field types
-// stay conservative and still collect the base. With escape_ctx=false this is
-// the plain "every referenced variable" walk used for dependency closure.
+// A match subject chooses an arm. Only the arm value contributes to the
+// result. A payload actually used by that arm has its own dependency below.
 static void collect_var_refs_impl(const Expr& e, std::unordered_set<VarId>& out, bool escape_ctx) {
-  std::visit(
-      [&](auto&& n) {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::VarRef>) {
-          if (n.var != 0) out.insert(n.var);
-        } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
-          if (n.base_var != 0 && !(escape_ctx && is_value_copy_field_ty(e.ty))) {
-            out.insert(n.base_var);
-          }
-        } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-          collect_var_refs_impl(*n.base, out, escape_ctx);
-        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
-          collect_var_refs_impl(*n.subject, out, escape_ctx);
-        } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
-          collect_var_refs_impl(*n.subject, out, escape_ctx);
-        } else if constexpr (std::is_same_v<N, Expr::Call>) {
-          for (const auto& a : n.args) collect_var_refs_impl(*a, out, escape_ctx);
-        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          for (const auto& a : n.args) collect_var_refs_impl(*a, out, escape_ctx);
-        } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-          collect_var_refs_impl(*n.lhs, out, escape_ctx);
-          collect_var_refs_impl(*n.rhs, out, escape_ctx);
-        } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-          collect_var_refs_impl(*n.inner, out, escape_ctx);
-        } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-          collect_var_refs_impl(*n.inner, out, escape_ctx);
-        } else {
-          // literals: nothing
-        }
-      },
-      e.node);
+  auto collect = [&](const Expr& child) { collect_var_refs_impl(child, out, escape_ctx); };
+  std::visit([&](const auto& n) {
+    using N = std::decay_t<decltype(n)>;
+    if constexpr (std::is_same_v<N, Expr::VarRef>) {
+      if (n.var != 0) out.insert(n.var);
+    } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
+      if (n.base_var != 0 && !(escape_ctx && is_value_copy_field_ty(e.ty))) {
+        out.insert(n.base_var);
+      }
+    } else if constexpr (std::is_same_v<N, Expr::Match>) {
+      for (const auto& arm : n.arms) collect(*arm->value);
+    } else {
+      nir::for_each_expr_child(n, collect);
+    }
+  }, e.node);
 }
 
 static void collect_var_refs(const Expr& e, std::unordered_set<VarId>& out) {
@@ -505,63 +488,50 @@ static void scan_expr_for_calls_in_region(FuncCtx& ctx, const Expr& e,
   // Only meaningful if inside region.
   if (ctx.region_stack.empty()) return;
 
-  std::visit(
-      [&](auto&& n) {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::Call>) {
-          std::uint8_t unknown_source_mask = 0;
-          const FuncEscapeSummary* summary =
-              lookup_summary_for_call(ctx, n, &unknown_source_mask);
-          // For each escaping param, mark arg deps as seeds.
-          for (std::size_t i = 0; i < n.args.size(); ++i) {
-            bool may_escape = false;
-            EscapeReason reason = EscapeReason::Call;
-            if (summary == nullptr || i >= summary->param_may_escape.size()) {
-              may_escape = true;
-              reason = EscapeReason::CallUnknown;
-            } else if (summary->param_may_escape[i]) {
-              may_escape = true;
-              if (summary_param_unknown(summary, i)) {
-                reason = EscapeReason::CallUnknown;
-              }
-            }
-            if (!may_escape) continue;
-            std::unordered_set<VarId> refs;
-            collect_var_refs(*n.args[i], refs);
-            std::uint8_t seed_unknown_mask = 0;
-            if (reason == EscapeReason::CallUnknown) {
-              seed_unknown_mask = unknown_source_mask;
-              if (seed_unknown_mask == 0) {
-                seed_unknown_mask = unknown_source_bit(UnknownReturnPathSource::MissingSummary);
-              }
-            }
-            for (VarId v : refs) mark_seed(seeds, v, reason, seed_unknown_mask);
-          }
-          // Also scan inside args for nested calls.
-          for (const auto& a : n.args) scan_expr_for_calls_in_region(ctx, *a, seeds);
-        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          for (const auto& a : n.args) scan_expr_for_calls_in_region(ctx, *a, seeds);
-        } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-          scan_expr_for_calls_in_region(ctx, *n.lhs, seeds);
-          scan_expr_for_calls_in_region(ctx, *n.rhs, seeds);
-        } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-          scan_expr_for_calls_in_region(ctx, *n.inner, seeds);
-        } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-          scan_expr_for_calls_in_region(ctx, *n.inner, seeds);
-        } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-          scan_expr_for_calls_in_region(ctx, *n.base, seeds);
-        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
-          scan_expr_for_calls_in_region(ctx, *n.subject, seeds);
-        } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
-          scan_expr_for_calls_in_region(ctx, *n.subject, seeds);
-        } else if constexpr (std::is_same_v<N, Expr::Match>) {
-          scan_expr_for_calls_in_region(ctx, *n.subject, seeds);
-          for (const auto& arm : n.arms) scan_expr_for_calls_in_region(ctx, *arm->value, seeds);
-        } else {
-          // literals/varref: nothing
+  nir::walk_expr(e, [&](const Expr&, const auto& n) {
+    using N = std::decay_t<decltype(n)>;
+    if constexpr (std::is_same_v<N, Expr::Match>) {
+      // Match expressions have no separate let statements for payloads.
+      // NIR assigns each arm binding a unique VarId, even under shadowing.
+      std::unordered_set<VarId> refs;
+      collect_var_refs(*n.subject, refs);
+      for (const auto& arm : n.arms) {
+        if (arm->payload_binding) ctx.deps[arm->payload_binding->var] = refs;
+        for (const auto& field : arm->payload_struct_bindings) {
+          ctx.deps[field.binding.var] = refs;
         }
-      },
-      e.node);
+      }
+    } else if constexpr (std::is_same_v<N, Expr::Call>) {
+      std::uint8_t unknown_source_mask = 0;
+      const FuncEscapeSummary* summary =
+          lookup_summary_for_call(ctx, n, &unknown_source_mask);
+      // For each escaping param, mark arg deps as seeds.
+      for (std::size_t i = 0; i < n.args.size(); ++i) {
+        bool may_escape = false;
+        EscapeReason reason = EscapeReason::Call;
+        if (summary == nullptr || i >= summary->param_may_escape.size()) {
+          may_escape = true;
+          reason = EscapeReason::CallUnknown;
+        } else if (summary->param_may_escape[i]) {
+          may_escape = true;
+          if (summary_param_unknown(summary, i)) {
+            reason = EscapeReason::CallUnknown;
+          }
+        }
+        if (!may_escape) continue;
+        std::unordered_set<VarId> refs;
+        collect_var_refs(*n.args[i], refs);
+        std::uint8_t seed_unknown_mask = 0;
+        if (reason == EscapeReason::CallUnknown) {
+          seed_unknown_mask = unknown_source_mask;
+          if (seed_unknown_mask == 0) {
+            seed_unknown_mask = unknown_source_bit(UnknownReturnPathSource::MissingSummary);
+          }
+        }
+        for (VarId v : refs) mark_seed(seeds, v, reason, seed_unknown_mask);
+      }
+    }
+  });
 }
 
 static void gather_escape_seeds(FuncCtx& ctx, const Block& b,
@@ -598,6 +568,9 @@ static void gather_escape_seeds_in_stmt(FuncCtx& ctx, const Stmt& s,
             // dependency info to refine which arg paths actually flow to return.
             std::vector<PrefixKind> return_chain;
             const Expr* return_base = strip_prefix_chain(*st.value, return_chain);
+            while (return_base && std::holds_alternative<Expr::Await>(return_base->node)) {
+              return_base = std::get<Expr::Await>(return_base->node).inner.get();
+            }
             if (return_base && std::holds_alternative<Expr::Call>(return_base->node)) {
               const auto& call = std::get<Expr::Call>(return_base->node);
               std::uint8_t unknown_source_mask = 0;

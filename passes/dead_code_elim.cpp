@@ -1,5 +1,7 @@
 #include "passes/dead_code_elim.hpp"
 
+#include "nir/visit.hpp"
+
 #include <type_traits>
 #include <unordered_map>
 #include <variant>
@@ -70,99 +72,25 @@ struct Binding {
 
 using Counts = std::unordered_map<VarId, Binding>;
 
-template <typename Visit>
-void visit_vars(const Expr& e, const Visit& visit) {
-  std::visit(
-      [&](const auto& n) {
-        using T = std::decay_t<decltype(n)>;
-        (void)n;
-        if constexpr (std::is_same_v<T, Expr::VarRef>) {
-          visit(n.var);
-        } else if constexpr (std::is_same_v<T, Expr::FieldRef>) {
-          visit(n.base_var);
-        } else if constexpr (std::is_same_v<T, Expr::Call>) {
-          if (n.kind == CallKind::Indirect) visit(n.callee_var);
-          for (const auto& a : n.args) {
-            if (a) visit_vars(*a, visit);
-          }
-        } else if constexpr (std::is_same_v<T, Expr::TempFieldRef>) {
-          if (n.base) visit_vars(*n.base, visit);
-        } else if constexpr (std::is_same_v<T, Expr::EnumIsVariant> ||
-                             std::is_same_v<T, Expr::EnumPayload>) {
-          if (n.subject) visit_vars(*n.subject, visit);
-        } else if constexpr (std::is_same_v<T, Expr::Construct>) {
-          for (const auto& a : n.args) {
-            if (a) visit_vars(*a, visit);
-          }
-        } else if constexpr (std::is_same_v<T, Expr::Binary>) {
-          if (n.lhs) visit_vars(*n.lhs, visit);
-          if (n.rhs) visit_vars(*n.rhs, visit);
-        } else if constexpr (std::is_same_v<T, Expr::Unary> ||
-                             std::is_same_v<T, Expr::Prefix> || std::is_same_v<T, Expr::Await>) {
-          if (n.inner) visit_vars(*n.inner, visit);
-        } else if constexpr (std::is_same_v<T, Expr::Match>) {
-          if (n.subject) visit_vars(*n.subject, visit);
-          for (const auto& arm : n.arms) {
-            if (!arm) continue;
-            if (arm->payload_binding) visit(arm->payload_binding->var);
-            for (const auto& sb : arm->payload_struct_bindings) visit(sb.binding.var);
-            if (arm->value) visit_vars(*arm->value, visit);
-          }
-        } else {
-          // Literals carry no VarId.
-        }
-      },
-      e.node);
-}
-
-void count_expr(const Expr& e, Counts& cnt) {
-  visit_vars(e, [&](VarId var) { ++cnt[var].occurrences; });
-}
-
 void count_block(const Block& b, Counts& cnt);
 
-void count_stmt(const Stmt& s, Counts& cnt) {
-  std::visit(
-      [&](const auto& n) {
-        using T = std::decay_t<decltype(n)>;
-        (void)n;
-        if constexpr (std::is_same_v<T, Stmt::Declare>) {
-          ++cnt[n.var].occurrences;
-        } else if constexpr (std::is_same_v<T, Stmt::Let>) {
-          auto& binding = cnt[n.var];
-          ++binding.occurrences;
-          binding.initializer = n.value.get();
-          if (n.value) count_expr(*n.value, cnt);
-        } else if constexpr (std::is_same_v<T, Stmt::Return>) {
-          if (n.value) count_expr(*n.value, cnt);
-        } else if constexpr (std::is_same_v<T, Stmt::ExprStmt>) {
-          if (n.expr) count_expr(*n.expr, cnt);
-        } else if constexpr (std::is_same_v<T, Stmt::AssignVar>) {
-          ++cnt[n.var].occurrences;
-          if (n.value) count_expr(*n.value, cnt);
-        } else if constexpr (std::is_same_v<T, Stmt::AssignField>) {
-          ++cnt[n.base_var].occurrences;
-          if (n.value) count_expr(*n.value, cnt);
-        } else if constexpr (std::is_same_v<T, Stmt::Region> ||
-                             std::is_same_v<T, Stmt::Unsafe>) {
-          count_block(n.body, cnt);
-        } else if constexpr (std::is_same_v<T, Stmt::If>) {
-          if (n.cond) count_expr(*n.cond, cnt);
-          count_block(n.then_body, cnt);
-          if (n.else_body) count_block(*n.else_body, cnt);
-        } else if constexpr (std::is_same_v<T, Stmt::For>) {
-          ++cnt[n.var].occurrences;
-          if (n.start) count_expr(*n.start, cnt);
-          if (n.end) count_expr(*n.end, cnt);
-          count_block(n.body, cnt);
-        } else if constexpr (std::is_same_v<T, Stmt::While>) {
-          if (n.cond) count_expr(*n.cond, cnt);
-          count_block(n.body, cnt);
-        } else {
-          // Break, Continue: no VarIds.
-        }
-      },
-      s.node);
+void count_stmt(const Stmt& stmt, Counts& cnt) {
+  std::visit([&](const auto& node) {
+    using S = std::decay_t<decltype(node)>;
+    if constexpr (std::is_same_v<S, Stmt::Declare> || std::is_same_v<S, Stmt::For> ||
+                  std::is_same_v<S, Stmt::AssignVar>) {
+      ++cnt[node.var].occurrences;
+    } else if constexpr (std::is_same_v<S, Stmt::Let>) {
+      auto& binding = cnt[node.var];
+      ++binding.occurrences;
+      binding.initializer = node.value.get();
+    } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
+      ++cnt[node.base_var].occurrences;
+    }
+  }, stmt.node);
+  visit_statement_parts(stmt, [&](const Expr& expr) {
+    visit_expr_vars(expr, [&](VarId var) { ++cnt[var].occurrences; });
+  }, [&](const Block& nested) { count_block(nested, cnt); });
 }
 
 void count_block(const Block& b, Counts& cnt) {
@@ -184,7 +112,7 @@ std::size_t mark_dead(Counts& counts) {
     if (!is_pure(*binding.initializer)) continue;
     binding.removed = true;
     ++removed;
-    visit_vars(*binding.initializer, [&](VarId var) {
+    visit_expr_vars(*binding.initializer, [&](VarId var) {
       auto& operand = counts.at(var);
       if (--operand.occurrences == 1 && operand.initializer) pending.push_back(&operand);
     });

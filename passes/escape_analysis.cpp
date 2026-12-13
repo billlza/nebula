@@ -1,9 +1,11 @@
 #include "passes/escape_analysis.hpp"
 
 #include "frontend/external_contract.hpp"
+#include "nir/visit.hpp"
 #include "passes/forward_dataflow.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -19,7 +21,6 @@ namespace nebula::passes {
 
 namespace {
 
-using nebula::nir::Block;
 using nebula::nir::Expr;
 using nebula::nir::Function;
 using nebula::nir::Stmt;
@@ -32,28 +33,43 @@ static EscapeState join_escape(EscapeState lhs, EscapeState rhs) {
       std::max(static_cast<std::uint8_t>(lhs), static_cast<std::uint8_t>(rhs)));
 }
 
-struct DepSet {
-  std::vector<char> bits;
+// Dependencies never cross function boundaries. Most functions fit in
+// one word, so copying a dependency usually needs no heap allocation.
+class DepSet {
+  using Word = std::uint64_t;
+  static constexpr std::size_t width = 64;
+  Word first = 0;
+  std::vector<Word> remaining;
 
-  explicit DepSet(std::size_t n) : bits(n, 0) {}
+public:
+  explicit DepSet(std::size_t n) : remaining(n == 0 ? 0 : (n - 1) / width) {}
 
-  bool set(std::size_t i) {
-    if (i >= bits.size()) return false;
-    const char old = bits[i];
-    bits[i] = 1;
-    return old == 0;
+  void set(std::size_t i) {
+    auto& word = i < width ? first : remaining.at(i / width - 1);
+    word |= Word{1} << (i % width);
   }
 
   bool join(const DepSet& other) {
-    bool changed = false;
-    const std::size_t n = std::min(bits.size(), other.bits.size());
-    for (std::size_t i = 0; i < n; ++i) {
-      if (!bits[i] && other.bits[i]) {
-        bits[i] = 1;
-        changed = true;
-      }
+    bool changed = (other.first & ~first) != 0;
+    first |= other.first;
+    for (std::size_t i = 0; i < remaining.size(); ++i) {
+      const auto incoming = other.remaining.at(i);
+      if ((incoming & ~remaining[i]) != 0) changed = true;
+      remaining[i] |= incoming;
     }
     return changed;
+  }
+
+  template <typename Visit>
+  void for_each(const Visit& visit) const {
+    const auto emit = [&](Word bits, std::size_t offset) {
+      while (bits) {
+        visit(offset + static_cast<std::size_t>(std::countr_zero(bits)));
+        bits &= bits - 1;
+      }
+    };
+    emit(first, 0);
+    for (std::size_t i = 0; i < remaining.size(); ++i) emit(remaining[i], (i + 1) * width);
   }
 };
 
@@ -109,11 +125,9 @@ static DepSet dep_from_param(std::size_t nparams, std::size_t param_index) {
 static void mark_state_from_dep(const DepSet& d,
                                 std::vector<EscapeState>& escaped_params,
                                 EscapeState state) {
-  const std::size_t n = std::min(d.bits.size(), escaped_params.size());
-  for (std::size_t i = 0; i < n; ++i) {
-    if (!d.bits[i]) continue;
+  d.for_each([&](std::size_t i) {
     escaped_params[i] = join_escape(escaped_params[i], state);
-  }
+  });
 }
 
 static EscapeState summary_param_state(const InternalFuncSummary& s, std::size_t index) {
@@ -129,19 +143,41 @@ static std::optional<std::string> resolve_call_target(const Expr::Call& call,
   return resolved.callee;
 }
 
-static DepSet eval_expr(const Expr& e,
-                        const Env& env,
-                        const std::unordered_map<std::string, InternalFuncSummary>& summaries,
-                        const FunctionCallTargetResolution& call_resolution,
-                        std::vector<EscapeState>& escaped_params,
-                        std::size_t nparams);
+// Payload bindings are arm-local. Read through the subject without mutating
+// the CFG environment or allowing dependencies to leak into sibling arms.
+struct ArmScope {
+  const Expr::Match::Arm& arm;
+  const DepSet& subject;
+  const ArmScope* outer;
+
+  bool binds(VarId var) const {
+    if (arm.payload_binding && arm.payload_binding->var == var) return true;
+    for (const auto& field : arm.payload_struct_bindings) {
+      if (field.binding.var == var) return true;
+    }
+    return false;
+  }
+};
 
 static DepSet eval_expr(const Expr& e,
                         const Env& env,
                         const std::unordered_map<std::string, InternalFuncSummary>& summaries,
                         const FunctionCallTargetResolution& call_resolution,
                         std::vector<EscapeState>& escaped_params,
-                        std::size_t nparams) {
+                        std::size_t nparams,
+                        const ArmScope* scope = nullptr) {
+  const auto evaluate = [&](const Expr& child) {
+    return eval_expr(child, env, summaries, call_resolution, escaped_params, nparams, scope);
+  };
+  const auto lookup = [&](VarId var) {
+    if (var == 0) return dep_none(nparams);
+    for (auto* enclosing = scope; enclosing; enclosing = enclosing->outer) {
+      if (enclosing->binds(var)) return enclosing->subject;
+    }
+    auto it = env.find(var);
+    if (it == env.end()) return dep_none(nparams);
+    return it->second;
+  };
   return std::visit(
       [&](auto&& n) -> DepSet {
         using N = std::decay_t<decltype(n)>;
@@ -149,48 +185,41 @@ static DepSet eval_expr(const Expr& e,
                       std::is_same_v<N, Expr::FloatLit> || std::is_same_v<N, Expr::StringLit>) {
           return dep_none(nparams);
         } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
-          if (n.var == 0) return dep_none(nparams);
-          auto it = env.find(n.var);
-          if (it == env.end()) return dep_none(nparams);
-          return it->second;
+          return lookup(n.var);
         } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
-          if (n.base_var == 0) return dep_none(nparams);
-          auto it = env.find(n.base_var);
-          if (it == env.end()) return dep_none(nparams);
-          return it->second;
+          return lookup(n.base_var);
         } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-          return eval_expr(*n.base, env, summaries, call_resolution, escaped_params, nparams);
-        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
-          return eval_expr(*n.subject, env, summaries, call_resolution, escaped_params, nparams);
-        } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
-          return eval_expr(*n.subject, env, summaries, call_resolution, escaped_params, nparams);
+          return evaluate(*n.base);
+        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant> ||
+                             std::is_same_v<N, Expr::EnumPayload>) {
+          return evaluate(*n.subject);
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           DepSet out = dep_none(nparams);
-          for (const auto& a : n.args) {
-            out.join(eval_expr(*a, env, summaries, call_resolution, escaped_params, nparams));
-          }
+          for (const auto& a : n.args) out.join(evaluate(*a));
           return out;
         } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-          DepSet out = dep_none(nparams);
-          out.join(eval_expr(*n.lhs, env, summaries, call_resolution, escaped_params, nparams));
-          out.join(eval_expr(*n.rhs, env, summaries, call_resolution, escaped_params, nparams));
+          DepSet out = evaluate(*n.lhs);
+          out.join(evaluate(*n.rhs));
           return out;
-        } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-          return eval_expr(*n.inner, env, summaries, call_resolution, escaped_params, nparams);
-        } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-          return eval_expr(*n.inner, env, summaries, call_resolution, escaped_params, nparams);
+        } else if constexpr (std::is_same_v<N, Expr::Unary> || std::is_same_v<N, Expr::Prefix> ||
+                             std::is_same_v<N, Expr::Await>) {
+          return evaluate(*n.inner);
         } else if constexpr (std::is_same_v<N, Expr::Match>) {
-          DepSet out = eval_expr(*n.subject, env, summaries, call_resolution, escaped_params, nparams);
+          const auto subject = evaluate(*n.subject);
+          // Inspecting a discriminant alone does not return the subject.
+          // Calls while evaluating it have already updated escaped_params.
+          DepSet out = dep_none(nparams);
           for (const auto& arm : n.arms) {
-            out.join(eval_expr(*arm->value, env, summaries, call_resolution, escaped_params, nparams));
+            const ArmScope nested{*arm, subject, scope};
+            out.join(eval_expr(*arm->value, env, summaries, call_resolution,
+                               escaped_params, nparams, &nested));
           }
           return out;
         } else if constexpr (std::is_same_v<N, Expr::Call>) {
           std::vector<DepSet> arg_deps;
           arg_deps.reserve(n.args.size());
           for (const auto& a : n.args) {
-            arg_deps.push_back(
-                eval_expr(*a, env, summaries, call_resolution, escaped_params, nparams));
+            arg_deps.push_back(evaluate(*a));
           }
 
           const auto target = resolve_call_target(n, call_resolution);
@@ -220,8 +249,6 @@ static DepSet eval_expr(const Expr& e,
             if (callee.return_depends_on_param[i]) ret.join(arg_deps[i]);
           }
           return ret;
-        } else {
-          return dep_none(nparams);
         }
       },
       e.node);
@@ -246,7 +273,7 @@ static InternalFuncSummary analyze_function(
     entry_env.insert({f.params[i].var, dep_from_param(nparams, i)});
   }
   DepSet return_deps(nparams);
-  std::vector<EscapeState> escaped_states(nparams, EscapeState::KnownNoEscape);
+  auto& escaped_states = out.param_escape;
 
   auto transfer = [&](const Stmt& s, Env& env) {
     std::visit(
@@ -289,179 +316,8 @@ static InternalFuncSummary analyze_function(
   };
   detail::solve_forward(nir::build_cfg(f), std::move(entry_env), transfer, join_env);
 
-  for (std::size_t i = 0; i < nparams; ++i) {
-    out.return_depends_on_param[i] = return_deps.bits[i] != 0;
-    out.param_escape[i] = escaped_states[i];
-  }
+  return_deps.for_each([&](std::size_t i) { out.return_depends_on_param[i] = 1; });
   return out;
-}
-
-static void collect_call_edges_expr(const Expr& e,
-                                    std::size_t caller_index,
-                                    const FunctionCallTargetResolution& resolution,
-                                    const std::unordered_map<std::string, std::size_t>& index_by_name,
-                                    std::unordered_set<std::size_t>& out_edges,
-                                    bool& self_edge) {
-  std::visit(
-      [&](auto&& n) {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::Call>) {
-          const auto target = resolve_call_target(n, resolution);
-          if (target.has_value()) {
-            auto it = index_by_name.find(*target);
-            if (it != index_by_name.end()) {
-              out_edges.insert(it->second);
-              if (it->second == caller_index) self_edge = true;
-            }
-          }
-          for (const auto& a : n.args) {
-            collect_call_edges_expr(*a,
-                                    caller_index,
-                                    resolution,
-                                    index_by_name,
-                                    out_edges,
-                                    self_edge);
-          }
-        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          for (const auto& a : n.args) {
-            collect_call_edges_expr(*a,
-                                    caller_index,
-                                    resolution,
-                                    index_by_name,
-                                    out_edges,
-                                    self_edge);
-          }
-        } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-          collect_call_edges_expr(*n.lhs,
-                                  caller_index,
-                                  resolution,
-                                  index_by_name,
-                                  out_edges,
-                                  self_edge);
-          collect_call_edges_expr(*n.rhs,
-                                  caller_index,
-                                  resolution,
-                                  index_by_name,
-                                  out_edges,
-                                  self_edge);
-        } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-          collect_call_edges_expr(*n.base,
-                                  caller_index,
-                                  resolution,
-                                  index_by_name,
-                                  out_edges,
-                                  self_edge);
-        } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-          collect_call_edges_expr(*n.inner,
-                                  caller_index,
-                                  resolution,
-                                  index_by_name,
-                                  out_edges,
-                                  self_edge);
-        } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-          collect_call_edges_expr(*n.inner,
-                                  caller_index,
-                                  resolution,
-                                  index_by_name,
-                                  out_edges,
-                                  self_edge);
-        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
-          collect_call_edges_expr(*n.subject,
-                                  caller_index,
-                                  resolution,
-                                  index_by_name,
-                                  out_edges,
-                                  self_edge);
-        } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
-          collect_call_edges_expr(*n.subject,
-                                  caller_index,
-                                  resolution,
-                                  index_by_name,
-                                  out_edges,
-                                  self_edge);
-        } else {
-          // literals, var refs, fields
-        }
-      },
-      e.node);
-}
-
-static void collect_call_edges_block(const Block& b,
-                                     std::size_t caller_index,
-                                     const FunctionCallTargetResolution& resolution,
-                                     const std::unordered_map<std::string, std::size_t>& index_by_name,
-                                     std::unordered_set<std::size_t>& out_edges,
-                                     bool& self_edge);
-
-static void collect_call_edges_stmt(const Stmt& s,
-                                    std::size_t caller_index,
-                                    const FunctionCallTargetResolution& resolution,
-                                    const std::unordered_map<std::string, std::size_t>& index_by_name,
-                                    std::unordered_set<std::size_t>& out_edges,
-                                    bool& self_edge) {
-  std::visit(
-      [&](auto&& st) {
-        using S = std::decay_t<decltype(st)>;
-        if constexpr (std::is_same_v<S, Stmt::Declare>) {
-        } else if constexpr (std::is_same_v<S, Stmt::Let>) {
-          collect_call_edges_expr(
-              *st.value, caller_index, resolution, index_by_name, out_edges, self_edge);
-        } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
-          collect_call_edges_expr(
-              *st.value, caller_index, resolution, index_by_name, out_edges, self_edge);
-        } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-          collect_call_edges_expr(
-              *st.value, caller_index, resolution, index_by_name, out_edges, self_edge);
-        } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
-          collect_call_edges_expr(
-              *st.expr, caller_index, resolution, index_by_name, out_edges, self_edge);
-        } else if constexpr (std::is_same_v<S, Stmt::Return>) {
-          collect_call_edges_expr(
-              *st.value, caller_index, resolution, index_by_name, out_edges, self_edge);
-        } else if constexpr (std::is_same_v<S, Stmt::If>) {
-          collect_call_edges_expr(
-              *st.cond, caller_index, resolution, index_by_name, out_edges, self_edge);
-          collect_call_edges_block(
-              st.then_body, caller_index, resolution, index_by_name, out_edges, self_edge);
-          if (st.else_body.has_value()) {
-            collect_call_edges_block(
-                *st.else_body, caller_index, resolution, index_by_name, out_edges, self_edge);
-          }
-        } else if constexpr (std::is_same_v<S, Stmt::For>) {
-          collect_call_edges_expr(
-              *st.start, caller_index, resolution, index_by_name, out_edges, self_edge);
-          collect_call_edges_expr(
-              *st.end, caller_index, resolution, index_by_name, out_edges, self_edge);
-          collect_call_edges_block(
-              st.body, caller_index, resolution, index_by_name, out_edges, self_edge);
-        } else if constexpr (std::is_same_v<S, Stmt::While>) {
-          collect_call_edges_expr(
-              *st.cond, caller_index, resolution, index_by_name, out_edges, self_edge);
-          collect_call_edges_block(
-              st.body, caller_index, resolution, index_by_name, out_edges, self_edge);
-        } else if constexpr (std::is_same_v<S, Stmt::Break> ||
-                             std::is_same_v<S, Stmt::Continue>) {
-          // no-op
-        } else if constexpr (std::is_same_v<S, Stmt::Region>) {
-          collect_call_edges_block(
-              st.body, caller_index, resolution, index_by_name, out_edges, self_edge);
-        } else if constexpr (std::is_same_v<S, Stmt::Unsafe>) {
-          collect_call_edges_block(
-              st.body, caller_index, resolution, index_by_name, out_edges, self_edge);
-        }
-      },
-      s.node);
-}
-
-static void collect_call_edges_block(const Block& b,
-                                     std::size_t caller_index,
-                                     const FunctionCallTargetResolution& resolution,
-                                     const std::unordered_map<std::string, std::size_t>& index_by_name,
-                                     std::unordered_set<std::size_t>& out_edges,
-                                     bool& self_edge) {
-  for (const auto& st : b.stmts) {
-    collect_call_edges_stmt(st, caller_index, resolution, index_by_name, out_edges, self_edge);
-  }
 }
 
 static CallGraph build_call_graph(const nebula::nir::Program& p,
@@ -488,12 +344,16 @@ static CallGraph build_call_graph(const nebula::nir::Program& p,
     std::unordered_set<std::size_t> out_edges;
     bool self_edge = false;
     if (graph.funcs[i].fn->body.has_value()) {
-      collect_call_edges_block(*graph.funcs[i].fn->body,
-                               i,
-                               *graph.funcs[i].resolution,
-                               graph.index_by_name,
-                               out_edges,
-                               self_edge);
+      nir::walk_block_exprs(*graph.funcs[i].fn->body, [&](const Expr&, const auto& node) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(node)>, Expr::Call>) {
+          const auto target = resolve_call_target(node, *graph.funcs[i].resolution);
+          if (!target) return;
+          const auto found = graph.index_by_name.find(*target);
+          if (found == graph.index_by_name.end()) return;
+          out_edges.insert(found->second);
+          if (found->second == i) self_edge = true;
+        }
+      });
     }
     graph.edges[i].assign(out_edges.begin(), out_edges.end());
     graph.self_edge[i] = self_edge;

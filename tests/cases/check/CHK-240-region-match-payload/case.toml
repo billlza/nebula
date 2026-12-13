@@ -1,0 +1,24 @@
+id = "CHK-240-region-match-payload"
+suite = "check"
+command = "check"
+source = "fixtures/region_match_payload.nb"
+args = ["--diag-format", "json", "--strict-region", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 16
+
+[[forbid_diag]]
+code = "NBL-R001"
+line = 26
+
+[[forbid_diag]]
+code = "NBL-R001"
+line = 27

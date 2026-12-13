@@ -298,19 +298,19 @@
     },
     {
       "path": "passes/borrow_xstmt.cpp",
-      "maximum_logical_lines": 547
+      "maximum_logical_lines": 517
     },
     {
       "path": "passes/epistemic_lint.cpp",
-      "maximum_logical_lines": 490
+      "maximum_logical_lines": 467
     },
     {
       "path": "passes/escape_analysis.cpp",
-      "maximum_logical_lines": 705
+      "maximum_logical_lines": 563
     },
     {
       "path": "passes/rep_owner_infer.cpp",
-      "maximum_logical_lines": 955
+      "maximum_logical_lines": 931
     },
     {
       "path": "runtime/nebula_runtime.hpp",

@@ -1,0 +1,26 @@
+id = "CHK-239-region-await-call"
+suite = "check"
+command = "check"
+source = "fixtures/region_await_call.nb"
+
+[[steps]]
+args = ["--diag-format", "json", "--strict-region", "--profile", "fast"]
+expect_rc = 1
+[[steps.expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 15
+
+[[steps]]
+args = ["--diag-format", "json", "--strict-region", "--profile", "deep"]
+expect_rc = 1
+[[steps.expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 15
+
+[[steps]]
+args = ["--dump-cfg-ir", "--profile", "deep"]
+expect_rc = 0
+expect_stdout_contains = ["= call relay(%1)", "= call wrapper(%2)", "= await %2", "= await %3"]
+forbid_stdout_contains = ["= undef"]

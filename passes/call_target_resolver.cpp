@@ -1,5 +1,6 @@
 #include "passes/call_target_resolver.hpp"
 
+#include "nir/visit.hpp"
 #include "passes/forward_dataflow.hpp"
 
 #include <type_traits>
@@ -53,11 +54,6 @@ static bool join_env(Env& dst, const Env& src) {
   }) != 0;
 }
 
-static void analyze_expr(const Expr& e,
-                         const Env& env,
-                         const std::unordered_set<std::string>& known_functions,
-                         FunctionCallTargetResolution& out);
-
 static ResolvedTargetState callable_state_from_expr(const Expr& e,
                                                     const Env& env,
                                                     const std::unordered_set<std::string>& known_functions) {
@@ -78,100 +74,34 @@ static ResolvedTargetState callable_state_from_expr(const Expr& e,
       e.node);
 }
 
-static void analyze_expr(const Expr& e,
-                         const Env& env,
-                         const std::unordered_set<std::string>& known_functions,
-                         FunctionCallTargetResolution& out) {
-  std::visit(
-      [&](auto&& n) {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::Call>) {
-          for (const auto& arg : n.args) {
-            if (arg) analyze_expr(*arg, env, known_functions, out);
-          }
-          if (n.kind == CallKind::Indirect) {
-            record_call_resolution(out, &n, env_get(env, n.callee_var));
-          }
-        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          for (const auto& arg : n.args) {
-            if (arg) analyze_expr(*arg, env, known_functions, out);
-          }
-        } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-          if (n.base) analyze_expr(*n.base, env, known_functions, out);
-        } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-          if (n.lhs) analyze_expr(*n.lhs, env, known_functions, out);
-          if (n.rhs) analyze_expr(*n.rhs, env, known_functions, out);
-        } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-          if (n.inner) analyze_expr(*n.inner, env, known_functions, out);
-        } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-          if (n.inner) analyze_expr(*n.inner, env, known_functions, out);
-        } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
-          if (n.subject) analyze_expr(*n.subject, env, known_functions, out);
-        } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
-          if (n.subject) analyze_expr(*n.subject, env, known_functions, out);
-        } else if constexpr (std::is_same_v<N, Expr::Match>) {
-          if (n.subject) analyze_expr(*n.subject, env, known_functions, out);
-          for (const auto& arm : n.arms) {
-            if (arm && arm->value) analyze_expr(*arm->value, env, known_functions, out);
-          }
-        } else if constexpr (std::is_same_v<N, Expr::VarRef> ||
-                             std::is_same_v<N, Expr::FieldRef> ||
-                             std::is_same_v<N, Expr::IntLit> ||
-                             std::is_same_v<N, Expr::BoolLit> ||
-                             std::is_same_v<N, Expr::FloatLit> ||
-                             std::is_same_v<N, Expr::StringLit>) {
-          (void)known_functions;
-          (void)out;
-        }
-      },
-      e.node);
-}
-
-static void transfer_stmt(const Stmt& s,
-                          Env& env,
+static void transfer_stmt(const Stmt& stmt, Env& env,
                           const std::unordered_set<std::string>& known_functions,
                           FunctionCallTargetResolution& out) {
-  std::visit(
-      [&](auto&& st) {
-        using S = std::decay_t<decltype(st)>;
-        if constexpr (std::is_same_v<S, Stmt::Declare>) {
-          env.erase(st.var);
-        } else if constexpr (std::is_same_v<S, Stmt::Let>) {
-          analyze_expr(*st.value, env, known_functions, out);
-          if (st.ty.kind == Ty::Kind::Callable) {
-            auto target = callable_state_from_expr(*st.value, env, known_functions);
-            if (target.is_known()) {
-              env.insert_or_assign(st.var, std::move(target.callee));
-              return;
-            }
-          }
-          env.erase(st.var);
-        } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
-          analyze_expr(*st.value, env, known_functions, out);
-          if (st.ty.kind == Ty::Kind::Callable) {
-            env.erase(st.var);
-          }
-        } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-          analyze_expr(*st.value, env, known_functions, out);
-        } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
-          analyze_expr(*st.expr, env, known_functions, out);
-        } else if constexpr (std::is_same_v<S, Stmt::Return>) {
-          analyze_expr(*st.value, env, known_functions, out);
-        } else if constexpr (std::is_same_v<S, Stmt::If>) {
-          analyze_expr(*st.cond, env, known_functions, out);
-        } else if constexpr (std::is_same_v<S, Stmt::For>) {
-          analyze_expr(*st.start, env, known_functions, out);
-          analyze_expr(*st.end, env, known_functions, out);
-        } else if constexpr (std::is_same_v<S, Stmt::While>) {
-          analyze_expr(*st.cond, env, known_functions, out);
-        } else if constexpr (std::is_same_v<S, Stmt::Break> ||
-                             std::is_same_v<S, Stmt::Continue>) {
-          // no-op
-        } else if constexpr (std::is_same_v<S, Stmt::Region> || std::is_same_v<S, Stmt::Unsafe>) {
-          // No explicit CFG statement node for these wrappers.
+  // All expression reads happen before this statement changes a binding.
+  nir::visit_statement_parts(stmt, [&](const Expr& root) {
+    nir::walk_expr(root, [&](const Expr&, const auto& node) {
+      if constexpr (std::is_same_v<std::decay_t<decltype(node)>, Expr::Call>) {
+        if (node.kind == CallKind::Indirect) {
+          record_call_resolution(out, &node, env_get(env, node.callee_var));
         }
-      },
-      s.node);
+      }
+    });
+  }, [](const nir::Block&) {});
+
+  if (const auto* decl = std::get_if<Stmt::Declare>(&stmt.node)) {
+    env.erase(decl->var);
+  } else if (const auto* let = std::get_if<Stmt::Let>(&stmt.node)) {
+    if (let->ty.kind == Ty::Kind::Callable) {
+      auto target = callable_state_from_expr(*let->value, env, known_functions);
+      if (target.is_known()) {
+        env.insert_or_assign(let->var, std::move(target.callee));
+        return;
+      }
+    }
+    env.erase(let->var);
+  } else if (const auto* assign = std::get_if<Stmt::AssignVar>(&stmt.node)) {
+    if (assign->ty.kind == Ty::Kind::Callable) env.erase(assign->var);
+  }
 }
 
 static FunctionCallTargetResolution resolve_function(

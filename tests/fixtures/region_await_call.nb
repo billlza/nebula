@@ -1,0 +1,19 @@
+struct Packet {
+  tag: Int
+}
+
+async fn wrapper(x: Packet) -> Packet {
+  return await relay(x)
+}
+
+async fn relay(x: Packet) -> Packet {
+  return x
+}
+
+async fn check_packet() -> Int {
+  region R {
+    let item = Packet(7)
+    await wrapper(item)
+    return 1
+  }
+}

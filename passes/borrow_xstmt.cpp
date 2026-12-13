@@ -1,5 +1,7 @@
 #include "passes/borrow_xstmt.hpp"
 
+#include "nir/visit.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -228,24 +230,6 @@ private:
             return origin_for_var(n.var);
           } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
             return origin_for_var(n.base_var);
-          } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-            return origin_from_expr(*n.base);
-          } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
-            return origin_from_expr(*n.subject);
-          } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
-            return origin_from_expr(*n.subject);
-          } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-            VarOrigin out = origin_from_expr(*n.lhs);
-            merge_origin(out, origin_from_expr(*n.rhs));
-            return out;
-          } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-            return origin_from_expr(*n.inner);
-          } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-            return origin_from_expr(*n.inner);
-          } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-            VarOrigin out;
-            for (const auto& a : n.args) merge_origin(out, origin_from_expr(*a));
-            return out;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
             VarOrigin out;
             const auto target = resolve_call_target(n);
@@ -271,7 +255,11 @@ private:
             }
             return out;
           } else {
-            return {};
+            VarOrigin out;
+            nir::for_each_expr_child(n, [&](const Expr& child) {
+              merge_origin(out, origin_from_expr(child));
+            });
+            return out;
           }
         },
         e.node);
@@ -494,26 +482,8 @@ private:
             (void)check_conflict(AccessKind::Read, access, e.span);
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
             analyze_call(n, pending);
-          } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
-            analyze_expr(*n.base, pending);
-          } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-            for (const auto& a : n.args) analyze_expr(*a, pending);
-          } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-            analyze_expr(*n.lhs, pending);
-            analyze_expr(*n.rhs, pending);
-          } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-            analyze_expr(*n.inner, pending);
-          } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-            analyze_expr(*n.inner, pending);
-          } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
-            analyze_expr(*n.subject, pending);
-          } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
-            analyze_expr(*n.subject, pending);
-          } else if constexpr (std::is_same_v<N, Expr::Match>) {
-            analyze_expr(*n.subject, pending);
-            for (const auto& arm : n.arms) analyze_expr(*arm->value, pending);
           } else {
-            // literals
+            nir::for_each_expr_child(n, [&](const Expr& child) { analyze_expr(child, pending); });
           }
         },
         e.node);

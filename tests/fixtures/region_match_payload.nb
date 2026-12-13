@@ -1,0 +1,32 @@
+struct Packet {
+  tag: Int
+}
+
+enum Boxed {
+  Item(Packet)
+}
+
+fn relay(packet: Packet) -> Packet {
+  return packet
+}
+
+fn unpack() -> Int {
+  region R {
+    let packet = Packet(7)
+    let boxed = Item(packet)
+    let ignored = match boxed {
+      Item(value) => relay(value),
+    }
+    return 0
+  }
+}
+
+fn inspect_only() -> Int {
+  region R {
+    let packet = Packet(7)
+    let boxed = Item(packet)
+    return match boxed {
+      Item(value) => 0,
+    }
+  }
+}

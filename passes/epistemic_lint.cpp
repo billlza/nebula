@@ -1,5 +1,7 @@
 #include "passes/epistemic_lint.hpp"
 
+#include "nir/visit.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <optional>
@@ -239,49 +241,24 @@ static bool is_deprecated_api_name(const std::string& name) {
 
 static void lint_expr_calls(const Expr& e, const EpistemicLintOptions& opt,
                             std::vector<Diagnostic>& out, FunctionStats& stats) {
-  std::visit(
-      [&](auto&& ex) {
-        using E = std::decay_t<decltype(ex)>;
-        if constexpr (std::is_same_v<E, Expr::Call>) {
-          stats.call_count += 1;
-          if (opt.profile == EpistemicLintProfile::Deep &&
-              is_deprecated_api_name(ex.callee)) {
-            Diagnostic diag = make_diag(
-                Severity::Warning, "NBL-A001",
-                "deprecated API may reduce optimization quality: " + ex.callee, e.span,
-                "api-lifecycle", DiagnosticRisk::Medium,
-                "callee is marked by legacy/deprecated naming convention",
-                "older API patterns often miss newer inlining/memory improvements",
-                {"migrate to a non-legacy API variant when available",
-                 "isolate legacy call behind a compatibility wrapper"});
-            maybe_escalate(diag, opt);
-            out.push_back(std::move(diag));
-          }
-          for (const auto& a : ex.args) lint_expr_calls(*a, opt, out, stats);
-        } else if constexpr (std::is_same_v<E, Expr::FieldRef>) {
-          // no nested calls
-        } else if constexpr (std::is_same_v<E, Expr::Construct>) {
-          for (const auto& a : ex.args) lint_expr_calls(*a, opt, out, stats);
-        } else if constexpr (std::is_same_v<E, Expr::TempFieldRef>) {
-          lint_expr_calls(*ex.base, opt, out, stats);
-        } else if constexpr (std::is_same_v<E, Expr::Binary>) {
-          lint_expr_calls(*ex.lhs, opt, out, stats);
-          lint_expr_calls(*ex.rhs, opt, out, stats);
-        } else if constexpr (std::is_same_v<E, Expr::Unary>) {
-          lint_expr_calls(*ex.inner, opt, out, stats);
-        } else if constexpr (std::is_same_v<E, Expr::Prefix>) {
-          lint_expr_calls(*ex.inner, opt, out, stats);
-        } else if constexpr (std::is_same_v<E, Expr::EnumIsVariant>) {
-          lint_expr_calls(*ex.subject, opt, out, stats);
-        } else if constexpr (std::is_same_v<E, Expr::EnumPayload>) {
-          lint_expr_calls(*ex.subject, opt, out, stats);
-        } else if constexpr (std::is_same_v<E, Expr::Match>) {
-          lint_expr_calls(*ex.subject, opt, out, stats);
-          for (const auto& arm : ex.arms) lint_expr_calls(*arm->value, opt, out, stats);
-        } else {
-        }
-      },
-      e.node);
+  nir::walk_expr(e, [&](const Expr& expr, const auto& ex) {
+    if constexpr (std::is_same_v<std::decay_t<decltype(ex)>, Expr::Call>) {
+      stats.call_count += 1;
+      if (opt.profile == EpistemicLintProfile::Deep &&
+          is_deprecated_api_name(ex.callee)) {
+        Diagnostic diag = make_diag(
+            Severity::Warning, "NBL-A001",
+            "deprecated API may reduce optimization quality: " + ex.callee, expr.span,
+            "api-lifecycle", DiagnosticRisk::Medium,
+            "callee is marked by legacy/deprecated naming convention",
+            "older API patterns often miss newer inlining/memory improvements",
+            {"migrate to a non-legacy API variant when available",
+             "isolate legacy call behind a compatibility wrapper"});
+        maybe_escalate(diag, opt);
+        out.push_back(std::move(diag));
+      }
+    }
+  });
 }
 
 static void lint_stmt(const RepOwnerResult& rep_owner, const EpistemicLintOptions& opt,
