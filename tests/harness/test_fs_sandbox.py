@@ -15,6 +15,52 @@ def mode(path: Path) -> int:
 
 
 class CaseSandboxPermissionTests(unittest.TestCase):
+    def test_cleanup_preserves_other_links_to_readonly_git_objects(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(cleanup_case_sandbox, root)
+        original = root / "original"
+        original.write_bytes(b"git object")
+        checkout = root / "checkout"
+        objects = checkout / ".git" / "objects" / "ab"
+        objects.mkdir(parents=True)
+        link = objects / "cd"
+        link.hardlink_to(original)
+        original.chmod(stat.S_IREAD)
+        before = original.stat()
+        self.assertEqual(before.st_nlink, 2)
+
+        cleanup_case_sandbox(checkout)
+        self.assertFalse(checkout.exists())
+        self.assertEqual(original.read_bytes(), b"git object")
+        after = original.stat()
+        self.assertEqual(after.st_nlink, 1)
+        self.assertEqual(after.st_mode, before.st_mode)
+        if os.name == "nt":
+            self.assertTrue(before.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+            self.assertEqual(after.st_file_attributes, before.st_file_attributes)
+
+    def test_cleanup_reports_missing_root(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            self.assertRaises(FileNotFoundError),
+        ):
+            cleanup_case_sandbox(Path(temporary) / "absent")
+
+    if os.name == "nt":
+
+        def test_cleanup_reports_sharing_conflicts_on_windows(self) -> None:
+            root = Path(tempfile.mkdtemp())
+            self.addCleanup(cleanup_case_sandbox, root)
+            path = root / "in-use"
+            path.write_bytes(b"busy")
+            path.chmod(stat.S_IREAD)
+            with path.open("rb") as reader:
+                with self.assertRaises(PermissionError) as failure:
+                    cleanup_case_sandbox(root)
+                self.assertIn(failure.exception.winerror, (5, 32))
+                self.assertTrue(path.exists())
+                self.assertEqual(reader.read(), b"busy")
+
     def test_long_case_names_leave_space_for_nested_windows_sdk_paths(self) -> None:
         case = "TST-290-control-plane-installed-preview-platform-proof-smoke"
         with tempfile.TemporaryDirectory() as temporary:

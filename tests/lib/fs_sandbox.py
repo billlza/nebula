@@ -6,6 +6,8 @@ import stat
 import tempfile
 from pathlib import Path
 
+from .private_test_files import remove_fixture_tree
+
 
 class SandboxCreationError(RuntimeError):
     def __init__(self, message: str, *, partial_path: Path | None = None):
@@ -50,7 +52,7 @@ def make_case_sandbox(case_id: str, tests_root: Path) -> Path:
         (base / "work").mkdir(mode=0o700)
     except BaseException as exc:
         try:
-            shutil.rmtree(base)
+            remove_fixture_tree(base)
         except OSError as cleanup_exc:
             if not isinstance(exc, Exception):
                 exc.add_note(
@@ -71,4 +73,4 @@ def make_case_sandbox(case_id: str, tests_root: Path) -> Path:
 
 
 def cleanup_case_sandbox(path: Path) -> None:
-    shutil.rmtree(path)
+    remove_fixture_tree(path)

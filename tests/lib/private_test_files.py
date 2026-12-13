@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import stat
+import sys
 from pathlib import Path
 
 if os.name == "nt":
@@ -38,6 +40,9 @@ if os.name == "nt":
         win.HANDLE,
     ]
     _create.restype = win.HANDLE
+    _set_info = _kernel.SetFileInformationByHandle
+    _set_info.argtypes = [win.HANDLE, ct.c_int, win.LPVOID, win.DWORD]
+    _set_info.restype = win.BOOL
     _parse = _security.ConvertStringSecurityDescriptorToSecurityDescriptorW
     _parse.argtypes = [win.LPCWSTR, win.DWORD, ct.POINTER(win.LPVOID), win.LPVOID]
     _parse.restype = win.BOOL
@@ -70,6 +75,36 @@ if os.name == "nt":
     def _close_handle(handle: int) -> None:
         if not _close(handle):
             raise ct.WinError(ct.get_last_error())
+
+    def _unlink_readonly_fixture(
+        operation: object, name: str, error: BaseException
+    ) -> None:
+        # A local Git clone can hard-link read-only objects to the original
+        # repository. Changing attributes here would change the original too.
+        if (
+            operation is not os.unlink
+            or not isinstance(error, PermissionError)
+            or error.winerror != 5
+        ):
+            raise error
+        state = os.lstat(name)
+        if (
+            not stat.S_ISREG(state.st_mode)
+            or state.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not state.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
+        ):
+            raise error
+        # DELETE access, share all, OPEN_EXISTING, OPEN_REPARSE_POINT.
+        handle = _create(name, 0x10000, 7, None, 3, 0x00200000, None)
+        if handle == win.HANDLE(-1).value:
+            raise ct.WinError(ct.get_last_error()) from error
+        try:
+            # FileDispositionInfoEx, DELETE | IGNORE_READONLY_ATTRIBUTE.
+            flags = win.DWORD(0x01 | 0x10)
+            if not _set_info(handle, 21, ct.byref(flags), ct.sizeof(flags)):
+                raise ct.WinError(ct.get_last_error()) from error
+        finally:
+            _close_handle(handle)
 
     def _security_descriptor(handle: int) -> str:
         owner_and_dacl = 0x1 | 0x4
@@ -131,6 +166,19 @@ if os.name == "nt":
             if handle != win.HANDLE(-1).value:
                 _close_handle(handle)
             raise
+
+
+def remove_fixture_tree(root: Path) -> None:
+    """Remove an owned test tree without making linked files writable."""
+    if os.name != "nt":
+        shutil.rmtree(root)
+    elif sys.version_info >= (3, 12):
+        shutil.rmtree(root, onexc=_unlink_readonly_fixture)
+    else:
+        shutil.rmtree(
+            root,
+            onerror=lambda op, name, info: _unlink_readonly_fixture(op, name, info[1]),
+        )
 
 
 def check_file_acl(descriptor: str, *, private: bool) -> None:

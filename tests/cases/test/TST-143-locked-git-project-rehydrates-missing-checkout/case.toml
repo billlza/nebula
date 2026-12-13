@@ -33,7 +33,25 @@ expect_rc = 0
 
 [[steps]]
 kind = "shell"
-run = "python3 - <<'PY'\nfrom pathlib import Path\nimport shutil\nimport subprocess\nroot = Path('work/git_rehydrate')\ndep = root / 'dep'\napp = root / 'app'\n(dep / 'src/lib.nb').write_text('module lib\\n\\nfn lib_value() -> Int {\\n  return 9\\n}\\n', encoding='utf-8')\nsubprocess.run(['git', '-C', str(dep), 'add', '.'], check=True)\nsubprocess.run(['git', '-C', str(dep), 'commit', '-m', 'change-head'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nshutil.rmtree(app / '.nebula' / 'git')\nPY"
+run = '''
+python3 - <<'PY'
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(os.environ["NEBULA_TESTS_ROOT"]) / "lib"))
+from private_test_files import remove_fixture_tree
+
+root = Path('work/git_rehydrate')
+dep = root / 'dep'
+app = root / 'app'
+(dep / 'src/lib.nb').write_text('module lib\n\nfn lib_value() -> Int {\n  return 9\n}\n', encoding='utf-8')
+subprocess.run(['git', '-C', str(dep), 'add', '.'], check=True)
+subprocess.run(['git', '-C', str(dep), 'commit', '-m', 'change-head'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+remove_fixture_tree(app / '.nebula' / 'git')
+PY
+'''
 expect_rc = 0
 
 [[steps]]
