@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <iostream>
+#include <locale>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -102,6 +103,39 @@ bool check_responses() {
          result_ok_ref(complete).response.body.data == body;
 }
 
+class GroupedNumbers : public std::numpunct<char> {
+  char do_thousands_sep() const override { return ','; }
+  std::string do_grouping() const override { return "\3"; }
+};
+
+bool check_serialization() {
+  std::string body(1234, 'x');
+  body.at(3) = '\0';
+  const std::string headers = "X-Note: first\r\nX-Other: last\r\n";
+  const HttpClientRequest request{HttpMethod{HttpMethod::Post{}}, "example.test", "/hello",
+                                  "application/octet-stream", Bytes{body}, headers};
+  const HttpResponse response{404, "", Bytes{body}, headers};
+  const std::locale prior = std::locale::global(std::locale(std::locale::classic(), new GroupedNumbers));
+  const auto encoded = build_http_request_message(request);
+  const auto reply = build_http_response_message(response, false);
+  std::locale::global(prior);
+  if (!encoded.ok ||
+      result_ok_ref(encoded) != "POST /hello HTTP/1.1\r\nHost: example.test\r\nContent-Length: 1234\r\n"
+                                "Content-Type: application/octet-stream\r\n" +
+                                    headers + "Connection: close\r\n\r\n" + body) return false;
+  if (reply != "HTTP/1.1 404 Not Found\r\nContent-Length: 1234\r\n" + headers +
+                   "Connection: keep-alive\r\n\r\n" + body) return false;
+  const HttpResponse empty{200, "text/plain", Bytes{}};
+  if (build_http_response_message(empty, true) !=
+      "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n") {
+    return false;
+  }
+  const HttpClientRequest get{HttpMethod{HttpMethod::Get{}}, "example.test", "/", "", Bytes{}};
+  const auto minimal = build_http_request_message(get);
+  return minimal.ok && result_ok_ref(minimal) ==
+      "GET / HTTP/1.1\r\nHost: example.test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+}
+
 bool check_headers() {
   HttpRequest request;
   HttpClientResponse response;
@@ -160,6 +194,10 @@ bool check_pattern(const std::string& pattern, std::string_view path) {
 } // namespace
 
 int main() {
+  if (!check_serialization()) {
+    std::cerr << "HTTP serialization changed header order, body bytes or decimal framing\n";
+    return 7;
+  }
   if (!check_responses()) {
     std::cerr << "HTTP response decoding changed at a read boundary\n";
     return 4;

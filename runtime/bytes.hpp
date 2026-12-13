@@ -46,17 +46,21 @@ inline Bytes bytes_concat(Bytes lhs, Bytes rhs) {
 
 // All views remain valid through this call. Build one owning result, including
 // when the same block is used more than once, and never sum lengths unchecked.
-inline Bytes bytes_concat_views(std::initializer_list<std::string_view> parts) {
-  Bytes out;
+inline std::string join_string_views(std::initializer_list<std::string_view> parts) {
+  std::string out;
   std::size_t total = 0;
   for (const auto part : parts) {
-    if (part.size() > out.data.max_size() - total)
+    if (part.size() > out.max_size() - total)
       throw std::length_error("byte concatenation exceeds the maximum string length");
     total += part.size();
   }
-  out.data.reserve(total);
-  for (const auto part : parts) out.data.append(part);
+  out.reserve(total);
+  for (const auto part : parts) out.append(part);
   return out;
+}
+
+inline Bytes bytes_concat_views(std::initializer_list<std::string_view> parts) {
+  return Bytes{join_string_views(parts)};
 }
 
 template <typename... Parts>

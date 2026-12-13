@@ -5208,6 +5208,15 @@ struct HttpClientResponseReadResult {
   HttpClientResponse response;
 };
 
+// HTTP decimal fields must not inherit digit grouping from the process locale.
+template <typename Integer>
+inline std::string http_decimal(Integer value) {
+  char text[std::numeric_limits<Integer>::digits10 + 2];
+  const auto [end, error] = std::to_chars(text, text + sizeof(text), value);
+  if (error != std::errc{}) throw std::length_error("HTTP integer exceeds decimal buffer");
+  return {text, end};
+}
+
 inline Result<std::string, std::string> build_http_request_message(const HttpClientRequest& request) {
   if (!http_request_authority_is_valid(request.authority)) {
     return err_result<std::string>("invalid HTTP authority");
@@ -5219,17 +5228,11 @@ inline Result<std::string, std::string> build_http_request_message(const HttpCli
     return err_result<std::string>("invalid Content-Type header");
   }
 
-  std::ostringstream out;
-  out << render_http_method(request.method) << " " << request.path << " HTTP/1.1\r\n";
-  out << "Host: " << request.authority << "\r\n";
-  out << "Content-Length: " << request.body.data.size() << "\r\n";
-  if (!request.content_type.empty()) {
-    out << "Content-Type: " << request.content_type << "\r\n";
-  }
-  out << request.headers;
-  out << "Connection: close\r\n\r\n";
-  out << request.body.data;
-  return ok_result(out.str());
+  return ok_result(join_string_views({
+      render_http_method(request.method), " ", request.path, " HTTP/1.1\r\nHost: ", request.authority,
+      "\r\nContent-Length: ", http_decimal(request.body.data.size()),
+      request.content_type.empty() ? "" : "\r\nContent-Type: ", request.content_type, "\r\n",
+      request.headers, "Connection: close\r\n\r\n", request.body.data}));
 }
 
 inline Result<HttpClientRequest, std::string> http_request1(HttpMethod method,
@@ -5803,16 +5806,12 @@ private:
 };
 
 inline std::string build_http_response_message(const HttpResponse& response, bool close_connection) {
-  std::ostringstream out;
-  out << "HTTP/1.1 " << response.status << " " << http_reason_phrase(response.status) << "\r\n";
-  out << "Content-Length: " << response.body.data.size() << "\r\n";
-  if (!response.content_type.empty()) {
-    out << "Content-Type: " << response.content_type << "\r\n";
-  }
-  out << response.headers;
-  out << "Connection: " << (close_connection ? "close" : "keep-alive") << "\r\n\r\n";
-  out << response.body.data;
-  return out.str();
+  return join_string_views({
+      "HTTP/1.1 ", http_decimal(response.status), " ", http_reason_phrase(response.status),
+      "\r\nContent-Length: ", http_decimal(response.body.data.size()),
+      response.content_type.empty() ? "" : "\r\nContent-Type: ", response.content_type, "\r\n",
+      response.headers, close_connection ? "Connection: close\r\n\r\n" : "Connection: keep-alive\r\n\r\n",
+      response.body.data});
 }
 
 inline Future<Result<std::string, std::string>> read_http_message(const std::shared_ptr<SocketHandle>& handle,
@@ -5899,15 +5898,15 @@ inline Future<Result<HttpRequest, std::string>> http_read_request(TcpStream stre
 }
 
 inline Future<Result<void, std::string>> http_write_response(TcpStream stream, HttpResponse response) {
-  const std::string encoded = build_http_response_message(response, true);
-  co_return co_await write_stream_all(stream, Bytes{encoded});
+  auto encoded = build_http_response_message(response, true);
+  co_return co_await write_stream_all(stream, Bytes{std::move(encoded)});
 }
 
 inline Future<Result<void, std::string>> http_write_response_with_connection(TcpStream stream,
                                                                              HttpResponse response,
                                                                              bool close_connection) {
-  const std::string encoded = build_http_response_message(response, close_connection);
-  co_return co_await write_stream_all(stream, Bytes{encoded});
+  auto encoded = build_http_response_message(response, close_connection);
+  co_return co_await write_stream_all(stream, Bytes{std::move(encoded)});
 }
 
 inline Future<Result<void, std::string>> http_write_request(TcpStream stream, HttpClientRequest request) {
