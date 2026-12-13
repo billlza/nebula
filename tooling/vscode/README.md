@@ -26,6 +26,11 @@ Configuration:
 
 Formatting, symbol explanations, and project creation run asynchronously. Commands have a 30-second timeout and a 1 MiB limit per output stream. Cancelling formatting or editing the document discards stale edits.
 
+Explain Symbol reads the saved file. The CLI resolves its package from that file, including
+when a workspace contains multiple packages. The extension converts the editor's UTF-16 cursor
+to the one-based UTF-8 byte column used by `nebula explain`. It discards results if the document
+changes during the query and reports an incompatible CLI response explicitly.
+
 ## Development
 
 ```bash

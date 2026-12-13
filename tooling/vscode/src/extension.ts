@@ -1,4 +1,5 @@
 import { execute, formatSource } from "./commands";
+import { explainRequest, renderExplanation } from "./explain";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import {
@@ -59,7 +60,7 @@ function ensureOutputChannel(): vscode.LogOutputChannel {
 }
 
 async function runNebula(
-  args: string[],
+  args: readonly string[],
   cwd?: string,
   signal?: AbortSignal,
 ): Promise<string> {
@@ -125,9 +126,9 @@ function changeLanguageClient(start: boolean): Promise<boolean> {
   return current;
 }
 
-function wholeDocumentRange(document: vscode.TextDocument): vscode.Range {
+function wholeDocumentRange(document: vscode.TextDocument, length: number): vscode.Range {
   const start = new vscode.Position(0, 0);
-  const end = document.positionAt(document.getText().length);
+  const end = document.positionAt(length);
   return new vscode.Range(start, end);
 }
 
@@ -148,7 +149,7 @@ async function formatNebulaDocument(
     if (token.isCancellationRequested || document.isClosed || document.version !== version) {
       throw new vscode.CancellationError();
     }
-    return formatted === original ? [] : [vscode.TextEdit.replace(wholeDocumentRange(document), formatted)];
+    return formatted === original ? [] : [vscode.TextEdit.replace(wholeDocumentRange(document, original.length), formatted)];
   } finally {
     subscription.dispose();
   }
@@ -170,81 +171,40 @@ async function explainSymbol(): Promise<void> {
   }
 
   const document = editor.document;
-  const range = document.getWordRangeAtPosition(editor.selection.active);
+  if (document.uri.scheme !== "file" || document.isDirty) {
+    void vscode.window.showWarningMessage("Save the Nebula file before explaining a symbol.");
+    return;
+  }
+
+  const version = document.version;
+  const cursor = editor.selection.active;
+  const range = document.getWordRangeAtPosition(cursor);
   const symbol = range ? document.getText(range) : "";
-  const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
-  const explainRoot = workspaceFolder?.uri.fsPath ?? document.fileName;
-  const line = editor.selection.active.line + 1;
-  const col = editor.selection.active.character + 1;
-  const args = [
-    "explain",
-    explainRoot,
-    "--file",
-    document.fileName,
-    "--line",
-    String(line),
-    "--col",
-    String(col),
-    "--format",
-    "json",
-  ];
-  if (symbol.length > 0) {
-    args.splice(4, 0, "--symbol", symbol);
+  const request = explainRequest(document.fileName, document.lineAt(cursor.line).text, cursor, symbol);
+  const cwd = vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath;
+  const output = await runNebula(request.args, cwd);
+  if (document.isClosed || version !== document.version) {
+    throw new vscode.CancellationError();
   }
-  const output = await runNebula(args, workspaceFolder?.uri.fsPath);
 
+  const channel = ensureOutputChannel();
+  let lines: string[];
   try {
-    const parsed = JSON.parse(output) as {
-      symbol_matches?: Array<{ detail: string; path: string; line: number; col: number }>;
-      variables?: Array<{ function: string; name: string; rep: string; owner: string }>;
-      async?: Array<{
-        kind: string;
-        function: string;
-        summary: string;
-        allocation: string;
-        carried_values?: string[];
-      }>;
-      diagnostics?: Array<{ code: string; message: string }>;
-    };
-
-    const lines: string[] = [];
-    if (symbol.length > 0) {
-      lines.push(`symbol: ${symbol}`);
-    } else {
-      lines.push(`cursor: ${document.fileName}:${line}:${col}`);
-    }
-    for (const match of parsed.symbol_matches ?? []) {
-      lines.push(`match: ${match.detail} @ ${match.path}:${match.line}:${match.col}`);
-    }
-    for (const variable of parsed.variables ?? []) {
-      lines.push(
-        `var: fn=${variable.function} name=${variable.name} rep=${variable.rep} owner=${variable.owner}`,
-      );
-    }
-    for (const entry of parsed.async ?? []) {
-      const carried =
-        entry.carried_values && entry.carried_values.length > 0
-          ? ` carried=${entry.carried_values.join(",")}`
-          : "";
-      lines.push(
-        `async: kind=${entry.kind} fn=${entry.function} allocation=${entry.allocation} summary=${entry.summary}${carried}`,
-      );
-    }
-    for (const diagnostic of parsed.diagnostics ?? []) {
-      lines.push(`diag: ${diagnostic.code} ${diagnostic.message}`);
-    }
-
-    const channel = ensureOutputChannel();
-    channel.appendLine(lines.join("\n"));
-    channel.show(true);
-    void vscode.window.showInformationMessage(
-      symbol.length > 0 ? `Nebula explain completed for ${symbol}.` : "Nebula explain completed for the current cursor position.",
-    );
+    lines = renderExplanation(output, request);
   } catch (error) {
-    ensureOutputChannel().appendLine(String(error));
-    ensureOutputChannel().show(true);
-    vscode.window.showErrorMessage("Nebula explain returned invalid JSON.");
+    channel.error(String(error));
+    channel.show(true);
+    void vscode.window.showErrorMessage("Nebula returned an invalid or incompatible explanation.");
+    return;
   }
+
+  const location = [document.fileName, request.line, cursor.character + 1].join(":");
+  channel.appendLine(symbol ? "symbol " + symbol : "cursor " + location);
+  channel.appendLine(lines.length ? lines.join("\n") : "No matching entries.");
+  channel.show(true);
+  void vscode.window.showInformationMessage(
+    symbol ? `Nebula explain completed for ${symbol}.` : "Nebula explain completed for the current cursor position.",
+  );
 }
 
 async function createNewProject(): Promise<void> {
