@@ -51,21 +51,9 @@ function(prepare_fixture name output_source output_build output_install)
   file(REMOVE_RECURSE "${fixture_root}")
   file(MAKE_DIRECTORY "${fixture_source}/boot/uos-x86_64-limine-v1/protocol")
   configure_file("${fixture_cmake_source}" "${fixture_source}/CMakeLists.txt" COPYONLY)
-  configure_file(
-    "${NEBULA_SOURCE_DIR}/${contract_relative_path}"
-    "${fixture_source}/${contract_relative_path}"
-    COPYONLY
-  )
-  configure_file(
-    "${NEBULA_SOURCE_DIR}/${header_relative_path}"
-    "${fixture_source}/${header_relative_path}"
-    COPYONLY
-  )
-  configure_file(
-    "${NEBULA_SOURCE_DIR}/${license_relative_path}"
-    "${fixture_source}/${license_relative_path}"
-    COPYONLY
-  )
+  foreach(asset IN ITEMS "${contract_relative_path}" "${header_relative_path}" "${license_relative_path}")
+    configure_file("${NEBULA_SOURCE_DIR}/${asset}" "${fixture_source}/${asset}" COPYONLY)
+  endforeach()
   set(${output_source} "${fixture_source}" PARENT_SCOPE)
   set(${output_build} "${fixture_build}" PARENT_SCOPE)
   set(${output_install} "${fixture_install}" PARENT_SCOPE)
@@ -389,13 +377,26 @@ endif()
 
 # Duplicate identity fields are rejected rather than resolved by first/last
 # match semantics.
+# These mutations exercise a canonical LF-only wire format. Plain APPEND
+# and WRITE can introduce native CRLF and mask the intended parser error.
+function(write_manifest_fixture path contents)
+  file(CONFIGURE OUTPUT "${path}" CONTENT "${contents}" @ONLY NEWLINE_STYLE UNIX)
+  string(SHA256 expected "${contents}")
+  file(SHA256 "${path}" actual)
+  if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "Test manifest differs from the requested bytes")
+  endif()
+endfunction()
+
 prepare_fixture(duplicate_field duplicate_source duplicate_build unused_install)
 file(STRINGS
   "${duplicate_source}/${contract_relative_path}"
   duplicate_line
   REGEX "^limine_header_size="
 )
-file(APPEND "${duplicate_source}/${contract_relative_path}" "${duplicate_line}\n")
+set(duplicate_path "${duplicate_source}/${contract_relative_path}")
+file(READ "${duplicate_path}" original_manifest)
+write_manifest_fixture("${duplicate_path}" "${original_manifest}${duplicate_line}\n")
 configure_fixture(
   duplicate_field
   "${duplicate_source}"
@@ -422,7 +423,7 @@ string(REPLACE
   canonical_gate_manifest
   "${canonical_gate_manifest}"
 )
-file(WRITE
+write_manifest_fixture(
   "${canonical_gate_source}/${contract_relative_path}"
   "${canonical_gate_manifest}"
 )

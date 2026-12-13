@@ -12,6 +12,9 @@ namespace nebula::cli::project_detail {
 
 [[nodiscard]] bool read_text_file(const std::filesystem::path &path, std::string &out);
 
+// On success the parser and the build identity consume the very same bytes.
+[[nodiscard]] bool read_source_bytes(const std::filesystem::path &path, std::string &out);
+
 // Schema v2 text checksums are compatibility values. They do not replace
 // the SHA-256 identities and stable snapshots used by the build and registry.
 [[nodiscard]] std::string stable_hash_string(std::string_view text);

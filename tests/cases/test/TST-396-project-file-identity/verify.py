@@ -48,6 +48,18 @@ def legacy_hash(data: bytes) -> str:
 def check_lock() -> None:
     for root in (APP, DEP):
         shutil.copytree(Path("fixtures") / root.name, root)
+    # Exercise the CR/LF boundary across consecutive 64 KiB reads. The
+    # frontend and disk digest must agree without rewriting the source.
+    entry = APP / "src/main.nb"
+    original = entry.read_bytes()
+    payload = b" " * 65535 + b"\r\n" + original.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    entry.write_bytes(payload)
+    invoke("update")
+    invoke("check")
+    if entry.read_bytes() != payload:
+        raise RuntimeError("project check altered the source file")
+    entry.write_bytes(original)
+    print("CRLF source snapshot preserved")
     boundary = DEP / "src/extra.nb"
     for size in (0, 65535, 65536, 65537, 131073):
         boundary.write_bytes(b" " * size)

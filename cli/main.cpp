@@ -62,6 +62,7 @@
 #include "hosted_object_workspace.hpp"
 #include "hosted_tool_batch.hpp"
 #include "project.hpp"
+#include "project_fingerprints_internal.hpp"
 #include "tool_lookup.hpp"
 #include "termination_signal.hpp"
 
@@ -4669,8 +4670,7 @@ ArtifactLookupResult resolve_no_build_artifact(const fs::path &source_file, cons
 bool read_source(const fs::path &file, std::string &out,
                  std::vector<nebula::frontend::Diagnostic> &diags,
                  nebula::frontend::DiagnosticStage stage) {
-  std::ifstream in(file);
-  if (!in) {
+  if (!nebula::cli::project_detail::read_source_bytes(file, out)) {
     append_diag(diags,
                 make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-IO001",
                               "cannot open file: " + file.string(), stage,
@@ -4680,8 +4680,6 @@ bool read_source(const fs::path &file, std::string &out,
                 stage);
     return false;
   }
-
-  out.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   return true;
 }
 

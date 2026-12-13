@@ -31,18 +31,20 @@ private:
   std::uint64_t value_ = 1469598103934665603ULL;
 };
 
+enum class ReadMode { NativeText, SourceBytes };
+
 template <typename Consume>
-bool visit_text(const std::filesystem::path &path, Consume consume) {
+bool visit_text(const std::filesystem::path &path, ReadMode mode, Consume consume) {
   std::error_code error;
   if (!std::filesystem::is_regular_file(path, error))
     return false;
 
-  // Retain the original text mode, including Windows newline translation.
-  // std::istreambuf_iterator can turn a failed read into an apparent EOF.
+  // Schema v2 hashes retain native text translation. Parsing must see exactly
+  // the bytes used by the stable on-disk SHA-256 check, including CRLF.
 #if defined(_WIN32)
-  auto *stream = ::_wfopen(path.c_str(), L"r");
+  auto *stream = ::_wfopen(path.c_str(), mode == ReadMode::SourceBytes ? L"rb" : L"r");
 #else
-  auto *stream = std::fopen(path.c_str(), "r");
+  auto *stream = std::fopen(path.c_str(), mode == ReadMode::SourceBytes ? "rb" : "r");
 #endif
   if (stream == nullptr)
     return false;
@@ -63,11 +65,9 @@ bool visit_text(const std::filesystem::path &path, Consume consume) {
   return std::fclose(input.release()) == 0;
 }
 
-} // namespace
-
-bool read_text_file(const std::filesystem::path &path, std::string &out) {
+bool read_file(const std::filesystem::path &path, ReadMode mode, std::string &out) {
   std::string contents;
-  if (!visit_text(path, [&](std::string_view chunk) {
+  if (!visit_text(path, mode, [&](std::string_view chunk) {
         contents.append(chunk);
         return true;
       })) {
@@ -75,6 +75,16 @@ bool read_text_file(const std::filesystem::path &path, std::string &out) {
   }
   out = std::move(contents);
   return true;
+}
+
+} // namespace
+
+bool read_text_file(const std::filesystem::path &path, std::string &out) {
+  return read_file(path, ReadMode::NativeText, out);
+}
+
+bool read_source_bytes(const std::filesystem::path &path, std::string &out) {
+  return read_file(path, ReadMode::SourceBytes, out);
 }
 
 std::string stable_hash_string(std::string_view text) {
@@ -87,7 +97,7 @@ std::optional<std::string> hash_project_text(const std::filesystem::path &path,
                                               std::uintmax_t limit, std::string &detail) {
   detail.clear();
   LockTextHash hash;
-  if (!visit_text(path, [&](std::string_view chunk) {
+  if (!visit_text(path, ReadMode::NativeText, [&](std::string_view chunk) {
         if (chunk.size() > limit) {
           detail = "file exceeded the bounded per-file limit while being read: " + path.string();
           return false;

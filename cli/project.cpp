@@ -2829,7 +2829,7 @@ bool load_project_input(const fs::path& input,
 
         SourceFile source;
         source.path = file.string();
-        if (!read_text_file(file, source.text)) {
+        if (!nebula::cli::project_detail::read_source_bytes(file, source.text)) {
           diags.push_back(make_cli_diag(
               Severity::Error, "NBL-CLI-IO001",
               "cannot open file: " + file.string(), stage, DiagnosticRisk::High,

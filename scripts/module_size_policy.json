@@ -98,7 +98,7 @@
     },
     {
       "path": "cli/main.cpp",
-      "maximum_logical_lines": 4707
+      "maximum_logical_lines": 4706
     },
     {
       "path": "cli/parse.cpp",
@@ -354,7 +354,7 @@
     },
     {
       "path": "tests/cmake/protocol_install_snapshot_test.cmake",
-      "maximum_logical_lines": 981
+      "maximum_logical_lines": 979
     },
     {
       "path": "tests/cpp/artifact_metadata_test.cpp",
