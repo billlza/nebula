@@ -1,9 +1,13 @@
 #include "frontend/format.hpp"
 
+#include "frontend/binary_operator.hpp"
+#include "frontend/format_grouping.hpp"
+
 #include <sstream>
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace nebula::frontend {
 namespace {
@@ -45,11 +49,44 @@ struct Formatter {
   std::string postfix_operand(const Expr& expr) {
     auto text = format_expr(expr);
     // A postfix operator binds more tightly than a prefix operator.
-    if (std::holds_alternative<Expr::Await>(expr.node) ||
-        std::holds_alternative<Expr::Prefix>(expr.node) ||
-        std::holds_alternative<Expr::Unary>(expr.node))
-      return "(" + text + ")";
+    if (formatting::is_prefix(expr)) return "(" + text + ")";
     return text;
+  }
+
+  std::string format_binary(const Expr::Binary& root) {
+    // Walk equal-precedence left operands once. Right operands retain their
+    // own grouping even for arithmetic that appears associative.
+    const int precedence = binary_syntax(root.op).precedence;
+    const auto* current = &root;
+    std::vector<const Expr::Binary*> pending;
+    while (const auto* left = std::get_if<Expr::Binary>(&current->lhs->node)) {
+      if (binary_syntax(left->op).precedence != precedence) break;
+      pending.push_back(current);
+      current = left;
+    }
+    std::string text = "(";
+    text += format_expr(*current->lhs);
+    for (;;) {
+      text += ' ';
+      text += token_kind_name(binary_syntax(current->op).token);
+      text += ' ';
+      text += format_expr(*current->rhs);
+      if (pending.empty()) break;
+      current = pending.back();
+      pending.pop_back();
+    }
+    text += ')';
+    return text;
+  }
+
+  std::string format_call(std::string callee, const std::vector<ExprPtr>& args) {
+    callee += '(';
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      if (i) callee += ", ";
+      callee += format_expr(*args[i]);
+    }
+    callee += ')';
+    return callee;
   }
 
   std::string format_expr(const Expr& expr) {
@@ -69,41 +106,11 @@ struct Formatter {
           } else if constexpr (std::is_same_v<N, Expr::Field>) {
             return postfix_operand(*n.base) + "." + n.field;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
-            std::ostringstream s;
-            s << n.callee << "(";
-            for (std::size_t i = 0; i < n.args.size(); ++i) {
-              if (i) s << ", ";
-              s << format_expr(*n.args[i]);
-            }
-            s << ")";
-            return s.str();
+            return format_call(n.callee, n.args);
           } else if constexpr (std::is_same_v<N, Expr::MethodCall>) {
-            std::ostringstream s;
-            s << postfix_operand(*n.base) << "." << n.method << "(";
-            for (std::size_t i = 0; i < n.args.size(); ++i) {
-              if (i) s << ", ";
-              s << format_expr(*n.args[i]);
-            }
-            s << ")";
-            return s.str();
+            return format_call(postfix_operand(*n.base) + "." + n.method, n.args);
           } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-            auto op = std::string("+");
-            switch (n.op) {
-            case Expr::BinOp::Add: op = "+"; break;
-            case Expr::BinOp::Sub: op = "-"; break;
-            case Expr::BinOp::Mul: op = "*"; break;
-            case Expr::BinOp::Div: op = "/"; break;
-            case Expr::BinOp::Mod: op = "%"; break;
-            case Expr::BinOp::Eq: op = "=="; break;
-            case Expr::BinOp::Ne: op = "!="; break;
-            case Expr::BinOp::Lt: op = "<"; break;
-            case Expr::BinOp::Lte: op = "<="; break;
-            case Expr::BinOp::Gt: op = ">"; break;
-            case Expr::BinOp::Gte: op = ">="; break;
-            case Expr::BinOp::And: op = "&&"; break;
-            case Expr::BinOp::Or: op = "||"; break;
-            }
-            return "(" + format_expr(*n.lhs) + " " + op + " " + format_expr(*n.rhs) + ")";
+            return format_binary(n);
           } else if constexpr (std::is_same_v<N, Expr::Unary>) {
             return "!" + format_expr(*n.inner);
           } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
@@ -185,7 +192,11 @@ struct Formatter {
   void format_block(const Block& block) {
     line("{");
     indent += 1;
-    for (const auto& stmt : block.stmts) format_stmt(stmt);
+    for (std::size_t i = 0; i < block.stmts.size(); ++i) {
+      const bool group_next =
+          i + 1 < block.stmts.size() && formatting::starts_with_group(block.stmts[i + 1]);
+      format_stmt(block.stmts[i], group_next);
+    }
     indent -= 1;
     line("}");
   }
@@ -246,13 +257,18 @@ struct Formatter {
     format_ui_nodes(ui.body);
   }
 
-  void format_stmt(const Stmt& stmt) {
+  void format_stmt(const Stmt& stmt, bool group_next) {
+    const auto statement_value = [&](const Expr& expr) {
+      auto text = format_expr(expr);
+      if (group_next && formatting::can_take_arguments(expr)) return "(" + text + ")";
+      return text;
+    };
     for (const auto& ann : stmt.annotations) line("@" + ann);
     std::visit(
         [&](auto&& n) {
           using N = std::decay_t<decltype(n)>;
           if constexpr (std::is_same_v<N, Stmt::Let>) {
-            line("let " + n.name + " = " + format_expr(*n.value));
+            line("let " + n.name + " = " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::LetStruct>) {
             std::ostringstream binding;
             binding << "let { ";
@@ -260,19 +276,19 @@ struct Formatter {
               if (i) binding << ", ";
               binding << format_struct_binding_field(n.fields[i]);
             }
-            binding << " } = " << format_expr(*n.value);
+            binding << " } = " << statement_value(*n.value);
             line(binding.str());
           } else if constexpr (std::is_same_v<N, Stmt::Return>) {
-            line("return " + format_expr(*n.value));
+            line("return " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::ExprStmt>) {
-            auto text = format_expr(*n.expr);
+            auto text = statement_value(*n.expr);
             // A leading match at statement scope introduces block arms.
             if (text.starts_with("match ")) text = "(" + text + ")";
             line(text);
           } else if constexpr (std::is_same_v<N, Stmt::AssignVar>) {
-            line(n.name + " = " + format_expr(*n.value));
+            line(n.name + " = " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::AssignField>) {
-            line(n.base + "." + n.field + " = " + format_expr(*n.value));
+            line(n.base + "." + n.field + " = " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::Region>) {
             line("region " + n.name + " ");
             format_block(n.body);

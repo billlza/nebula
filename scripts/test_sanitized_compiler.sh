@@ -11,6 +11,8 @@ cases=(
   nebula-staged-file-tests
   nebula-source-span-tests
   nebula-lsp-symbol-tests
+  nebula-format-alignment-tests
+  nebula-format-syntax-tests
   nebula-hosted-artifact-transaction-tests
   nebula-local-registry-file-copy-tests
   nebula-compiler-process-containment-tests

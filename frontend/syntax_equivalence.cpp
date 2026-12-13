@@ -79,7 +79,19 @@ struct Syntax {
     return a.method == b.method && same(a.base, b.base) && same(a.args, b.args);
   }
   static bool same(const Expr::Binary &a, const Expr::Binary &b) {
-    return a.op == b.op && same(a.lhs, b.lhs) && same(a.rhs, b.rhs);
+    // The parser accepts a long left-associative chain without nesting.
+    // Follow that spine iteratively during the formatter's round trip too.
+    const auto *x = &a;
+    const auto *y = &b;
+    while (x->op == y->op && same(x->rhs, y->rhs)) {
+      const auto *next = x->lhs ? std::get_if<Expr::Binary>(&x->lhs->node) : nullptr;
+      if (!next) return same(x->lhs, y->lhs);
+      if (!y->lhs) return false;
+      y = std::get_if<Expr::Binary>(&y->lhs->node);
+      if (!y) return false;
+      x = next;
+    }
+    return false;
   }
   static bool same(const Expr::Unary &a, const Expr::Unary &b) {
     return a.op == b.op && same(a.inner, b.inner);

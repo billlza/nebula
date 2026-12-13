@@ -3,6 +3,7 @@
 #include "frontend/parser.hpp"
 
 #include <iostream>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -57,6 +58,43 @@ int main() {
     if (!preserves(original) || !preserves(changed)) return 1;
     if (same_program_syntax(parse(original), parse(changed))) {
       std::cerr << "missed syntax change: " << original << " versus " << changed << '\n';
+      return 1;
+    }
+  }
+  constexpr std::string_view adjacent[] = {
+      "let a = source\n1 + 2", "let { a } = source\n1 + 2",
+      "a = value.field\n1 * 2", "a.field = !value.field\n1 + 2",
+      "(x)\n(match y { true => a, _ => b })", "(x)\n(await next()).value",
+      "(target.field)\n(shared value)?", "return (foo)\n(1 + 2)",
+      "let a = (await foo)\n(!x).field", "if true { let a = x\n2 + 3 }",
+      "let a = x\n1 + 2\nlet b = obj.item\n3 + 4", "target(1 + 2)\n3 + 4",
+  };
+  for (const auto statements : adjacent) {
+    if (!preserves("async fn f() { " + std::string(statements) + " }")) return 1;
+  }
+  constexpr std::string_view ops[] = {
+      "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||",
+  };
+  for (const auto first : ops) {
+    for (const auto second : ops) {
+      const auto left = std::string("x ") + std::string(first) + " y";
+      const auto right = std::string("y ") + std::string(second) + " z";
+      if (!preserves("fn f() { return (" + left + ") " + std::string(second) + " z }") ||
+          !preserves("fn f() { return x " + std::string(first) + " (" + right + ") }"))
+        return 1;
+    }
+  }
+  std::string long_chain = "fn f() { return x";
+  for (int i = 0; i < 384; ++i) long_chain += " + y * 2 - z / 3";
+  long_chain += " }";
+  if (!preserves(long_chain)) return 1;
+  const auto chain = parse(long_chain);
+  for (const auto offset : {long_chain.find('x'), long_chain.find('+', long_chain.size() / 2),
+                            long_chain.rfind('3')}) {
+    auto changed = long_chain;
+    changed.at(offset) = changed.at(offset) == '+' ? '-' : '4';
+    if (same_program_syntax(chain, parse(changed))) {
+      std::cerr << "missed a change in a long expression at " << offset << '\n';
       return 1;
     }
   }

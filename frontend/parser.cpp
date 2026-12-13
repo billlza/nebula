@@ -1,5 +1,6 @@
 #include "frontend/parser.hpp"
 
+#include "frontend/binary_operator.hpp"
 #include "frontend/errors.hpp"
 
 #include <cerrno>
@@ -892,26 +893,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
   return s;
 }
 
-int Parser::precedence(TokenKind op) {
-  switch (op) {
-  case TokenKind::PipePipe: return 3;
-  case TokenKind::AmpAmp: return 4;
-  case TokenKind::EqualEqual:
-  case TokenKind::BangEqual: return 5;
-  case TokenKind::Less:
-  case TokenKind::Greater:
-  case TokenKind::LessEqual:
-  case TokenKind::GreaterEqual: return 6;
-  case TokenKind::Star:
-  case TokenKind::Slash:
-  case TokenKind::Percent: return 20;
-  case TokenKind::Plus:
-  case TokenKind::Minus: return 10;
-  default: return -1;
-  }
-}
-
-Expr::BinOp Parser::binop(TokenKind op) {
+std::optional<Expr::BinOp> Parser::binop(TokenKind op) {
   switch (op) {
   case TokenKind::Plus: return Expr::BinOp::Add;
   case TokenKind::Minus: return Expr::BinOp::Sub;
@@ -926,7 +908,7 @@ Expr::BinOp Parser::binop(TokenKind op) {
   case TokenKind::GreaterEqual: return Expr::BinOp::Gte;
   case TokenKind::AmpAmp: return Expr::BinOp::And;
   case TokenKind::PipePipe: return Expr::BinOp::Or;
-  default: return Expr::BinOp::Add;
+  default: return std::nullopt;
   }
 }
 
@@ -945,9 +927,8 @@ ExprPtr Parser::parse_expr(int min_prec) {
   RecursionGuard guard(*this);
   ExprPtr lhs = parse_prefix();
 
-  while (true) {
-    const Token& op = peek();
-    const int prec = precedence(op.kind);
+  while (const auto op = binop(peek().kind)) {
+    const int prec = binary_syntax(*op).precedence;
     if (prec < min_prec) break;
 
     bump();
@@ -955,7 +936,7 @@ ExprPtr Parser::parse_expr(int min_prec) {
 
     auto e = std::make_unique<Expr>();
     Expr::Binary b;
-    b.op = binop(op.kind);
+    b.op = *op;
     b.lhs = std::move(lhs);
     b.rhs = std::move(rhs);
     e->span = make_span(b.lhs->span.start, b.rhs->span.end, b.lhs->span.source_path);

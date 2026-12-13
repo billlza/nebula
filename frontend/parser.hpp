@@ -3,6 +3,7 @@
 #include "frontend/ast.hpp"
 #include "frontend/token.hpp"
 
+#include <optional>
 #include <vector>
 
 namespace nebula::frontend {
@@ -79,8 +80,7 @@ private:
   ExprPtr parse_prefix();
   ExprPtr parse_primary();
 
-  static int precedence(TokenKind op);
-  static Expr::BinOp binop(TokenKind op);
+  static std::optional<Expr::BinOp> binop(TokenKind op);
 };
 
 } // namespace nebula::frontend
