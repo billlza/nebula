@@ -1,4 +1,5 @@
 #include "cli_shared.hpp"
+#include "format_alignment.hpp"
 #include "host_process.hpp"
 #include "lsp_edits.hpp"
 #include "lsp_reference_sites.hpp"
@@ -946,68 +947,20 @@ std::vector<nebula::frontend::Token> lex_non_eof_tokens(const std::string& text,
   return toks;
 }
 
-bool tokens_equivalent(const nebula::frontend::Token& lhs, const nebula::frontend::Token& rhs) {
-  using nebula::frontend::TokenKind;
-  if (lhs.kind != rhs.kind) return false;
-  switch (lhs.kind) {
-  case TokenKind::Ident:
-  case TokenKind::StringLit: return lhs.lexeme == rhs.lexeme;
-  default: return true;
-  }
-}
-
-std::vector<int> align_original_tokens_to_formatted(
-    const std::vector<nebula::frontend::Token>& original,
-    const std::vector<nebula::frontend::Token>& formatted) {
-  const std::size_t n = original.size();
-  const std::size_t m = formatted.size();
-  std::vector<int> dp((n + 1) * (m + 1), 0);
-  auto at = [&](std::size_t i, std::size_t j) -> int& { return dp[i * (m + 1) + j]; };
-
-  for (std::size_t i = n; i-- > 0;) {
-    for (std::size_t j = m; j-- > 0;) {
-      if (tokens_equivalent(original[i], formatted[j])) {
-        at(i, j) = 1 + at(i + 1, j + 1);
-      } else {
-        at(i, j) = std::max(at(i + 1, j), at(i, j + 1));
-      }
-    }
-  }
-
-  std::vector<int> mapping(n, -1);
-  std::size_t i = 0;
-  std::size_t j = 0;
-  while (i < n && j < m) {
-    if (tokens_equivalent(original[i], formatted[j]) && at(i, j) == 1 + at(i + 1, j + 1)) {
-      mapping[i] = static_cast<int>(j);
-      i += 1;
-      j += 1;
-      continue;
-    }
-    if (at(i + 1, j) >= at(i, j + 1)) {
-      i += 1;
-    } else {
-      j += 1;
-    }
-  }
-  return mapping;
-}
+using nebula::cli::format::kUnmappedToken;
 
 struct PreservedComment {
   std::string text;
   std::size_t start_offset = 0;
   std::size_t end_offset = 0;
   int start_line = 1;
-  int end_line = 1;
-  bool trailing = false;
   bool single_line = true;
-  int prev_token_index = -1;
-  int next_token_index = -1;
+  bool trailing = false;
+  std::size_t prev_token_index = kUnmappedToken;
+  std::size_t next_token_index = kUnmappedToken;
 };
 
-std::vector<PreservedComment> collect_preserved_comments(const std::string& text,
-                                                         const std::string& path) {
-  const auto tokens = lex_non_eof_tokens(text, path);
+std::vector<PreservedComment> collect_preserved_comments(const std::string& text) {
   std::vector<PreservedComment> comments;
 
   std::size_t i = 0;
@@ -1041,7 +994,7 @@ std::vector<PreservedComment> collect_preserved_comments(const std::string& text
       i += 2;
       while (i < text.size() && text[i] != '\n') i += 1;
       comments.push_back(
-          {text.substr(start, i - start), start, i, start_line, start_line, false, true, -1, -1});
+          {text.substr(start, i - start), start, i, start_line, true});
       continue;
     }
 
@@ -1058,7 +1011,7 @@ std::vector<PreservedComment> collect_preserved_comments(const std::string& text
         i += 1;
       }
       comments.push_back(
-          {text.substr(start, i - start), start, i, start_line, line, false, start_line == line, -1, -1});
+          {text.substr(start, i - start), start, i, start_line, start_line == line});
       continue;
     }
 
@@ -1066,30 +1019,28 @@ std::vector<PreservedComment> collect_preserved_comments(const std::string& text
     i += 1;
   }
 
-  std::size_t prev_cursor = 0;
+  return comments;
+}
+
+void locate_comment_neighbors(std::string_view text,
+                              const std::vector<nebula::frontend::Token>& tokens,
+                              std::vector<PreservedComment>& comments) {
+  std::size_t cursor = 0;
   for (auto& comment : comments) {
-    int prev_index = -1;
-    while (prev_cursor < tokens.size() && tokens[prev_cursor].span.end.offset <= comment.start_offset) {
-      prev_index = static_cast<int>(prev_cursor);
-      prev_cursor += 1;
+    while (cursor < tokens.size() && tokens[cursor].span.end.offset <= comment.start_offset) {
+      comment.prev_token_index = cursor;
+      ++cursor;
     }
-    comment.prev_token_index = prev_index;
-    int next_index = static_cast<int>(prev_cursor);
-    while (next_index < static_cast<int>(tokens.size()) &&
-           tokens[next_index].span.start.offset < comment.end_offset) {
-      next_index += 1;
-    }
-    comment.next_token_index = (next_index < static_cast<int>(tokens.size())) ? next_index : -1;
-    if (comment.prev_token_index >= 0 &&
-        tokens[comment.prev_token_index].span.end.line == comment.start_line && comment.single_line) {
-      const auto& prev = tokens[comment.prev_token_index];
-      const std::string gap =
-          text.substr(prev.span.end.offset, comment.start_offset - prev.span.end.offset);
-      comment.trailing = gap.find_first_not_of(" \t\r") == std::string::npos;
+    auto next = cursor;
+    while (next < tokens.size() && tokens[next].span.start.offset < comment.end_offset) ++next;
+    if (next < tokens.size()) comment.next_token_index = next;
+    if (comment.prev_token_index != kUnmappedToken && comment.single_line) {
+      const auto& end = tokens[comment.prev_token_index].span.end;
+      if (end.line != comment.start_line) continue;
+      const auto gap = text.substr(end.offset, comment.start_offset - end.offset);
+      comment.trailing = gap.find_first_not_of(" \t\r") == std::string_view::npos;
     }
   }
-
-  return comments;
 }
 
 std::string format_program_preserving_comments(const std::string& original,
@@ -1097,28 +1048,24 @@ std::string format_program_preserving_comments(const std::string& original,
                                                const Program& program) {
   Formatter formatter;
   const std::string formatted = formatter.format_program(program);
-  const auto comments = collect_preserved_comments(original, path);
+  auto comments = collect_preserved_comments(original);
   if (comments.empty()) return formatted;
 
   const auto original_tokens = lex_non_eof_tokens(original, path);
+  locate_comment_neighbors(original, original_tokens, comments);
   const auto formatted_tokens = lex_non_eof_tokens(formatted, path);
-  const auto mapping = align_original_tokens_to_formatted(original_tokens, formatted_tokens);
+  const auto mapping = nebula::cli::format::align_tokens(original_tokens, formatted_tokens);
+  const auto anchor = [&](std::size_t index) {
+    return index < mapping.size() ? mapping[index] : kUnmappedToken;
+  };
   auto lines = split_lines_preserve_empty(formatted);
 
   std::map<int, std::vector<std::string>> before_lines;
   std::map<int, std::vector<std::string>> after_lines;
   for (const auto& comment : comments) {
-    int formatted_prev = -1;
-    if (comment.prev_token_index >= 0 && comment.prev_token_index < static_cast<int>(mapping.size())) {
-      formatted_prev = mapping[comment.prev_token_index];
-    }
-    int formatted_next = -1;
-    if (comment.next_token_index >= 0 && comment.next_token_index < static_cast<int>(mapping.size())) {
-      formatted_next = mapping[comment.next_token_index];
-    }
-
-    if (comment.trailing && formatted_prev >= 0 &&
-        formatted_prev < static_cast<int>(formatted_tokens.size())) {
+    const auto formatted_prev = anchor(comment.prev_token_index);
+    const auto formatted_next = anchor(comment.next_token_index);
+    if (comment.trailing && formatted_prev < formatted_tokens.size()) {
       const int line_index = std::max(0, formatted_tokens[formatted_prev].span.end.line - 1);
       if (line_index < static_cast<int>(lines.size())) {
         lines[line_index] = trim_right(lines[line_index]);
@@ -1130,9 +1077,9 @@ std::string format_program_preserving_comments(const std::string& original,
 
     int anchor_line = 0;
     bool insert_after = false;
-    if (formatted_next >= 0 && formatted_next < static_cast<int>(formatted_tokens.size())) {
+    if (formatted_next < formatted_tokens.size()) {
       anchor_line = std::max(0, formatted_tokens[formatted_next].span.start.line - 1);
-    } else if (formatted_prev >= 0 && formatted_prev < static_cast<int>(formatted_tokens.size())) {
+    } else if (formatted_prev < formatted_tokens.size()) {
       anchor_line = std::max(0, formatted_tokens[formatted_prev].span.end.line - 1);
       insert_after = true;
     }
