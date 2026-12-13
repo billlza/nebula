@@ -398,7 +398,7 @@
     },
     {
       "path": "tests/lib/process_containment.py",
-      "maximum_logical_lines": 3262
+      "maximum_logical_lines": 3243
     },
     {
       "path": "tests/lib/release_control_plane_workspace.py",

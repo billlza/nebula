@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import logging
 import math
 import os
 import platform
@@ -2004,11 +2005,11 @@ def _snapshot_posix_processes() -> dict[int, _PosixProcessRecord]:
     )
 
 
-def _posix_anchor_has_writers(domain: _PosixDescendantDomain) -> bool:
-    if domain.anchor_read_fd < 0:
+def _posix_anchor_has_writers(read_fd: int) -> bool:
+    if read_fd < 0:
         raise InvocationError("cooperative POSIX containment anchor is not owned")
     try:
-        payload = os.read(domain.anchor_read_fd, 1)
+        payload = os.read(read_fd, 1)
     except BlockingIOError:
         return True
     except OSError as exc:
@@ -2147,7 +2148,6 @@ def _capture_posix_descendant_domain(
 def _refresh_posix_descendant_domain(
     domain: _PosixDescendantDomain,
     *,
-    discover_token_members: bool = False,
     audit_deadline: float | None = None,
 ) -> tuple[_PosixProcessRecord, ...]:
     process_table = _snapshot_posix_processes()
@@ -2161,32 +2161,50 @@ def _refresh_posix_descendant_domain(
         record = _read_posix_process_record(identity.pid)
         if record is not None:
             process_table[identity.pid] = record
-    if discover_token_members and audit_deadline is None:
-        audit_deadline = time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS
-    records = _extend_posix_descendant_domain(
-        domain,
-        process_table,
-        require_live_leader=False,
-        seed_identities=(
-            _posix_cooperative_member_identities(
-                domain,
-                process_table,
-                deadline=audit_deadline,
-            )
-            if discover_token_members
-            else None
-        ),
-    )
-    if (
-        discover_token_members
-        and not records
-        and _posix_anchor_has_writers(domain)
-    ):
-        raise InvocationError(
-            "cooperative POSIX containment anchor still has writers, but no "
-            "stable auditable holder was found"
+    seeds = None
+    if audit_deadline is not None:
+        seeds = _posix_cooperative_member_identities(
+            domain, process_table, deadline=audit_deadline
         )
-    return records
+    return _extend_posix_descendant_domain(
+        domain, process_table, require_live_leader=False, seed_identities=seeds
+    )
+
+
+def _wait_for_anchor_eof(read_fd: int, deadline: float) -> bool:
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(read_fd, selectors.EVENT_READ)
+            timeout = min(
+                POSIX_DESCENDANT_AUDIT_INTERVAL_SECONDS, deadline - time.monotonic()
+            )
+            if timeout <= 0 or not selector.select(timeout):
+                return False
+    except OSError as exc:
+        raise InvocationError(f"failed waiting for containment anchor EOF: {exc}") from exc
+    return time.monotonic() < deadline and not _posix_anchor_has_writers(read_fd)
+
+
+def _audit_posix_descendant_domain(
+    domain: _PosixDescendantDomain, *, deadline: float
+) -> tuple[_PosixProcessRecord, ...]:
+    for attempt in range(2):
+        records = _refresh_posix_descendant_domain(domain, audit_deadline=deadline)
+        if records or not _posix_anchor_has_writers(domain.anchor_read_fd):
+            return records
+        if attempt or sys.platform != "darwin":
+            break
+        # Darwin can report an exited leader before its pipe reaches EOF. Wait for
+        # one notification within this audit, then require EOF and a fresh scan.
+        if not _wait_for_anchor_eof(domain.anchor_read_fd, deadline):
+            break
+        logging.getLogger(__name__).debug(
+            "Containment anchor reached EOF after exit; auditing again"
+        )
+    raise InvocationError(
+        "cooperative POSIX containment anchor still has writers, but no "
+        "stable auditable holder was found"
+    )
 
 
 class _PosixDescendantTracker:
@@ -2196,11 +2214,9 @@ class _PosixDescendantTracker:
         self,
         proc: subprocess.Popen[bytes],
         domain: _PosixDescendantDomain,
-        records: tuple[_PosixProcessRecord, ...],
     ) -> None:
         self._proc = proc
         self._domain = domain
-        self._records = records
         self._failure: BaseException | None = None
         self._sealed = False
         # Python signal handlers can interrupt the owner thread while it is inside
@@ -2208,8 +2224,6 @@ class _PosixDescendantTracker:
         # still serializing it against the background audit thread.
         self._lock = threading.RLock()
         self._stop_requested = threading.Event()
-        self._finished = threading.Event()
-        self._started = False
         self._thread = threading.Thread(
             target=self._audit_loop,
             name=f"nebula-posix-descendants-{proc.pid}",
@@ -2224,7 +2238,7 @@ class _PosixDescendantTracker:
         anchor: tuple[int, int | None, int | None],
     ) -> _PosixDescendantTracker:
         try:
-            domain, records = _capture_posix_descendant_domain(
+            domain, _ = _capture_posix_descendant_domain(
                 proc,
                 containment_token,
                 anchor,
@@ -2247,7 +2261,7 @@ class _PosixDescendantTracker:
                     f"{close_error}"
                 ) from exc
             raise
-        tracker = cls(proc, domain, records)
+        tracker = cls(proc, domain)
         try:
             tracker._thread.start()
         except BaseException as exc:
@@ -2266,7 +2280,6 @@ class _PosixDescendantTracker:
                     f"{close_exc}"
                 ) from exc
             raise
-        tracker._started = True
         return tracker
 
     def _raise_if_failed_locked(self) -> None:
@@ -2284,32 +2297,17 @@ class _PosixDescendantTracker:
             f"{type(failure).__name__}: {failure}"
         ) from failure
 
-    def _refresh_locked(
-        self,
-        *,
-        discover_token_members: bool = False,
-        audit_deadline: float | None = None,
-    ) -> tuple[_PosixProcessRecord, ...]:
-        self._records = _refresh_posix_descendant_domain(
-            self._domain,
-            discover_token_members=discover_token_members,
-            audit_deadline=audit_deadline,
-        )
-        return self._records
-
     def _audit_loop(self) -> None:
         try:
             while not self._stop_requested.wait(
                 POSIX_DESCENDANT_AUDIT_INTERVAL_SECONDS
             ):
                 with self._lock:
-                    self._refresh_locked()
+                    _refresh_posix_descendant_domain(self._domain)
         except BaseException as exc:
             with self._lock:
                 self._failure = exc
             self._stop_requested.set()
-        finally:
-            self._finished.set()
 
     def raise_if_failed(self) -> None:
         with self._lock:
@@ -2322,19 +2320,13 @@ class _PosixDescendantTracker:
 
     def stop_and_audit(self) -> tuple[_PosixProcessRecord, ...]:
         self._stop_requested.set()
-        if self._started:
-            self._thread.join(timeout=PROCESS_TERMINATION_GRACE_SECONDS)
-            if self._thread.is_alive():
-                raise InvocationError(
-                    "POSIX descendant audit thread did not stop before cleanup"
-                )
+        self._thread.join(timeout=PROCESS_TERMINATION_GRACE_SECONDS)
+        if self._thread.is_alive():
+            raise InvocationError("POSIX descendant audit thread did not stop before cleanup")
         with self._lock:
             self._raise_if_failed_locked()
-            return self._refresh_locked(
-                discover_token_members=True,
-                audit_deadline=(
-                    time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS
-                ),
+            return _audit_posix_descendant_domain(
+                self._domain, deadline=time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS
             )
 
     def kill(
@@ -2456,11 +2448,7 @@ def _converge_posix_descendant_signal(
                 "POSIX descendant cleanup deadline expired before the "
                 "empty containment domain was independently confirmed"
             )
-        records = _refresh_posix_descendant_domain(
-            domain,
-            discover_token_members=True,
-            audit_deadline=deadline,
-        )
+        records = _audit_posix_descendant_domain(domain, deadline=deadline)
         empty_audits = empty_audits + 1 if not records else 0
     return records
 
@@ -2471,9 +2459,7 @@ def _kill_posix_descendant_domain(
 ) -> None:
     deadline = time.monotonic() + PROCESS_TERMINATION_GRACE_SECONDS
     if initial_records is None:
-        initial_records = _refresh_posix_descendant_domain(
-            domain, discover_token_members=True, audit_deadline=deadline,
-        )
+        initial_records = _audit_posix_descendant_domain(domain, deadline=deadline)
     records = _converge_posix_descendant_signal(domain, initial_records, signal.SIGKILL, deadline)
     if records:
         live_pids = ", ".join(str(record.identity.pid) for record in records)
