@@ -32,8 +32,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
-from .identifiers import ReferenceId, reference
-from .models import HardGate, MaturityScore
 from .hard_gate_graph_types import (
     GRF_CYCLE,
     GRF_DUPLICATE_EDGE,
@@ -50,6 +48,18 @@ from .hard_gate_graph_types import (
     HardGateGraph,
     HardGateGraphError,
 )
+from .identifiers import ReferenceId, reference
+from .models import HardGate, MaturityScore
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "GRF_CYCLE", "GRF_DUPLICATE_EDGE", "GRF_DUPLICATE_NODE", "GRF_ILLEGAL_BRANCH",
+    "GRF_ILLEGAL_JOIN", "GRF_MISSING_RATIONALE", "GRF_MISSING_SCORE", "GRF_SCORE_RANGE",
+    "GRF_SELF_EDGE", "GRF_UNKNOWN_NODE", "GateDependencyEdge", "GateEdge", "HardGate",
+    "HardGateGraph", "HardGateGraphError", "Iterable", "Mapping", "MaturityScore",
+    "ReferenceId", "annotations", "build_hard_gate_graph", "dataclass", "field",
+    "reference",
+]
 
 # --------------------------------------------------------------------------- #
 # GRF-* error codes (fail closed before maturity is computed).                #

@@ -32,6 +32,19 @@ from .identifiers import StableId, stable_id
 from .models import AssessmentRevision, ClosedStrEnum, ExecutionState
 from .revision import RevisionBinder, RevisionBindingError
 
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "AllowlistedCommand", "AssessmentRevision", "BinaryIO", "ClosedStrEnum",
+    "EnvironmentSummary", "ExecutionArtifactReference", "ExecutionEvidence",
+    "ExecutionOutcome", "ExecutionPolicy", "ExecutionRevisionSnapshot",
+    "ExecutionSnapshotProvider", "ExecutionState", "ExecutionValidationState",
+    "LocalExecutionRunner", "Path", "PlatformSummary", "Protocol", "PurePosixPath",
+    "RevisionBinder", "RevisionBindingError", "RevisionExecutionSnapshotProvider",
+    "Sequence", "StableId", "annotations", "dataclass", "execute_local_command",
+    "field", "hashlib", "math", "os", "platform", "signal", "stable_id", "stat",
+    "subprocess", "threading",
+]
+
 # The otherwise-unused imports above preserve runtime annotation resolution and
 # the original module namespace for introspection and star imports.
 

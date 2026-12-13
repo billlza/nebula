@@ -18,10 +18,8 @@ from typing import Iterable, Mapping
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    record_text as _record_text,
-    strongest_status as _strongest_status,
-)
+from ..evidence_policy import record_text as _record_text
+from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -35,7 +33,6 @@ from ..models import (
     TargetLevel,
 )
 from .runtime_library_package_catalog import (
-    RUNTIME_LIBRARY_PACKAGE_CHECKLIST,
     _FREESTANDING_MARKERS,
     _HOSTED_MARKERS,
     _LAYER_ITEMS,
@@ -45,18 +42,20 @@ from .runtime_library_package_catalog import (
     _RUNTIME_ITEMS,
     _STD_ITEM,
     _VERIFICATION_MARKERS,
+    RUNTIME_LIBRARY_PACKAGE_CHECKLIST,
     _package_item,
     _runtime_item,
 )
 from .runtime_library_package_evaluation import (
-    RuntimeLibraryPackageEvaluator,
     _CORE_SYSTEM_PREFIXES,
     _PREVIEW_STATUSES,
+    RuntimeLibraryPackageEvaluator,
     _contains,
     classify_core_system_import,
     evaluate_runtime_library_package,
 )
 from .runtime_library_package_types import (
+    _LAYER_CAPABILITY_IDS,
     CapabilityKind,
     LibraryLayer,
     PackageFacet,
@@ -65,5 +64,17 @@ from .runtime_library_package_types import (
     RuntimeLibraryDomainDraft,
     RuntimeLibraryEvaluation,
     StdAssessmentDimension,
-    _LAYER_CAPABILITY_IDS,
 )
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "RUNTIME_LIBRARY_PACKAGE_CHECKLIST", "CapabilityDomain", "CapabilityKind",
+    "ClosedStrEnum", "Enum", "EvidenceBundle", "EvidenceKind", "EvidenceRecord",
+    "EvidenceStatus", "GapCategory", "GapEntry", "GuardedEvidence", "Iterable",
+    "LibraryLayer", "Mapping", "PackageFacet", "ReferenceId", "RuntimeAspect",
+    "RuntimeLibraryChecklistItem", "RuntimeLibraryDomainDraft",
+    "RuntimeLibraryEvaluation", "RuntimeLibraryPackageEvaluator", "Severity",
+    "StableId", "StdAssessmentDimension", "TargetLevel", "annotations",
+    "classify_core_system_import", "dataclass", "evaluate_runtime_library_package",
+    "guard_evidence", "is_admitted_implementation", "reference", "stable_id",
+]

@@ -54,20 +54,6 @@ from .catalog import (
     TARGET_LEVEL_DEFINITIONS,
     UNIVERSE_OS_DEFINITION,
 )
-from .model_builder import RenderedArtifact
-from .models import (
-    AssessmentModel,
-    CapabilityAssessment,
-    CapabilityDomain,
-    EvidenceRecord,
-    EvidenceStatus,
-    ExecutionState,
-    GapEntry,
-    HardGate,
-    LocationKind,
-    SourceLocation,
-    TargetLevel,
-)
 from .markdown_formatting import (
     ARTIFACT_NAME,
     NON_ADDITIVE_DISCLAIMER,
@@ -100,3 +86,28 @@ from .markdown_sections_delivery import (
     _trust_assumptions,
     _unvalidated_evidence,
 )
+from .model_builder import RenderedArtifact
+from .models import (
+    AssessmentModel,
+    CapabilityAssessment,
+    CapabilityDomain,
+    EvidenceRecord,
+    EvidenceStatus,
+    ExecutionState,
+    GapEntry,
+    HardGate,
+    LocationKind,
+    SourceLocation,
+    TargetLevel,
+)
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "ARTIFACT_NAME", "MATURITY_RUBRIC", "NON_ADDITIVE_DISCLAIMER",
+    "NON_ADDITIVE_MATURITY_STATEMENT", "TARGET_LEVEL_DEFINITIONS",
+    "UNIVERSE_OS_DEFINITION", "AssessmentModel", "CapabilityAssessment",
+    "CapabilityDomain", "EvidenceRecord", "EvidenceStatus", "ExecutionState",
+    "GapEntry", "HardGate", "Iterable", "LocationKind", "RenderedArtifact",
+    "SourceLocation", "TargetLevel", "annotations", "markdown_report",
+    "render_markdown",
+]

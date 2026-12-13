@@ -123,9 +123,11 @@ class PublishTransactionTests(unittest.TestCase):
                 (pending / "new" / "partial").write_bytes(b"partial")
                 raise OSError("injected staging failure")
 
-            with mock.patch.object(transaction, "_stage_generation", fail_staging):
-                with self.assertRaisesRegex(OSError, "injected staging failure"):
-                    _atomic_commit(output, (_artifact("assessment.json", b"new"),))
+            with (
+                mock.patch.object(transaction, "_stage_generation", fail_staging),
+                self.assertRaisesRegex(OSError, "injected staging failure"),
+            ):
+                _atomic_commit(output, (_artifact("assessment.json", b"new"),))
 
             self.assertEqual(_snapshot(output), {"assessment.json": b"old"})
             self.assertEqual(_transactions(output), ())
@@ -164,59 +166,62 @@ class PublishTransactionTests(unittest.TestCase):
                 self.subTest(failure_point=failure_point),
                 TemporaryDirectory() as directory,
             ):
-                output = Path(directory) / "assessment-output"
-                _atomic_commit(
-                    output,
-                    (
-                        _artifact("assessment.json", b"old"),
-                        _artifact("old-only", b"old"),
-                    ),
-                )
-                real_replace = transaction._replace_and_sync
-                injected = False
+                self._check_swap_failure(Path(directory) / "assessment-output", failure_point)
 
-                def fail_once(source: Path, destination: Path) -> None:
-                    nonlocal injected
-                    move_old = (
-                        source == output.resolve() and destination.name == "old"
-                    )
-                    install_new = (
-                        source.name == "new" and destination == output.resolve()
-                    )
-                    mark_committed = (
-                        source.name.startswith("pending-")
-                        and destination.name.startswith("committed-")
-                    )
-                    operation = failure_point.rsplit("-", 1)[0]
-                    should_fail = {
-                        "move-old": move_old,
-                        "install-new": install_new,
-                        "mark-committed": mark_committed,
-                    }[operation]
-                    if should_fail and not injected:
-                        injected = True
-                        if failure_point.endswith("-after"):
-                            real_replace(source, destination)
-                        raise OSError(f"injected {failure_point} failure")
+    def _check_swap_failure(self, output: Path, failure_point: str) -> None:
+        _atomic_commit(
+            output,
+            (
+                _artifact("assessment.json", b"old"),
+                _artifact("old-only", b"old"),
+            ),
+        )
+        real_replace = transaction._replace_and_sync
+        injected = False
+
+        def fail_once(source: Path, destination: Path) -> None:
+            nonlocal injected
+            move_old = (
+                source == output.resolve() and destination.name == "old"
+            )
+            install_new = (
+                source.name == "new" and destination == output.resolve()
+            )
+            mark_committed = (
+                source.name.startswith("pending-")
+                and destination.name.startswith("committed-")
+            )
+            operation = failure_point.rsplit("-", 1)[0]
+            should_fail = {
+                "move-old": move_old,
+                "install-new": install_new,
+                "mark-committed": mark_committed,
+            }[operation]
+            if should_fail and not injected:
+                injected = True
+                if failure_point.endswith("-after"):
                     real_replace(source, destination)
+                raise OSError(f"injected {failure_point} failure")
+            real_replace(source, destination)
 
-                with mock.patch.object(transaction, "_replace_and_sync", fail_once):
-                    with self.assertRaisesRegex(
-                        OSError, f"injected {failure_point} failure"
-                    ):
-                        _atomic_commit(
-                            output,
-                            (
-                                _artifact("assessment.json", b"new"),
-                                _artifact("new-only", b"new"),
-                            ),
-                        )
+        with (
+            mock.patch.object(transaction, "_replace_and_sync", fail_once),
+            self.assertRaisesRegex(OSError, f"injected {failure_point} failure"),
+        ):
+            _atomic_commit(
+                output,
+                (
+                    _artifact("assessment.json", b"new"),
+                    _artifact("new-only", b"new"),
+                ),
+            )
 
-                self.assertEqual(
-                    _snapshot(output),
-                    {"assessment.json": b"old", "old-only": b"old"},
-                )
-                self.assertEqual(_transactions(output), ())
+        self.assertEqual(
+            _snapshot(output),
+            {"assessment.json": b"old", "old-only": b"old"},
+        )
+        self.assertEqual(_transactions(output), ())
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

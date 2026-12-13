@@ -59,8 +59,8 @@ from typing import Callable, Sequence
 
 from .adapters import AdapterBundle, adapt_repository_evidence
 from .claim_guard import GuardedEvidence, guard_evidence
-from .evidence import EvidenceBundle, collect_evidence, detect_evidence_conflicts
 from .evaluators.memory_concurrency_safety import evaluate_memory_concurrency_safety
+from .evidence import EvidenceBundle, collect_evidence, detect_evidence_conflicts
 from .execution import ExecutionEvidence, ExecutionPolicy
 from .inventory import InventoryError, discover_source_inventory
 from .json_renderer import render_assessment_json, render_schema
@@ -91,14 +91,8 @@ from .pipeline_contract import (
     EXIT_REPOSITORY_DRIFT,
     EXIT_VALIDATION_FAILED,
     EXTERNAL_COMMANDS_ENABLED,
-    EvaluatorCallable,
-    EvaluatorOutput,
-    ModelAssembler,
     NETWORK_ENABLED,
     PIPELINE_STAGE_ORDER,
-    PipelineConfig,
-    PipelineContext,
-    PipelineResult,
     STAGE_ADAPTER,
     STAGE_ASSEMBLY,
     STAGE_CLAIM_GUARD,
@@ -108,6 +102,12 @@ from .pipeline_contract import (
     STAGE_INVENTORY,
     STAGE_PUBLISH,
     STAGE_REVISION,
+    EvaluatorCallable,
+    EvaluatorOutput,
+    ModelAssembler,
+    PipelineConfig,
+    PipelineContext,
+    PipelineResult,
     StageOutcome,
     read_only_execution_policy,
 )
@@ -120,6 +120,31 @@ from .table_renderer import (
     render_gap_register_csv,
     render_gap_register_json,
 )
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "DEFAULT_EVALUATORS", "DEFAULT_RENDERERS", "EXIT_OK", "EXIT_PIPELINE_ERROR",
+    "EXIT_RENDER_PARITY_FAILED", "EXIT_REPOSITORY_DRIFT", "EXIT_VALIDATION_FAILED",
+    "EXTERNAL_COMMANDS_ENABLED", "NETWORK_ENABLED", "PIPELINE_STAGE_ORDER",
+    "STAGE_ADAPTER", "STAGE_ASSEMBLY", "STAGE_CLAIM_GUARD", "STAGE_CONFLICTS",
+    "STAGE_EVALUATORS", "STAGE_EVIDENCE", "STAGE_INVENTORY", "STAGE_PUBLISH",
+    "STAGE_REVISION", "AdapterBundle", "AssessmentModel", "AssessmentRevision",
+    "Callable", "CapabilityDomain", "EvaluatorCallable", "EvaluatorOutput",
+    "EvidenceBundle", "EvidenceConflict", "ExecutionEvidence", "ExecutionPolicy",
+    "GapEntry", "GuardedEvidence", "InventoryError", "ManifestBuilder",
+    "ModelAssembler", "Path", "PipelineConfig", "PipelineContext", "PipelineResult",
+    "PublishResult", "Renderer", "RevisionBinder", "RevisionBindingError", "Sequence",
+    "SourceInventoryEntry", "StageOutcome", "ValidationFinding",
+    "adapt_repository_evidence", "annotations", "build_artifact_manifest",
+    "build_assessment_model", "collect_evidence", "dataclass",
+    "default_model_assembler", "detect_evidence_conflicts", "discover_source_inventory",
+    "evaluate_language_type_system", "evaluate_memory_concurrency_safety", "field",
+    "guard_evidence", "publication_workspace", "publish_assessment",
+    "read_only_execution_policy", "render_assessment_json",
+    "render_capability_matrix_csv", "render_capability_matrix_json",
+    "render_gap_register_csv", "render_gap_register_json", "render_markdown",
+    "render_schema", "require_same_source_identity", "run_pipeline",
+]
 
 
 def default_model_assembler(context: PipelineContext) -> AssessmentModel:

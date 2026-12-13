@@ -20,11 +20,13 @@ evidence discipline the curated baseline must uphold:
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tools.universe_os_gap_analysis.baseline import build_curated_model
+from tools.universe_os_gap_analysis.baseline import _anchor_evidence_id
 from tools.universe_os_gap_analysis.hard_gate_graph import build_hard_gate_graph
+from tools.universe_os_gap_analysis.identifiers import RepositoryPath
 from tools.universe_os_gap_analysis.models import MaturityScore, TargetLevel
 from tools.universe_os_gap_analysis.pipeline import (
     EXIT_OK,
@@ -89,6 +91,19 @@ class CuratedBaselineValidityTests(unittest.TestCase):
     def test_curated_model_is_valid(self) -> None:
         result = validate_assessment_model(self.model)
         self.assertTrue(result.valid, msg=f"findings: {result.findings}")
+
+    def test_evidence_anchor_prefers_first_readme_then_smallest_id(self) -> None:
+        first, second = sorted(self.model.evidence_records[:2], key=lambda row: str(row.id))
+        self.assertLess(str(first.id), str(second.id))
+        other = RepositoryPath("docs/guide.md")
+        non_readme = (replace(second, source_path=other), replace(first, source_path=other))
+        self.assertIsNone(_anchor_evidence_id(()))
+        self.assertEqual(_anchor_evidence_id(non_readme), str(first.id))
+
+        readme = RepositoryPath("README.md")
+        candidates = (replace(second, source_path=readme), replace(first, source_path=readme))
+        self.assertEqual(_anchor_evidence_id((non_readme[1], *candidates)), str(second.id))
+        self.assertEqual(_anchor_evidence_id(candidates[::-1]), str(first.id))
 
     def test_default_assembler_is_the_curated_baseline(self) -> None:
         # run_pipeline with no explicit assembler must produce the curated model.

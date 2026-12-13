@@ -20,10 +20,8 @@ from typing import Iterable, Mapping
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    record_text as _record_text,
-    strongest_status as _strongest_status,
-)
+from ..evidence_policy import record_text as _record_text
+from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -40,12 +38,14 @@ from .driver_hardware_catalog import _DRIVER_ITEMS
 from .kernel_hardware_catalog import _HARDWARE_ITEMS
 from .kernel_hardware_driver_catalog import KERNEL_HARDWARE_DRIVER_CHECKLIST
 from .kernel_hardware_driver_evaluation import (
+    _PARENT_T3,
     KernelHardwareDriverEvaluator,
     _contains,
-    _PARENT_T3,
     evaluate_kernel_hardware_driver,
 )
 from .kernel_hardware_driver_types import (
+    _DOC_KERNEL_BOUNDARY,
+    _DOC_READINESS,
     ASPECT_DRIVER,
     ASPECT_HARDWARE,
     ASPECT_KERNEL,
@@ -53,7 +53,17 @@ from .kernel_hardware_driver_types import (
     KernelHardwareDriverEvaluation,
     SubsystemChecklistItem,
     SubsystemDomainDraft,
-    _DOC_KERNEL_BOUNDARY,
-    _DOC_READINESS,
 )
 from .kernel_subsystem_catalog import _KERNEL_ITEMS
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "ASPECT_DRIVER", "ASPECT_HARDWARE", "ASPECT_KERNEL",
+    "KERNEL_HARDWARE_DRIVER_CHECKLIST", "CapabilityAspect", "CapabilityDomain", "Enum",
+    "EvidenceBundle", "EvidenceKind", "EvidenceRecord", "EvidenceStatus", "GapCategory",
+    "GapEntry", "GuardedEvidence", "Iterable", "KernelHardwareDriverEvaluation",
+    "KernelHardwareDriverEvaluator", "Mapping", "MaturityScore", "ReferenceId",
+    "Severity", "StableId", "SubsystemChecklistItem", "SubsystemDomainDraft",
+    "TargetLevel", "annotations", "dataclass", "evaluate_kernel_hardware_driver",
+    "guard_evidence", "is_admitted_implementation", "reference", "stable_id",
+]

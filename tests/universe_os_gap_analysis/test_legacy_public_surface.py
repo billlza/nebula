@@ -5,8 +5,8 @@ from __future__ import annotations
 import importlib
 import inspect
 import pickle
-from types import FunctionType
 import unittest
+from types import FunctionType
 
 from tests.universe_os_gap_analysis.legacy_public_surface_manifest import (
     FUNCTION_SIGNATURES,
@@ -51,6 +51,7 @@ class LegacyPublicSurfaceTests(unittest.TestCase):
             }
             with self.subTest(module=module_name):
                 self.assertEqual(actual_names, expected_names)
+                self.assertCountEqual(facade.__all__, expected_names)
 
     def test_legacy_imported_bindings_remain_the_exact_provider_objects(self) -> None:
         for facade_name, provider_name, names in LEGACY_IMPORTED_BINDINGS:

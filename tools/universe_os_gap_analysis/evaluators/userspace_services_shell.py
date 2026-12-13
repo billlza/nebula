@@ -49,3 +49,15 @@ from .userspace_services_shell_types import (
     UserspaceGateGroup,
     gate_id,
 )
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "USERSPACE_CHECKLIST", "CapabilityDomain", "CapabilityKind", "ClosedStrEnum",
+    "Enum", "EvidenceBundle", "EvidenceKind", "EvidenceRecord", "EvidenceStatus",
+    "GapCategory", "GapEntry", "GuardedEvidence", "Iterable", "Mapping",
+    "MaturityScore", "Ownership", "ProcessBoundaryStrength", "ReferenceId", "Severity",
+    "StableId", "TargetLevel", "UserspaceChecklistItem", "UserspaceDomainDraft",
+    "UserspaceEvaluation", "UserspaceGateGroup", "UserspaceServicesShellEvaluator",
+    "annotations", "dataclass", "evaluate_userspace_services_shell", "gate_id",
+    "guard_evidence", "is_admitted_implementation", "reference", "stable_id",
+]

@@ -5,14 +5,13 @@ from __future__ import annotations
 from ..identifiers import StableId
 from ..models import GapCategory, TargetLevel
 from .runtime_library_package_types import (
+    _LAYER_CAPABILITY_IDS,
     CapabilityKind,
     LibraryLayer,
     PackageFacet,
     RuntimeAspect,
     RuntimeLibraryChecklistItem,
-    _LAYER_CAPABILITY_IDS,
 )
-
 
 _PARENT_T1 = StableId("capability-t1-language-platform")
 _PARENT_T2 = StableId("capability-t2-freestanding-substrate")
@@ -72,11 +71,7 @@ def _runtime_item(
             "spec/library_layers.md",
             "runtime/nebula_runtime.hpp",
         ),
-        unsatisfied_category=(
-            GapCategory.IMPLEMENTATION
-            if kind is not CapabilityKind.HOSTED_PRESENT
-            else GapCategory.IMPLEMENTATION
-        ),
+        unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("8.1",),
         acceptance_evidence=(acceptance,),
         non_claims=(non_claim,),
@@ -198,13 +193,13 @@ _STD_ITEM = RuntimeLibraryChecklistItem(
     unsatisfied_category=GapCategory.VERIFICATION,
     requirement_refs=("8.2",),
     acceptance_evidence=(
-        "A std assessment covering API coverage, host dependency, allocation "
-        "behavior, platform coverage, stability, and verification, with a "
-        "compatibility/stability policy and cross-platform verification evidence.",
+        ("A std assessment covering API coverage, host dependency, allocation "
+         "behavior, platform coverage, stability, and verification, with a "
+         "compatibility/stability policy and cross-platform verification evidence."),
     ),
     non_claims=(
-        "The current std is hosted: it depends on the host OS and C++ standard "
-        "library and is not verified as a freestanding, cross-platform stable API.",
+        ("The current std is hosted: it depends on the host OS and C++ standard "
+         "library and is not verified as a freestanding, cross-platform stable API."),
     ),
     owner_area="Standard Library",
 )
@@ -221,12 +216,12 @@ _LAYER_ITEMS: tuple[RuntimeLibraryChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("8.3", "8.4"),
         acceptance_evidence=(
-            "A freestanding core library with resolver and implementation support "
-            "and direct implementation evidence.",
+            ("A freestanding core library with resolver and implementation support "
+             "and direct implementation evidence."),
         ),
         non_claims=(
-            "The future core layer is planned; core:: imports without resolver and "
-            "implementation support are Planned.",
+            ("The future core layer is planned; core:: imports without resolver and "
+             "implementation support are Planned."),
         ),
         owner_area="Freestanding Runtime",
     ),
@@ -241,12 +236,12 @@ _LAYER_ITEMS: tuple[RuntimeLibraryChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("8.3",),
         acceptance_evidence=(
-            "A current hosted std layer implemented on the host OS with direct "
-            "implementation evidence.",
+            ("A current hosted std layer implemented on the host OS with direct "
+             "implementation evidence."),
         ),
         non_claims=(
-            "The hosted std layer is a separate domain from future core and future "
-            "system and cannot promote freestanding maturity.",
+            ("The hosted std layer is a separate domain from future core and future "
+             "system and cannot promote freestanding maturity."),
         ),
         owner_area="Standard Library",
     ),
@@ -261,12 +256,12 @@ _LAYER_ITEMS: tuple[RuntimeLibraryChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("8.3", "8.4"),
         acceptance_evidence=(
-            "A freestanding system library with resolver and implementation support "
-            "and direct implementation evidence.",
+            ("A freestanding system library with resolver and implementation support "
+             "and direct implementation evidence."),
         ),
         non_claims=(
-            "The future system layer is planned; system:: imports without resolver "
-            "and implementation support are Planned.",
+            ("The future system layer is planned; system:: imports without resolver "
+             "and implementation support are Planned."),
         ),
         owner_area="Freestanding Runtime",
     ),

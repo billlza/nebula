@@ -55,17 +55,28 @@ from .identifiers import ReferenceId, reference
 from .maturity import MaturityAssessment
 from .models import MaturityScore, TargetLevel
 from .target_achievement_types import (
-    ConflictImpact,
     DEFAULT_DOMAIN_THRESHOLD,
     DEFAULT_GATE_THRESHOLD,
     HOSTED_ADJACENCY_LEVEL,
-    MandatoryDomainRequirement,
     NON_AGGREGATE_STATEMENT,
+    ConflictImpact,
+    MandatoryDomainRequirement,
     ScopedBlocker,
     TargetAchievementReport,
     TargetLevelAchievement,
     UnmetDomain,
 )
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "DEFAULT_DOMAIN_THRESHOLD", "DEFAULT_GATE_THRESHOLD", "HOSTED_ADJACENCY_LEVEL",
+    "NON_AGGREGATE_STATEMENT", "TGT_DUPLICATE_REQUIREMENT", "TGT_UNKNOWN_DOMAIN",
+    "TGT_UNKNOWN_GATE", "ConflictImpact", "HardGateGraph", "Iterable",
+    "MandatoryDomainRequirement", "Mapping", "MaturityAssessment", "MaturityScore",
+    "ReferenceId", "ScopedBlocker", "TargetAchievementError", "TargetAchievementReport",
+    "TargetLevel", "TargetLevelAchievement", "UnmetDomain", "annotations", "dataclass",
+    "evaluate_target_achievement", "field", "production_backend_blocker", "reference",
+]
 
 # --------------------------------------------------------------------------- #
 # TGT-* error codes (fail closed; the graph and maturity stages already ran). #

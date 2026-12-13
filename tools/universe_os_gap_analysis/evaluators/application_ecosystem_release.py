@@ -21,10 +21,8 @@ from typing import Iterable, Mapping
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    record_text as _record_text,
-    strongest_status as _strongest_status,
-)
+from ..evidence_policy import record_text as _record_text
+from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -45,12 +43,12 @@ from .application_ecosystem_matching import (
     _PREVIEW_STATUSES,
     _SCOPED_RELEASE_MARKERS,
     _SCOPED_RELEASE_STATUSES,
-    contains_markers as _contains,
-    has_preview_status as _has_preview_status,
-    is_scoped_release as _is_scoped_release,
-    match_records as _match_records,
-    text_ownership as _text_ownership,
 )
+from .application_ecosystem_matching import contains_markers as _contains
+from .application_ecosystem_matching import has_preview_status as _has_preview_status
+from .application_ecosystem_matching import is_scoped_release as _is_scoped_release
+from .application_ecosystem_matching import match_records as _match_records
+from .application_ecosystem_matching import text_ownership as _text_ownership
 from .application_ecosystem_types import (
     ApplicationEcosystemReleaseEvaluation,
     ApplicationResponsibilityDraft,
@@ -62,6 +60,20 @@ from .application_ecosystem_types import (
 )
 from .application_maturity_catalog import ECOSYSTEM_CHECKLIST, RELEASE_CHECKLIST
 from .application_responsibility_catalog import APPLICATION_RESPONSIBILITIES
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "APPLICATION_RESPONSIBILITIES", "ECOSYSTEM_CHECKLIST", "RELEASE_CHECKLIST",
+    "ApplicationEcosystemReleaseEvaluation", "ApplicationEcosystemReleaseEvaluator",
+    "ApplicationResponsibilityDraft", "ApplicationResponsibilityItem",
+    "CapabilityDomain", "CapabilityKind", "ClosedStrEnum", "Enum", "EvidenceBundle",
+    "EvidenceKind", "EvidenceRecord", "EvidenceStatus", "GapCategory", "GapEntry",
+    "GuardedEvidence", "Iterable", "Mapping", "MaturityChecklistItem",
+    "MaturityDomainDraft", "Ownership", "ReferenceId", "ResponsibilityGroup",
+    "Severity", "StableId", "TargetLevel", "annotations", "dataclass",
+    "evaluate_application_ecosystem_release", "guard_evidence",
+    "is_admitted_implementation", "reference", "stable_id",
+]
 
 
 # Parent T-level umbrella capabilities from ``catalog.CAPABILITY_DEFINITIONS``.

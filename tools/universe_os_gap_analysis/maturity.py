@@ -70,6 +70,17 @@ from .models import (
     MaturityScore,
 )
 
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "MAT_DUPLICATE_DOMAIN", "MAT_MISSING_NEXT_GATE", "MAT_UNKNOWN_GATE", "CapStep",
+    "CapabilityAssessment", "ConfidenceRating", "DomainClass", "DomainMaturityInput",
+    "DomainMaturityResult", "Enum", "EvidenceKind", "EvidenceRecord", "EvidenceStatus",
+    "HardGateGraph", "Iterable", "Mapping", "MaturityAssessment",
+    "MaturityAssessmentError", "MaturityScore", "ReferenceId", "annotations",
+    "assess_domains", "compute_direct_evidence_score", "compute_raw_score", "dataclass",
+    "is_direct_implementation", "is_repeatable_implementation", "reference",
+]
+
 # --------------------------------------------------------------------------- #
 # MAT-* error codes (fail closed; the graph already ran GRF-* validation).    #
 # --------------------------------------------------------------------------- #

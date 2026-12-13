@@ -12,50 +12,74 @@ from enum import Enum, IntEnum
 from typing import Any, Iterable, TypeVar
 
 from .identifiers import ReferenceId, RepositoryPath, StableId, reference
-from .model_enums import (
-    ClosedStrEnum,
-    EvidenceStatus,
-    TargetLevel,
-    MaturityScore,
-    ConfidenceRating,
-    GapCategory,
-    ExecutionState,
-    VerificationState,
-    LocationKind,
-    RevisionOrigin,
-)
-from .model_revision import (
-    TagBinding,
-    TaggedReleaseAxis,
-    CommittedRevisionAxis,
-    CurrentWorktreeAxis,
-    RevisionEvidenceAxes,
-)
-from .model_enums import EvidenceKind, Ownership, Severity, FindingSeverity, SourceCategory
-from .model_revision import ExcludedPath
-from .model_evidence import SourceLocation, EvidenceScope
-from .model_revision import AssessmentRevision
-from .model_evidence import SourceInventoryEntry, EvidenceRecord, EvidenceConflict
 from .model_assessment import (
-    CapabilityDomain,
+    AssessmentModel,
     CapabilityAssessment,
+    CapabilityDomain,
     GapEntry,
     HardGate,
     ObservedConclusion,
     Recommendation,
     ValidationFinding,
     ValidationResult,
-    AssessmentModel,
+)
+from .model_enums import (
+    ClosedStrEnum,
+    ConfidenceRating,
+    EvidenceKind,
+    EvidenceStatus,
+    ExecutionState,
+    FindingSeverity,
+    GapCategory,
+    LocationKind,
+    MaturityScore,
+    Ownership,
+    RevisionOrigin,
+    Severity,
+    SourceCategory,
+    TargetLevel,
+    VerificationState,
+)
+from .model_evidence import (
+    EvidenceConflict,
+    EvidenceRecord,
+    EvidenceScope,
+    SourceInventoryEntry,
+    SourceLocation,
+    _sorted_locations,
 )
 from .model_normalization import (
     TEnum,
-    _normalize_id,
-    _require_text,
-    _require_enum,
-    _score,
-    _references,
-    _strings,
     _enum_values,
+    _normalize_id,
+    _references,
+    _require_enum,
+    _require_text,
+    _score,
     _sorted_models,
+    _strings,
 )
-from .model_evidence import _sorted_locations
+from .model_revision import (
+    AssessmentRevision,
+    CommittedRevisionAxis,
+    CurrentWorktreeAxis,
+    ExcludedPath,
+    RevisionEvidenceAxes,
+    TagBinding,
+    TaggedReleaseAxis,
+)
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "Any", "AssessmentModel", "AssessmentRevision", "CapabilityAssessment",
+    "CapabilityDomain", "ClosedStrEnum", "CommittedRevisionAxis", "ConfidenceRating",
+    "CurrentWorktreeAxis", "Enum", "EvidenceConflict", "EvidenceKind", "EvidenceRecord",
+    "EvidenceScope", "EvidenceStatus", "ExcludedPath", "ExecutionState",
+    "FindingSeverity", "GapCategory", "GapEntry", "HardGate", "IntEnum", "Iterable",
+    "LocationKind", "MaturityScore", "ObservedConclusion", "Ownership",
+    "Recommendation", "ReferenceId", "RepositoryPath", "RevisionEvidenceAxes",
+    "RevisionOrigin", "Severity", "SourceCategory", "SourceInventoryEntry",
+    "SourceLocation", "StableId", "TEnum", "TagBinding", "TaggedReleaseAxis",
+    "TargetLevel", "TypeVar", "ValidationFinding", "ValidationResult",
+    "VerificationState", "annotations", "dataclass", "datetime", "field", "reference",
+]

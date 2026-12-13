@@ -56,11 +56,11 @@ from typing import TYPE_CHECKING, Callable, Iterable, Sequence
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids an import cycle.
     from .manifest import ManifestBuilder
 
+from .artifact_profile import validate_artifact_profile as _validate_artifact_profile
 from .assessment_model_builder import (
     build_assessment_model,
     canonical_reference_ids,
 )
-from .artifact_profile import validate_artifact_profile as _validate_artifact_profile
 from .models import (
     AssessmentModel,
     AssessmentRevision,
@@ -80,6 +80,20 @@ from .models import (
 )
 from .publish_transaction import _atomic_commit
 from .validator import validate_assessment_model
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "RPT_DUPLICATE_ARTIFACT", "RPT_MANIFEST_FAILED", "RPT_PARITY_FOREIGN_FACT",
+    "RPT_PARITY_MISSING_PROJECTION", "RPT_PUBLISH_INVALID_MODEL", "RPT_RENDER_FAILED",
+    "TYPE_CHECKING", "AssessmentModel", "AssessmentRevision", "Callable",
+    "CapabilityAssessment", "CapabilityDomain", "EvidenceConflict", "EvidenceRecord",
+    "FindingSeverity", "GapEntry", "HardGate", "Iterable", "ObservedConclusion", "Path",
+    "PublishResult", "Recommendation", "RenderedArtifact", "Renderer", "Sequence",
+    "SourceInventoryEntry", "TargetLevel", "ValidationFinding", "ValidationResult",
+    "annotations", "build_assessment_model", "canonical_reference_ids", "dataclass",
+    "dataclasses", "os", "publish_assessment", "re", "shutil", "tempfile",
+    "validate_assessment_model",
+]
 
 # --------------------------------------------------------------------------- #
 # RPT-* : fail-closed publish-transaction error codes.                         #

@@ -14,6 +14,7 @@ from tools.universe_os_gap_analysis import (
     collect_evidence,
     decide_status,
 )
+from tools.universe_os_gap_analysis.identifiers import reference
 from tools.universe_os_gap_analysis.inventory import discover_source_inventory
 from tools.universe_os_gap_analysis.models import (
     EvidenceKind,
@@ -256,19 +257,15 @@ class EvidenceCollectorFixtureTests(unittest.TestCase):
 
 class EvidenceDeduplicationTests(unittest.TestCase):
     def _bundle(self, inputs: list[ClaimInput]) -> EvidenceBundle:
-        collector = EvidenceCollector()
-        revision_ref = collector  # placeholder; use internal normalize via a stub
-        return collector._normalize(inputs, __import__(
-            "tools.universe_os_gap_analysis.identifiers", fromlist=["reference"]
-        ).reference("revision-test"))
+        return EvidenceCollector()._normalize(inputs, reference("revision-test"))
 
     def test_exact_duplicates_collapse_but_distinct_sources_are_linked(self) -> None:
-        shared = dict(
-            claim_key="gate:UOS-DOC-001",
-            claim="Gate UOS-DOC-001.",
-            evidence_kind=EvidenceKind.SPECIFICATION,
-            origin=RevisionOrigin.CURRENT_WORKTREE,
-        )
+        shared = {
+            "claim_key": "gate:UOS-DOC-001",
+            "claim": "Gate UOS-DOC-001.",
+            "evidence_kind": EvidenceKind.SPECIFICATION,
+            "origin": RevisionOrigin.CURRENT_WORKTREE,
+        }
         duplicate_a = ClaimInput(source_path="docs/universeos/gate_registry.md", **shared)
         duplicate_b = ClaimInput(source_path="docs/universeos/gate_registry.md", **shared)
         distinct = ClaimInput(

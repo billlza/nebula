@@ -12,21 +12,15 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING, Iterable, Mapping as _Mapping
 
+from .baseline_evaluations import DomainVerdict as _DomainVerdict
+from .baseline_evaluations import collect_evaluations as _collect_evaluations
 from .catalog import (
     INITIAL_CONCLUSIONS,
     NON_ADDITIVE_MATURITY_STATEMENT,
 )
-from .baseline_evaluations import (
-    DomainVerdict as _DomainVerdict,
-    collect_evaluations as _collect_evaluations,
-)
 from .claim_guard import GuardedEvidence
-from .current_evidence import (
-    CurrentEvidenceResolver as _CurrentEvidenceResolver,
-    is_admitted_implementation as _is_admitted_implementation,
-)
-from .evidence import EvidenceBundle
-from .evidence_policy import strongest_evidence_status as _strongest_evidence_status
+from .current_evidence import CurrentEvidenceResolver as _CurrentEvidenceResolver
+from .current_evidence import is_admitted_implementation as _is_admitted_implementation
 from .evaluators.abi_backend import evaluate_abi_backend
 from .evaluators.application_ecosystem_release import (
     evaluate_application_ecosystem_release,
@@ -42,6 +36,8 @@ from .evaluators.preview_security_obligations import (
 )
 from .evaluators.runtime_library_package import evaluate_runtime_library_package
 from .evaluators.userspace_services_shell import evaluate_userspace_services_shell
+from .evidence import EvidenceBundle
+from .evidence_policy import strongest_evidence_status as _strongest_evidence_status
 from .gate_registry import DomainGateMapping as _DomainGateMapping
 from .gate_registry_composition import (
     build_registry_hard_gates as _build_registry_hard_gates,
@@ -49,12 +45,10 @@ from .gate_registry_composition import (
 from .hard_gate_graph import build_hard_gate_graph as _build_hard_gate_graph
 from .identifiers import StableId, reference, stable_id
 from .language_evaluator import evaluate_language_type_system
+from .maturity import DomainClass as _DomainClass
+from .maturity import DomainMaturityInput as _DomainMaturityInput
+from .maturity import assess_domains as _assess_domains
 from .model_builder import build_assessment_model
-from .maturity import (
-    DomainClass as _DomainClass,
-    DomainMaturityInput as _DomainMaturityInput,
-    assess_domains as _assess_domains,
-)
 from .models import (
     AssessmentModel,
     CapabilityAssessment,
@@ -74,6 +68,22 @@ from .models import (
 )
 from .trust_audit import _CATEGORY_BY_VALUE, AssumptionCategory, TrustAssumptionAuditor
 
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "INITIAL_CONCLUSIONS", "NON_ADDITIVE_MATURITY_STATEMENT", "TYPE_CHECKING",
+    "AssessmentModel", "AssumptionCategory", "CapabilityAssessment", "CapabilityDomain",
+    "ConfidenceRating", "EvidenceBundle", "EvidenceKind", "EvidenceRecord",
+    "EvidenceStatus", "GapEntry", "GuardedEvidence", "HardGate", "Iterable",
+    "LocationKind", "MaturityScore", "ObservedConclusion", "Recommendation",
+    "SourceInventoryEntry", "StableId", "TargetLevel", "TrustAssumptionAuditor",
+    "annotations", "build_assessment_model", "build_curated_model", "curated_assembler",
+    "dataclasses", "evaluate_abi_backend", "evaluate_application_ecosystem_release",
+    "evaluate_boot", "evaluate_kernel_hardware_driver", "evaluate_language_type_system",
+    "evaluate_memory_concurrency_safety", "evaluate_observability_security_reliability",
+    "evaluate_preview_security_obligations", "evaluate_runtime_library_package",
+    "evaluate_userspace_services_shell", "reference", "stable_id",
+]
+
 if TYPE_CHECKING:  # pragma: no cover - typing only, avoids an import cycle.
     from .pipeline_contract import PipelineContext
 
@@ -86,20 +96,20 @@ _NON_CLAIMS: tuple[str, ...] = (
     "No interrupt, trap, MMU, page-table, or scheduler implementation exists.",
     "No syscall ABI, capability enforcement, or process isolation exists.",
     "No device drivers, driver model, DMA/IOMMU safety, or hardware qualification exists.",
-    "No freestanding runtime (startup, allocation, panic runtime) exists; the "
-    "runtime depends on the host OS and C++ standard library.",
-    "No linked or bootable image, boot media, or QEMU execution proof exists; the "
-    "primitive object path emits clang-backed ELF64 relocatable objects only.",
+    ("No freestanding runtime (startup, allocation, panic runtime) exists; the "
+     "runtime depends on the host OS and C++ standard library."),
+    ("No linked or bootable image, boot media, or QEMU execution proof exists; the "
+     "primitive object path emits clang-backed ELF64 relocatable objects only."),
     "No UniverseOS userspace, system services, or product shell exists.",
-    "Backend independence is not achieved; production compilation still depends on "
-    "generated C++ and an external host compiler.",
+    ("Backend independence is not achieved; production compilation still depends on "
+     "generated C++ and an external host compiler."),
 )
 
 _ASSUMPTIONS: tuple[str, ...] = (
-    "The external host C++ compiler (clang++) is a production dependency of the "
-    "hosted compilation pipeline.",
-    "Hosted runtime and standard-library behavior depend on the host OS and C++ "
-    "standard library.",
+    ("The external host C++ compiler (clang++) is a production dependency of the "
+     "hosted compilation pipeline."),
+    ("Hosted runtime and standard-library behavior depend on the host OS and C++ "
+     "standard library."),
     NON_ADDITIVE_MATURITY_STATEMENT,
 )
 
@@ -221,9 +231,7 @@ def _reconcile_domains(
     for verdict in verdicts:
         domain = verdict.domain
         mapping = mappings[str(domain.id)]
-        kept_gaps = tuple(
-            ref for ref in domain.gap_ids if str(ref) in gap_ids
-        )
+        kept_gaps = tuple(ref for ref in domain.gap_ids if str(ref) in gap_ids)
         kept_evidence = tuple(
             ref for ref in domain.evidence_ids if str(ref) in record_by_id
         )
@@ -334,11 +342,10 @@ def _maturity_inputs(
 def _anchor_evidence_id(records: tuple[EvidenceRecord, ...]) -> str | None:
     """Pick a deterministic representative evidence record id, if any exists."""
 
-    if not records:
-        return None
-    readme = [record for record in records if str(record.source_path) == "README.md"]
-    chosen = readme[0] if readme else min(records, key=lambda record: str(record.id))
-    return str(chosen.id)
+    for record in records:
+        if str(record.source_path) == "README.md":
+            return str(record.id)
+    return min((str(record.id) for record in records), default=None)
 
 
 def _observed_conclusions(anchor_id: str) -> tuple[ObservedConclusion, ...]:

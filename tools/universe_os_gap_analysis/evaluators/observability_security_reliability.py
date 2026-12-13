@@ -26,12 +26,10 @@ from typing import Iterable, Mapping
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES,
-    is_direct_implementation as _has_current_implementation,
-    record_text as _record_text,
-    strongest_status as _strongest_status,
-)
+from ..evidence_policy import IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES
+from ..evidence_policy import is_direct_implementation as _has_current_implementation
+from ..evidence_policy import record_text as _record_text
+from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -47,8 +45,8 @@ from ..models import (
 )
 from ..trust_audit import AssumptionCategory, TrustAssumptionAuditor
 from ._operations_catalog import OPERATIONS_CHECKLIST
+from ._operations_types import PARENT_BY_TARGET as _PARENT_BY_TARGET
 from ._operations_types import (
-    PARENT_BY_TARGET as _PARENT_BY_TARGET,
     AssessmentScope,
     OperationsChecklistItem,
     OperationsDomainDraft,
@@ -57,6 +55,19 @@ from ._operations_types import (
     OperationsScopeStrength,
     gate_id,
 )
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "OPERATIONS_CHECKLIST", "AssessmentScope", "AssumptionCategory", "CapabilityDomain",
+    "ClosedStrEnum", "Enum", "EvidenceBundle", "EvidenceKind", "EvidenceRecord",
+    "EvidenceStatus", "GapCategory", "GapEntry", "GuardedEvidence", "Iterable",
+    "Mapping", "MaturityScore", "ObservabilitySecurityReliabilityEvaluator",
+    "OperationsChecklistItem", "OperationsDomainDraft", "OperationsEvaluation",
+    "OperationsGroup", "OperationsScopeStrength", "ReferenceId", "Severity", "StableId",
+    "TargetLevel", "TrustAssumptionAuditor", "annotations", "dataclass",
+    "evaluate_observability_security_reliability", "gate_id", "guard_evidence",
+    "is_admitted_implementation", "reference", "stable_id",
+]
 
 
 # The trust-assumption categories (Requirement 9.5) recognised by the Task 4.4

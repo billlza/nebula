@@ -44,15 +44,15 @@ from .current_evidence import (
     is_admitted_implementation,
     record_may_describe_capability,
 )
-from .evidence import EvidenceBundle
-from .evidence_policy import STATUS_STRENGTH_RANK
+from .evaluator_matching import MatchedLayers as _MatchedLayers
 from .evaluator_schema import (
     ChecklistItem,
     DeclarativeChecklist,
     EvidenceLayer,
-    path_matches as _path_matches,
 )
-from .evaluator_matching import MatchedLayers as _MatchedLayers
+from .evaluator_schema import path_matches as _path_matches
+from .evidence import EvidenceBundle
+from .evidence_policy import STATUS_STRENGTH_RANK
 from .identifiers import ReferenceId, RepositoryPath, StableId, reference, stable_id
 from .models import (
     CapabilityDomain,
@@ -65,6 +65,17 @@ from .models import (
     Severity,
     TargetLevel,
 )
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "STATUS_STRENGTH_RANK", "CapabilityDomain", "ChecklistEvaluator", "ChecklistItem",
+    "ChecklistItemFinding", "ClosedStrEnum", "DeclarativeChecklist", "DomainDraft",
+    "EvidenceBundle", "EvidenceKind", "EvidenceLayer", "EvidenceRecord",
+    "EvidenceStatus", "GapCategory", "GapEntry", "GuardedEvidence", "Iterable",
+    "Mapping", "ReferenceId", "RepositoryPath", "Severity", "StableId", "TargetLevel",
+    "annotations", "dataclass", "field", "is_admitted_implementation",
+    "record_may_describe_capability", "reference", "stable_id",
+]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -295,8 +306,8 @@ class ChecklistEvaluator:
                     severity=self._severity(item),
                     dependencies=(),
                     acceptance_evidence=(
-                        f"A published compatibility/stability policy governing {item.title} "
-                        "with cross-revision guarantees and a negative-change process.",
+                        (f"A published compatibility/stability policy governing {item.title} "
+                         "with cross-revision guarantees and a negative-change process."),
                     ),
                     recommended_owner_area=item.recommended_owner_area,
                     dependency_criticality=item.dependency_criticality,

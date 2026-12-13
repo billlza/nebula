@@ -27,6 +27,15 @@ from .models import (
     SourceInventoryEntry,
 )
 
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "MAX_ADAPTER_BYTES", "REQUIRED_SOURCE_CATEGORIES", "AssessmentRevision",
+    "ExecutionState", "InventoryError", "Iterable", "Iterator", "Path", "PurePosixPath",
+    "RepositoryPath", "RevisionOrigin", "SourceCategory", "SourceInventoryDiscoverer",
+    "SourceInventoryEntry", "annotations", "classify_source_path", "dataclass",
+    "discover_source_inventory", "hashlib", "json", "os", "re", "stable_id", "stat",
+]
+
 # The otherwise-unused imports above preserve the original module namespace for
 # callers that introspect or star-import this compatibility facade.
 

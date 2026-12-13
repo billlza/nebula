@@ -5,28 +5,28 @@ from __future__ import annotations
 import os
 import subprocess
 import unittest
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Callable, Iterator
 from unittest import mock
 
 from tools.universe_os_gap_analysis import pipeline
 from tools.universe_os_gap_analysis.model_builder import RenderedArtifact
-from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
-from tools.universe_os_gap_analysis.publish_transaction import _atomic_commit
 from tools.universe_os_gap_analysis.models import AssessmentModel, AssessmentRevision
 from tools.universe_os_gap_analysis.pipeline import (
     EXIT_OK,
     EXIT_REPOSITORY_DRIFT,
+    STAGE_PUBLISH,
     PipelineConfig,
     PipelineContext,
-    STAGE_PUBLISH,
     run_pipeline,
 )
 from tools.universe_os_gap_analysis.pipeline_revision import SOURCE_IDENTITY_FIELDS
+from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
 from tools.universe_os_gap_analysis.publication_workspace import publication_workspace
+from tools.universe_os_gap_analysis.publish_transaction import _atomic_commit
 from tools.universe_os_gap_analysis.revision import RevisionBinder, RevisionBindingError
 
 from .test_validator import build_valid_model
@@ -37,8 +37,7 @@ def _git(repo: Path, *arguments: str) -> None:
         ("git", *arguments),
         cwd=repo,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         check=True,
     )
 
@@ -140,7 +139,7 @@ class RevisionIdentityContractTests(unittest.TestCase):
         )
 
     def test_stable_dry_run_binds_twice_and_writes_nothing(self) -> None:
-        with _temporary_repository() as (root, repo):
+        with _temporary_repository() as (_, repo):
             output = repo / "artifacts"
             calls: list[tuple[Path, tuple[Path, ...]]] = []
             bindings: list[AssessmentRevision] = []

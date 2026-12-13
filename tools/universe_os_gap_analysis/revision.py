@@ -20,15 +20,25 @@ from .models import (
     TagBinding,
     TaggedReleaseAxis,
 )
+from .revision_status import status_is_clean
 from .revision_types import (
     FINGERPRINT_DEFERRED,
     FingerprintCapture,
     FingerprintProvider,
-    RepositoryState as _RepositoryState,
     RevisionBindingError,
-    VersionRead as _VersionRead,
 )
-from .revision_status import status_is_clean
+from .revision_types import RepositoryState as _RepositoryState
+from .revision_types import VersionRead as _VersionRead
+
+# Preserve the historical wildcard imports of this module.
+__all__ = [
+    "FINGERPRINT_DEFERRED", "REVISION_SCHEMA_VERSION", "AssessmentRevision", "Callable",
+    "CommittedRevisionAxis", "CurrentWorktreeAxis", "ExcludedPath",
+    "FingerprintCapture", "FingerprintProvider", "Path", "Protocol", "RevisionBinder",
+    "RevisionBindingError", "RevisionEvidenceAxes", "Sequence", "StableId",
+    "TagBinding", "TaggedReleaseAxis", "annotations", "bind", "dataclass", "datetime",
+    "os", "stable_id", "stat", "status_is_clean", "subprocess", "timezone",
+]
 
 REVISION_SCHEMA_VERSION = "1.0"
 _GIT_TIMEOUT_SECONDS = 10
@@ -341,8 +351,7 @@ class RevisionBinder:
                 cwd=root,
                 env=environment,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
                 check=False,
                 timeout=_GIT_TIMEOUT_SECONDS,
             )
