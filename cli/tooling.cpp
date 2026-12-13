@@ -1170,8 +1170,8 @@ std::string format_program_preserving_comments(const std::string& original,
   return out.str();
 }
 
-bool parse_program_file(const fs::path& path, Program& out, std::vector<Diagnostic>& diags) {
-  std::string text;
+bool parse_program_file(const fs::path& path, std::string& text, Program& out,
+                        std::vector<Diagnostic>& diags) {
   if (!read_source(path, text, diags, nebula::frontend::DiagnosticStage::Build)) return false;
   try {
     Lexer lex(text, path.string());
@@ -1193,11 +1193,8 @@ bool parse_program_file(const fs::path& path, Program& out, std::vector<Diagnost
 }
 
 std::vector<fs::path> collect_format_targets(const fs::path& input) {
+  if (fs::is_regular_file(input)) return {input};
   std::vector<fs::path> out;
-  if (fs::is_regular_file(input)) {
-    out.push_back(input);
-    return out;
-  }
   for (const auto& entry : fs::recursive_directory_iterator(input)) {
     if (!entry.is_regular_file()) continue;
     if (entry.path().extension() == ".nb") out.push_back(entry.path());
@@ -6090,10 +6087,18 @@ int cmd_fmt(const std::vector<std::string>& args, const CliOptions& /*opt*/) {
     return 2;
   }
 
-  const fs::path input = fs::absolute(args[2]);
-  const auto targets = collect_format_targets(input);
-  if (targets.empty()) {
-    std::cerr << "error: no .nb files found at " << input.string() << "\n";
+  std::vector<fs::path> targets;
+  try {
+    const fs::path input = fs::absolute(args[2]);
+    targets = collect_format_targets(input);
+    if (targets.empty()) {
+      std::cerr << "error: no .nb files found at " << portable_cli_path(input.string()) << "\n";
+      return 1;
+    }
+  } catch (const fs::filesystem_error& error) {
+    const auto path = error.path1().empty() ? args[2] : error.path1().string();
+    std::cerr << "error: cannot inspect format input " << portable_cli_path(path)
+              << ": " << error.code().message() << "\n";
     return 1;
   }
 
@@ -6101,25 +6106,19 @@ int cmd_fmt(const std::vector<std::string>& args, const CliOptions& /*opt*/) {
   for (const auto& file : targets) {
     Program program;
     std::vector<Diagnostic> diags;
-    if (!parse_program_file(file, program, diags)) {
-      for (const auto& d : diags) nebula::frontend::print_diagnostic(std::cerr, d);
-      failed = 1;
-      continue;
-    }
     std::string original;
-    if (!read_source(file, original, diags, nebula::frontend::DiagnosticStage::Build)) {
+    if (!parse_program_file(file, original, program, diags)) {
       for (const auto& d : diags) nebula::frontend::print_diagnostic(std::cerr, d);
-      std::cerr << "error: failed to read " << file.string() << "\n";
       failed = 1;
       continue;
     }
     const std::string formatted = format_program_preserving_comments(original, file.string(), program);
-    if (!write_text_file(file, formatted)) {
-      std::cerr << "error: failed to write " << file.string() << "\n";
+    if (formatted != original && !write_text_file(file, formatted)) {
+      std::cerr << "error: failed to write " << portable_cli_path(file.string()) << "\n";
       failed = 1;
       continue;
     }
-    std::cout << "formatted: " << file.string() << "\n";
+    std::cout << "formatted: " << portable_cli_path(file.string()) << "\n";
   }
 
   return failed ? 1 : 0;

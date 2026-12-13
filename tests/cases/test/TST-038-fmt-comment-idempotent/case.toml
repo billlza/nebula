@@ -10,3 +10,24 @@ expect_rc = 0
 kind = "shell"
 run = "$NEBULA_BINARY fmt work/fmt-idempotent.nb && cp work/fmt-idempotent.nb work/fmt-idempotent.first && $NEBULA_BINARY fmt work/fmt-idempotent.nb && cmp -s work/fmt-idempotent.first work/fmt-idempotent.nb"
 expect_rc = 0
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+import os
+import subprocess
+from pathlib import Path
+
+source = Path("work/fmt-idempotent.nb")
+os.utime(source, (1_600_000_000, 1_600_000_000))
+before = source.stat()
+subprocess.run([os.environ["NEBULA_BINARY"], "fmt", str(source)], check=True)
+after = source.stat()
+if not os.path.samestat(before, after) or before.st_mtime_ns != after.st_mtime_ns:
+    raise AssertionError("formatting an unchanged file rewrote it")
+if source.read_bytes() != Path("work/fmt-idempotent.first").read_bytes():
+    raise AssertionError("repeated formatting changed the content")
+PY
+'''
+expect_rc = 0

@@ -17,3 +17,17 @@ kind = "shell"
 run = "grep -q '^module app.main$' fixtures/project_demo/src/app/main.nb"
 expect_rc = 0
 
+[[steps]]
+kind = "nebula"
+command = "fmt"
+args = ["work/missing folder"]
+expect_rc = 1
+expect_stdout_contains = ["error: cannot inspect format input", "work/missing folder"]
+
+[[steps]]
+kind = "nebula"
+command = "fmt"
+args = ["work"]
+expect_rc = 1
+expect_stdout_contains = ["error: no .nb files found at", "/work"]
+

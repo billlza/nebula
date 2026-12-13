@@ -26,7 +26,10 @@ from pathlib import Path
 compiler = Path(shutil.which("clang++")).absolute()
 # Keep the driver beside its real DLLs, linker and target libraries.
 alias = Path("work/cxx-space-bin/host compiler").absolute()
-subprocess.run([os.environ["COMSPEC"], "/d", "/c", "mklink", "/j", str(alias), str(compiler.parent)], check=True)
+# MSYS2 Python can emit forward slashes. The cmd built-in treats them as switches.
+source = str(compiler.parent).replace("/", "\\")
+link = str(alias).replace("/", "\\")
+subprocess.run([os.environ["COMSPEC"], "/d", "/c", "mklink", "/j", link, source], check=True)
 try:
     driver = alias / compiler.name
     if not driver.samefile(compiler):
