@@ -130,3 +130,59 @@ add_custom_target(consumer ALL COMMAND "${CMAKE_COMMAND}" -E echo "configured" V
         staged.unlink()
         subprocess.run(["cmake", "--build", build], check=True, timeout=30)
         self.assertEqual(header.read_bytes(), staged.read_bytes())
+
+    def test_compiled_consumer_observes_equal_timestamp_edits(self) -> None:
+        build = self.root / "consumer build"
+        header = self.root / "answer.hpp"
+        staged = build / "include/answer.hpp"
+        header.write_bytes(b"#define ANSWER 1\n")
+        before = header.stat()
+        (self.root / "main.cpp").write_text(
+            "#include <answer.hpp>\n#include <cstdio>\n"
+            'int main() { return std::printf("answer=%d\\n", ANSWER) < 0; }\n',
+            encoding="utf-8",
+        )
+        (self.root / "CMakeLists.txt").write_text(
+            """cmake_minimum_required(VERSION 3.20)
+project(StagedConsumer CXX)
+include(cmake/StableBuildInput.cmake)
+nebula_copy_build_input("${CMAKE_CURRENT_SOURCE_DIR}/answer.hpp" "${CMAKE_CURRENT_BINARY_DIR}/include/answer.hpp")
+add_executable(view main.cpp)
+target_include_directories(view PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/executable-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:view>")
+""",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            ["cmake", "-S", self.root, "-B", build, "-DCMAKE_BUILD_TYPE=Release"],
+            check=True,
+            timeout=60,
+        )
+
+        def run(expected: int) -> None:
+            subprocess.run(
+                ["cmake", "--build", build, "--target", "view", "--config", "Release"],
+                check=True,
+                timeout=60,
+            )
+            executable = (build / "executable-Release.txt").read_text(encoding="utf-8")
+            result = subprocess.run(
+                [executable], check=True, capture_output=True, text=True, timeout=10
+            )
+            self.assertEqual(result.stdout.strip(), f"answer={expected}")
+            self.assertEqual(staged.read_bytes(), header.read_bytes())
+
+        run(1)
+        for value in (2, 3):
+            header.write_bytes(f"#define ANSWER {value}\n".encode())
+            os.utime(header, ns=(before.st_atime_ns, before.st_mtime_ns))
+            run(value)
+        staged.write_bytes(b"#define ANSWER 8\n")
+        run(3)
+        staged.unlink()
+        run(3)
+        unchanged = staged.stat()
+        run(3)
+        self.assertEqual(unchanged.st_ino, staged.stat().st_ino)
+        self.assertEqual(unchanged.st_mtime_ns, staged.stat().st_mtime_ns)
+        self.assertEqual(unchanged.st_ctime_ns, staged.stat().st_ctime_ns)

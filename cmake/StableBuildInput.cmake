@@ -1,10 +1,23 @@
 # Hosted compilation observes file identity, including ctime. Some CMake
 # versions reset permissions on configure_file outputs even when the contents
-# match. Keep the configure dependency even when we avoid touching the output.
+# match. A build may also follow a timestamp-preserving edit.
+if(APPLE AND CMAKE_GENERATOR STREQUAL "Unix Makefiles")
+  execute_process(COMMAND "${CMAKE_MAKE_PROGRAM}" --version OUTPUT_VARIABLE make_version
+                  COMMAND_ERROR_IS_FATAL ANY)
+  if(make_version MATCHES "^GNU Make 3[.]81")
+    set(NEBULA_MAKE_SECONDS ON)
+  endif()
+endif()
+
 function(nebula_copy_build_input source destination)
   if(NOT CMAKE_SCRIPT_MODE_FILE)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-      "${source}" "${destination}")
+    get_property(registered DIRECTORY PROPERTY NEBULA_HEADER_COPIES SET)
+    if(NOT registered)
+      cmake_language(DEFER CALL _nebula_register_header_sync)
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+    set_property(DIRECTORY APPEND PROPERTY NEBULA_HEADER_COPIES "${source}" "${destination}")
+    set_property(DIRECTORY APPEND PROPERTY NEBULA_HEADER_OUTPUTS "${destination}")
   endif()
   if(IS_SYMLINK "${destination}" OR IS_DIRECTORY "${destination}")
     message(FATAL_ERROR "Expected a file at build input ${destination}")
@@ -17,6 +30,47 @@ function(nebula_copy_build_input source destination)
     endif()
   endif()
   configure_file("${source}" "${destination}" COPYONLY)
+  if(NEBULA_MAKE_SECONDS)
+    _nebula_order_make_header("${destination}")
+  endif()
+endfunction()
+
+# Apple's system Make compares whole seconds. If an existing object and its
+# newly copied header land in the same second, Make can run the old program.
+# Inspect the build tree only when a header was actually replaced.
+function(_nebula_order_make_header header)
+  get_property(newest GLOBAL PROPERTY NEBULA_NEWEST_OBJECT)
+  if(NOT DEFINED newest)
+    set(newest 0)
+    file(GLOB_RECURSE objects "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/*.o")
+    foreach(object IN LISTS objects)
+      file(TIMESTAMP "${object}" stamp "%s" UTC)
+      if(stamp GREATER newest)
+        set(newest "${stamp}")
+      endif()
+    endforeach()
+    set_property(GLOBAL PROPERTY NEBULA_NEWEST_OBJECT "${newest}")
+  endif()
+  file(TIMESTAMP "${header}" written "%s" UTC)
+  if(written EQUAL newest)
+    # Older CMake releases lack subsecond formatting. Wait no longer
+    # than one tick, and only for an actual whole-second collision.
+    set(delay 1)
+    file(TIMESTAMP "${header}" fraction "%f" UTC)
+    if(fraction MATCHES "^[0-9]+$" AND fraction GREATER 0)
+      math(EXPR micros "1000000 - ${fraction}")
+      string(LENGTH "${micros}" digits)
+      math(EXPR padding "6 - ${digits}")
+      string(REPEAT "0" "${padding}" zeros)
+      set(delay "0.${zeros}${micros}")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep "${delay}" COMMAND_ERROR_IS_FATAL ANY)
+    file(TOUCH_NOCREATE "${header}")
+    file(TIMESTAMP "${header}" written "%s" UTC)
+  endif()
+  if(NOT written GREATER newest)
+    message(FATAL_ERROR "Cannot order ${header} after compiled objects. Check the system clock.")
+  endif()
 endfunction()
 
 function(nebula_configure_header source destination)
@@ -25,3 +79,41 @@ function(nebula_configure_header source destination)
   configure_file("${source}" "${rendered}")
   nebula_copy_build_input("${rendered}" "${destination}")
 endfunction()
+
+# One check for all staged headers. Keep the file list outside the shell
+# command line, especially on Windows. Do not execute paths as CMake code.
+function(_nebula_register_header_sync)
+  get_property(copies DIRECTORY PROPERTY NEBULA_HEADER_COPIES)
+  get_property(headers DIRECTORY PROPERTY NEBULA_HEADER_OUTPUTS)
+  get_property(consumers DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  set(index "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/nebula-headers.txt")
+  list(JOIN copies "\n" entries)
+  file(GENERATE OUTPUT "${index}" CONTENT "${entries}\n")
+  add_custom_target(nebula-sync-headers ALL
+    COMMAND "${CMAKE_COMMAND}" "-DNEBULA_HEADER_INDEX=${index}"
+            "-DNEBULA_MAKE_SECONDS=${NEBULA_MAKE_SECONDS}"
+            -P "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+    BYPRODUCTS ${headers}
+    VERBATIM)
+  foreach(target IN LISTS consumers)
+    get_target_property(kind "${target}" TYPE)
+    if(kind MATCHES "^(EXECUTABLE|STATIC_LIBRARY|OBJECT_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY)$")
+      add_dependencies("${target}" nebula-sync-headers)
+    endif()
+  endforeach()
+endfunction()
+
+if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+  cmake_minimum_required(VERSION 3.20)
+  file(STRINGS "${NEBULA_HEADER_INDEX}" pairs ENCODING UTF-8)
+  if(NOT pairs)
+    message(FATAL_ERROR "Empty build input index: ${NEBULA_HEADER_INDEX}")
+  endif()
+  while(pairs)
+    list(POP_FRONT pairs source destination)
+    if(NOT IS_ABSOLUTE "${source}" OR NOT IS_ABSOLUTE "${destination}")
+      message(FATAL_ERROR "Invalid build input paths in ${NEBULA_HEADER_INDEX}")
+    endif()
+    nebula_copy_build_input("${source}" "${destination}")
+  endwhile()
+endif()
