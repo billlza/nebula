@@ -1,6 +1,8 @@
 #include "runtime/nebula_runtime.hpp"
 
 #include <cstdint>
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -84,38 +86,48 @@ bool get_required_string_field(const RtJson& value,
   return true;
 }
 
+// Offsets refer to the unchanged root serialization. A missing or non-string
+// first value cannot be represented by a replace-prop operation.
+struct InputPosition {
+  bool seen = false;
+  std::optional<nebula::rt::JsonValueView> token;
+};
+
+struct TreeQuery {
+  std::string_view action;
+  ActionSummary* summary = nullptr;
+  InputPosition* input = nullptr;
+  bool found = false;
+};
+
 bool get_required_json_field(const RtJson& value,
                              std::string_view key,
                              std::string_view message,
-                             RtJson* out,
+                             RtJson& out,
+                             std::size_t& offset,
                              std::string* error) {
-  auto result = nebula::rt::json_get_value(value, key);
+  const auto field = nebula::rt::json_lookup_field_indexed(value, key);
+  if (!field) return set_error(error, std::string(message));
+  auto result = nebula::rt::json_indexed_subvalue(field->raw, field->view);
   if (nebula::rt::result_is_err(result)) return set_error(error, std::string(message));
-  if (out != nullptr) *out = std::move(nebula::rt::result_ok_ref(result));
+  offset = static_cast<std::size_t>(field->raw.data() - value.text.data());
+  out = nebula::rt::result_ok_move(result);
   return true;
 }
 
-bool validate_action_node_value(const RtJson& node,
-                                std::string_view target_action,
-                                bool* found,
-                                ActionSummary* summary,
-                                std::string* error);
+bool validate_action_node_value(const RtJson& node, TreeQuery& query, std::string* error,
+                                std::size_t offset = 0);
 
-bool validate_children_value(const RtJson& children,
-                             std::string_view target_action,
-                             bool* found,
-                             ActionSummary* summary,
-                             std::string* error) {
+bool validate_children_value(const RtJson& children, TreeQuery& query, std::string* error,
+                             std::size_t offset) {
   auto count = nebula::rt::json_array_len(children);
   if (nebula::rt::result_is_err(count)) return set_error(error, "expected UI node children array");
-
-  const auto total = nebula::rt::result_ok_ref(count);
-  for (std::int64_t i = 0; i < total; ++i) {
+  for (std::int64_t i = 0; i < nebula::rt::result_ok_ref(count); ++i) {
     auto child = nebula::rt::json_array_get(children, i);
     if (nebula::rt::result_is_err(child)) return set_error(error, "expected UI node children array");
-    if (!validate_action_node_value(nebula::rt::result_ok_ref(child), target_action, found, summary, error)) {
+    const auto start = children.array_items.items[static_cast<std::size_t>(i)].raw_start;
+    if (!validate_action_node_value(nebula::rt::result_ok_ref(child), query, error, offset + start))
       return false;
-    }
   }
   return true;
 }
@@ -155,11 +167,8 @@ bool validate_props_value(const RtJson& props,
   return true;
 }
 
-bool validate_action_node_value(const RtJson& node,
-                                std::string_view target_action,
-                                bool* found,
-                                ActionSummary* summary,
-                                std::string* error) {
+bool validate_action_node_value(const RtJson& node, TreeQuery& query, std::string* error,
+                                std::size_t offset) {
   if (node.parsed.kind != nebula::rt::JsonValueKind::Object) {
     return set_error(error, "expected nebula-ui.tree.v1 root-view schema");
   }
@@ -177,12 +186,53 @@ bool validate_action_node_value(const RtJson& node,
   if (!validate_component(component, error)) return false;
 
   RtJson props;
-  if (!get_required_json_field(node, "props", "expected UI node props object", &props, error)) return false;
-  if (!validate_props_value(props, component, target_action, found, summary, error)) return false;
+  std::size_t start = 0;
+  if (!get_required_json_field(node, "props", "expected UI node props object", props, start, error))
+    return false;
+  if (!validate_props_value(props, component, query.action, &query.found, query.summary, error))
+    return false;
+  if (query.input && !query.input->seen && component == "Input") {
+    query.input->seen = true;
+    auto value = nebula::rt::json_lookup_field_view(props, "value");
+    if (value && value->kind == nebula::rt::JsonValueKind::String) {
+      value->raw_start += offset + start;
+      value->raw_end += offset + start;
+      query.input->token = *value;
+    }
+  }
 
   RtJson children;
-  if (!get_required_json_field(node, "children", "expected UI node children array", &children, error)) return false;
-  return validate_children_value(children, target_action, found, summary, error);
+  if (!get_required_json_field(node, "children", "expected UI node children array", children, start, error))
+    return false;
+  return validate_children_value(children, query, error, offset + start);
+}
+
+using PatchKind = nebula::rt::Result<std::int64_t, std::string>;
+
+PatchKind patch_kind(const RtJson& before, const RtJson& after) {
+  InputPosition old_input;
+  InputPosition new_input;
+  TreeQuery old_query{"", nullptr, &old_input};
+  TreeQuery new_query{"", nullptr, &new_input};
+  std::string error;
+  if (!validate_action_node_value(before, old_query, &error))
+    return nebula::rt::err_result<std::int64_t>(std::move(error));
+  if (before.text == after.text) return nebula::rt::ok_result<std::int64_t>(0);
+  if (!validate_action_node_value(after, new_query, &error))
+    return nebula::rt::err_result<std::int64_t>(std::move(error));
+
+  // Comparing both sides of the exact token also preserves unknown fields,
+  // siblings and array ordering. Any other change requires a root replacement.
+  if (old_input.token && new_input.token) {
+    const auto& lhs = *old_input.token;
+    const auto& rhs = *new_input.token;
+    const std::string_view old_text(before.text);
+    const std::string_view new_text(after.text);
+    if (old_text.substr(0, lhs.raw_start) == new_text.substr(0, rhs.raw_start) &&
+        old_text.substr(lhs.raw_end) == new_text.substr(rhs.raw_end))
+      return nebula::rt::ok_result<std::int64_t>(1);
+  }
+  return nebula::rt::ok_result<std::int64_t>(2);
 }
 
 RtJson action_summary_json(const ActionSummary& summary) {
@@ -206,23 +256,32 @@ RtJson action_summary_json(const ActionSummary& summary) {
 
 }  // namespace
 
+PatchKind __nebula_ui_headless_patch_kind_wire(const RtJson& before, const RtJson& after) {
+  return patch_kind(before, after);
+}
+
+// Compilers predating the registered read-only signature pass both values by value.
+PatchKind __nebula_ui_headless_patch_kind_wire(RtJson before, RtJson after) {
+  return patch_kind(before, after);
+}
+
 RtResult __nebula_ui_headless_dispatch_action_wire(const RtJson& tree, const std::string& action) {
   if (action.empty()) return err_string("action id must be non-empty");
 
-  bool found = false;
+  TreeQuery query{action};
   std::string error;
-  if (!validate_action_node_value(tree, action, &found, nullptr, &error)) {
+  if (!validate_action_node_value(tree, query, &error)) {
     return err_string(std::move(error));
   }
-  if (found) return ok_string("nebula-ui-action-dispatched=" + action);
+  if (query.found) return ok_string("nebula-ui-action-dispatched=" + action);
   return err_string("action not found: " + action);
 }
 
 RtJsonResult __nebula_ui_headless_action_summary_wire(const RtJson& tree) {
-  bool found = false;
   ActionSummary summary;
+  TreeQuery query{"", &summary};
   std::string error;
-  if (!validate_action_node_value(tree, "", &found, &summary, &error)) {
+  if (!validate_action_node_value(tree, query, &error)) {
     return nebula::rt::err_result<RtJson>(std::move(error));
   }
   return nebula::rt::ok_result(action_summary_json(summary));

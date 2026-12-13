@@ -20,10 +20,16 @@ Current V1 shape:
 - renderer pipeline preview: `headless::layout(tree)` derives deterministic `nebula-ui.layout.v1`
   bounds, `headless::render_list(layout)` derives `nebula-ui.render-list.v1` display commands,
   `headless::hit_test(layout, x, y)` resolves stable action ids, and `headless::patch(old, new)`
-  emits `ui.patch.v1` smoke operations for small state changes
+  emits `nebula-ui.patch.v1` operations. It validates both trees, including siblings after
+  the first input. Identical valid trees yield `noop`. A `props` patch requires a string
+  value on the first input on both sides and identical serialized content outside that
+  value. Other changes use `replace-root`, including additional edits to an action,
+  label, child or unknown field.
 - typed fast path preview: internal benchmark/workload helpers can use `TypedUiViewModel`,
   `TypedActionSlot`, `TypedActionIndex`, and `TypedUiLayout` for action dispatch, hit-test, and
-  patch classification without JSON parse/stringify in the hot path. `typed_snapshot_text(...)`
+  patch classification without JSON parse/stringify in the hot path. Code `111` means
+  only the editable value changed. Other model changes take priority and yield `200`,
+  even when the value changes too. Unchanged models yield `0`. `typed_snapshot_text(...)`
   validates a typed model before materializing stable `nebula-ui.tree.v1` JSON, while
   `typed_snapshot_text_unchecked(...)` is the repeat-render path for an already validated model.
   The older

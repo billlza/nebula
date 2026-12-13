@@ -93,6 +93,7 @@ inline bool extern_uses_hosted_const_ref_contract(const nir::Function& fn) {
   // Only exact native-hosted preview surfaces that opt into the C++ const-ref ABI belong here.
   // Runtime std externs keep their by-value wrapper signatures unless their definitions move too.
   static const std::unordered_set<std::string_view> kConstRefExterns = {
+      "__nebula_ui_headless_patch_kind_wire",
       "__nebula_ui_headless_action_summary_wire",
       "__nebula_ui_headless_dispatch_action_wire",
       "__nebula_ui_headless_dispatch_action_summary_wire",

@@ -1,0 +1,11 @@
+id = "TST-407-ui-patch-replay"
+suite = "test"
+description = "Apply complete UI patches and compare typed, fast and serialized model updates"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-407-ui-patch-replay/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["ui-patch-replay-ok"]

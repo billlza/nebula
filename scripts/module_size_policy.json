@@ -294,7 +294,7 @@
     },
     {
       "path": "official/nebula-ui/src/headless.nb",
-      "maximum_logical_lines": 1152
+      "maximum_logical_lines": 1144
     },
     {
       "path": "passes/borrow_xstmt.cpp",

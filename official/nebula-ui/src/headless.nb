@@ -4,6 +4,7 @@ import std::json
 import std::result
 
 extern fn __nebula_rt_string_len(value: String) -> Int
+extern fn __nebula_ui_headless_patch_kind_wire(before: Json, after: Json) -> Result<Int, String>
 extern fn __nebula_ui_headless_action_summary_wire(tree: Json) -> Result<Json, String>
 extern fn __nebula_ui_headless_dispatch_action_wire(tree: Json, action: String) -> Result<String, String>
 extern fn __nebula_ui_headless_dispatch_action_summary_wire(summary: Json, action: String) -> Result<String, String>
@@ -874,8 +875,15 @@ fn patch_input_diff_or_root(old_input: InputValueLookup, new_input: InputValueLo
 }
 
 fn patch(old_tree: Json, new_tree: Json) -> Result<Json, String> {
-  if stringify(old_tree) == stringify(new_tree) {
+  let kind = __nebula_ui_headless_patch_kind_wire(old_tree, new_tree)?
+  if kind == 0 {
     return Ok(patch_payload("noop", array0()))
+  }
+  if kind == 2 {
+    return Ok(patch_payload("replace-root", array1(patch_replace_root(new_tree))))
+  }
+  if kind != 1 {
+    return Err("unknown UI patch kind")
   }
   let old_input = first_input_value_internal(old_tree, "0")?
   let new_input = first_input_value_internal(new_tree, "0")?
@@ -1077,30 +1085,7 @@ fn typed_hit_test_action_code(layout_value: TypedUiLayout, x: Int, y: Int) -> Re
   return Err("no UI action at point")
 }
 
-fn typed_patch_plan(old_model: TypedUiViewModel, new_model: TypedUiViewModel) -> FastPatchPlan {
-  if old_model.editable_value != new_model.editable_value {
-    return FastPatchPlan(1, 1, 1, new_model.editable_value)
-  }
-  if old_model.title != new_model.title ||
-     old_model.text != new_model.text ||
-     old_model.spacing != new_model.spacing ||
-     old_model.primary_action.action_id != new_model.primary_action.action_id ||
-     old_model.primary_action.action_code != new_model.primary_action.action_code ||
-     old_model.primary_action.role != new_model.primary_action.role ||
-     old_model.primary_action.accessibility_label != new_model.primary_action.accessibility_label ||
-     old_model.secondary_action.action_id != new_model.secondary_action.action_id ||
-     old_model.secondary_action.action_code != new_model.secondary_action.action_code ||
-     old_model.secondary_action.role != new_model.secondary_action.role ||
-     old_model.secondary_action.accessibility_label != new_model.secondary_action.accessibility_label {
-    return FastPatchPlan(2, 0, 0, "")
-  }
-  return FastPatchPlan(0, 0, 0, "")
-}
-
 fn typed_patch_kind_code(old_model: TypedUiViewModel, new_model: TypedUiViewModel) -> Int {
-  if old_model.editable_value != new_model.editable_value {
-    return 1
-  }
   if old_model.title != new_model.title ||
      old_model.text != new_model.text ||
      old_model.spacing != new_model.spacing ||
@@ -1114,7 +1099,18 @@ fn typed_patch_kind_code(old_model: TypedUiViewModel, new_model: TypedUiViewMode
      old_model.secondary_action.accessibility_label != new_model.secondary_action.accessibility_label {
     return 2
   }
+  if old_model.editable_value != new_model.editable_value {
+    return 1
+  }
   return 0
+}
+
+fn typed_patch_plan(old_model: TypedUiViewModel, new_model: TypedUiViewModel) -> FastPatchPlan {
+  let kind = typed_patch_kind_code(old_model, new_model)
+  if kind == 1 {
+    return FastPatchPlan(1, 1, 1, new_model.editable_value)
+  }
+  return FastPatchPlan(kind, 0, 0, "")
 }
 
 fn patch_code_from_kind(kind_code: Int) -> Int {
@@ -1258,15 +1254,11 @@ fn fast_null_gpu_submit(layout_value: FastPreviewLayout) -> Int {
 }
 
 fn fast_patch(old_tree: FastPreviewTree, new_tree: FastPreviewTree) -> FastPatch {
-  if old_tree.input_value != new_tree.input_value {
-    return FastPatch("props", "0.0.1", "value", new_tree.input_value)
+  let plan = fast_patch_plan(old_tree, new_tree)
+  if plan.kind_code == 1 {
+    return FastPatch("props", "0.0.1", "value", plan.value)
   }
-  if old_tree.title != new_tree.title ||
-     old_tree.text != new_tree.text ||
-     old_tree.input_action != new_tree.input_action ||
-     old_tree.input_accessibility_label != new_tree.input_accessibility_label ||
-     old_tree.button_text != new_tree.button_text ||
-     old_tree.button_action != new_tree.button_action {
+  if plan.kind_code == 2 {
     return FastPatch("replace-root", "0", "", "")
   }
   return FastPatch("noop", "", "", "")
