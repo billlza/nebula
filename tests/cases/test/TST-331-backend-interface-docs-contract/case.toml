@@ -73,28 +73,46 @@ for forbidden in [
     if forbidden in cli_joined:
         raise SystemExit(f"CLI production path bypasses default backend boundary: {forbidden}")
 
-emission_sites = []
-for path in cli_sources:
+# Count the calls in each consumer, including both callers of the shared
+# bench driver. A duplicate elsewhere cannot replace a missing path.
+def owner_of_call(path, function, call):
     text = path.read_text(encoding="utf-8")
-    for line_no, line in enumerate(text.splitlines(), 1):
-        if "emit_translation_unit(" in line:
-            emission_sites.append((path.relative_to(repo).as_posix(), line_no, line.strip()))
+    bodies = re.findall(
+        rf"^(?:\[\[maybe_unused\]\]\s+)?(?:static\s+)?\w+\s+{function}\s*"
+        r"\([^;]*?\)\s*\{(.*?)^\}",
+        text, re.MULTILINE | re.DOTALL,
+    )
+    matched = [body for body in bodies if call.search(body)]
+    if len(matched) != 1 or len(call.findall(matched[0])) != 1:
+        raise SystemExit(f"{path.name}: expected exactly one {call.pattern} in {function}")
+    return matched[0]
 
-if len(emission_sites) < 7:
-    raise SystemExit(f"expected build/run/test/bench emission callsites, found {len(emission_sites)}")
+main_cpp, build_run = cli_sources
+emit = re.compile(r"\bemit_translation_unit\s*\(")
+default_emit = re.compile(r"\bnebula::codegen::default_backend\(\)\s*\.\s*emit_translation_unit\s*\(")
+bound_emit = re.compile(
+    r"\bconst\s+auto\s*&\s*backend\s*=\s*nebula::codegen::default_backend\(\)\s*;"
+    r"[^{}]*\bbackend\s*\.\s*emit_translation_unit\s*\("
+)
+emitters = [
+    (build_run, "cmd_build", bound_emit),
+    (build_run, "cmd_run", default_emit),
+    (main_cpp, "run_compile_pipeline", default_emit),
+    (main_cpp, "cmd_test_project_target", default_emit),
+    (main_cpp, "cmd_test", default_emit),
+    (main_cpp, "write_bench_driver", default_emit),
+]
+for path, name, expected in emitters:
+    if not expected.search(owner_of_call(path, name, emit)):
+        raise SystemExit(f"{path.name}: {name} must emit via default_backend()")
+if len(emit.findall(cli_joined)) != len(emitters):
+    raise SystemExit("unexpected CLI emission outside the checked paths")
 
-for rel, line_no, line in emission_sites:
-    if "default_backend().emit_translation_unit(" in line:
-        continue
-    if "backend.emit_translation_unit(" in line:
-        text = (repo / rel).read_text(encoding="utf-8")
-        backend_binding = re.compile(
-            r"\bconst\s+auto\s*&\s*backend\s*=\s*"
-            r"nebula::codegen::default_backend\(\)\s*;"
-        )
-        if backend_binding.search(text):
-            continue
-    raise SystemExit(f"{rel}:{line_no}: emission does not use default_backend(): {line}")
+driver_call = re.compile(r"\bwrite_bench_driver\s*\(\s*opt\s*,\s*analysis\s*,\s*out_cpp\b")
+for name in ("cmd_bench_project_target", "cmd_bench"):
+    owner_of_call(main_cpp, name, driver_call)
+if len(driver_call.findall(cli_joined)) != 2:
+    raise SystemExit("expected both project and directory bench paths to use the shared driver")
 
 dep_files = [repo / "CMakeLists.txt"]
 cmake_dir = repo / "cmake"

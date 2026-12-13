@@ -16,4 +16,4 @@ expect_stdout_contains = [
   "\"cross_stage_reused\":0",
   "\"cross_stage_saved_ms_estimate\":0"
 ]
-expect_stdout_regex = ['\{"cache_report":\{.*"disk_entries":[0-9]+\}\}$']
+expect_stdout_regex = ['^\{"cache_report":\{[^\r\n]*"disk_entries":[0-9]+\}\}\r?\n\Z']

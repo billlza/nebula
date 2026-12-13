@@ -9,6 +9,7 @@ python3 - <<'PY'
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 from pathlib import Path
 
@@ -343,7 +344,7 @@ if run.returncode != 0 or "app-local-host-snapshot-readiness-ok" not in run.stdo
     print(run.stderr, end="")
     raise SystemExit("app-local host snapshot readiness smoke failed")
 
-with sqlite3.connect(db_path) as conn:
+with closing(sqlite3.connect(db_path)) as conn, conn:
     counts = dict(conn.execute(
         "SELECT receipt_kind, COUNT(*) FROM app_local_runtime_receipts GROUP BY receipt_kind"
     ).fetchall())

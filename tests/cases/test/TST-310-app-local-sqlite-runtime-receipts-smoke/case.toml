@@ -9,6 +9,7 @@ python3 - <<'PY'
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 from pathlib import Path
 
@@ -240,7 +241,7 @@ if run.returncode != 0 or "app-local-sqlite-runtime-receipts-ok" not in run.stdo
     print(run.stderr, end="")
     raise SystemExit("app-local SQLite receipts smoke failed")
 
-with sqlite3.connect(db_path) as conn:
+with closing(sqlite3.connect(db_path)) as conn, conn:
     rows = conn.execute(
         "SELECT app_id, receipt_kind, receipt_key, correlation_id, state_revision, schema FROM app_local_runtime_receipts ORDER BY receipt_id"
     ).fetchall()

@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 from pathlib import Path
 
@@ -103,7 +104,7 @@ if '"event":"app_local_preflight_ok"' not in run.stderr:
 if '"metric":"app_local_preflight"' not in run.stderr:
     raise SystemExit(f"observe preflight metric missing from stderr: {run.stderr!r}")
 
-with sqlite3.connect(receipt_db) as conn:
+with closing(sqlite3.connect(receipt_db)) as conn, conn:
     rows = conn.execute(
         "SELECT app_id, receipt_kind, receipt_key, correlation_id, state_revision FROM app_local_runtime_receipts ORDER BY receipt_id"
     ).fetchall()

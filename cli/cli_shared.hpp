@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstddef>
 #include <filesystem>
@@ -25,6 +26,15 @@
 #include "passes/rep_owner_infer.hpp"
 
 namespace fs = std::filesystem;
+
+// Only normalize separators in serialized paths. Keep native paths for I/O,
+// and leave literal backslashes in POSIX filenames untouched.
+inline std::string portable_cli_path(std::string path) {
+#if defined(_WIN32)
+  std::replace(path.begin(), path.end(), '\\', '/');
+#endif
+  return path;
+}
 
 enum class AnalysisProfile : std::uint8_t { Auto, Fast, Deep };
 enum class AnalysisTier : std::uint8_t { Auto, Basic, Smart, Deep };

@@ -6765,7 +6765,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
     out_json << "\"code\":\"" << json_escape(d.code) << "\",";
     out_json << "\"message\":\"" << json_escape(d.message) << "\",";
     out_json << "\"severity\":\"" << nebula::frontend::severity_name(d.severity) << "\",";
-    out_json << "\"path\":\"" << json_escape(d.span.source_path) << "\",";
+    out_json << "\"path\":\"" << json_escape(portable_cli_path(d.span.source_path)) << "\",";
     out_json << "\"line\":" << d.span.start.line << ",";
     out_json << "\"col\":" << d.span.start.col << ",";
     out_json << "\"end_line\":" << d.span.end.line << ",";
@@ -6790,7 +6790,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
                                          ? "true"
                                          : "false")
              << ",";
-    out_json << "\"span\":{\"path\":\"" << json_escape(d.span.source_path) << "\",\"start\":{\"line\":"
+    out_json << "\"span\":{\"path\":\"" << json_escape(portable_cli_path(d.span.source_path)) << "\",\"start\":{\"line\":"
              << d.span.start.line << ",\"col\":" << d.span.start.col << "},\"end\":{\"line\":"
              << d.span.end.line << ",\"col\":" << d.span.end.col << "}},";
     out_json << "\"root_cause\":{\"cause\":\"" << json_escape(d.cause) << "\",\"impact\":\""
@@ -6811,7 +6811,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
     out_json << "{";
     out_json << "\"kind\":\"" << json_escape(entry.kind) << "\",";
     out_json << "\"function\":\"" << json_escape(entry.function_name) << "\",";
-    out_json << "\"path\":\"" << json_escape(entry.path) << "\",";
+    out_json << "\"path\":\"" << json_escape(portable_cli_path(entry.path)) << "\",";
     out_json << "\"line\":" << entry.span.start.line << ",";
     out_json << "\"col\":" << entry.span.start.col << ",";
     out_json << "\"end_line\":" << entry.span.end.line << ",";
@@ -6836,7 +6836,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
     out_json << "\"symbol\":\"" << json_escape(entry.symbol_name) << "\",";
     out_json << "\"surface\":\"" << json_escape(entry.surface_name) << "\",";
     out_json << "\"function\":\"" << json_escape(entry.enclosing_function) << "\",";
-    out_json << "\"path\":\"" << json_escape(entry.path) << "\",";
+    out_json << "\"path\":\"" << json_escape(portable_cli_path(entry.path)) << "\",";
     out_json << "\"line\":" << entry.span.start.line << ",";
     out_json << "\"col\":" << entry.span.start.col << ",";
     out_json << "\"end_line\":" << entry.span.end.line << ",";
@@ -6850,10 +6850,10 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
     std::ostringstream out_json;
     out_json << "{";
     out_json << "\"schema_version\":1,";
-    out_json << "\"path\":\"" << json_escape(input.string()) << "\",";
+    out_json << "\"path\":\"" << json_escape(input.generic_string()) << "\",";
     out_json << "\"query\":{";
     out_json << "\"kind\":\"" << query_kind << "\",";
-    out_json << "\"path\":\"" << json_escape(input.string()) << "\",";
+    out_json << "\"path\":\"" << json_escape(input.generic_string()) << "\",";
     out_json << "\"file\":\"" << json_escape(effective_file_filter) << "\",";
     out_json << "\"line\":" << line << ",";
     out_json << "\"col\":" << col << ",";
@@ -6866,7 +6866,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
       out_json << "{"
                << "\"name\":\"" << json_escape(match.name) << "\","
                << "\"detail\":\"" << json_escape(match.detail) << "\","
-               << "\"path\":\"" << json_escape(match.path) << "\","
+               << "\"path\":\"" << json_escape(portable_cli_path(match.path)) << "\","
                << "\"line\":" << match.line << ","
                << "\"col\":" << match.col << ","
                << "\"end_line\":" << match.end_line << ","

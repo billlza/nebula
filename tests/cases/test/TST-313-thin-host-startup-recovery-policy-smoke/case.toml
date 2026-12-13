@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 from pathlib import Path
 
@@ -96,7 +97,7 @@ if lifecycle["last_lifecycle_marker"]["payload"]["status"] != "shutdown_clean":
 if second["trace"]["receipt_count"] != 27:
     raise SystemExit(f"startup trace should explain prior 27 receipts: {second['trace']!r}")
 
-with sqlite3.connect(receipt_db) as conn:
+with closing(sqlite3.connect(receipt_db)) as conn, conn:
     count = conn.execute("SELECT COUNT(*) FROM app_local_runtime_receipts").fetchone()[0]
     kinds = dict(conn.execute(
         "SELECT receipt_kind, COUNT(*) FROM app_local_runtime_receipts GROUP BY receipt_kind"

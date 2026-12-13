@@ -9,6 +9,7 @@ python3 - <<'PY'
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 from pathlib import Path
 
@@ -255,7 +256,7 @@ if run.returncode != 0 or "app-local-lifecycle-marker-ok" not in run.stdout:
     print(run.stderr, end="")
     raise SystemExit("app-local lifecycle marker smoke failed")
 
-with sqlite3.connect(db_path) as conn:
+with closing(sqlite3.connect(db_path)) as conn, conn:
     rows = conn.execute(
         "SELECT receipt_kind, receipt_key, schema FROM app_local_runtime_receipts ORDER BY receipt_id"
     ).fetchall()

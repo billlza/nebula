@@ -325,7 +325,7 @@ static int emit_transaction_error(const nebula::cli::HostedArtifactTransactionEr
       (error.path.empty()
          ? std::string{}
          : "; transaction subject: " + quote_cli_log_value(error.path.filename().string())) +
-      "; public artifact: " + quote_cli_log_value(public_artifact.string()),
+      "; public artifact: " + quote_cli_log_value(public_artifact.generic_string()),
     "no new hosted artifact is reported as successfully published",
     {"inspect the public output directory and retry after resolving the reported conflict"});
   emit_diagnostics({diagnostic}, opt, std::cerr);
@@ -842,9 +842,9 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
     if (!object_result.ok())
       return finish_freestanding_session({object_result.exit_code(), 0});
 
-    std::cerr << "wrote: " << quote_cli_log_value(out_cpp.string()) << "\n";
-    std::cerr << "wrote artifact: " << quote_cli_log_value(out_bin.string()) << "\n";
-    std::cerr << "wrote metadata: " << quote_cli_log_value(out_bin.string() + ".nebmeta") << "\n";
+    std::cerr << "wrote: " << quote_cli_log_value(out_cpp.generic_string()) << "\n";
+    std::cerr << "wrote artifact: " << quote_cli_log_value(out_bin.generic_string()) << "\n";
+    std::cerr << "wrote metadata: " << quote_cli_log_value(out_bin.generic_string() + ".nebmeta") << "\n";
     return finish_freestanding_session({0, 0});
   }
 
@@ -1079,13 +1079,13 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
     return {handoff.exit_code, handoff.interrupted_signal};
   }
 
-  std::cerr << "wrote: " << quote_cli_log_value(out_cpp.string()) << "\n";
+  std::cerr << "wrote: " << quote_cli_log_value(out_cpp.generic_string()) << "\n";
   if (header_path.has_value())
-    std::cerr << "wrote: " << quote_cli_log_value(header_path->string()) << "\n";
+    std::cerr << "wrote: " << quote_cli_log_value(header_path->generic_string()) << "\n";
   if (import_library_path.has_value())
-    std::cerr << "wrote: " << quote_cli_log_value(import_library_path->string()) << "\n";
-  std::cerr << "wrote artifact: " << quote_cli_log_value(out_bin.string()) << "\n";
-  std::cerr << "wrote metadata: " << quote_cli_log_value(artifact_metadata_path(out_bin).string())
+    std::cerr << "wrote: " << quote_cli_log_value(import_library_path->generic_string()) << "\n";
+  std::cerr << "wrote artifact: " << quote_cli_log_value(out_bin.generic_string()) << "\n";
+  std::cerr << "wrote metadata: " << quote_cli_log_value(artifact_metadata_path(out_bin).generic_string())
             << "\n";
   return {0, 0};
 }
@@ -1527,9 +1527,9 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
       signal_exit.has_value()) {
     return *signal_exit;
   }
-  std::cerr << "wrote: " << quote_cli_log_value(out_cpp.string()) << "\n";
-  std::cerr << "wrote artifact: " << quote_cli_log_value(out_bin.string()) << "\n";
-  std::cerr << "wrote metadata: " << quote_cli_log_value(artifact_metadata_path(out_bin).string())
+  std::cerr << "wrote: " << quote_cli_log_value(out_cpp.generic_string()) << "\n";
+  std::cerr << "wrote artifact: " << quote_cli_log_value(out_bin.generic_string()) << "\n";
+  std::cerr << "wrote metadata: " << quote_cli_log_value(artifact_metadata_path(out_bin).generic_string())
             << "\n";
   return execute_verified_executable(*leased.lease, run_args(out_bin), out_bin, opt,
                                      nebula::frontend::DiagnosticStage::Build);

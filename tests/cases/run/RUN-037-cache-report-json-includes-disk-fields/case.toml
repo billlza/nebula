@@ -13,4 +13,4 @@ expect_stdout_contains = [
   "\"disk_evictions\":",
   "\"disk_entries\":"
 ]
-expect_stdout_regex = ['\{"cache_report":\{.*"disk_entries":[0-9]+\}\}$']
+expect_stdout_regex = ['^\{"cache_report":\{[^\r\n]*"disk_entries":[0-9]+\}\}\r?\n\Z']

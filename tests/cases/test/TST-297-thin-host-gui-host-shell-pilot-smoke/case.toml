@@ -9,6 +9,7 @@ python3 - <<'PY'
 import json
 import os
 import sqlite3
+from contextlib import closing
 import subprocess
 from pathlib import Path
 
@@ -193,7 +194,7 @@ if snapshots[1]["payload"]["children"][0]["props"]["value"] != snapshots[2]["pay
 if snapshots[2]["payload"]["children"][0]["props"]["value"] != snapshots[3]["payload"]["children"][0]["props"]["value"]:
     raise SystemExit("unknown rejected command mutated snapshot state")
 
-with sqlite3.connect(receipt_db) as conn:
+with closing(sqlite3.connect(receipt_db)) as conn, conn:
     receipt_rows = conn.execute(
         "SELECT app_id, receipt_kind, receipt_key, correlation_id, state_revision, schema FROM app_local_runtime_receipts ORDER BY receipt_id"
     ).fetchall()
@@ -252,7 +253,7 @@ if [item["status"] for item in host_close_lifecycle] != ["startup_started", "app
     raise SystemExit(f"unexpected host-close lifecycle sequence: {host_close_lifecycle!r}")
 if host_close_lifecycle[-1]["reason"] != "host shell closed" or host_close_lifecycle[-1]["state_revision"] != 2:
     raise SystemExit(f"bad host-close shutdown lifecycle marker: {host_close_lifecycle!r}")
-with sqlite3.connect(receipt_db) as conn:
+with closing(sqlite3.connect(receipt_db)) as conn, conn:
     host_close_counts = dict(conn.execute(
         "SELECT receipt_kind, COUNT(*) FROM app_local_runtime_receipts GROUP BY receipt_kind"
     ).fetchall())

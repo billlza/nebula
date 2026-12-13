@@ -575,7 +575,7 @@ static bool analyze_loaded_input(const LoadedCompileInput &loaded, const fs::pat
     return 1;
   }
 
-  std::cerr << "wrote: " << out_cpp.string() << "\n";
+  std::cerr << "wrote: " << out_cpp.generic_string() << "\n";
   if (compile_cpp(opt, *toolchain, out_cpp, out_bin, CompileFlavor::Test, loaded.host_cxx_sources,
                   loaded.native_inputs) != 0) {
     return 1;
@@ -607,7 +607,7 @@ static int publish_bench_report(const CliOptions &opt, const nebula::cli::Benchm
     emit_diagnostics({d}, opt, std::cerr);
     return 1;
   }
-  std::cerr << "wrote: " << path.string() << "\n";
+  std::cerr << "wrote: " << path.generic_string() << "\n";
   return 0;
 }
 
@@ -660,7 +660,7 @@ static bool write_bench_driver(const CliOptions &opt, const CompilePipelineResul
     return false;
   }
 
-  std::cerr << "wrote: " << out_cpp.string() << "\n";
+  std::cerr << "wrote: " << out_cpp.generic_string() << "\n";
   return true;
 }
 
@@ -1118,7 +1118,7 @@ void emit_diagnostics(const std::vector<nebula::frontend::Diagnostic> &diags, co
     out << "\"category\":\"" << json_escape(d.category) << "\",";
     out << "\"code\":\"" << json_escape(d.code) << "\",";
     out << "\"message\":\"" << json_escape(d.message) << "\",";
-    out << "\"path\":\"" << json_escape(d.span.source_path) << "\",";
+    out << "\"path\":\"" << json_escape(portable_cli_path(d.span.source_path)) << "\",";
     out << "\"line\":" << d.span.start.line << ",";
     out << "\"col\":" << d.span.start.col << ",";
     out << "\"end_line\":" << d.span.end.line << ",";
@@ -1161,7 +1161,7 @@ void emit_diagnostics(const std::vector<nebula::frontend::Diagnostic> &diags, co
         out << ",";
       const auto &rs = d.related_spans[j];
       out << "{"
-          << "\"path\":\"" << json_escape(rs.source_path) << "\","
+          << "\"path\":\"" << json_escape(portable_cli_path(rs.source_path)) << "\","
           << "\"line\":" << rs.start.line << ","
           << "\"col\":" << rs.start.col << ","
           << "\"end_line\":" << rs.end.line << ","
@@ -4509,7 +4509,7 @@ int cmd_test(const CliOptions &opt) {
       continue;
     }
 
-    std::cerr << "wrote: " << out_cpp.string() << "\n";
+    std::cerr << "wrote: " << out_cpp.generic_string() << "\n";
     if (compile_cpp(opt, *toolchain, out_cpp, out_bin, CompileFlavor::Test) != 0) {
       failed = 1;
       continue;

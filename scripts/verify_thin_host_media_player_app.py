@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
@@ -8,6 +7,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -43,14 +43,14 @@ def load_json_lines(output: str, prefix: str) -> list[dict[str, Any]]:
 
 
 def receipt_counts(db_path: Path) -> dict[str, int]:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         return dict(conn.execute(
             "SELECT receipt_kind, COUNT(*) FROM app_local_runtime_receipts GROUP BY receipt_kind"
         ).fetchall())
 
 
 def query_all(db_path: Path, sql: str) -> list[tuple[Any, ...]]:
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         return conn.execute(sql).fetchall()
 
 
@@ -229,7 +229,7 @@ def validate_phase1_mode(output: str, receipt_db: Path) -> None:
     ]
     if [item["kind"] for item in events] != expected:
         fail(f"phase1 event sequence drifted: {events!r}")
-    if [item["state_revision"] for item in events] != list(range(0, 9)):
+    if [item["state_revision"] for item in events] != list(range(9)):
         fail(f"phase1 revision sequence drifted: {events!r}")
     if len(diagnostics) != 1 or diagnostics[0].get("recommendation") != "clean_start":
         fail(f"phase1 recovery diagnostics missing: {diagnostics!r}")

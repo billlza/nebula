@@ -8,4 +8,4 @@ expect_stdout_contains = [
   "\"cross_stage_candidates\":1",
   "\"cross_stage_breakdown\":{\"preflight_to_build\":1,\"build_to_preflight\":0,\"other\":0}"
 ]
-expect_stdout_regex = ['\{"cache_report":\{.*"disk_entries":[0-9]+\}\}$']
+expect_stdout_regex = ['^\{"cache_report":\{[^\r\n]*"disk_entries":[0-9]+\}\}\r?\n\Z']

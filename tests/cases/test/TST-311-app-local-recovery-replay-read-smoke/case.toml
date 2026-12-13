@@ -9,6 +9,7 @@ python3 - <<'PY'
 import os
 import shutil
 import sqlite3
+from contextlib import closing
 import subprocess
 from pathlib import Path
 
@@ -244,7 +245,7 @@ if run.returncode != 0 or "app-local-recovery-replay-read-ok" not in run.stdout:
     print(run.stderr, end="")
     raise SystemExit("app-local recovery replay smoke failed")
 
-with sqlite3.connect(db_path) as conn:
+with closing(sqlite3.connect(db_path)) as conn, conn:
     migration_tables = conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '__nebula_schema_migrations'"
     ).fetchall()
