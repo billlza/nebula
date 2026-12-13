@@ -6,6 +6,7 @@
 #include "frontend/token.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -67,6 +68,44 @@ struct SymbolDefinition {
   std::optional<QualifiedName> owner_qualified_name;
   std::optional<std::uint32_t> variant_index;
   bool local = false;
+};
+
+inline bool symbol_less(const SymbolDefinition &lhs, const SymbolDefinition &rhs) {
+  if (lhs.name != rhs.name) return lhs.name < rhs.name;
+  if (lhs.local != rhs.local) return lhs.local > rhs.local;
+  if (lhs.span.source_path != rhs.span.source_path) return lhs.span.source_path < rhs.span.source_path;
+  if (lhs.span.start.line != rhs.span.start.line) return lhs.span.start.line < rhs.span.start.line;
+  if (lhs.span.start.col != rhs.span.start.col) return lhs.span.start.col < rhs.span.start.col;
+  return lhs.detail < rhs.detail;
+}
+
+// Workspace search matches names, signatures and the package::module path.
+// The path is shared by every global declaration from one source file.
+class WorkspaceQuery {
+public:
+  explicit WorkspaceQuery(std::string_view query) : needle_(lower(query)) {}
+
+  bool matches_container(const SourceFile &source) const {
+    return needle_.empty() || contains(source.package_name + "::" + source.module_name);
+  }
+
+  bool matches_declaration(const SymbolDefinition &symbol) const {
+    return contains(symbol.name) || contains(symbol.detail);
+  }
+
+private:
+  static std::string lower(std::string_view text) {
+    std::string out(text);
+    for (char &ch : out)
+      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+  }
+
+  bool contains(std::string_view text) const {
+    return text.size() >= needle_.size() && lower(text).find(needle_) != std::string::npos;
+  }
+
+  std::string needle_;
 };
 
 // All pointers and string views borrow the request's completed symbol list.

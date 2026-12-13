@@ -27,6 +27,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -44,12 +45,14 @@ using nebula::cli::lsp::named_symbols;
 using nebula::cli::lsp::ReferenceSite;
 using nebula::cli::lsp::resolve_semantic_reference;
 using nebula::cli::lsp::SemanticTarget;
+using nebula::cli::lsp::symbol_less;
 using nebula::cli::lsp::SymbolDefinition;
 using nebula::cli::lsp::SymbolKind;
 using nebula::cli::lsp::SymbolUse;
 using nebula::cli::lsp::TokenReferences;
 using nebula::cli::lsp::visit_reference_sites;
 using nebula::cli::lsp::visit_source_block_exprs;
+using nebula::cli::lsp::WorkspaceQuery;
 using nebula::frontend::Block;
 using nebula::frontend::Diagnostic;
 using nebula::frontend::Enum;
@@ -1594,9 +1597,12 @@ void collect_ui_node_symbols(const UiNode& node, std::vector<SymbolDefinition>& 
       node.node);
 }
 
+enum class SymbolScope { All, Globals };
+
 void append_program_symbol_definitions(const Program& program,
                                        const SourceFile& source,
-                                       std::vector<SymbolDefinition>& out) {
+                                       std::vector<SymbolDefinition>& out,
+                                       SymbolScope scope) {
   for (const auto& item : program.items) {
     std::visit(
         [&](auto&& n) {
@@ -1614,6 +1620,7 @@ void append_program_symbol_definitions(const Program& program,
                            std::nullopt,
                            std::nullopt,
                            false});
+            if (scope == SymbolScope::Globals) return;
             const nebula::frontend::Span fn_visibility = n.body.has_value() ? n.body->span : n.span;
             for (const auto& param : n.params) {
               push_local_symbol(out,
@@ -1676,6 +1683,7 @@ void append_program_symbol_definitions(const Program& program,
                            std::nullopt,
                            std::nullopt,
                            false});
+            if (scope == SymbolScope::Globals) return;
             for (const auto& param : n.params) {
               push_local_symbol(out,
                                 param.name,
@@ -1942,34 +1950,24 @@ void append_fallback_symbol_definitions(const SourceFile& source,
   }
 }
 
-void append_fallback_symbol_definitions(const SourceFile& source, std::vector<SymbolDefinition>& out) {
-  append_fallback_symbol_definitions(source, Lexer(source.text, source.path).lex_all(), out);
+void append_source_symbols(const SourceFile& source, std::vector<SymbolDefinition>& out,
+                           SymbolScope scope) {
+  Parser parser(Lexer(source.text, source.path).lex_all());
+  Program program;
+  try {
+    program = parser.parse_program();
+  } catch (const nebula::frontend::FrontendError&) {
+    append_fallback_symbol_definitions(source, std::move(parser).take_tokens(), out);
+    return;
+  }
+  append_program_symbol_definitions(program, source, out, scope);
 }
 
-[[maybe_unused]] std::vector<SymbolDefinition> collect_symbol_definitions(
+std::vector<SymbolDefinition> collect_symbol_definitions(
     const std::vector<SourceFile>& sources) {
   std::vector<SymbolDefinition> out;
-  for (const auto& source : sources) {
-    try {
-      Lexer lex(source.text, source.path);
-      auto toks = lex.lex_all();
-      Parser parser(std::move(toks));
-      auto program = parser.parse_program();
-      append_program_symbol_definitions(program, source, out);
-    } catch (const nebula::frontend::FrontendError&) {
-      append_fallback_symbol_definitions(source, out);
-    } catch (...) {
-      append_fallback_symbol_definitions(source, out);
-    }
-  }
-  std::sort(out.begin(), out.end(), [](const SymbolDefinition& lhs, const SymbolDefinition& rhs) {
-    if (lhs.name != rhs.name) return lhs.name < rhs.name;
-    if (lhs.local != rhs.local) return lhs.local > rhs.local;
-    if (lhs.span.source_path != rhs.span.source_path) return lhs.span.source_path < rhs.span.source_path;
-    if (lhs.span.start.line != rhs.span.start.line) return lhs.span.start.line < rhs.span.start.line;
-    if (lhs.span.start.col != rhs.span.start.col) return lhs.span.start.col < rhs.span.start.col;
-    return lhs.detail < rhs.detail;
-  });
+  for (const auto& source : sources) append_source_symbols(source, out, SymbolScope::All);
+  std::sort(out.begin(), out.end(), symbol_less);
   return out;
 }
 
@@ -1978,17 +1976,7 @@ std::vector<SymbolDefinition> collect_current_file_symbols_from_text(const Sourc
   std::vector<SymbolDefinition> out;
   SourceFile updated = source;
   updated.text = text;
-  try {
-    Lexer lex(updated.text, updated.path);
-    auto toks = lex.lex_all();
-    Parser parser(std::move(toks));
-    auto program = parser.parse_program();
-    append_program_symbol_definitions(program, updated, out);
-  } catch (const nebula::frontend::FrontendError&) {
-    append_fallback_symbol_definitions(updated, out);
-  } catch (...) {
-    append_fallback_symbol_definitions(updated, out);
-  }
+  append_source_symbols(updated, out, SymbolScope::All);
   return out;
 }
 
@@ -3651,24 +3639,6 @@ cli_json::Value json_lsp_diagnostic(const std::string& text, const Diagnostic& d
   return cli_json::Value(std::move(diag));
 }
 
-std::string lsp_ascii_lower_copy(std::string_view text) {
-  std::string out(text);
-  for (char& ch : out) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return out;
-}
-
-bool lsp_query_matches(std::string_view query, const SymbolDefinition& symbol) {
-  if (query.empty()) return true;
-  const std::string needle = lsp_ascii_lower_copy(query);
-  const std::string name = lsp_ascii_lower_copy(symbol.name);
-  const std::string detail = lsp_ascii_lower_copy(symbol.detail);
-  const std::string container = lsp_ascii_lower_copy(symbol.package_name + "::" + symbol.module_name);
-  return name.find(needle) != std::string::npos || detail.find(needle) != std::string::npos ||
-         container.find(needle) != std::string::npos;
-}
-
 void merge_workspace_source(std::map<std::string, SourceFile>& merged, SourceFile source) {
   merged[normalized_path_string(source.path)] = std::move(source);
 }
@@ -3723,15 +3693,40 @@ std::optional<cli_json::Value> workspace_symbols_result_json(
   auto sources = collect_lsp_workspace_sources(docs);
   if (sources.empty()) return cli_json::Value(cli_json::Value::Array{});
 
-  auto symbols = collect_symbol_definitions(sources);
-  cli_json::Value::Array out;
-  for (const auto& symbol : symbols) {
-    if (symbol.local) continue;
-    if (!lsp_query_matches(query, symbol)) continue;
-    std::string source_text;
-    if (const auto* text = find_source_text_by_path(sources, symbol.span.source_path.str()); text != nullptr) {
-      source_text = *text;
+  struct Match {
+    std::size_t symbol;
+    std::size_t source;
+    int start;
+    int end;
+  };
+  const WorkspaceQuery filter(query);
+  std::vector<SymbolDefinition> symbols;
+  std::vector<Match> matches;
+  std::vector<std::string> uris(sources.size());
+  for (std::size_t i = 0; i < sources.size(); ++i) {
+    const auto& source = sources[i];
+    const auto first = symbols.size();
+    append_source_symbols(source, symbols, SymbolScope::Globals);
+    const bool all = filter.matches_container(source);
+    Utf16Columns columns(source.text);
+    for (std::size_t j = first; j < symbols.size(); ++j) {
+      const auto& symbol = symbols[j];
+      if (!all && !filter.matches_declaration(symbol)) continue;
+      if (uris[i].empty()) uris[i] = path_to_uri(source.path);
+      const int start = columns.advance_to(symbol.span.start);
+      // An enum ends after its variants. Advance a copy to the closing
+      // delimiter so the next declaration can start inside this one.
+      auto end = columns;
+      matches.push_back({j, i, start, end.advance_to(symbol.span.end)});
     }
+  }
+  std::sort(matches.begin(), matches.end(), [&](const Match& a, const Match& b) {
+    return symbol_less(symbols[a.symbol], symbols[b.symbol]);
+  });
+  cli_json::Value::Array out;
+  out.reserve(matches.size());
+  for (const auto& match : matches) {
+    const auto& symbol = symbols[match.symbol];
     cli_json::Value::Object item;
     item["name"] = cli_json::Value(symbol.name);
     item["kind"] = json_i64(lsp_document_symbol_kind(symbol.kind));
@@ -3739,8 +3734,9 @@ std::optional<cli_json::Value> workspace_symbols_result_json(
       item["containerName"] = cli_json::Value(symbol.package_name + "::" + symbol.module_name);
     }
     cli_json::Value::Object location;
-    location["uri"] = cli_json::Value(path_to_uri(symbol.span.source_path.str()));
-    location["range"] = json_range_from_span(source_text, symbol.span);
+    location["uri"] = cli_json::Value(uris[match.source]);
+    location["range"] = json_range_value(
+        symbol.span.start.line - 1, match.start, symbol.span.end.line - 1, match.end);
     item["location"] = cli_json::Value(std::move(location));
     out.push_back(cli_json::Value(std::move(item)));
   }
