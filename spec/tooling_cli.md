@@ -59,7 +59,9 @@ Nebula CLI is defined by three orthogonal axes:
   metadata
 - `nebula lsp`: launch the language-server entrypoint with incremental document sync plus
   diagnostics publication, hover, definition, completion, references, document symbols, workspace
-  symbols, signature help, rename, code actions, and semantic tokens
+  symbols, signature help, rename, code actions, and semantic tokens.
+  Stdio and file replay use the same byte framing. Headers end with two CRLF pairs.
+  `Content-Length` counts UTF-8 body bytes, including any CRLF whitespace in the JSON.
 
 Current 1.0 GA scope:
 - dependency resolution guaranteed for exact-version local-registry, `path`, `git`, and Linux

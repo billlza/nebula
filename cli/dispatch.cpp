@@ -8,6 +8,11 @@
 #include <exception>
 
 #if defined(_WIN32)
+#include <cerrno>
+#include <fcntl.h>
+#include <io.h>
+#include <stdexcept>
+#include <system_error>
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -16,6 +21,16 @@
 #endif
 
 namespace {
+
+#if defined(_WIN32)
+void use_binary_lsp_stream(std::FILE *stream, const char *name) {
+  const int fd = ::_fileno(stream);
+  if (fd < 0)
+    throw std::runtime_error(std::string("unavailable LSP stream: ") + name);
+  if (::_setmode(fd, _O_BINARY) == -1)
+    throw std::system_error(errno, std::generic_category(), name);
+}
+#endif
 
 std::optional<fs::path> self_executable_path(const char* argv0) {
 #if defined(_WIN32)
@@ -221,6 +236,12 @@ static int run_cli(int argc, char **argv) {
     if (cmd == "update") return cmd_update(args, opt);
     if (cmd == "fmt") return cmd_fmt(args, opt);
     if (cmd == "explain") return cmd_explain(args, opt);
+#if defined(_WIN32)
+    // LSP counts bytes. CRT text translation changes both headers and bodies.
+    use_binary_lsp_stream(stdout, "LSP stdout");
+    if (args.size() < 3)
+      use_binary_lsp_stream(stdin, "LSP stdin");
+#endif
     return cmd_lsp(args, opt);
   }
 

@@ -1,0 +1,12 @@
+id = "TST-403-lsp-binary-framing"
+suite = "test"
+description = "Keep UTF-8 byte counts and CRLF framing intact across LSP pipes and replay files"
+
+[[steps]]
+kind = "shell"
+timeout = 75
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-403-lsp-binary-framing/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["lsp-binary-pipe-ok", "lsp-binary-file-ok"]
