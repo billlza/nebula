@@ -3,4 +3,9 @@ suite = "run"
 command = "run"
 source = "fixtures/bytes_value_order.nb"
 expect_rc = 0
-expect_stdout_contains = ["left\nmiddle\nright\nbytes-values-ok"]
+# Allow compiler messages before the first operand. Require each operand once,
+# in source order, with the same LF or CRLF terminator through the final line.
+expect_stdout_regex = ['''(?x)
+\A (?:(?!(?:left|middle|right)\r?\n)[^\n]*\n)*
+left(\r?\n) middle\1 right\1 bytes-values-ok\1 \Z
+''']

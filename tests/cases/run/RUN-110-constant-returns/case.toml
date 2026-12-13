@@ -3,4 +3,9 @@ suite = "run"
 command = "run"
 source = "fixtures/constant_returns.nb"
 expect_rc = 0
-expect_stdout_contains = ["effect\neffect\neffect\nconstant-returns-ok"]
+# Exclude earlier effects in the compiler preamble and require exactly three
+# evaluations with a consistent native line ending.
+expect_stdout_regex = ['''(?x)
+\A (?:(?!effect\r?\n)[^\n]*\n)*
+effect(\r?\n) effect\1 effect\1 constant-returns-ok\1 \Z
+''']
