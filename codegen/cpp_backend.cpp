@@ -1567,15 +1567,14 @@ static void emit_enum_def(Cpp& out, const EnumDef& e, const BoxedPayloads& boxed
   for (const auto& variant : e.variants) {
     out.line("struct " + variant.name + " {");
     out.indent++;
-    // Construction sites already use braces. Initialize the member directly
-    // instead of copying an owned payload through a by-value constructor.
-    if (variant.payload.kind != Ty::Kind::Void) {
-      if (is_boxed_variant_payload(boxed, enum_id, variant.name)) {
-        // The box is constructed where the recursive payload is complete.
-        out.line("std::shared_ptr<" + cpp_type(variant.payload) + "> value;");
-      } else {
-        out.line(cpp_decl(variant.payload, "value") + ";");
-      }
+    if (variant.payload.kind == Ty::Kind::Void) {
+      out.line(variant.name + "() = default;");
+    } else if (is_boxed_variant_payload(boxed, enum_id, variant.name)) {
+      // The box is constructed where the recursive payload is complete.
+      out.line("std::shared_ptr<" + cpp_type(variant.payload) + "> value;");
+    } else {
+      // Brace initialization avoids copying through a by-value constructor.
+      out.line(cpp_decl(variant.payload, "value") + ";");
     }
     out.indent--;
     out.line("};");
