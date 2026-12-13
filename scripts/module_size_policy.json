@@ -258,7 +258,7 @@
     },
     {
       "path": "official/nebula-db-sqlite/native/bridge.cpp",
-      "maximum_logical_lines": 1025
+      "maximum_logical_lines": 903
     },
     {
       "path": "official/nebula-jobs/src/sqlite.nb",

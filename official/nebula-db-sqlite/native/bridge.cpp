@@ -1,10 +1,10 @@
 #include "runtime/nebula_runtime.hpp"
 
 #include <algorithm>
-#include <chrono>
-#include <cstdint>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -26,6 +26,7 @@ struct sqlite3;
 struct sqlite3_stmt;
 
 constexpr int kSqliteOk = 0;
+constexpr int kSqliteNoMem = 7;
 constexpr int kSqliteRow = 100;
 constexpr int kSqliteDone = 101;
 constexpr int kSqliteInteger = 1;
@@ -51,6 +52,8 @@ struct SqliteApi {
 
   int (*open_v2)(const char*, sqlite3**, int, const char*) = nullptr;
   int (*close_v2)(sqlite3*) = nullptr;
+  int (*get_autocommit)(sqlite3*) = nullptr;
+  int (*errcode)(sqlite3*) = nullptr;
   int (*exec)(sqlite3*, const char*, int (*)(void*, int, char**, char**), void*, char**) = nullptr;
   const char* (*errmsg)(sqlite3*) = nullptr;
   int (*prepare_v2)(sqlite3*, const char*, int, sqlite3_stmt**, const char**) = nullptr;
@@ -122,6 +125,7 @@ SqliteApi& sqlite_api() {
 #endif
 
     if (!load(api.open_v2, "sqlite3_open_v2") || !load(api.close_v2, "sqlite3_close_v2") ||
+        !load(api.errcode, "sqlite3_errcode") || !load(api.get_autocommit, "sqlite3_get_autocommit") ||
         !load(api.exec, "sqlite3_exec") || !load(api.errmsg, "sqlite3_errmsg") ||
         !load(api.prepare_v2, "sqlite3_prepare_v2") || !load(api.finalize, "sqlite3_finalize") ||
         !load(api.step, "sqlite3_step") || !load(api.reset, "sqlite3_reset") ||
@@ -165,117 +169,89 @@ std::string sqlite_error_message(sqlite3* db, std::string_view action) {
   return message;
 }
 
-nebula::rt::Result<void, std::string> exec_sql(sqlite3* db, std::string_view sql) {
+nebula::rt::Result<void, std::string> exec_sql(sqlite3* db, const std::string& sql) {
   if (db == nullptr) return err_void_result("sqlite connection is closed");
-  const int rc = sqlite_api().exec(db, std::string(sql).c_str(), nullptr, nullptr, nullptr);
+  const int rc = sqlite_api().exec(db, sql.c_str(), nullptr, nullptr, nullptr);
   if (rc != kSqliteOk) {
-    return err_void_result(sqlite_error_message(db, sql));
+    return err_void_result(sqlite_error_message(db, "execute sqlite statement"));
   }
   return ok_void_result();
 }
 
-class Statement {
-  sqlite3_stmt* stmt_ = nullptr;
-
-public:
-  Statement() = default;
-  explicit Statement(sqlite3_stmt* stmt) : stmt_(stmt) {}
-  Statement(const Statement&) = delete;
-  Statement& operator=(const Statement&) = delete;
-
-  Statement(Statement&& other) noexcept : stmt_(std::exchange(other.stmt_, nullptr)) {}
-
-  Statement& operator=(Statement&& other) noexcept {
-    if (this == &other) return *this;
-    reset();
-    stmt_ = std::exchange(other.stmt_, nullptr);
-    return *this;
-  }
-
-  ~Statement() { reset(); }
-
-  sqlite3_stmt* get() const { return stmt_; }
-
-  void reset() {
-    if (stmt_ == nullptr) return;
-    sqlite_api().finalize(stmt_);
-    stmt_ = nullptr;
+struct FinalizeStatement {
+  void operator()(sqlite3_stmt* stmt) const noexcept {
+    sqlite_api().finalize(stmt);
   }
 };
 
-template <typename T>
-nebula::rt::Result<T, std::string> err_closed(std::string_view label) {
-  return err_result<T>(std::string(label) + " is closed");
-}
-
-std::string leading_sql_token(std::string_view sql) {
-  std::size_t start = 0;
-  while (start < sql.size() && std::isspace(static_cast<unsigned char>(sql[start])) != 0) {
-    ++start;
-  }
-  std::string token;
-  while (start < sql.size() && std::isalpha(static_cast<unsigned char>(sql[start])) != 0) {
-    token.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(sql[start]))));
-    ++start;
-  }
-  return token;
-}
+using Statement = std::unique_ptr<sqlite3_stmt, FinalizeStatement>;
 
 bool is_cacheable_sql(std::string_view sql) {
-  const std::string token = leading_sql_token(sql);
-  return token == "select" || token == "insert" || token == "update" || token == "delete" ||
-         token == "replace" || token == "with";
+  while (!sql.empty() && std::isspace(static_cast<unsigned char>(sql.front()))) sql.remove_prefix(1);
+  const auto matches = [sql](std::string_view verb) {
+    if (sql.size() < verb.size()) return false;
+    for (std::size_t i = 0; i < verb.size(); ++i) {
+      if (std::tolower(static_cast<unsigned char>(sql[i])) != verb[i]) return false;
+    }
+    return sql.size() == verb.size() || !std::isalpha(static_cast<unsigned char>(sql[verb.size()]));
+  };
+  return matches("select") || matches("insert") || matches("update") || matches("delete") ||
+         matches("replace") || matches("with");
 }
 
-nebula::rt::Result<Statement, std::string> prepare_statement(sqlite3* db, std::string_view sql) {
+bool fits_sqlite_length(std::size_t length) {
+  return length <= static_cast<std::size_t>((std::numeric_limits<int>::max)());
+}
+
+nebula::rt::Result<Statement, std::string> prepare_statement(sqlite3* db, const std::string& sql) {
   if (db == nullptr) return err_result<Statement>("sqlite connection is closed");
+  if (sql.find('\0') != std::string::npos) return err_result<Statement>("sqlite SQL contains a null byte");
+  if (!fits_sqlite_length(sql.size())) return err_result<Statement>("sqlite statement is too long");
   sqlite3_stmt* stmt = nullptr;
-  const int rc = sqlite_api().prepare_v2(db, std::string(sql).c_str(), -1, &stmt, nullptr);
-  if (rc != kSqliteOk) {
-    return err_result<Statement>(sqlite_error_message(db, "prepare statement"));
+  const int rc = sqlite_api().prepare_v2(db, sql.c_str(), static_cast<int>(sql.size()), &stmt, nullptr);
+  Statement prepared(stmt);
+  if (rc != kSqliteOk) return err_result<Statement>(sqlite_error_message(db, "prepare statement"));
+  if (!prepared) return err_result<Statement>("sqlite statement contains no SQL");
+  return nebula::rt::ok_result(std::move(prepared));
+}
+
+nebula::rt::Result<void, std::string> bind_text(sqlite3_stmt* stmt, int index, std::string_view text) {
+  if (!fits_sqlite_length(text.size())) return err_void_result("sqlite text parameter is too long");
+  if (sqlite_api().bind_text(stmt, index, text.empty() ? "" : text.data(), static_cast<int>(text.size()),
+                             sqlite_transient_destructor()) != kSqliteOk) {
+    return err_void_result("failed to bind sqlite text parameter");
   }
-  return nebula::rt::ok_result(Statement(stmt));
-}
-
-nebula::rt::JsonValue empty_params_json() {
-  return nebula::rt::json_array_build(nebula::rt::json_array_builder());
-}
-
-std::string safe_text_column(sqlite3_stmt* stmt, int index) {
-  const unsigned char* text = sqlite_api().column_text(stmt, index);
-  const int bytes = sqlite_api().column_bytes(stmt, index);
-  if (text == nullptr || bytes <= 0) return "";
-  return std::string(reinterpret_cast<const char*>(text), static_cast<std::size_t>(bytes));
+  return ok_void_result();
 }
 
 nebula::rt::Result<void, std::string> bind_single_param(sqlite3_stmt* stmt,
                                                         int index,
-                                                        const nebula::rt::JsonValue& value) {
+                                                        const nebula::rt::JsonIndexedSlice& value) {
   const auto& api = sqlite_api();
   using nebula::rt::JsonValueKind;
-  switch (value.parsed.kind) {
+  switch (value.view.kind) {
   case JsonValueKind::String: {
-    auto text = nebula::rt::json_as_string(value);
-    if (nebula::rt::result_is_err(text)) {
-      return err_void_result(nebula::rt::result_err_ref(text));
+    nebula::rt::JsonCursor cursor(value.raw);
+    std::size_t start = 0, end = 0;
+    bool escaped = false;
+    if (!nebula::rt::scan_json_string_literal(cursor, start, end, escaped) || !cursor.eof()) {
+      return err_void_result("invalid sqlite string parameter");
     }
-    const auto& bound = nebula::rt::result_ok_ref(text);
-    if (api.bind_text(stmt,
-                      index,
-                      bound.c_str(),
-                      static_cast<int>(bound.size()),
-                      sqlite_transient_destructor()) != kSqliteOk) {
-      return err_void_result("failed to bind sqlite string parameter");
+    const auto content = cursor.slice(start, end);
+    if (!escaped) return bind_text(stmt, index, content);
+    std::string decoded;
+    if (!nebula::rt::decode_json_string_content(content, decoded)) {
+      return err_void_result("invalid sqlite string escape");
     }
-    return ok_void_result();
+    return bind_text(stmt, index, decoded);
   }
   case JsonValueKind::Int:
-    if (api.bind_int64(stmt, index, value.parsed.int_value) != kSqliteOk) {
+    if (api.bind_int64(stmt, index, value.view.int_value) != kSqliteOk) {
       return err_void_result("failed to bind sqlite int parameter");
     }
     return ok_void_result();
   case JsonValueKind::Bool:
-    if (api.bind_int64(stmt, index, value.parsed.bool_value ? 1 : 0) != kSqliteOk) {
+    if (api.bind_int64(stmt, index, value.view.bool_value ? 1 : 0) != kSqliteOk) {
       return err_void_result("failed to bind sqlite bool parameter");
     }
     return ok_void_result();
@@ -286,63 +262,27 @@ nebula::rt::Result<void, std::string> bind_single_param(sqlite3_stmt* stmt,
     return ok_void_result();
   case JsonValueKind::Object:
   case JsonValueKind::Array: {
-    const std::string text = nebula::rt::json_stringify(value);
-    if (api.bind_text(stmt,
-                      index,
-                      text.c_str(),
-                      static_cast<int>(text.size()),
-                      sqlite_transient_destructor()) != kSqliteOk) {
-      return err_void_result("failed to bind sqlite json-text parameter");
-    }
-    return ok_void_result();
+    auto nested = nebula::rt::json_indexed_subvalue(value.raw, value.view);
+    if (nebula::rt::result_is_err(nested)) return err_void_result(nebula::rt::result_err_ref(nested));
+    return bind_text(stmt, index, nebula::rt::result_ok_ref(nested).text);
   }
   default:
     return err_void_result("unsupported sqlite parameter kind");
   }
 }
 
-nebula::rt::Result<void, std::string> bind_params(sqlite3_stmt* stmt, nebula::rt::JsonValue params) {
-  auto array_len = nebula::rt::json_array_len(params);
-  if (nebula::rt::result_is_err(array_len)) {
-    return err_void_result("sqlite params must be a JSON array");
-  }
-  const auto params_len = nebula::rt::result_ok_ref(array_len);
+nebula::rt::Result<void, std::string> bind_params(sqlite3_stmt* stmt, const nebula::rt::JsonValue& params) {
+  auto length = nebula::rt::json_array_len(params);
+  if (nebula::rt::result_is_err(length)) return err_void_result("sqlite params must be a JSON array");
   const int expected = sqlite_api().bind_parameter_count(stmt);
-  if (expected != params_len) {
-    return err_void_result("sqlite parameter count mismatch");
-  }
+  if (expected != nebula::rt::result_ok_ref(length)) return err_void_result("sqlite parameter count mismatch");
   for (int i = 0; i < expected; ++i) {
-    auto item = nebula::rt::json_array_get(params, i);
-    if (nebula::rt::result_is_err(item)) {
-      return err_void_result(nebula::rt::result_err_ref(item));
-    }
-    auto bound = bind_single_param(stmt, i + 1, nebula::rt::result_ok_ref(item));
-    if (nebula::rt::result_is_err(bound)) {
-      return bound;
-    }
+    const auto item = nebula::rt::json_lookup_array_item_indexed(params, i);
+    if (!item) return err_void_result("sqlite parameter is missing");
+    auto bound = bind_single_param(stmt, i + 1, *item);
+    if (nebula::rt::result_is_err(bound)) return bound;
   }
   return ok_void_result();
-}
-
-nebula::rt::Result<std::int64_t, std::string> execute_statement(sqlite3* db,
-                                                                std::string_view sql,
-                                                                nebula::rt::JsonValue params) {
-  auto stmt = prepare_statement(db, sql);
-  if (nebula::rt::result_is_err(stmt)) {
-    return err_result<std::int64_t>(nebula::rt::result_err_ref(stmt));
-  }
-  auto bound = bind_params(nebula::rt::result_ok_ref(stmt).get(), std::move(params));
-  if (nebula::rt::result_is_err(bound)) {
-    return err_result<std::int64_t>(nebula::rt::result_err_ref(bound));
-  }
-  const int rc = sqlite_api().step(nebula::rt::result_ok_ref(stmt).get());
-  if (rc == kSqliteRow) {
-    return err_result<std::int64_t>("sqlite execute returned rows; use query(...)");
-  }
-  if (rc != kSqliteDone) {
-    return err_result<std::int64_t>(sqlite_error_message(db, "step statement"));
-  }
-  return nebula::rt::ok_result<std::int64_t>(sqlite_api().changes64(db));
 }
 
 } // namespace
@@ -353,8 +293,7 @@ struct SqliteCell {
   enum class Kind : std::uint8_t { Null, Int, Text, Blob };
   Kind kind = Kind::Null;
   std::int64_t int_value = 0;
-  std::string text_value;
-  Bytes bytes_value;
+  std::string data;
 };
 
 struct SqliteResultRowData {
@@ -363,41 +302,35 @@ struct SqliteResultRowData {
 
 struct SqliteConnectionState {
   sqlite3* db = nullptr;
-  std::string path;
-  std::unordered_map<std::string, sqlite3_stmt*> statement_cache;
-  std::mutex statement_mutex;
-
-  void clear_statement_cache_locked() {
-    for (auto& entry : statement_cache) {
-      if (entry.second != nullptr) sqlite_api().finalize(entry.second);
-    }
-    statement_cache.clear();
-  }
-
-  void clear_statement_cache() {
-    std::lock_guard<std::mutex> lock(statement_mutex);
-    clear_statement_cache_locked();
-  }
+  std::unordered_map<std::string, Statement> statement_cache;
+  std::mutex mutex;
+  // Identity only. The transaction owns a reference to this connection.
+  const SqliteTransactionState* owner = nullptr;
+  bool rollback_failed = false;
 
   ~SqliteConnectionState() {
-    clear_statement_cache();
+    statement_cache.clear();
     if (db != nullptr) sqlite_api().close_v2(db);
   }
 };
 
 struct SqliteTransactionState {
   std::shared_ptr<SqliteConnectionState> connection;
-  bool active = false;
 
   ~SqliteTransactionState() {
-    if (active && connection != nullptr && connection->db != nullptr) {
-      exec_sql(connection->db, "ROLLBACK;");
+    if (!connection) return;
+    std::lock_guard<std::mutex> lock(connection->mutex);
+    if (connection->owner != this) return;
+    connection->owner = nullptr;
+    auto* db = connection->db;
+    if (db != nullptr && !sqlite_api().get_autocommit(db) &&
+        sqlite_api().exec(db, "ROLLBACK;", nullptr, nullptr, nullptr) != kSqliteOk) {
+      connection->rollback_failed = true;
     }
   }
 };
 
 struct SqliteResultSetState {
-  std::vector<std::string> column_names;
   std::unordered_map<std::string, std::size_t> column_index;
   std::vector<SqliteResultRowData> rows;
 };
@@ -406,165 +339,147 @@ struct SqliteResultSetState {
 
 namespace {
 
-nebula::rt::Result<sqlite3_stmt*, std::string> prepare_cached_statement(
-    const std::shared_ptr<nebula::rt::SqliteConnectionState>& state,
-    std::string_view sql) {
-  if (state == nullptr || state->db == nullptr) return err_result<sqlite3_stmt*>("sqlite connection is closed");
+using ConnectionState = nebula::rt::SqliteConnectionState;
+using TransactionState = nebula::rt::SqliteTransactionState;
+using ResultSet = nebula::rt::SqliteResultSet;
 
-  const std::string key(sql);
-  auto existing = state->statement_cache.find(key);
-  if (existing != state->statement_cache.end() && existing->second != nullptr) {
-    sqlite3_stmt* cached = existing->second;
-    const int reset_rc = sqlite_api().reset(cached);
-    const int clear_rc = sqlite_api().clear_bindings(cached);
-    if (reset_rc == kSqliteOk && clear_rc == kSqliteOk) {
-      return nebula::rt::ok_result(cached);
-    }
-    sqlite_api().finalize(cached);
-    state->statement_cache.erase(existing);
+template <class T, class Operation>
+nebula::rt::Result<T, std::string> run_locked(ConnectionState& state,
+                                              const TransactionState* owner,
+                                              Operation operation) {
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (!state.db) {
+    return err_result<T>(owner ? "sqlite transaction connection is closed" : "sqlite connection is closed");
   }
-
-  sqlite3_stmt* stmt = nullptr;
-  const int rc = sqlite_api().prepare_v2(state->db, key.c_str(), -1, &stmt, nullptr);
-  if (rc != kSqliteOk) {
-    return err_result<sqlite3_stmt*>(sqlite_error_message(state->db, "prepare statement"));
-  }
-  if (state->statement_cache.size() >= kMaxCachedStatements) {
-    auto evicted = state->statement_cache.begin();
-    if (evicted->second != nullptr) sqlite_api().finalize(evicted->second);
-    state->statement_cache.erase(evicted);
-  }
-  auto inserted = state->statement_cache.emplace(key, stmt);
-  return nebula::rt::ok_result(inserted.first->second);
+  if (state.rollback_failed) return err_result<T>("sqlite rollback failed, close the connection");
+  if (owner && state.owner != owner) return err_result<T>("sqlite transaction is inactive");
+  auto result = operation(state);
+  // A statement error can cause SQLite to roll back the entire transaction.
+  if (state.owner && sqlite_api().get_autocommit(state.db)) state.owner = nullptr;
+  return result;
 }
 
-nebula::rt::Result<nebula::rt::SqliteCell, std::string> read_cell(sqlite3_stmt* stmt, int index) {
-  using Cell = nebula::rt::SqliteCell;
-  Cell cell;
-  const int kind = sqlite_api().column_type(stmt, index);
-  if (kind == kSqliteNull) {
-    return nebula::rt::ok_result(cell);
-  }
-  if (kind == kSqliteInteger) {
-    cell.kind = Cell::Kind::Int;
-    cell.int_value = sqlite_api().column_int64(stmt, index);
-    return nebula::rt::ok_result(cell);
-  }
-  if (kind == kSqliteText || kind == kSqliteFloat) {
-    cell.kind = Cell::Kind::Text;
-    cell.text_value = safe_text_column(stmt, index);
-    return nebula::rt::ok_result(cell);
-  }
-  if (kind == kSqliteBlob) {
-    cell.kind = Cell::Kind::Blob;
-    const void* blob = sqlite_api().column_blob(stmt, index);
-    const int bytes = sqlite_api().column_bytes(stmt, index);
-    if (blob != nullptr && bytes > 0) {
-      cell.bytes_value = nebula::rt::Bytes(std::string(reinterpret_cast<const char*>(blob),
-                                                       static_cast<std::size_t>(bytes)));
-    }
-    return nebula::rt::ok_result(cell);
-  }
-  return err_result<nebula::rt::SqliteCell>("unsupported sqlite column type");
+template <class T, class Operation>
+nebula::rt::Result<T, std::string> with_connection(const nebula::rt::SqliteConnection& self,
+                                                   Operation operation) {
+  if (!self.state) return err_result<T>("sqlite connection is uninitialized");
+  return run_locked<T>(*self.state, nullptr, operation);
 }
 
-nebula::rt::Result<std::int64_t, std::string> execute_cached_statement(
-    const std::shared_ptr<nebula::rt::SqliteConnectionState>& state,
-    std::string_view sql,
-    nebula::rt::JsonValue params) {
-  if (state == nullptr || state->db == nullptr) return err_result<std::int64_t>("sqlite connection is closed");
-  std::lock_guard<std::mutex> lock(state->statement_mutex);
-  if (!is_cacheable_sql(sql)) {
-    state->clear_statement_cache_locked();
-    return execute_statement(state->db, sql, std::move(params));
+template <class T, class Operation>
+nebula::rt::Result<T, std::string> with_connection(const nebula::rt::SqliteTransaction& self,
+                                                   Operation operation) {
+  if (!self.state || !self.state->connection) return err_result<T>("sqlite transaction is uninitialized");
+  return run_locked<T>(*self.state->connection, self.state.get(), operation);
+}
+
+template <class T, class Operation>
+nebula::rt::Result<T, std::string> with_statement(ConnectionState& state,
+                                                  std::string& sql,
+                                                  const nebula::rt::JsonValue& params,
+                                                  Operation operation) {
+  // A checked-out statement is owned by this scope. Errors finalize it and
+  // release all cursors and bindings, including on early returns.
+  auto& cache = state.statement_cache;
+  auto entry = cache.extract(sql);
+  const bool reusable = !entry.empty() || is_cacheable_sql(sql);
+  if (!reusable) cache.clear();
+  Statement fresh;
+  if (entry.empty()) {
+    auto prepared = prepare_statement(state.db, sql);
+    if (nebula::rt::result_is_err(prepared)) return err_result<T>(nebula::rt::result_err_ref(prepared));
+    fresh = nebula::rt::result_ok_move(prepared);
   }
-  auto stmt = prepare_cached_statement(state, sql);
-  if (nebula::rt::result_is_err(stmt)) {
-    return err_result<std::int64_t>(nebula::rt::result_err_ref(stmt));
+  auto* stmt = entry.empty() ? fresh.get() : entry.mapped().get();
+  auto bound = bind_params(stmt, params);
+  if (nebula::rt::result_is_err(bound)) return err_result<T>(nebula::rt::result_err_ref(bound));
+  auto result = operation(state.db, stmt);
+  if (!reusable || nebula::rt::result_is_err(result)) return result;
+  if (sqlite_api().reset(stmt) != kSqliteOk || sqlite_api().clear_bindings(stmt) != kSqliteOk) {
+    return err_result<T>(sqlite_error_message(state.db, "reset statement"));
   }
-  sqlite3_stmt* raw = nebula::rt::result_ok_ref(stmt);
-  auto bound = bind_params(raw, std::move(params));
-  if (nebula::rt::result_is_err(bound)) {
-    return err_result<std::int64_t>(nebula::rt::result_err_ref(bound));
+  if (!entry.empty()) {
+    cache.insert(std::move(entry));
+  } else {
+    if (cache.size() >= kMaxCachedStatements) cache.erase(cache.begin());
+    cache.emplace(std::move(sql), std::move(fresh));
   }
-  const int rc = sqlite_api().step(raw);
-  if (rc == kSqliteRow) {
+  return result;
+}
+
+nebula::rt::Result<std::int64_t, std::string> execute_bound(sqlite3* db, sqlite3_stmt* stmt) {
+  // RETURNING performs the mutation on the first step, even if the caller
+  // supplied an execute-only handle. Reject result columns before stepping.
+  if (sqlite_api().column_count(stmt) != 0) {
     return err_result<std::int64_t>("sqlite execute returned rows; use query(...)");
   }
+  const int rc = sqlite_api().step(stmt);
   if (rc != kSqliteDone) {
-    return err_result<std::int64_t>(sqlite_error_message(state->db, "step statement"));
+    return err_result<std::int64_t>(sqlite_error_message(db, "step statement"));
   }
-  return nebula::rt::ok_result<std::int64_t>(sqlite_api().changes64(state->db));
+  return nebula::rt::ok_result<std::int64_t>(sqlite_api().changes64(db));
 }
 
-nebula::rt::Result<nebula::rt::SqliteResultSet, std::string> collect_query_rows(sqlite3* db,
-                                                                                 sqlite3_stmt* stmt) {
+nebula::rt::Result<nebula::rt::SqliteCell, std::string> read_cell(sqlite3* db, sqlite3_stmt* stmt, int index) {
+  using Cell = nebula::rt::SqliteCell;
+  Cell cell;
+  const auto& api = sqlite_api();
+  const int kind = api.column_type(stmt, index);
+  if (kind == kSqliteInteger) {
+    cell.kind = Cell::Kind::Int;
+    cell.int_value = api.column_int64(stmt, index);
+  } else if (kind == kSqliteText || kind == kSqliteFloat) {
+    cell.kind = Cell::Kind::Text;
+    const auto* text = api.column_text(stmt, index);
+    if (!text) return err_result<Cell>(sqlite_error_message(db, "read text column"));
+    const auto size = api.column_bytes(stmt, index);
+    cell.data.assign(reinterpret_cast<const char*>(text), static_cast<std::size_t>(size));
+  } else if (kind == kSqliteBlob) {
+    cell.kind = Cell::Kind::Blob;
+    const void* blob = api.column_blob(stmt, index);
+    if (!blob && api.errcode(db) == kSqliteNoMem) {
+      return err_result<Cell>(sqlite_error_message(db, "read blob column"));
+    }
+    const auto size = api.column_bytes(stmt, index);
+    if (size > 0) {
+      if (!blob) return err_result<Cell>("sqlite blob column data unavailable");
+      cell.data.assign(static_cast<const char*>(blob), static_cast<std::size_t>(size));
+    }
+  } else if (kind != kSqliteNull) {
+    return err_result<Cell>("unsupported sqlite column type");
+  }
+  return nebula::rt::ok_result(std::move(cell));
+}
+
+nebula::rt::Result<ResultSet, std::string> collect_query_rows(sqlite3* db, sqlite3_stmt* stmt) {
+  const auto& api = sqlite_api();
+  // The first step can recompile a cached query after another connection
+  // changes the schema. Only the resulting statement describes these rows.
+  int rc = api.step(stmt);
+  if (rc != kSqliteRow && rc != kSqliteDone) {
+    return err_result<ResultSet>(sqlite_error_message(db, "step query"));
+  }
   auto state = std::make_shared<nebula::rt::SqliteResultSetState>();
-  const int column_count = sqlite_api().column_count(stmt);
-  state->column_names.reserve(static_cast<std::size_t>(column_count));
-  state->column_index.reserve(static_cast<std::size_t>(column_count));
-  for (int i = 0; i < column_count; ++i) {
-    const char* name = sqlite_api().column_name(stmt, i);
-    std::string column_name = name == nullptr ? "" : std::string(name);
-    state->column_index.emplace(column_name, state->column_names.size());
-    state->column_names.push_back(std::move(column_name));
+  if (rc == kSqliteDone) return nebula::rt::ok_result(ResultSet{std::move(state)});
+  const int count = api.column_count(stmt);
+  state->column_index.reserve(static_cast<std::size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    const auto* name = api.column_name(stmt, i);
+    if (!name) return err_result<ResultSet>(sqlite_error_message(db, "read column name"));
+    state->column_index.try_emplace(name, static_cast<std::size_t>(i));
   }
-  while (true) {
-    const int rc = sqlite_api().step(stmt);
-    if (rc == kSqliteDone) break;
-    if (rc != kSqliteRow) {
-      return err_result<nebula::rt::SqliteResultSet>(sqlite_error_message(db, "step query"));
+  do {
+    auto& row = state->rows.emplace_back();
+    row.cells.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+      auto cell = read_cell(db, stmt, i);
+      if (nebula::rt::result_is_err(cell)) return err_result<ResultSet>(nebula::rt::result_err_ref(cell));
+      row.cells.push_back(nebula::rt::result_ok_move(cell));
     }
-    nebula::rt::SqliteResultRowData row;
-    row.cells.reserve(static_cast<std::size_t>(column_count));
-    for (int i = 0; i < column_count; ++i) {
-      auto cell = read_cell(stmt, i);
-      if (nebula::rt::result_is_err(cell)) {
-        return err_result<nebula::rt::SqliteResultSet>(nebula::rt::result_err_ref(cell));
-      }
-      row.cells.push_back(std::move(nebula::rt::result_ok_ref(cell)));
-    }
-    state->rows.push_back(std::move(row));
-  }
-  return nebula::rt::ok_result(nebula::rt::SqliteResultSet{std::move(state)});
-}
-
-nebula::rt::Result<nebula::rt::SqliteResultSet, std::string> query_statement(sqlite3* db,
-                                                                              std::string_view sql,
-                                                                              nebula::rt::JsonValue params) {
-  auto stmt = prepare_statement(db, sql);
-  if (nebula::rt::result_is_err(stmt)) {
-    return err_result<nebula::rt::SqliteResultSet>(nebula::rt::result_err_ref(stmt));
-  }
-  auto bound = bind_params(nebula::rt::result_ok_ref(stmt).get(), std::move(params));
-  if (nebula::rt::result_is_err(bound)) {
-    return err_result<nebula::rt::SqliteResultSet>(nebula::rt::result_err_ref(bound));
-  }
-  return collect_query_rows(db, nebula::rt::result_ok_ref(stmt).get());
-}
-
-nebula::rt::Result<nebula::rt::SqliteResultSet, std::string> query_cached_statement(
-    const std::shared_ptr<nebula::rt::SqliteConnectionState>& state,
-    std::string_view sql,
-    nebula::rt::JsonValue params) {
-  if (state == nullptr || state->db == nullptr) {
-    return err_result<nebula::rt::SqliteResultSet>("sqlite connection is closed");
-  }
-  std::lock_guard<std::mutex> lock(state->statement_mutex);
-  if (!is_cacheable_sql(sql)) {
-    state->clear_statement_cache_locked();
-    return query_statement(state->db, sql, std::move(params));
-  }
-  auto stmt = prepare_cached_statement(state, sql);
-  if (nebula::rt::result_is_err(stmt)) {
-    return err_result<nebula::rt::SqliteResultSet>(nebula::rt::result_err_ref(stmt));
-  }
-  sqlite3_stmt* raw = nebula::rt::result_ok_ref(stmt);
-  auto bound = bind_params(raw, std::move(params));
-  if (nebula::rt::result_is_err(bound)) {
-    return err_result<nebula::rt::SqliteResultSet>(nebula::rt::result_err_ref(bound));
-  }
-  return collect_query_rows(state->db, raw);
+    rc = api.step(stmt);
+  } while (rc == kSqliteRow);
+  if (rc != kSqliteDone) return err_result<ResultSet>(sqlite_error_message(db, "step query"));
+  return nebula::rt::ok_result(ResultSet{std::move(state)});
 }
 
 const nebula::rt::SqliteResultRowData* require_row(const nebula::rt::SqliteRow& row, std::string& error) {
@@ -631,7 +546,7 @@ struct MigrationSpec {
   std::string sql;
 };
 
-nebula::rt::Result<std::vector<MigrationSpec>, std::string> decode_migrations(nebula::rt::JsonValue migrations) {
+nebula::rt::Result<std::vector<MigrationSpec>, std::string> decode_migrations(const nebula::rt::JsonValue& migrations) {
   auto count = nebula::rt::json_array_len(migrations);
   if (nebula::rt::result_is_err(count)) {
     return err_result<std::vector<MigrationSpec>>("sqlite migrations must be a JSON array");
@@ -652,9 +567,15 @@ nebula::rt::Result<std::vector<MigrationSpec>, std::string> decode_migrations(ne
     if (nebula::rt::result_ok_ref(version) <= 0) {
       return err_result<std::vector<MigrationSpec>>("sqlite migration version must be positive");
     }
+    if (!fits_sqlite_length(nebula::rt::result_ok_ref(name).size())) {
+      return err_result<std::vector<MigrationSpec>>("sqlite migration name is too long");
+    }
+    if (nebula::rt::result_ok_ref(sql).find('\0') != std::string::npos) {
+      return err_result<std::vector<MigrationSpec>>("sqlite migration SQL contains a null byte");
+    }
     out.push_back(MigrationSpec{nebula::rt::result_ok_ref(version),
-                                nebula::rt::result_ok_ref(name),
-                                nebula::rt::result_ok_ref(sql)});
+                                nebula::rt::result_ok_move(name),
+                                nebula::rt::result_ok_move(sql)});
   }
   std::sort(out.begin(), out.end(), [](const auto& lhs, const auto& rhs) {
     return lhs.version < rhs.version;
@@ -687,8 +608,9 @@ nebula::rt::Result<std::optional<std::string>, std::string> applied_migration_na
   if (raw == nullptr) {
     return err_result<std::optional<std::string>>("sqlite migration name was not returned");
   }
+  const int size = sqlite_api().column_bytes(nebula::rt::result_ok_ref(stmt).get(), 0);
   return nebula::rt::ok_result<std::optional<std::string>>(
-      std::string(reinterpret_cast<const char*>(raw)));
+      std::string(reinterpret_cast<const char*>(raw), static_cast<std::size_t>(size)));
 }
 
 nebula::rt::Result<bool, std::string> verify_applied_migration(sqlite3* db,
@@ -733,6 +655,9 @@ nebula::rt::Result<void, std::string> record_migration(sqlite3* db, const Migrat
 
 nebula::rt::Result<std::shared_ptr<nebula::rt::SqliteConnectionState>, std::string> open_connection_state(
     std::string path) {
+  if (path.find('\0') != std::string::npos) {
+    return err_result<std::shared_ptr<ConnectionState>>("sqlite path contains a null byte");
+  }
   auto loaded = ensure_sqlite_loaded();
   if (nebula::rt::result_is_err(loaded)) {
     return err_result<std::shared_ptr<nebula::rt::SqliteConnectionState>>(nebula::rt::result_err_ref(loaded));
@@ -747,154 +672,75 @@ nebula::rt::Result<std::shared_ptr<nebula::rt::SqliteConnectionState>, std::stri
     }
   }
 
-  sqlite3* db = nullptr;
+  auto state = std::make_shared<ConnectionState>();
   const int flags = kSqliteOpenReadWrite | kSqliteOpenCreate | kSqliteOpenFullMutex;
-  const int rc = sqlite_api().open_v2(path.c_str(), &db, flags, nullptr);
+  const int rc = sqlite_api().open_v2(path.c_str(), &state->db, flags, nullptr);
+  auto* db = state->db;
   if (rc != kSqliteOk || db == nullptr) {
-    std::string message = sqlite_error_message(db, "open sqlite database");
-    if (db != nullptr) sqlite_api().close_v2(db);
-    return err_result<std::shared_ptr<nebula::rt::SqliteConnectionState>>(std::move(message));
+    return err_result<std::shared_ptr<ConnectionState>>(sqlite_error_message(db, "open sqlite database"));
   }
-  sqlite_api().busy_timeout(db, 5000);
+  if (sqlite_api().busy_timeout(db, 5000) != kSqliteOk) {
+    return err_result<std::shared_ptr<ConnectionState>>(sqlite_error_message(db, "set sqlite busy timeout"));
+  }
 
   auto wal = exec_sql(db, "PRAGMA journal_mode=WAL;");
   if (nebula::rt::result_is_err(wal)) {
-    sqlite_api().close_v2(db);
     return err_result<std::shared_ptr<nebula::rt::SqliteConnectionState>>(nebula::rt::result_err_ref(wal));
   }
   auto sync = exec_sql(db, "PRAGMA synchronous=NORMAL;");
   if (nebula::rt::result_is_err(sync)) {
-    sqlite_api().close_v2(db);
     return err_result<std::shared_ptr<nebula::rt::SqliteConnectionState>>(nebula::rt::result_err_ref(sync));
   }
 
-  auto state = std::make_shared<nebula::rt::SqliteConnectionState>();
-  state->db = db;
-  state->path = std::move(path);
   return nebula::rt::ok_result(std::move(state));
 }
 
-sqlite3* require_connection_db(const nebula::rt::SqliteConnection& self, std::string& error) {
-  if (self.state == nullptr) {
-    error = "sqlite connection is uninitialized";
-    return nullptr;
-  }
-  if (self.state->db == nullptr) {
-    error = "sqlite connection is closed";
-    return nullptr;
-  }
-  return self.state->db;
+template <class Handle>
+nebula::rt::Result<std::int64_t, std::string> execute(const Handle& handle,
+                                                       std::string& sql,
+                                                       const nebula::rt::JsonValue& params) {
+  return with_connection<std::int64_t>(handle, [&](ConnectionState& state) {
+    return with_statement<std::int64_t>(state, sql, params, execute_bound);
+  });
 }
 
-std::shared_ptr<nebula::rt::SqliteConnectionState> require_connection_state(
-    const nebula::rt::SqliteConnection& self,
-    std::string& error) {
-  if (self.state == nullptr) {
-    error = "sqlite connection is uninitialized";
-    return nullptr;
-  }
-  if (self.state->db == nullptr) {
-    error = "sqlite connection is closed";
-    return nullptr;
-  }
-  return self.state;
+template <class Handle>
+nebula::rt::Result<ResultSet, std::string> query(const Handle& handle,
+                                                  std::string& sql,
+                                                  const nebula::rt::JsonValue& params) {
+  return with_connection<ResultSet>(handle, [&](ConnectionState& state) {
+    return with_statement<ResultSet>(state, sql, params, collect_query_rows);
+  });
 }
 
-std::shared_ptr<nebula::rt::SqliteConnectionState> require_transaction_connection_state(
-    const nebula::rt::SqliteTransaction& self,
-    std::string& error) {
-  if (self.state == nullptr || self.state->connection == nullptr) {
-    error = "sqlite transaction is uninitialized";
-    return nullptr;
-  }
-  if (self.state->connection->db == nullptr) {
-    error = "sqlite transaction connection is closed";
-    return nullptr;
-  }
-  if (!self.state->active) {
-    error = "sqlite transaction is inactive";
-    return nullptr;
-  }
-  return self.state->connection;
-}
-
-} // namespace
-
-nebula::rt::Result<nebula::rt::SqliteConnection, std::string> __nebula_sqlite_open(std::string path) {
-  auto state = open_connection_state(std::move(path));
-  if (nebula::rt::result_is_err(state)) {
-    return err_result<nebula::rt::SqliteConnection>(nebula::rt::result_err_ref(state));
-  }
-  return nebula::rt::ok_result(nebula::rt::SqliteConnection{std::move(nebula::rt::result_ok_ref(state))});
-}
-
-nebula::rt::Result<void, std::string> __nebula_sqlite_connection_close(nebula::rt::SqliteConnection self) {
-  if (self.state == nullptr) return err_void_result("sqlite connection is uninitialized");
-  if (self.state->db != nullptr) {
-    std::lock_guard<std::mutex> lock(self.state->statement_mutex);
-    self.state->clear_statement_cache_locked();
-    sqlite_api().close_v2(self.state->db);
-    self.state->db = nullptr;
-  }
-  self.state.reset();
-  return ok_void_result();
-}
-
-nebula::rt::Result<nebula::rt::SqliteTransaction, std::string>
-__nebula_sqlite_connection_begin_transaction(nebula::rt::SqliteConnection self) {
-  std::string error;
-  auto* db = require_connection_db(self, error);
-  if (db == nullptr) return err_result<nebula::rt::SqliteTransaction>(std::move(error));
-  auto begin = exec_sql(db, "BEGIN IMMEDIATE;");
-  if (nebula::rt::result_is_err(begin)) {
-    return err_result<nebula::rt::SqliteTransaction>(nebula::rt::result_err_ref(begin));
-  }
-  auto state = std::make_shared<nebula::rt::SqliteTransactionState>();
-  state->connection = std::move(self.state);
-  state->active = true;
-  return nebula::rt::ok_result(nebula::rt::SqliteTransaction{std::move(state)});
-}
-
-nebula::rt::Result<std::int64_t, std::string>
-__nebula_sqlite_connection_execute(nebula::rt::SqliteConnection self,
-                                   std::string sql,
-                                   nebula::rt::JsonValue params) {
-  std::string error;
-  auto state = require_connection_state(self, error);
-  if (state == nullptr) return err_result<std::int64_t>(std::move(error));
-  return execute_cached_statement(state, sql, std::move(params));
-}
-
-nebula::rt::Result<nebula::rt::SqliteResultSet, std::string>
-__nebula_sqlite_connection_query(nebula::rt::SqliteConnection self,
-                                 std::string sql,
-                                 nebula::rt::JsonValue params) {
-  std::string error;
-  auto state = require_connection_state(self, error);
-  if (state == nullptr) return err_result<nebula::rt::SqliteResultSet>(std::move(error));
-  return query_cached_statement(state, sql, std::move(params));
-}
-
-nebula::rt::Result<std::int64_t, std::string>
-__nebula_sqlite_connection_run_migrations(nebula::rt::SqliteConnection self,
-                                          nebula::rt::JsonValue migrations) {
-  std::string error;
-  auto* db = require_connection_db(self, error);
-  if (db == nullptr) return err_result<std::int64_t>(std::move(error));
-
-  auto decoded = decode_migrations(std::move(migrations));
+nebula::rt::Result<std::int64_t, std::string> migrate(ConnectionState& state,
+                                                      const nebula::rt::JsonValue& migrations) {
+  auto decoded = decode_migrations(migrations);
   if (nebula::rt::result_is_err(decoded)) {
     return err_result<std::int64_t>(nebula::rt::result_err_ref(decoded));
   }
   const auto& items = nebula::rt::result_ok_ref(decoded);
   if (items.empty()) return nebula::rt::ok_result<std::int64_t>(0);
-
+  auto* db = state.db;
+  if (!sqlite_api().get_autocommit(db)) {
+    return err_result<std::int64_t>("sqlite migrations require a connection outside a transaction");
+  }
+  state.statement_cache.clear();
   auto current = current_schema_version(db);
   if (nebula::rt::result_is_err(current)) {
     return err_result<std::int64_t>(nebula::rt::result_err_ref(current));
   }
   const auto current_version = nebula::rt::result_ok_ref(current);
-
+  const auto abort_migration = [&](std::string message) {
+    if (!sqlite_api().get_autocommit(db)) {
+      auto rollback = exec_sql(db, "ROLLBACK;");
+      if (nebula::rt::result_is_err(rollback)) {
+        state.rollback_failed = true;
+        message += ", rollback failed: " + nebula::rt::result_err_ref(rollback);
+      }
+    }
+    return err_result<std::int64_t>(std::move(message));
+  };
   std::int64_t applied = 0;
   for (const auto& migration : items) {
     if (migration.version <= current_version) {
@@ -909,69 +755,96 @@ __nebula_sqlite_connection_run_migrations(nebula::rt::SqliteConnection self,
       return err_result<std::int64_t>(nebula::rt::result_err_ref(begin));
     }
     auto applied_sql = exec_sql(db, migration.sql);
-    if (nebula::rt::result_is_err(applied_sql)) {
-      exec_sql(db, "ROLLBACK;");
-      return err_result<std::int64_t>(nebula::rt::result_err_ref(applied_sql));
-    }
+    if (nebula::rt::result_is_err(applied_sql)) return abort_migration(nebula::rt::result_err_ref(applied_sql));
     auto recorded = record_migration(db, migration);
-    if (nebula::rt::result_is_err(recorded)) {
-      exec_sql(db, "ROLLBACK;");
-      return err_result<std::int64_t>(nebula::rt::result_err_ref(recorded));
-    }
+    if (nebula::rt::result_is_err(recorded)) return abort_migration(nebula::rt::result_err_ref(recorded));
     auto committed = exec_sql(db, "COMMIT;");
-    if (nebula::rt::result_is_err(committed)) {
-      exec_sql(db, "ROLLBACK;");
-      return err_result<std::int64_t>(nebula::rt::result_err_ref(committed));
-    }
-    applied += 1;
+    if (nebula::rt::result_is_err(committed)) return abort_migration(nebula::rt::result_err_ref(committed));
+    ++applied;
   }
   return nebula::rt::ok_result<std::int64_t>(applied);
+}
+
+} // namespace
+
+nebula::rt::Result<nebula::rt::SqliteConnection, std::string> __nebula_sqlite_open(std::string path) {
+  auto state = open_connection_state(std::move(path));
+  if (nebula::rt::result_is_err(state)) {
+    return err_result<nebula::rt::SqliteConnection>(nebula::rt::result_err_ref(state));
+  }
+  return nebula::rt::ok_result(nebula::rt::SqliteConnection{std::move(nebula::rt::result_ok_ref(state))});
+}
+
+nebula::rt::Result<void, std::string> __nebula_sqlite_connection_close(nebula::rt::SqliteConnection self) {
+  if (!self.state) return err_void_result("sqlite connection is uninitialized");
+  std::lock_guard<std::mutex> lock(self.state->mutex);
+  if (self.state->db) {
+    self.state->statement_cache.clear();
+    if (sqlite_api().close_v2(self.state->db) != kSqliteOk) {
+      return err_void_result(sqlite_error_message(self.state->db, "close sqlite database"));
+    }
+    self.state->db = nullptr;
+    self.state->owner = nullptr;
+  }
+  return ok_void_result();
+}
+
+nebula::rt::Result<nebula::rt::SqliteTransaction, std::string>
+__nebula_sqlite_connection_begin_transaction(nebula::rt::SqliteConnection self) {
+  auto transaction = std::make_shared<TransactionState>();
+  return with_connection<nebula::rt::SqliteTransaction>(self, [&](ConnectionState& state) {
+    auto begin = exec_sql(state.db, "BEGIN IMMEDIATE;");
+    if (nebula::rt::result_is_err(begin)) {
+      return err_result<nebula::rt::SqliteTransaction>(nebula::rt::result_err_ref(begin));
+    }
+    transaction->connection = self.state;
+    state.owner = transaction.get();
+    return nebula::rt::ok_result(nebula::rt::SqliteTransaction{std::move(transaction)});
+  });
+}
+
+nebula::rt::Result<std::int64_t, std::string>
+__nebula_sqlite_connection_execute(nebula::rt::SqliteConnection self,
+                                   std::string sql,
+                                   nebula::rt::JsonValue params) {
+  return execute(self, sql, params);
+}
+
+nebula::rt::Result<nebula::rt::SqliteResultSet, std::string>
+__nebula_sqlite_connection_query(nebula::rt::SqliteConnection self,
+                                 std::string sql,
+                                 nebula::rt::JsonValue params) {
+  return query(self, sql, params);
+}
+
+nebula::rt::Result<std::int64_t, std::string>
+__nebula_sqlite_connection_run_migrations(nebula::rt::SqliteConnection self,
+                                          nebula::rt::JsonValue migrations) {
+  return with_connection<std::int64_t>(self, [&](ConnectionState& state) {
+    return migrate(state, migrations);
+  });
 }
 
 nebula::rt::Result<std::int64_t, std::string>
 __nebula_sqlite_transaction_execute(nebula::rt::SqliteTransaction self,
                                     std::string sql,
                                     nebula::rt::JsonValue params) {
-  std::string error;
-  auto state = require_transaction_connection_state(self, error);
-  if (state == nullptr) return err_result<std::int64_t>(std::move(error));
-  return execute_cached_statement(state, sql, std::move(params));
+  return execute(self, sql, params);
 }
 
 nebula::rt::Result<nebula::rt::SqliteResultSet, std::string>
 __nebula_sqlite_transaction_query(nebula::rt::SqliteTransaction self,
                                   std::string sql,
                                   nebula::rt::JsonValue params) {
-  std::string error;
-  auto state = require_transaction_connection_state(self, error);
-  if (state == nullptr) return err_result<nebula::rt::SqliteResultSet>(std::move(error));
-  return query_cached_statement(state, sql, std::move(params));
+  return query(self, sql, params);
 }
 
 nebula::rt::Result<void, std::string> __nebula_sqlite_transaction_commit(nebula::rt::SqliteTransaction self) {
-  std::string error;
-  auto state = require_transaction_connection_state(self, error);
-  if (state == nullptr) return err_void_result(std::move(error));
-  std::lock_guard<std::mutex> lock(state->statement_mutex);
-  auto committed = exec_sql(state->db, "COMMIT;");
-  if (nebula::rt::result_is_err(committed)) {
-    return committed;
-  }
-  self.state->active = false;
-  return ok_void_result();
+  return with_connection<void>(self, [](ConnectionState& state) { return exec_sql(state.db, "COMMIT;"); });
 }
 
 nebula::rt::Result<void, std::string> __nebula_sqlite_transaction_rollback(nebula::rt::SqliteTransaction self) {
-  std::string error;
-  auto state = require_transaction_connection_state(self, error);
-  if (state == nullptr) return err_void_result(std::move(error));
-  std::lock_guard<std::mutex> lock(state->statement_mutex);
-  auto rolled_back = exec_sql(state->db, "ROLLBACK;");
-  if (nebula::rt::result_is_err(rolled_back)) {
-    return rolled_back;
-  }
-  self.state->active = false;
-  return ok_void_result();
+  return with_connection<void>(self, [](ConnectionState& state) { return exec_sql(state.db, "ROLLBACK;"); });
 }
 
 nebula::rt::Result<std::int64_t, std::string> __nebula_sqlite_result_set_len(nebula::rt::SqliteResultSet self) {
@@ -996,7 +869,7 @@ nebula::rt::Result<std::string, std::string> __nebula_sqlite_row_get_string(nebu
   if (cell->kind != nebula::rt::SqliteCell::Kind::Text) {
     return err_result<std::string>("sqlite column is not a string/text value");
   }
-  return nebula::rt::ok_result(cell->text_value);
+  return nebula::rt::ok_result(cell->data);
 }
 
 nebula::rt::Result<std::int64_t, std::string> __nebula_sqlite_row_get_int(nebula::rt::SqliteRow self,
@@ -1020,8 +893,8 @@ nebula::rt::Result<bool, std::string> __nebula_sqlite_row_get_bool(nebula::rt::S
     if (cell->int_value == 1) return nebula::rt::ok_result(true);
   }
   if (cell->kind == nebula::rt::SqliteCell::Kind::Text) {
-    if (cell->text_value == "false") return nebula::rt::ok_result(false);
-    if (cell->text_value == "true") return nebula::rt::ok_result(true);
+    if (cell->data == "false") return nebula::rt::ok_result(false);
+    if (cell->data == "true") return nebula::rt::ok_result(true);
   }
   return err_result<bool>("sqlite column is not a bool-compatible value");
 }
@@ -1032,7 +905,7 @@ nebula::rt::Result<nebula::rt::JsonValue, std::string> __nebula_sqlite_row_get_j
   const auto* cell = find_cell(self, column, error);
   if (cell == nullptr) return err_result<nebula::rt::JsonValue>(std::move(error));
   if (cell->kind == nebula::rt::SqliteCell::Kind::Text) {
-    return nebula::rt::json_parse(cell->text_value);
+    return nebula::rt::json_parse(cell->data);
   }
   if (cell->kind == nebula::rt::SqliteCell::Kind::Int) {
     return nebula::rt::ok_result(nebula::rt::json_int_value(cell->int_value));
@@ -1051,7 +924,7 @@ nebula::rt::Result<nebula::rt::Bytes, std::string> __nebula_sqlite_row_get_bytes
   if (cell->kind != nebula::rt::SqliteCell::Kind::Blob) {
     return err_result<nebula::rt::Bytes>("sqlite column is not a blob value");
   }
-  return nebula::rt::ok_result(cell->bytes_value);
+  return nebula::rt::ok_result(nebula::rt::Bytes{cell->data});
 }
 
 nebula::rt::Result<std::string, std::string> __nebula_sqlite_row_get_string_at(nebula::rt::SqliteRow self,
@@ -1062,7 +935,7 @@ nebula::rt::Result<std::string, std::string> __nebula_sqlite_row_get_string_at(n
   if (cell->kind != nebula::rt::SqliteCell::Kind::Text) {
     return err_result<std::string>("sqlite column is not a string/text value");
   }
-  return nebula::rt::ok_result(cell->text_value);
+  return nebula::rt::ok_result(cell->data);
 }
 
 nebula::rt::Result<std::int64_t, std::string> __nebula_sqlite_row_get_int_at(nebula::rt::SqliteRow self,
@@ -1086,8 +959,8 @@ nebula::rt::Result<bool, std::string> __nebula_sqlite_row_get_bool_at(nebula::rt
     if (cell->int_value == 1) return nebula::rt::ok_result(true);
   }
   if (cell->kind == nebula::rt::SqliteCell::Kind::Text) {
-    if (cell->text_value == "false") return nebula::rt::ok_result(false);
-    if (cell->text_value == "true") return nebula::rt::ok_result(true);
+    if (cell->data == "false") return nebula::rt::ok_result(false);
+    if (cell->data == "true") return nebula::rt::ok_result(true);
   }
   return err_result<bool>("sqlite column is not a bool-compatible value");
 }
@@ -1099,7 +972,7 @@ nebula::rt::Result<nebula::rt::JsonValue, std::string> __nebula_sqlite_row_get_j
   const auto* cell = cell_at(self, index, error);
   if (cell == nullptr) return err_result<nebula::rt::JsonValue>(std::move(error));
   if (cell->kind == nebula::rt::SqliteCell::Kind::Text) {
-    return nebula::rt::json_parse(cell->text_value);
+    return nebula::rt::json_parse(cell->data);
   }
   if (cell->kind == nebula::rt::SqliteCell::Kind::Int) {
     return nebula::rt::ok_result(nebula::rt::json_int_value(cell->int_value));
@@ -1118,5 +991,5 @@ nebula::rt::Result<nebula::rt::Bytes, std::string> __nebula_sqlite_row_get_bytes
   if (cell->kind != nebula::rt::SqliteCell::Kind::Blob) {
     return err_result<nebula::rt::Bytes>("sqlite column is not a blob value");
   }
-  return nebula::rt::ok_result(cell->bytes_value);
+  return nebula::rt::ok_result(nebula::rt::Bytes{cell->data});
 }

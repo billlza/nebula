@@ -80,6 +80,25 @@ Current guarantees for this package revision:
     [SQLite DLL](https://www.sqlite.org/download.html) beside the application.
     CI verifies the archive digest and stages the DLL only for its contract tests.
 
+## Statement and transaction behavior
+
+Use `execute` for statements without result columns. Use `query` for a result
+set, including a write with `RETURNING`. The bridge checks column count before
+stepping an execute-only statement. An empty statement, a comment alone, or an
+embedded null byte in a database path or SQL source returns an error. Bound
+text and blob values retain their byte lengths, including embedded zeros.
+
+A cached query reads column names and indexes after its first step so that
+schema changes made through another connection apply to the first result.
+Rows already returned retain their original values and column mapping.
+
+Handle operations are serialized per connection. An explicit commit,
+rollback, or SQLite-initiated rollback retires the transaction handle. An
+inactive handle cannot affect a later transaction on the same connection.
+A failed commit can leave the transaction active when SQLite still permits
+a rollback. If an implicit rollback fails, close the connection before
+continuing. Migration runs require a connection outside a transaction.
+
 Current non-goals for this package revision:
 
 - ORM

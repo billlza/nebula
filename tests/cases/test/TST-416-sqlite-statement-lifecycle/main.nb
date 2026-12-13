@@ -1,0 +1,194 @@
+module main
+import db_sqlite::sqlite
+import std::json
+import std::result
+
+fn first(conn: Connection) -> Result<Row, String> {
+  let rows = conn.query0("SELECT * FROM items ORDER BY id")?
+  return rows.row(0)
+}
+
+fn assert_count(conn: Connection, expected: Int) -> Result<Bool, String> {
+  let rows = conn.query0("SELECT COUNT(*) AS total FROM items")?
+  let row = rows.row(0)?
+  let n = row.get_int("total")?
+  if n != expected { return Err("unexpected number of rows") }
+  return Ok(true)
+}
+
+fn add_column(conn: Connection, writer: Connection) -> Result<Row, String> {
+  writer.execute0("ALTER TABLE items ADD COLUMN label TEXT NOT NULL DEFAULT 'fresh'")?
+  let added = first(conn)?
+  let named = added.get_string("label")?
+  let indexed = added.get_string_at(2)?
+  if named != "fresh" || indexed != named { return Err("stale columns after ADD") }
+  return Ok(added)
+}
+
+fn rename_column(conn: Connection, writer: Connection) -> Result<Bool, String> {
+  writer.execute0("ALTER TABLE items RENAME COLUMN label TO category")?
+  let renamed = first(conn)?
+  let category = renamed.get_string("category")?
+  if category != "fresh" { return Err("stale columns after RENAME") }
+  match renamed.get_string("label") {
+    Ok(_) => { return Err("old label still present") }
+    Err(message) => { if message == "" { return Err("missing error for removed label") } }
+  }
+  return Ok(true)
+}
+
+fn verify_score(conn: Connection) -> Result<Bool, String> {
+  let upgraded = first(conn)?
+  let score = upgraded.get_int("score")?
+  if score != 37 { return Err("stale columns after migration") }
+  return Ok(true)
+}
+
+fn migrate_score(conn: Connection) -> Result<Bool, String> {
+  let add_score = migration(1, "score", "ALTER TABLE items ADD COLUMN score INTEGER NOT NULL DEFAULT 37")
+  let migrations = array_build(array_push(array_builder(), add_score))
+  let applied = conn.run_migrations(migrations)?
+  if applied != 1 { return Err("migration was not applied once") }
+  verify_score(conn)?
+  let reapplied = conn.run_migrations(migrations)?
+  if reapplied != 0 { return Err("migration ran twice") }
+  return Ok(true)
+}
+
+fn schema_changes(conn: Connection, writer: Connection) -> Result<Bool, String> {
+  let original = first(conn)?
+  let added = add_column(conn, writer)?
+  rename_column(conn, writer)?
+  migrate_score(conn)?
+  return saved_columns(original, added)
+}
+
+fn saved_columns(original: Row, added: Row) -> Result<Bool, String> {
+  let prior_name = original.get_string("name")?
+  let prior_label = added.get_string("label")?
+  if prior_name != "alpha" || prior_label != "fresh" { return Err("stored rows changed") }
+  return Ok(true)
+}
+
+fn rejected_statements(conn: Connection) -> Result<Bool, String> {
+  match conn.execute0("INSERT INTO items(name) VALUES ('rejected') RETURNING id") {
+    Ok(_) => { return Err("execute accepted a result set") }
+    Err(message) => { if message == "" { return Err("missing result-set error") } }
+  }
+  assert_count(conn, 1)?
+  match conn.execute0("-- empty statement") {
+    Ok(_) => { return Err("empty statement accepted") }
+    Err(message) => { if message == "" { return Err("missing empty statement error") } }
+  }
+  return Ok(true)
+}
+
+fn invalid_strings(conn: Connection) -> Result<Bool, String> {
+  let nul_sql = as_string(parse("\"SELECT 1\\u0000;\"")?)?
+  match conn.query0(nul_sql) {
+    Ok(_) => { return Err("truncated SQL accepted") }
+    Err(message) => { if message == "" { return Err("missing invalid SQL error") } }
+  }
+  return invalid_path()
+}
+
+fn invalid_path() -> Result<Bool, String> {
+  let nul_path = as_string(parse("\"work/sqlite-lifecycle/store.db\\u0000.other\"")?)?
+  match open(nul_path) {
+    Ok(_) => { return Err("truncated path accepted") }
+    Err(message) => { if message == "" { return Err("missing invalid path error") } }
+  }
+  return Ok(true)
+}
+
+fn bound_text(conn: Connection) -> Result<Bool, String> {
+  let payload = as_string(parse("\"line\\n\\u0000suffix\"")?)?
+  let values = array_build(array_push(array_builder(), string_value(payload)))
+  let rows = conn.query("SELECT ? AS content", values)?
+  let item = rows.row(0)?
+  let content = item.get_string("content")?
+  if content != payload { return Err("text parameter was truncated") }
+  return Ok(true)
+}
+
+fn automatic_rollback(conn: Connection) -> Result<Transaction, String> {
+  let previous = conn.begin_transaction()?
+  match previous.execute0("INSERT OR ROLLBACK INTO items(id, name) VALUES (1, 'duplicate')") {
+    Ok(_) => { return Err("duplicate key accepted") }
+    Err(message) => { if message == "" { return Err("missing duplicate key error") } }
+  }
+  return Ok(previous)
+}
+
+fn transaction_ownership(conn: Connection) -> Result<Bool, String> {
+  let previous = automatic_rollback(conn)?
+  let active = conn.begin_transaction()?
+  active.execute0("INSERT INTO items(name) VALUES ('will roll back')")?
+  reject_stale_handle(previous)?
+  active.rollback()?
+  return assert_count(conn, 1)
+}
+
+fn reject_stale_handle(previous: Transaction) -> Result<Bool, String> {
+  match previous.execute0("INSERT INTO items(name) VALUES ('stale handle')") {
+    Ok(_) => { return Err("inactive transaction modified its successor") }
+    Err(message) => { if message != "sqlite transaction is inactive" { return Err(message) } }
+  }
+  match previous.commit() {
+    Ok(_) => { return Err("inactive transaction committed its successor") }
+    Err(message) => { if message != "sqlite transaction is inactive" { return Err(message) } }
+  }
+  return Ok(true)
+}
+
+fn commit_and_close(conn: Connection) -> Result<Bool, String> {
+  let final_tx = conn.begin_transaction()?
+  final_tx.execute0("INSERT INTO items(name) VALUES ('committed')")?
+  final_tx.commit()?
+  assert_count(conn, 2)?
+  return close_and_read(conn)
+}
+
+fn close_and_read(conn: Connection) -> Result<Bool, String> {
+  let saved = first(conn)?
+  conn.close()?
+  let name = saved.get_string("name")?
+  if name != "alpha" { return Err("stored row did not survive closing the connection") }
+  return Ok(true)
+}
+
+fn set_up(conn: Connection, writer: Connection) -> Result<Bool, String> {
+  conn.execute0("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
+  conn.execute0("INSERT INTO items(name) VALUES ('alpha')")?
+  schema_changes(conn, writer)?
+  writer.close()?
+  return Ok(true)
+}
+
+fn check_inputs(conn: Connection) -> Result<Bool, String> {
+  rejected_statements(conn)?
+  invalid_strings(conn)?
+  return bound_text(conn)
+}
+
+fn exercise() -> Result<Bool, String> {
+  let conn = open("work/sqlite-lifecycle/store.db")?
+  let writer = open("work/sqlite-lifecycle/store.db")?
+  set_up(conn, writer)?
+  check_inputs(conn)?
+  transaction_ownership(conn)?
+  return commit_and_close(conn)
+}
+
+fn main() -> Int {
+  match exercise() {
+    Ok(_) => {
+      print("sqlite-lifecycle-ok")
+      return 0
+    }
+    Err(message) => {
+      print(message)
+      return 1
+    }
+  }
+}
