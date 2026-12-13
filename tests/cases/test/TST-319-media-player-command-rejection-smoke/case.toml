@@ -16,22 +16,22 @@ from pathlib import Path
 
 repo = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo / "tests" / "lib"))
-from media_player_fixture import build_media_player, copy_media_player, run_media_player
+from thin_host_fixture import build_thin_host, copy_thin_host, run_thin_host
 
-app = copy_media_player(repo)
+app = copy_thin_host(repo, "thin_host_media_player")
 root = Path("work/media_player_command_rejection")
 entry = root / "thin-host-media-player"
 receipt_db = root / "receipts.db"
 root.mkdir(parents=True, exist_ok=True)
 
-build_media_player(app, entry)
+build_thin_host(app, entry)
 
 env = {
     **os.environ,
     "APP_SQLITE_PATH": str(receipt_db),
     "NEBULA_MEDIA_PLAYER_COMMAND_MODE": "rejections",
 }
-run = run_media_player(entry, env)
+run = run_thin_host(entry, env)
 events = [
     json.loads(line[len("media-player-event:"):])
     for line in run.stdout.splitlines()
@@ -64,7 +64,7 @@ boundary_env = {
     "APP_SQLITE_PATH": str(boundary_db),
     "NEBULA_MEDIA_PLAYER_COMMAND_MODE": "boundary_rejections",
 }
-boundary_run = run_media_player(entry, boundary_env)
+boundary_run = run_thin_host(entry, boundary_env)
 boundary_events = [
     json.loads(line[len("media-player-event:"):])
     for line in boundary_run.stdout.splitlines()

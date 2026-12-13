@@ -15,9 +15,9 @@ from pathlib import Path
 
 repo = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo / "tests" / "lib"))
-from media_player_fixture import build_media_player, copy_media_player, run_media_player
+from thin_host_fixture import build_thin_host, copy_thin_host, run_thin_host
 
-app = copy_media_player(repo)
+app = copy_thin_host(repo, "thin_host_media_player")
 root = Path("work/media_player_phase1")
 entry = root / "thin-host-media-player"
 receipt_db = root / "state" / "receipts.db"
@@ -25,7 +25,7 @@ jobs_dir = Path("work/thin_host_media_player")
 media_db = jobs_dir / "media.db"
 receipt_db.parent.mkdir(parents=True, exist_ok=True)
 
-build_media_player(app, entry)
+build_thin_host(app, entry)
 
 env = {
     **os.environ,
@@ -33,7 +33,7 @@ env = {
     "APP_LOCAL_APP_ID": "thin-host-media-player",
     "NEBULA_MEDIA_PLAYER_COMMAND_MODE": "phase1",
 }
-run = run_media_player(entry, env)
+run = run_thin_host(entry, env)
 output = run.stdout
 if "thin-host-media-player-error" in output or "app-local-error:" in output:
     raise SystemExit(output)
@@ -75,7 +75,7 @@ expected = [
 ]
 if kinds != expected:
     raise SystemExit(f"unexpected phase1 event kinds: {kinds!r}")
-if [event["state_revision"] for event in events] != list(range(0, 9)):
+if [event["state_revision"] for event in events] != list(range(9)):
     raise SystemExit(f"unexpected phase1 revisions: {events!r}")
 
 final = snapshots[-1]

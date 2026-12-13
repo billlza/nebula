@@ -112,12 +112,15 @@ The long-run preflight for this validation app is:
 python3 scripts/verify_thin_host_media_player_app.py --binary ./build/nebula
 ```
 
-That script is intentionally more app-like than the focused unit smokes: it stages the bundle assets,
-builds the entry binary, launches default/phase1/rejection modes, reuses the same receipt DB plus
-Nebula-owned `media.db` for a restart rehydration probe, and verifies app-local receipts, host
-snapshot readiness, recovery/update markers, runtime state, and media SQLite rows. A pass proves the
-preview shell is operational enough to exercise platform gaps; it does not claim a complete
-native renderer, notarized package, or auto-updater.
+Both verification scripts build a temporary copy of the example. Each run prints the new
+directory it creates under `--out-root`. This directory retains the bundle and scenario
+databases, separate from an interactive launch.
+
+The feasibility script stages the bundle assets, builds the entry binary and runs the default,
+phase1 and rejection scenarios. Its restart rehydration probe reuses the phase1 receipt database
+and Nebula-owned `media.db`. It checks app-local receipts, host snapshot readiness, recovery and
+update markers, runtime state and media SQLite rows. The preview gate does not claim a complete
+native renderer, notarized package or auto-updater.
 
 The opt-in native media proof is:
 
@@ -128,6 +131,7 @@ python3 scripts/verify_thin_host_media_player_native.py --binary ./build/nebula
 It compiles `examples/thin_host_media_player/native/media_sidecar_probe.cpp` with
 `clang++ -Wall -Wextra -Werror`, requires `pkg-config` entries for libmpv and libtorrent-rasterbar,
 then launches the app in `native_media` mode with the sidecar manifest set to `libmpv-c-api` and
-`libtorrent-rasterbar-loopback`.
+`libtorrent-rasterbar-loopback`. The probe requires a successful TCP listen event on loopback.
+It disables peer discovery and automatic port mapping and performs no media download.
 
 This app should advance only after the thin-host app shell closure remains green.

@@ -5,9 +5,25 @@ description = "thin-host media player stages, builds, launches, and persists app
 [[steps]]
 kind = "shell"
 run = """
+set -eu
+parent=work/thin_host_media_player_feasibility
+mkdir -p "$parent/bundle"
+printf retained > "$parent/bundle/manifest.preview.json"
 python3 "$NEBULA_REPO_ROOT/scripts/verify_thin_host_media_player_app.py" \
   --binary "$NEBULA_BINARY" \
-  --out-root work/thin_host_media_player_feasibility
+  --out-root "$parent"
+test "$(cat "$parent/bundle/manifest.preview.json")" = retained
+python3 - <<'PY'
+from pathlib import Path
+
+root, = Path("work/thin_host_media_player_feasibility").glob("run-*")
+for name in ("default", "phase1", "rejections", "boundary"):
+    state = root / "state" / name
+    if not (state / "receipts.db").is_file():
+        raise SystemExit(f"missing receipts for {name}")
+    if not (state / "work" / "thin_host_media_player" / "media.db").is_file():
+        raise SystemExit(f"missing media state for {name}")
+PY
 """
 expect_rc = 0
 expect_stdout_contains = ["thin-host-media-player-feasibility-ok"]

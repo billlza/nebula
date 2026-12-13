@@ -15,19 +15,19 @@ from pathlib import Path
 
 repo = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo / "tests" / "lib"))
-from media_player_fixture import build_media_player, copy_media_player, run_media_player
+from thin_host_fixture import build_thin_host, copy_thin_host, run_thin_host
 
-app = copy_media_player(repo)
+app = copy_thin_host(repo, "thin_host_media_player")
 root = Path("work/media_player_jobs_outbox")
 entry = root / "thin-host-media-player"
 receipt_db = root / "receipts.db"
 jobs_db = Path("work/thin_host_media_player/jobs.db")
 root.mkdir(parents=True, exist_ok=True)
 
-build_media_player(app, entry)
+build_thin_host(app, entry)
 
 env = {**os.environ, "APP_SQLITE_PATH": str(receipt_db)}
-run = run_media_player(entry, env)
+run = run_thin_host(entry, env)
 markers = [
     json.loads(line[len("media-player-jobs:"):])
     for line in run.stdout.splitlines()

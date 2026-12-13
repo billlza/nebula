@@ -7,6 +7,8 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
+import tempfile
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -16,8 +18,18 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def run_command(cmd: list[str], *, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, check=False)
+sys.path.insert(0, str(repo_root() / "tests" / "lib"))
+try:
+    from thin_host_fixture import build_thin_host, copy_thin_host, run_thin_host
+finally:
+    sys.path.pop(0)
+
+
+def new_output_root(parent: Path) -> Path:
+    parent.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="run-", dir=parent))
+    print(f"retaining verification directory: {root}", file=sys.stderr)
+    return root
 
 
 def fail(message: str) -> None:
@@ -92,8 +104,7 @@ def validate_bundle(app: Path, stage: Path) -> None:
         fail(f"stale update checksum: {actual_update_sha} vs {update_sha}")
 
     stage_bundle = stage / "bundle"
-    shutil.rmtree(stage_bundle, ignore_errors=True)
-    stage_bundle.mkdir(parents=True, exist_ok=True)
+    stage_bundle.mkdir()
     shutil.copy2(bundle_path, stage_bundle / "manifest.preview.json")
     for asset in bundle.get("assets", []):
         rel = asset.get("path")
@@ -110,17 +121,18 @@ def validate_bundle(app: Path, stage: Path) -> None:
         fail("staged update manifest checksum drifted")
 
 
-def build_app(binary: Path, app: Path, entry: Path) -> None:
-    update = run_command([str(binary), "update", str(app)], cwd=repo_root())
-    assert_ok(update, "media-player update")
-    check = run_command([str(binary), "check", str(app)], cwd=repo_root())
-    assert_ok(check, "media-player check")
-    assert_warning_free(check, "media-player check")
-    build = run_command([str(binary), "build", str(app), "--out", str(entry)], cwd=repo_root())
-    assert_ok(build, "media-player build")
-    assert_warning_free(build, "media-player build")
-    if not entry.exists():
-        fail(f"entry binary missing after build: {entry}")
+def build_app(binary: Path, out_root: Path) -> Path:
+    entry = out_root / "bundle" / "bin" / "thin-host-media-player"
+    with tempfile.TemporaryDirectory(prefix="player-") as source:
+        app = copy_thin_host(repo_root(), "thin_host_media_player", root=Path(source))
+        validate_bundle(app, out_root)
+        entry.parent.mkdir()
+        build_thin_host(app, entry, binary=binary)
+    return entry
+
+
+def media_database(receipt_db: Path) -> Path:
+    return receipt_db.parent / "work" / "thin_host_media_player" / "media.db"
 
 
 def run_app(
@@ -128,16 +140,11 @@ def run_app(
     mode: str,
     receipt_db: Path,
     *,
-    preserve_fixed_work: bool = False,
-    preserve_receipts: bool = False,
     extra_env: dict[str, str] | None = None,
 ) -> str:
-    fixed_work = repo_root() / "work" / "thin_host_media_player"
-    if not preserve_fixed_work:
-        shutil.rmtree(fixed_work, ignore_errors=True)
+    # The app stores media and job databases relative to its working directory.
+    # Each scenario owns one directory. Restart probes explicitly reuse it.
     receipt_db.parent.mkdir(parents=True, exist_ok=True)
-    if receipt_db.exists() and not preserve_receipts:
-        receipt_db.unlink()
     env = os.environ.copy()
     env["APP_SQLITE_PATH"] = str(receipt_db)
     env["APP_LOCAL_APP_ID"] = "thin-host-media-player"
@@ -147,8 +154,7 @@ def run_app(
         env.pop("NEBULA_MEDIA_PLAYER_COMMAND_MODE", None)
     if extra_env:
         env.update(extra_env)
-    result = run_command([str(entry)], cwd=repo_root(), env=env)
-    assert_ok(result, f"media-player launch mode={mode or 'default'}")
+    result = run_thin_host(entry, env, cwd=receipt_db.parent)
     output = result.stdout
     if "thin-host-media-player-error" in output or "app-local-error:" in output:
         fail(f"media-player reported runtime error in mode={mode or 'default'}:\n{output}")
@@ -203,7 +209,7 @@ def validate_default_mode(output: str, receipt_db: Path) -> None:
     }
     if receipt_counts(receipt_db) != expected_counts:
         fail(f"default receipt counts drifted: {receipt_counts(receipt_db)!r}")
-    media_db = repo_root() / "work" / "thin_host_media_player" / "media.db"
+    media_db = media_database(receipt_db)
     settings = dict(query_all(media_db, "SELECT setting_key, setting_value FROM media_settings"))
     if settings != {"audio_quality": "lossless", "video_quality": "4k", "bitrate_policy": "adaptive-high"}:
         fail(f"default media settings did not persist: {settings!r}")
@@ -247,7 +253,7 @@ def validate_phase1_mode(output: str, receipt_db: Path) -> None:
         fail(f"phase1 command/event receipts missing: {counts!r}")
     if counts.get("snapshot") != 9 or counts.get("host_snapshot_readiness") != 9:
         fail(f"phase1 snapshot readiness receipts missing: {counts!r}")
-    media_db = repo_root() / "work" / "thin_host_media_player" / "media.db"
+    media_db = media_database(receipt_db)
     library = query_all(media_db, "SELECT media_id, title, source_kind FROM media_library_items")
     if library != [("media:sample-public-domain", "Sample Public Domain Clip", "file")]:
         fail(f"phase1 media library did not persist: {library!r}")
@@ -277,7 +283,7 @@ def validate_rehydration_mode(output: str, receipt_db: Path) -> None:
         fail(f"rehydration boot snapshot lost download progress: {boot_snapshot!r}")
     if receipt_counts(receipt_db).get("lifecycle_marker", 0) < 6:
         fail(f"rehydration did not append second lifecycle session: {receipt_counts(receipt_db)!r}")
-    media_db = repo_root() / "work" / "thin_host_media_player" / "media.db"
+    media_db = media_database(receipt_db)
     runtime_state = query_all(
         media_db,
         "SELECT library_count, active_downloads, completed_downloads, selected_media_id, playback_status, playback_position_ms, download_progress_percent, state_revision FROM media_runtime_state",
@@ -315,7 +321,7 @@ def validate_boundary_rejection_mode(output: str, receipt_db: Path) -> None:
         fail(f"boundary rejections mutated imported state: {rejections!r}")
     if events[-1]["kind"] != "media_player_quit" or events[-1]["state_revision"] != 2:
         fail(f"boundary quit did not advance from imported state: {events!r}")
-    media_db = repo_root() / "work" / "thin_host_media_player" / "media.db"
+    media_db = media_database(receipt_db)
     library = query_all(media_db, "SELECT media_id, title FROM media_library_items")
     if library != [("media:sample-public-domain", "Sample Public Domain Clip")]:
         fail(f"forged host selection mutated media library: {library!r}")
@@ -325,49 +331,26 @@ def validate_boundary_rejection_mode(output: str, receipt_db: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Verify the thin-host media player as a staged, launchable preview app")
-    parser.add_argument("--binary", default=str(repo_root() / "build" / "nebula"))
+    parser.add_argument("--binary", default=str(repo_root() / "build" / ("nebula.exe" if os.name == "nt" else "nebula")))
     parser.add_argument("--out-root", default=str(repo_root() / "work" / "thin_host_media_player_feasibility"))
     args = parser.parse_args()
 
-    root = repo_root()
-    binary = Path(args.binary).resolve()
-    app = root / "examples" / "thin_host_media_player"
-    out_root = Path(args.out_root).resolve()
-    shutil.rmtree(out_root, ignore_errors=True)
-    out_root.mkdir(parents=True, exist_ok=True)
-    validate_bundle(app, out_root)
-    entry = out_root / "bundle" / "bin" / "thin-host-media-player"
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    build_app(binary, app, entry)
+    out_root = new_output_root(Path(args.out_root).resolve())
+    entry = build_app(Path(args.binary).resolve(), out_root)
+    state = out_root / "state"
+    default = state / "default" / "receipts.db"
+    phase1 = state / "phase1" / "receipts.db"
+    rejection = state / "rejections" / "receipts.db"
+    boundary = state / "boundary" / "receipts.db"
+    # Reuse the boundary scenario's jobs database but start a fresh receipt log.
+    stale = boundary.with_name("stale-jobs-receipts.db")
 
-    default_output = run_app(entry, "", out_root / "state" / "default-receipts.db")
-    validate_default_mode(default_output, out_root / "state" / "default-receipts.db")
-
-    phase1_output = run_app(entry, "phase1", out_root / "state" / "phase1-receipts.db")
-    validate_phase1_mode(phase1_output, out_root / "state" / "phase1-receipts.db")
-
-    rehydration_output = run_app(
-        entry,
-        "rehydration_probe",
-        out_root / "state" / "phase1-receipts.db",
-        preserve_fixed_work=True,
-        preserve_receipts=True,
-    )
-    validate_rehydration_mode(rehydration_output, out_root / "state" / "phase1-receipts.db")
-
-    rejection_output = run_app(entry, "rejections", out_root / "state" / "rejections-receipts.db")
-    validate_rejection_mode(rejection_output, out_root / "state" / "rejections-receipts.db")
-
-    boundary_output = run_app(entry, "boundary_rejections", out_root / "state" / "boundary-receipts.db")
-    validate_boundary_rejection_mode(boundary_output, out_root / "state" / "boundary-receipts.db")
-
-    stale_jobs_output = run_app(
-        entry,
-        "phase1",
-        out_root / "state" / "stale-jobs-receipts.db",
-        preserve_fixed_work=True,
-    )
-    validate_phase1_mode(stale_jobs_output, out_root / "state" / "stale-jobs-receipts.db")
+    validate_default_mode(run_app(entry, "", default), default)
+    validate_phase1_mode(run_app(entry, "phase1", phase1), phase1)
+    validate_rehydration_mode(run_app(entry, "rehydration_probe", phase1), phase1)
+    validate_rejection_mode(run_app(entry, "rejections", rejection), rejection)
+    validate_boundary_rejection_mode(run_app(entry, "boundary_rejections", boundary), boundary)
+    validate_phase1_mode(run_app(entry, "phase1", stale), stale)
 
     print(json.dumps({
         "schema": "media-player.feasibility.v1",

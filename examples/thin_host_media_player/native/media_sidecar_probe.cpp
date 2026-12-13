@@ -1,12 +1,16 @@
 #include <mpv/client.h>
 
+#include <libtorrent/alert_types.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/version.hpp>
 
+#include <chrono>
+#include <cstdint>
 #include <exception>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -93,10 +97,40 @@ int probe_libtorrent(std::string* error) {
   try {
     lt::settings_pack settings;
     settings.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:0");
+    settings.set_bool(lt::settings_pack::enable_dht, false);
+    settings.set_bool(lt::settings_pack::enable_lsd, false);
+    settings.set_bool(lt::settings_pack::enable_upnp, false);
+    settings.set_bool(lt::settings_pack::enable_natpmp, false);
+    const auto alerts = lt::alert_category::error | lt::alert_category::status;
+    settings.set_int(lt::settings_pack::alert_mask,
+                     static_cast<int>(static_cast<std::uint32_t>(alerts)));
     lt::session session(settings);
-    const lt::session_status status = session.status();
-    (void)status;
-    return 0;
+    // Opening the sockets is asynchronous. Require the actual loopback bind.
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    std::vector<lt::alert*> events;
+    for (;;) {
+      const auto remaining = deadline - Clock::now();
+      if (remaining <= Clock::duration::zero()) {
+        *error = "timed out waiting for a loopback TCP listener";
+        return 1;
+      }
+      session.wait_for_alert(std::chrono::duration_cast<lt::time_duration>(remaining));
+      session.pop_alerts(&events);
+      for (const auto* event : events) {
+        if (const auto* failed = lt::alert_cast<lt::listen_failed_alert>(event)) {
+          *error = failed->message();
+          return 1;
+        }
+        const auto* bound = lt::alert_cast<lt::listen_succeeded_alert>(event);
+        if (!bound || bound->socket_type != lt::socket_type_t::tcp) continue;
+        if (!bound->address.is_loopback() || bound->port <= 0) {
+          *error = "unexpected libtorrent TCP endpoint";
+          return 1;
+        }
+        return 0;
+      }
+    }
   } catch (const std::exception& ex) {
     *error = ex.what();
     return 1;
@@ -124,7 +158,7 @@ int main() {
             << "\"torrent\":{\"api\":\"libtorrent-rasterbar\",\"status\":"
             << quoted(torrent_rc == 0 ? "ready" : "failed")
             << ",\"version\":" << quoted(LIBTORRENT_VERSION)
-            << ",\"loopback\":\"session-created\","
+            << ",\"loopback\":" << quoted(torrent_rc == 0 ? "session-created" : "failed") << ","
             << "\"error\":" << quoted(torrent_error) << "}"
             << "}\n";
   return ok ? 0 : 1;

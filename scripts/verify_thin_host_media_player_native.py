@@ -1,11 +1,10 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import os
-import shutil
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -16,11 +15,11 @@ from verify_thin_host_media_player_app import (
     build_app,
     fail,
     load_json_lines,
+    media_database,
+    new_output_root,
     query_all,
     repo_root,
     run_app,
-    run_command,
-    validate_bundle,
 )
 
 
@@ -52,7 +51,10 @@ def pkg_env() -> dict[str, str]:
 
 
 def pkg_config(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["pkg-config", *args], cwd=repo_root(), env=env, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        ["pkg-config", *args], cwd=repo_root(), env=env,
+        capture_output=True, text=True, timeout=15, check=False,
+    )
 
 
 def dependency_diagnostics(env: dict[str, str]) -> dict[str, Any]:
@@ -96,7 +98,7 @@ def require_native_deps(env: dict[str, str]) -> dict[str, Any]:
 def pkg_flags(env: dict[str, str]) -> list[str]:
     result = pkg_config(["--cflags", "--libs", "mpv", "libtorrent-rasterbar"], env)
     assert_ok(result, "native media pkg-config flags")
-    return result.stdout.split()
+    return shlex.split(result.stdout)
 
 
 def compile_native_probe(out_root: Path, env: dict[str, str]) -> Path:
@@ -116,18 +118,35 @@ def compile_native_probe(out_root: Path, env: dict[str, str]) -> Path:
         str(probe),
         *pkg_flags(env),
     ]
-    result = subprocess.run(cmd, cwd=repo_root(), env=env, capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        cmd, cwd=repo_root(), env=env, capture_output=True, text=True,
+        timeout=240, check=False,
+    )
     assert_ok(result, "native media sidecar probe compile")
     assert_warning_free(result, "native media sidecar probe compile")
     return probe
 
 
 def run_native_probe(probe: Path, env: dict[str, str]) -> dict[str, Any]:
-    result = subprocess.run([str(probe)], cwd=repo_root(), env=env, capture_output=True, text=True, check=False)
+    image = str(probe.resolve(strict=True))
+    result = subprocess.run(
+        [image], executable=image, cwd=probe.parent, env=env,
+        capture_output=True, text=True, timeout=30, check=False,
+    )
     assert_ok(result, "native media sidecar probe")
     assert_warning_free(result, "native media sidecar probe")
     proof = json.loads(result.stdout)
-    if proof.get("schema") != "media-player.native-sidecar-proof.v1" or proof.get("status") != "ok":
+    if (
+        proof.get("schema") != "media-player.native-sidecar-proof.v1"
+        or proof.get("status") != "ok"
+        or proof["mpv"]["api"] != "libmpv-c-api"
+        or proof["mpv"]["status"] != "ready"
+        or proof["mpv"]["error"] != ""
+        or proof["torrent"]["api"] != "libtorrent-rasterbar"
+        or proof["torrent"]["status"] != "ready"
+        or proof["torrent"]["loopback"] != "session-created"
+        or proof["torrent"]["error"] != ""
+    ):
         fail(f"bad native media sidecar proof: {proof!r}")
     return proof
 
@@ -160,7 +179,7 @@ def validate_native_app_output(output: str, receipt_db: Path) -> None:
     ]
     if [event["kind"] for event in events] != expected:
         fail(f"native media event sequence drifted: {events!r}")
-    if [event["state_revision"] for event in events] != list(range(0, 12)):
+    if [event["state_revision"] for event in events] != list(range(12)):
         fail(f"native media revision sequence drifted: {events!r}")
     if not diagnostics:
         fail("native media recovery diagnostics missing")
@@ -175,7 +194,7 @@ def validate_native_app_output(output: str, receipt_db: Path) -> None:
     if final["downloads"]["completed"] != 1 or final["downloads"]["progress_percent"] != 100:
         fail(f"native torrent completion missing from final snapshot: {final!r}")
 
-    media_db = repo_root() / "work" / "thin_host_media_player" / "media.db"
+    media_db = media_database(receipt_db)
     playback_rows = query_all(
         media_db,
         "SELECT event_kind, position_ms, status FROM media_playback_events ORDER BY state_revision",
@@ -197,12 +216,7 @@ def validate_native_app_output(output: str, receipt_db: Path) -> None:
 
 
 def run_native_app(binary: Path, out_root: Path, proof: dict[str, Any]) -> None:
-    app = repo_root() / "examples" / "thin_host_media_player"
-    validate_bundle(app, out_root)
-    entry = out_root / "bundle" / "bin" / "thin-host-media-player"
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    build_app(binary, app, entry)
-
+    entry = build_app(binary, out_root)
     file_uri, file_sha = write_fixture(out_root)
     env = {
         "NEBULA_MEDIA_PLAYER_NATIVE_SIDECARS": "1",
@@ -229,10 +243,8 @@ def main() -> None:
         print(json.dumps(dependency_diagnostics(env), indent=2, sort_keys=True))
         return
 
-    out_root = Path(args.out_root).resolve()
-    shutil.rmtree(out_root, ignore_errors=True)
-    out_root.mkdir(parents=True, exist_ok=True)
     diag = require_native_deps(env)
+    out_root = new_output_root(Path(args.out_root).resolve())
     probe = compile_native_probe(out_root, env)
     proof = run_native_probe(probe, env)
     run_native_app(Path(args.binary).resolve(), out_root, proof)
