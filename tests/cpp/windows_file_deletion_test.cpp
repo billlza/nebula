@@ -74,7 +74,7 @@ bool exercise(const fs::path &path, HANDLE reader) {
   return ok;
 }
 
-bool exercise_marked_file(const fs::path &path) {
+bool exercise_marked_file(const fs::path &path, DWORD hold_ms, unsigned max_drain_attempts) {
   using nebula::cli::confirm_windows_file_removal;
   using nebula::cli::WindowsRemovalState;
   constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
@@ -93,24 +93,28 @@ bool exercise_marked_file(const fs::path &path) {
     return check(false, "mark retained file for deletion", error);
   }
 
+  const auto start = ::GetTickCount64();
   const auto pending = confirm_windows_file_removal(path, original, 0);
+  const auto waited = ::GetTickCount64() - start;
   // A filesystem may unlink the name immediately. A linked entry or an
   // inaccessible name must not be reported as absent or as a replacement.
   const auto attrs = ::GetFileAttributesW(path.c_str());
   const auto error = attrs == INVALID_FILE_ATTRIBUTES ? ::GetLastError() : ERROR_SUCCESS;
   const bool absent = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+  const bool exhausted = pending.attempts == 23 || (pending.attempts < 23 && waited >= 2000);
   bool ok = check(absent ? pending.state == WindowsRemovalState::Absent
-                         : pending.state == WindowsRemovalState::Unconfirmed && pending.attempts == 9,
+                         : pending.state == WindowsRemovalState::Unconfirmed && exhausted,
                   "confirm only a missing name", pending.error);
   bool closed = false;
   std::thread release_reader([&] {
-    ::Sleep(45);
+    ::Sleep(hold_ms);
     closed = close_handle(reader);
   });
   const auto drained = confirm_windows_file_removal(path, original, 0);
   release_reader.join();
   ok &= closed;
-  ok &= check(drained.state == WindowsRemovalState::Absent && drained.attempts <= 9,
+  ok &= check(drained.state == WindowsRemovalState::Absent && drained.error == ERROR_SUCCESS &&
+                drained.attempts > 0 && drained.attempts <= max_drain_attempts,
               "confirm removal after the last reader closes", drained.error);
   const auto gone = confirm_windows_file_removal(path, original, 0);
   ok &= check(gone.state == WindowsRemovalState::Absent && gone.attempts == 1,
@@ -123,7 +127,8 @@ bool exercise_marked_file(const fs::path &path) {
               "report a replacement without waiting", replaced.error);
   if (!::RemoveDirectoryW(path.c_str()))
     ok &= check(false, "preserve replacement directory", ::GetLastError());
-  std::cout << "marked attempts=" << pending.attempts << " drained attempts=" << drained.attempts
+  std::cout << "hold_ms=" << hold_ms << " pending_ms=" << waited
+            << " marked attempts=" << pending.attempts << " drained attempts=" << drained.attempts
             << " absent attempts=" << gone.attempts << '\n';
   return ok;
 }
@@ -217,7 +222,10 @@ int main() {
     ok &= check(false, "remove reader fixture", ::GetLastError());
   auto marked_path = path;
   marked_path += L".marked";
-  ok &= exercise_marked_file(marked_path);
+  ok &= exercise_marked_file(marked_path, 45, 9);
+  // Keep a reader beyond the old 255 ms schedule. Release must still be
+  // observed, while an indefinitely held reader must exhaust the grace period.
+  ok &= exercise_marked_file(marked_path, 750, 23);
   auto directory_path = path;
   directory_path += L".dir";
   ok &= exercise_directory(directory_path);

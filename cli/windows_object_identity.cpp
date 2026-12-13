@@ -11,13 +11,14 @@
 #error "windows_object_identity.cpp must only be compiled for Windows targets"
 #endif
 
+#include <algorithm>
 #include <cstring>
 #include <system_error>
 
 namespace nebula::cli {
 namespace {
 
-// Eight retries request at most 255 ms of sleep per deletion operation.
+// Reopening a file and checking an owned directory each allow 255 ms of sleeps.
 constexpr std::array<DWORD, 8> kDeletionDelaysMs{1, 2, 4, 8, 16, 32, 64, 128};
 
 constexpr bool all_file_id_bytes(const std::array<std::uint8_t, 16U> &file_id,
@@ -86,6 +87,11 @@ WindowsRemovalCheck confirm_windows_file_removal(const std::filesystem::path &pa
   // temporarily inaccessible. Only an explicit missing-path result is success.
   using State = WindowsRemovalState;
   constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  // After disposition and close, a delete-sharing reader can keep the name
+  // pending beyond the initial backoff. Only observe it, never delete by name.
+  constexpr DWORD grace_ms = 2000;
+  constexpr unsigned max_attempts = 23; // Initial check, 8 fast retries, then up to 14 at 128 ms.
+  const auto start = ::GetTickCount64();
   for (unsigned attempt = 0;; ++attempt) {
     const unsigned attempts = attempt + 1;
     DWORD error = ERROR_SUCCESS;
@@ -116,11 +122,15 @@ WindowsRemovalCheck confirm_windows_file_removal(const std::filesystem::path &pa
 
     if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
       return {State::Absent, ERROR_SUCCESS, attempts};
-    if (attempt == kDeletionDelaysMs.size() ||
-        (error != ERROR_SUCCESS && error != ERROR_ACCESS_DENIED &&
-         error != ERROR_DELETE_PENDING && error != ERROR_SHARING_VIOLATION))
+    if (error != ERROR_SUCCESS && error != ERROR_ACCESS_DENIED && error != ERROR_DELETE_PENDING &&
+        error != ERROR_SHARING_VIOLATION)
       return {State::Unconfirmed, error, attempts};
-    ::Sleep(kDeletionDelaysMs[attempt]);
+    const auto elapsed = ::GetTickCount64() - start;
+    if (attempts >= max_attempts || elapsed >= grace_ms)
+      return {State::Unconfirmed, error, attempts};
+    const DWORD delay =
+      attempt < kDeletionDelaysMs.size() ? kDeletionDelaysMs[attempt] : kDeletionDelaysMs.back();
+    ::Sleep(std::min(delay, grace_ms - static_cast<DWORD>(elapsed)));
   }
 }
 
