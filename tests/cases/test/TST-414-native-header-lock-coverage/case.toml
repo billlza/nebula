@@ -1,0 +1,11 @@
+id = "TST-414-native-header-lock-coverage"
+suite = "test"
+description = "Changes to individual first-party crypto headers invalidate dependent project locks"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-414-native-header-lock-coverage/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["native-header-locks-ok"]

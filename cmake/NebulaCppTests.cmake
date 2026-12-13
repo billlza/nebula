@@ -180,7 +180,6 @@ add_test(NAME nebula-ui-patch-reference-tests COMMAND nebula-ui-patch-reference-
 add_executable(nebula-crypto-storage-tests tests/cpp/crypto_storage_test.cpp)
 target_include_directories(nebula-crypto-storage-tests PRIVATE
   ${NEBULA_GENERATED_INCLUDE_DIR}
-  ${CMAKE_CURRENT_SOURCE_DIR}/official/nebula-crypto/native
   ${CMAKE_CURRENT_SOURCE_DIR}/official/nebula-crypto/native/include
 )
 nebula_enable_project_warnings(nebula-crypto-storage-tests)

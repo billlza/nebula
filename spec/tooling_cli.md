@@ -88,6 +88,11 @@ Current 1.0 GA scope:
   - `[[native.sources]]` with `path`, `language`, optional `include_dirs`, `defines`, `arch`,
     and `cpu_features`
   - `[[native.generated_headers]]` with `out`, `template`, and `values`
+- project locks fingerprint files in declared native include directories. Put
+  package-owned headers outside the source tree under a declared `include_dirs`
+  entry, including private headers used only by native implementations. A quoted
+  include next to a native source can compile successfully without being part of
+  the lock. Hosted compiler dependency checks also run separately before reuse.
 - registry resolution defaults to `<project-or-workspace>/.nebula/registry` and may be overridden
   with `NEBULA_REGISTRY_ROOT`
 - package and registry identities are portable single path components validated while loading the

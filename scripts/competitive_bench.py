@@ -222,7 +222,7 @@ def crypto_support_inputs() -> tuple[list[Path], list[Path]]:
     reference = repo_root() / "benchmarks" / "backend_crypto" / "ref_support"
     sources = [reference / "crypto_ref_support.c"]
     sources.extend(package_root / path for path in native["c_sources"])
-    includes = [reference, package_root / "native"]
+    includes = [reference]
     includes.extend(package_root / path for path in native["include_dirs"])
     return sources, includes
 
