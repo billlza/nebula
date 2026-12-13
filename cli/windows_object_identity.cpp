@@ -61,6 +61,23 @@ DWORD read_windows_object_identity(HANDLE handle, WindowsObjectIdentity &identit
   return ERROR_SUCCESS;
 }
 
+WindowsDeletionOpen reopen_windows_file_for_deletion(HANDLE file) noexcept {
+  // A reader that still denies delete sharing can outlive process exit.
+  // Keep the original handle open throughout. At most 255 ms of requested
+  // sleep across eight retries, and no retry for permissions or other errors.
+  constexpr std::array<DWORD, 8> delays{1, 2, 4, 8, 16, 32, 64, 128};
+  constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  for (unsigned attempt = 0;; ++attempt) {
+    HANDLE next = ::ReOpenFile(file, GENERIC_READ | DELETE, sharing, FILE_FLAG_OPEN_REPARSE_POINT);
+    if (next != INVALID_HANDLE_VALUE)
+      return {next, ERROR_SUCCESS, attempt + 1};
+    const DWORD error = ::GetLastError();
+    if (error != ERROR_SHARING_VIOLATION || attempt == delays.size())
+      return {INVALID_HANDLE_VALUE, error, attempt + 1};
+    ::Sleep(delays[attempt]);
+  }
+}
+
 namespace {
 
 constexpr DWORD kDirectoryFlags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;

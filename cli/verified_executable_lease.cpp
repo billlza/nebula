@@ -490,13 +490,11 @@ rollback_acquired_snapshot(const fs::path &snapshot_path,
     return {AcquisitionRollbackFailure::CloseAcquisitionHandle, first_close_error};
   }
 
-  UniqueHandle deletion(::ReOpenFile(path_reader.get(), GENERIC_READ | DELETE,
-                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                     FILE_FLAG_OPEN_REPARSE_POINT));
+  const auto opened = reopen_windows_file_for_deletion(path_reader.get());
+  UniqueHandle deletion(opened.handle);
   if (!deletion.valid()) {
-    const DWORD deletion_error = ::GetLastError();
     (void)path_reader.close_noexcept();
-    return {AcquisitionRollbackFailure::BindDeletion, deletion_error};
+    return {AcquisitionRollbackFailure::BindDeletion, opened.error};
   }
   const WindowsFileInspection deletion_identity = inspect_windows_file_noexcept(deletion.get());
   if (!deletion_identity.ok()) {
@@ -1130,10 +1128,8 @@ VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
         detail.empty() ? "cleanup transition no longer binds the lease identity" : detail);
     }
 
-    UniqueHandle deletion(::ReOpenFile(impl_->snapshot_handle.get(), GENERIC_READ | DELETE,
-                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                       FILE_FLAG_OPEN_REPARSE_POINT));
-    const DWORD deletion_error = deletion.valid() ? ERROR_SUCCESS : ::GetLastError();
+    const auto opened = reopen_windows_file_for_deletion(impl_->snapshot_handle.get());
+    UniqueHandle deletion(opened.handle);
     detail.clear();
     const auto deletion_identity =
       deletion.valid() ? inspect_windows_file(deletion.get(), detail) : std::nullopt;
@@ -1148,9 +1144,10 @@ VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
       }
       if (detail.empty()) {
         detail =
-          deletion_error == ERROR_SUCCESS
+          opened.error == ERROR_SUCCESS
             ? "lease path was replaced before deletion; replacement was preserved"
-            : "failed to reopen the lease identity for deletion: " + windows_error(deletion_error);
+            : "failed to reopen the lease identity for deletion after " +
+                std::to_string(opened.attempts) + " attempt(s): " + windows_error(opened.error);
       }
       return cleanup_failure(code, impl_->execution_path, "bind-executable-lease-deletion", detail);
     }

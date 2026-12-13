@@ -273,6 +273,17 @@ add_test(
   COMMAND nebula-verified-executable-lease-tests
 )
 
+if(WIN32)
+  add_executable(nebula-windows-file-deletion-tests tests/cpp/windows_file_deletion_test.cpp)
+  target_include_directories(nebula-windows-file-deletion-tests PRIVATE
+    ${NEBULA_GENERATED_INCLUDE_DIR}
+  )
+  target_link_libraries(nebula-windows-file-deletion-tests PRIVATE nebula-cli-support Threads::Threads)
+  nebula_enable_project_warnings(nebula-windows-file-deletion-tests)
+  add_test(NAME nebula-windows-file-deletion-tests COMMAND nebula-windows-file-deletion-tests)
+  set_tests_properties(nebula-windows-file-deletion-tests PROPERTIES TIMEOUT 20)
+endif()
+
 if(APPLE)
   add_executable(nebula-darwin-process-group-tests tests/cpp/darwin_process_group_test.cpp)
   target_include_directories(nebula-darwin-process-group-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})

@@ -29,6 +29,16 @@ struct WindowsObjectIdentity final {
 [[nodiscard]] DWORD read_windows_object_identity(HANDLE handle,
                                                  WindowsObjectIdentity &identity) noexcept;
 
+struct WindowsDeletionOpen final {
+  HANDLE handle = INVALID_HANDLE_VALUE;
+  DWORD error = ERROR_SUCCESS;
+  unsigned attempts = 0;
+};
+
+// Reopen the same retained file. On success the caller owns the returned
+// handle and must check its identity before setting the delete disposition.
+[[nodiscard]] WindowsDeletionOpen reopen_windows_file_for_deletion(HANDLE file) noexcept;
+
 // Lock out competing delete and rename operations until the caller has
 // verified the owner, object identity and directory contents.
 [[nodiscard]] HANDLE lock_windows_directory(const std::filesystem::path &path) noexcept;
