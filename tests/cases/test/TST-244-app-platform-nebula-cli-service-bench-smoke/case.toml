@@ -8,9 +8,14 @@ python3 - <<'PY'
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 repo_root = Path(os.environ['NEBULA_REPO_ROOT'])
+sys.path.insert(0, str(repo_root / 'tests' / 'lib'))
+from process_containment import cooperative_posix_spawn_pass_fds
+
+pass_fds = cooperative_posix_spawn_pass_fds()
 out_path = Path('work/app_platform_nebula_cli_service.json')
 out_path.parent.mkdir(parents=True, exist_ok=True)
 result = subprocess.run([
@@ -25,7 +30,7 @@ result = subprocess.run([
     'service_json_db_crud',
     '--json-out',
     str(out_path),
-], capture_output=True, text=True, check=False)
+], capture_output=True, text=True, check=False, pass_fds=pass_fds)
 print(result.stdout, end='')
 print(result.stderr, end='')
 if result.returncode != 0:
@@ -47,13 +52,32 @@ for workload in ('cli_cold_start', 'service_json_db_crud'):
         raise SystemExit(f'workload metrics missing expected fields: {item!r}')
     if abs(metrics['mean_ms'] * metrics['throughput_ops_s'] - 1000) > 0.01:
         raise SystemExit(f'unexpected calls per iteration: {metrics!r}')
+cli = results["cli_cold_start"]
+if cli.get("metrics_scope") != "in_process" or "process_startup" in results["service_json_db_crud"]:
+    raise SystemExit("in-process timings and fresh CLI launches must remain distinct")
+startup = cli["process_startup"]
+if startup["scope"] != "fresh_process" or startup["page_cache"] != "uncontrolled":
+    raise SystemExit("unexpected CLI startup scope")
+if startup["project"] != "examples/release_control_plane_workspace/apps/ctl" or startup["argv"] != [
+    "--url", "http://127.0.0.1:40480/control/", "--json", "control-plane-validate",
+]:
+    raise SystemExit(f"unexpected CLI command: {startup!r}")
+samples = startup["elapsed_ns"]
+if startup["samples"] != 21 or len(samples) != 21 or any(type(s) is not int or s <= 0 for s in samples):
+    raise SystemExit(f"invalid CLI launch samples: {samples!r}")
+if startup["first_ms"] != samples[0] / 1e6 or startup["mean_ms"] != sum(samples) / len(samples) / 1e6:
+    raise SystemExit("incorrect CLI launch units or sample set")
+ordered = sorted(samples)
+for name, index in (("p50_ms", 10), ("p90_ms", 18), ("p99_ms", 20)):
+    if startup[name] != ordered[index] / 1e6:
+        raise SystemExit(f"incorrect CLI launch percentile: {name}")
 # A runner must fail visibly when it cannot acquire a private database directory.
 blocked = Path("work/not-a-directory").resolve()
 blocked.write_bytes(b"retain fixture")
 driver = repo_root / "build/app_platform_bench/service_json_db_crud/generated_cpp/main_bench.out"
 probe = subprocess.run(
     [str(driver)], env=dict(os.environ, TMPDIR=str(blocked), TMP=str(blocked), TEMP=str(blocked)),
-    capture_output=True, text=True, timeout=30, check=False,
+    capture_output=True, text=True, timeout=30, check=False, pass_fds=pass_fds,
 )
 if probe.returncode == 0 or "cannot create database fixture" not in probe.stderr:
     raise SystemExit(f"invalid temporary directory was not reported: {probe!r}")

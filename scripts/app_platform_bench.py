@@ -14,18 +14,22 @@ from pathlib import Path
 from typing import Any
 
 if __package__:
+    from .app_cli_startup import CLI_PROJECT, measure_cli_startup
     from .benchmark_metrics import (
         InvalidMeasurement,
         normalize_memory_metrics,
         parse_bench_output,
+        percentile,
         run_package_benchmark,
         toolchain_record,
     )
 else:
+    from app_cli_startup import CLI_PROJECT, measure_cli_startup
     from benchmark_metrics import (
         InvalidMeasurement,
         normalize_memory_metrics,
         parse_bench_output,
+        percentile,
         run_package_benchmark,
         toolchain_record,
     )
@@ -169,15 +173,6 @@ def wait_for_http_status(proc: service_probe.PollableProcess, port: int, timeout
             conn.close()
         time.sleep(max(0.0, min(0.1, deadline - time.monotonic())))
     raise InvalidMeasurement(f"timed out waiting for /healthz=200: {last_result}")
-
-
-def percentile(sorted_samples: list[float], fraction: float) -> float:
-    if not sorted_samples:
-        raise SystemExit("cannot compute percentile of an empty sample set")
-    if len(sorted_samples) == 1:
-        return sorted_samples[0]
-    index = round((len(sorted_samples) - 1) * fraction)
-    return sorted_samples[min(max(index, 0), len(sorted_samples) - 1)]
 
 
 def windows_working_set_kib(pid: int) -> int:
@@ -338,6 +333,8 @@ def verify_matrix(data: dict[str, Any]) -> None:
         for rel in nebula_paths:
             if not (repo_root() / rel).exists():
                 raise SystemExit(f"missing app-platform Nebula path: {rel}")
+        if workload["id"] == "cli_cold_start" and CLI_PROJECT not in nebula_paths:
+            raise SystemExit(f"cli_cold_start must include the measured project: {CLI_PROJECT}")
         nebula_runner = workload.get("nebula_runner")
         if nebula_runner is not None and nebula_runner not in EXPECTED_NEBULA_RUNNERS:
             raise SystemExit(f"unexpected nebula_runner: {workload!r}")
@@ -458,6 +455,12 @@ def run_nebula_workload(binary: Path, workload: dict[str, Any], build_root: Path
         return run_nebula_resident_memory_workload(binary, workload, build_root)
 
     result = run_package_benchmark(binary, project_dir, workload_root, workload["id"])
+    if workload["id"] == "cli_cold_start" and result["status"] == "ok":
+        result["metrics_scope"] = "in_process"
+        try:
+            result["process_startup"] = measure_cli_startup(binary, workload_root)
+        except (InvalidMeasurement, OSError) as exc:
+            result.update(status="startup_failed", metrics={}, returncode=1, stderr=f"{result['stderr']}\n{exc}")
     return {"workload": workload["id"], **result}
 
 
@@ -860,26 +863,17 @@ def main(argv: list[str]) -> int:
 
     if args.command == "run-nebula":
         payload = run_nebula_payload(args.binary, args.workload)
-        if args.json_out:
-            write_json(args.json_out, payload)
-        print(json.dumps(payload, indent=2, sort_keys=True))
-        return 0
-
-    if args.command == "run-reference":
+    elif args.command == "run-reference":
         payload = run_reference_payload(args.stack, args.workload)
-        if args.json_out:
-            write_json(args.json_out, payload)
-        print(json.dumps(payload, indent=2, sort_keys=True))
-        return 0 if all(item.get("status") == "ok" for item in payload["results"]) else 1
-
-    if args.command == "compare":
+    elif args.command == "compare":
         payload = compare_payload(args.stack, args.nebula_json, args.reference_json)
-        if args.json_out:
-            write_json(args.json_out, payload)
-        print(json.dumps(payload, indent=2, sort_keys=True))
-        return 0 if all(item.get("status") == "ok" for item in payload["results"]) else 1
+    else:
+        raise SystemExit(f"unsupported command: {args.command}")
 
-    raise SystemExit(f"unsupported command: {args.command}")
+    if args.json_out:
+        write_json(args.json_out, payload)
+    print(json.dumps(payload, indent=2, sort_keys=True))
+    return 0 if all(item.get("status") == "ok" for item in payload["results"]) else 1
 
 
 if __name__ == "__main__":

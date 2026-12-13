@@ -10,11 +10,40 @@ python3 - <<'PY'
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 sys.path.insert(0, str(Path(os.environ["NEBULA_REPO_ROOT"]) / "scripts"))
 import app_platform_bench
 import competitive_bench
 from benchmark_metrics import InvalidMeasurement, parse_package_benchmark, toolchain_record
+from app_cli_startup import measure_launch
+from process_containment import cooperative_posix_spawn_pass_fds
+
+# A real executable that cannot fetch this package must fail the overall run.
+failed = subprocess.run(
+    [sys.executable, app_platform_bench.__file__, "run-nebula", "--binary", sys.executable,
+     "--workload", "cli_cold_start"],
+    capture_output=True, text=True, timeout=60, check=False, pass_fds=cooperative_posix_spawn_pass_fds(),
+)
+if failed.returncode != 1:
+    raise SystemExit(f"failed workload reported exit code {failed.returncode}, expected 1")
+failure, = json.loads(failed.stdout)["results"]
+if failure["status"] != "fetch_failed" or not failure["returncode"] or failure["metrics"]:
+    raise SystemExit(f"lost fetch failure: {failure!r}")
+
+for code, timeout, diagnostic in (
+    ("raise SystemExit(3)", 10, "status 3"),
+    ("import sys; print('warning', file=sys.stderr)", 10, "stderr"),
+    ("print('{}')", 10, "normalized base URL"),
+    ("import time; time.sleep(30)", 0.2, "timed out"),
+):
+    try:
+        measure_launch([sys.executable, "-I", "-c", code], Path.cwd(), os.environ.copy(), timeout=timeout)
+    except InvalidMeasurement as exc:
+        if diagnostic not in str(exc):
+            raise
+    else:
+        raise SystemExit(f"accepted an invalid CLI launch: {diagnostic}")
 
 record = dict(
     warmup_iterations=50, measure_iterations=1000, samples=1000,

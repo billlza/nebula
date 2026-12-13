@@ -252,7 +252,8 @@ python3 scripts/app_platform_bench.py compare --stack cpp --nebula-json artifact
 
 This wave now includes real Nebula workload execution for:
 
-- the release-control-plane CLI cold-start slice
+- the release-control-plane CLI, with separate in-process timings and 21 fresh release
+  process launches through output and exit. The build is excluded and OS caches are uncontrolled
 - the service + JSON + SQLite CRUD lane
 - the thin-host bridge/state lane
 - the representative long-lived service resident-memory lane

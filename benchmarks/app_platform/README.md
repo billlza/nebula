@@ -98,6 +98,15 @@ pure Nebula runtime behavior.
   - `examples/thin_host_bridge_replay`
   - `examples/thin_host_bridge_contract`
 - the representative Nebula paths are fixed to the existing repo samples
+- For `cli_cold_start`, `metrics` times argument parsing, validation and rendering inside the
+  benchmark process. `process_startup` measures 21 separate invocations of the release
+  `ctl` executable with the same arguments. It includes process creation, output collection and
+  exit. Compilation and output verification are outside the timer. Each launch must exit
+  successfully with the exact normalized URL in JSON and empty stderr. The first sample is
+  included and reported separately. File-system caches are uncontrolled. The result retains
+  all elapsed times in nanoseconds and reports the nearest sampled percentiles in milliseconds.
+- `run-nebula` writes the result payload even when a workload fails and returns a nonzero
+  exit status if any workload failed.
 - this wave now includes real Nebula workload execution for the current CLI, service, thin-host,
   and ops-memory lanes, while the broader cross-language matrix still remains a staged plan rather
   than a filled diff table

@@ -34,6 +34,13 @@ class InvalidMeasurement(ValueError):
     """The workload completed without a usable measurement."""
 
 
+def percentile(sorted_samples: list[float], fraction: float) -> float:
+    if not sorted_samples:
+        raise InvalidMeasurement("cannot compute percentile of an empty sample set")
+    index = round((len(sorted_samples) - 1) * fraction)
+    return sorted_samples[min(max(index, 0), len(sorted_samples) - 1)]
+
+
 _TEXT = ("clock", "platform", "perf_capability", "perf_counters", "perf_reason")
 _COUNTS = ("warmup_iterations", "measure_iterations", "samples")
 _TIMINGS = ("p50_ms", "p90_ms", "p99_ms", "mean_ms", "stddev_ms", "throughput_ops_s")

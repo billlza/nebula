@@ -40,10 +40,12 @@
       "id": "cli_cold_start",
       "category": "cli",
       "description": "Cold start for a representative operator/dev CLI",
-      "timed_scope": "binary startup, argument parse, config validation, output, and clean exit",
+      "timed_scope": "metrics: in-process argument parsing, validation and rendering; process_startup: fresh ctl process through output and exit, excluding compilation",
       "correctness_contract": [
         "exit_code=0",
-        "stable_base_url_output"
+        "stable_base_url_output",
+        "empty_stderr",
+        "21_valid_process_launches"
       ],
       "nebula_paths": [
         "examples/release_control_plane_workspace/apps/ctl",
