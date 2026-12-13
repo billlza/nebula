@@ -8,6 +8,7 @@ python3 - <<'PY'
 import os
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 binary = os.environ['NEBULA_BINARY']
@@ -18,6 +19,12 @@ service_manifest = (root / 'apps' / 'service' / 'nebula.toml').read_text(encodin
 core_manifest = (root / 'packages' / 'core' / 'nebula.toml').read_text(encoding='utf-8')
 ctl_manifest = (root / 'apps' / 'ctl' / 'nebula.toml').read_text(encoding='utf-8')
 readme = (root / 'README.md').read_text(encoding='utf-8')
+for app, manifest in [('service', service_manifest), ('ctl', ctl_manifest)]:
+    for alias, dependency in tomllib.loads(manifest)['dependencies'].items():
+        if isinstance(dependency, dict) and 'path' in dependency:
+            path = dependency['path']
+            if '\\' in path or not (root / 'apps' / app / path / 'nebula.toml').is_file():
+                raise SystemExit(f'unusable workspace dependency path for {app}/{alias}: {path!r}')
 if 'installed = "nebula-db-sqlite"' not in service_manifest:
     raise SystemExit('control-plane-workspace service manifest did not switch db_sqlite to installed-preview')
 if 'installed = "nebula-auth"' not in service_manifest or 'installed = "nebula-auth"' not in ctl_manifest:

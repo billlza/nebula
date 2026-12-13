@@ -376,11 +376,11 @@ std::string render_manifest(const PackageManifest& manifest) {
   out << "[package]\n";
   out << "name = \"" << json_escape(manifest.name) << "\"\n";
   out << "version = \"" << json_escape(manifest.version) << "\"\n";
-  out << "entry = \"" << json_escape(manifest.entry.lexically_normal().string()) << "\"\n";
-  out << "src_dir = \"" << json_escape(manifest.src_dir.lexically_normal().string()) << "\"\n";
+  out << "entry = \"" << json_escape(manifest.entry.lexically_normal().generic_string()) << "\"\n";
+  out << "src_dir = \"" << json_escape(manifest.src_dir.lexically_normal().generic_string()) << "\"\n";
   if (!manifest.host_cxx.empty()) {
     std::vector<std::string> host_items;
-    for (const auto& item : manifest.host_cxx) host_items.push_back(item.lexically_normal().string());
+    for (const auto& item : manifest.host_cxx) host_items.push_back(item.lexically_normal().generic_string());
     std::sort(host_items.begin(), host_items.end());
     out << "host_cxx = " << render_string_list(host_items) << "\n";
   }
@@ -388,14 +388,14 @@ std::string render_manifest(const PackageManifest& manifest) {
     out << "\n[native]\n";
     if (!manifest.native.c_sources.empty()) {
       std::vector<std::string> items;
-      for (const auto& item : manifest.native.c_sources) items.push_back(item.lexically_normal().string());
+      for (const auto& item : manifest.native.c_sources) items.push_back(item.lexically_normal().generic_string());
       std::sort(items.begin(), items.end());
       out << "c_sources = " << render_string_list(items) << "\n";
     }
     if (!manifest.native.cxx_sources.empty()) {
       std::vector<std::string> items;
       for (const auto& item : manifest.native.cxx_sources) {
-        items.push_back(item.lexically_normal().string());
+        items.push_back(item.lexically_normal().generic_string());
       }
       std::sort(items.begin(), items.end());
       out << "cxx_sources = " << render_string_list(items) << "\n";
@@ -403,7 +403,7 @@ std::string render_manifest(const PackageManifest& manifest) {
     if (!manifest.native.include_dirs.empty()) {
       std::vector<std::string> items;
       for (const auto& item : manifest.native.include_dirs) {
-        items.push_back(item.lexically_normal().string());
+        items.push_back(item.lexically_normal().generic_string());
       }
       std::sort(items.begin(), items.end());
       out << "include_dirs = " << render_string_list(items) << "\n";
@@ -415,11 +415,11 @@ std::string render_manifest(const PackageManifest& manifest) {
     }
     for (const auto& source : manifest.native.sources) {
       out << "\n[[native.sources]]\n";
-      out << "path = \"" << json_escape(source.path.lexically_normal().string()) << "\"\n";
+      out << "path = \"" << json_escape(source.path.lexically_normal().generic_string()) << "\"\n";
       out << "language = \"" << json_escape(render_native_language(source.language)) << "\"\n";
       if (!source.include_dirs.empty()) {
         std::vector<std::string> items;
-        for (const auto& item : source.include_dirs) items.push_back(item.lexically_normal().string());
+        for (const auto& item : source.include_dirs) items.push_back(item.lexically_normal().generic_string());
         std::sort(items.begin(), items.end());
         out << "include_dirs = " << render_string_list(items) << "\n";
       }
@@ -441,8 +441,8 @@ std::string render_manifest(const PackageManifest& manifest) {
     }
     for (const auto& header : manifest.native.generated_headers) {
       out << "\n[[native.generated_headers]]\n";
-      out << "out = \"" << json_escape(header.out.lexically_normal().string()) << "\"\n";
-      out << "template = \"" << json_escape(header.template_path.lexically_normal().string()) << "\"\n";
+      out << "out = \"" << json_escape(header.out.lexically_normal().generic_string()) << "\"\n";
+      out << "template = \"" << json_escape(header.template_path.lexically_normal().generic_string()) << "\"\n";
       out << "values = " << render_inline_string_map(header.values) << "\n";
     }
   }
@@ -458,7 +458,7 @@ std::string render_manifest(const PackageManifest& manifest) {
       if (dep.kind == ManifestDependencyKind::Version) {
         out << "\"" << json_escape(dep.version) << "\"\n";
       } else if (dep.kind == ManifestDependencyKind::Path) {
-        out << "{ path = \"" << json_escape(dep.path.lexically_normal().string()) << "\" }\n";
+        out << "{ path = \"" << json_escape(dep.path.lexically_normal().generic_string()) << "\" }\n";
       } else if (dep.kind == ManifestDependencyKind::Installed) {
         out << "{ installed = \"" << json_escape(dep.installed) << "\" }\n";
       } else {
@@ -472,7 +472,7 @@ std::string render_manifest(const PackageManifest& manifest) {
     out << "\n[workspace]\n";
     std::vector<std::string> members;
     for (const auto& member : manifest.workspace_members) {
-      members.push_back(member.lexically_normal().string());
+      members.push_back(member.lexically_normal().generic_string());
     }
     std::sort(members.begin(), members.end());
     out << "members = " << render_string_list(members) << "\n";
@@ -5795,20 +5795,14 @@ void replace_all(std::string& text, std::string_view needle, std::string_view re
   }
 }
 
-std::string scaffold_path_dependency(const fs::path& from_dir, const fs::path& dep_root) {
-  const fs::path from = fs::absolute(from_dir).lexically_normal();
-  const fs::path dep = fs::absolute(dep_root).lexically_normal();
-  const fs::path rel = dep.lexically_relative(from);
-  if (!rel.empty()) return rel.string();
-  return dep.string();
-}
-
 std::string scaffold_preview_package_dependency(const fs::path& from_dir, const fs::path& dep_root) {
-  const std::string path = scaffold_path_dependency(from_dir, dep_root);
-  if (path.rfind("../../../../official/", 0) == 0) {
-    return fs::absolute(dep_root).lexically_normal().string();
-  }
-  return path;
+  const auto from = fs::absolute(from_dir).lexically_normal();
+  const auto dep = fs::absolute(dep_root).lexically_normal();
+  const auto relative = dep.lexically_relative(from).generic_string();
+  // The substitution goes inside an existing quoted TOML field.
+  if (relative.empty() || relative.starts_with("../../../../official/"))
+    return json_escape(dep.generic_string());
+  return json_escape(relative);
 }
 
 bool append_scaffold_files_from_directory(ScaffoldProject& project, const fs::path& source_root) {
