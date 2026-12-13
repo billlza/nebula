@@ -38,6 +38,7 @@ from tools.universe_os_gap_analysis.model_builder import (
     publish_assessment,
 )
 from tools.universe_os_gap_analysis.models import AssessmentModel
+from tools.universe_os_gap_analysis.serialization import stable_json_bytes
 
 # Reuse the fully-populated, internally consistent model the validator tests
 # build, so the renderer is exercised against exactly what the pipeline emits.
@@ -66,6 +67,14 @@ class RendererInterfaceTests(unittest.TestCase):
 
 
 class DeterminismTests(unittest.TestCase):
+    def test_rendered_bytes_match_the_public_primitive_document(self) -> None:
+        model = build_valid_model()
+        document = build_assessment_document(model)
+        artifact = render_assessment_json(model)
+        self.assertEqual(json.loads(artifact.content), document)
+        self.assertEqual(artifact.content, stable_json_bytes(document, indent=2))
+        self.assertEqual(document["referenceGraph"], build_reference_graph(model))
+
     def test_same_model_renders_byte_for_byte_identical_output(self) -> None:
         model = build_valid_model()
         first = render_assessment_json(model).content

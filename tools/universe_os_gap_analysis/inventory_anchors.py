@@ -13,6 +13,7 @@ from .models import SourceCategory
 _CASE_ID = re.compile(
     r"(?:^|/)((?:ABI|BEN|BLD|CHK|RUN|SAF|TST)-\d+(?:-[A-Za-z0-9-]+)?)(?:/|$)"
 )
+_CASE_ID_FIELD = re.compile(r'^\s*id\s*=\s*["\']([^"\']+)["\']\s*$')
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT = re.compile(r"^\s*(?:=+|-+)\s*$")
 _DECLARATION = re.compile(
@@ -65,8 +66,9 @@ def extract_stable_anchors(
     anchors = {f"File:{relative}"}
     if payload is None:
         return tuple(sorted(anchors))
-    suffix = PurePosixPath(relative).suffix.lower()
-    if suffix in TEXT_SUFFIXES or PurePosixPath(relative).name == "CMakeLists.txt":
+    path = PurePosixPath(relative)
+    suffix = path.suffix.lower()
+    if suffix in TEXT_SUFFIXES or path.name == "CMakeLists.txt":
         try:
             text = payload.decode("utf-8", errors="strict")
         except UnicodeError as error:
@@ -104,19 +106,15 @@ def _markdown_anchors(text: str) -> tuple[str, ...]:
 
 
 def _symbol_anchors(text: str, relative: str) -> tuple[str, ...]:
-    suffix = PurePosixPath(relative).suffix.lower()
-    if (
-        suffix not in SOURCE_SUFFIXES
-        and PurePosixPath(relative).name != "CMakeLists.txt"
-        and suffix != ".cmake"
-    ):
+    path = PurePosixPath(relative)
+    suffix = path.suffix.lower()
+    if suffix not in SOURCE_SUFFIXES and path.name != "CMakeLists.txt" and suffix != ".cmake":
         return ()
     symbols: set[str] = set()
     for line in text.splitlines():
-        for match in _DECLARATION.finditer(line):
-            symbols.add(f"Symbol:{match.group(1)}")
-        cmake = _CMAKE_SYMBOL.match(line)
-        if cmake:
+        for name in _DECLARATION.findall(line):
+            symbols.add(f"Symbol:{name}")
+        if "(" in line and (cmake := _CMAKE_SYMBOL.match(line)):
             symbols.add(f"Symbol:{cmake.group(1)}")
     if suffix in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}:
         for match in _C_LIKE_FUNCTION.finditer(text):
@@ -167,7 +165,7 @@ def _case_anchors(text: str, relative: str) -> tuple[str, ...]:
     identifiers = {match.group(1) for match in _CASE_ID.finditer(relative)}
     if PurePosixPath(relative).name == "case.toml":
         for line in text.splitlines():
-            match = re.match(r'^\s*id\s*=\s*["\']([^"\']+)["\']\s*$', line)
+            match = _CASE_ID_FIELD.match(line)
             if match:
                 identifiers.add(match.group(1))
     return tuple(f"CaseId:{item}" for item in sorted(identifiers))

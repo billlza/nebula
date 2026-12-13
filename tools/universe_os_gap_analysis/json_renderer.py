@@ -42,6 +42,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from .model_builder import RenderedArtifact, canonical_reference_ids
 from .models import (
     AssessmentModel,
     CapabilityAssessment,
@@ -54,7 +55,6 @@ from .models import (
     Recommendation,
     SourceInventoryEntry,
 )
-from .model_builder import RenderedArtifact, canonical_reference_ids
 from .serialization import stable_json_bytes, to_primitive
 
 # The versioned contract of the structured artifact this module emits. This is
@@ -89,12 +89,14 @@ def render_assessment_json(model: AssessmentModel) -> RenderedArtifact:
     if not isinstance(model, AssessmentModel):
         raise TypeError("model must be an AssessmentModel")
 
-    document = build_assessment_document(model)
-    content = stable_json_bytes(document, indent=2)
+    canonical = canonical_reference_ids(model)
+    # The encoder converts dataclasses recursively. Giving it the typed fields
+    # avoids materializing and walking a second copy of the entire assessment.
+    content = stable_json_bytes(_document_fields(model, canonical), indent=2)
     return RenderedArtifact(
         name=ASSESSMENT_JSON_ARTIFACT_NAME,
         content=content,
-        projected_ids=canonical_reference_ids(model),
+        projected_ids=canonical,
     )
 
 
@@ -128,12 +130,19 @@ def build_assessment_document(model: AssessmentModel) -> dict[str, Any]:
     if not isinstance(model, AssessmentModel):
         raise TypeError("model must be an AssessmentModel")
 
+    document = _document_fields(model, canonical_reference_ids(model))
+    document["assessment"] = to_primitive(model)
+    document["validation"] = to_primitive(model.validation)
+    return document
+
+
+def _document_fields(model: AssessmentModel, canonical: frozenset[str]) -> dict[str, Any]:
     return {
         "schemaVersion": ASSESSMENT_JSON_SCHEMA_VERSION,
         "modelSchemaVersion": str(model.revision.schema_version),
-        "assessment": to_primitive(model),
-        "referenceGraph": build_reference_graph(model),
-        "validation": to_primitive(model.validation),
+        "assessment": model,
+        "referenceGraph": _reference_graph(model, canonical),
+        "validation": model.validation,
     }
 
 
@@ -152,15 +161,16 @@ def build_reference_graph(model: AssessmentModel) -> dict[str, Any]:
     if not isinstance(model, AssessmentModel):
         raise TypeError("model must be an AssessmentModel")
 
-    canonical = canonical_reference_ids(model)
-    nodes = _reference_nodes(model)
-    edges = _reference_edges(model, canonical)
-    return {"nodes": nodes, "edges": edges}
+    return _reference_graph(model, canonical_reference_ids(model))
 
 
 # --------------------------------------------------------------------------- #
 # Reference-graph construction (internal).                                     #
 # --------------------------------------------------------------------------- #
+
+
+def _reference_graph(model: AssessmentModel, canonical: frozenset[str]) -> dict[str, Any]:
+    return {"nodes": _reference_nodes(model), "edges": _reference_edges(model, canonical)}
 
 
 def _reference_nodes(model: AssessmentModel) -> list[dict[str, str]]:
@@ -181,7 +191,12 @@ def _reference_nodes(model: AssessmentModel) -> list[dict[str, str]]:
 
 
 def _collect_nodes(
-    sink: list[dict[str, str]], objects: Iterable[Any], kind: str
+    sink: list[dict[str, str]],
+    objects: Iterable[
+        SourceInventoryEntry | EvidenceRecord | EvidenceConflict | CapabilityDomain
+        | GapEntry | HardGate | ObservedConclusion | Recommendation
+    ],
+    kind: str,
 ) -> None:
     for obj in objects:
         sink.append({"id": str(obj.id), "kind": kind})
@@ -193,9 +208,6 @@ def _reference_edges(
     """Every reference in the model as a deterministic edge."""
 
     edges: list[dict[str, Any]] = []
-
-    for entry in model.source_inventory:
-        _add_edges(edges, entry.id, "revisionOrigin", ())
 
     for record in model.evidence_records:
         _add_edges(edges, record.id, "revisionRef", (record.revision_ref,))
@@ -214,13 +226,7 @@ def _reference_edges(
         _add_edges(edges, domain.id, "dependencyGate", domain.dependency_gate_ids)
 
     for assessment in model.assessments:
-        source = assessment.domain_id
-        _add_edges(edges, source, "assessmentDomain", (assessment.domain_id,))
-        _add_edges(edges, source, "assessmentEvidence", assessment.evidence_ids)
-        _add_edges(edges, source, "nextHardGate", (assessment.next_hard_gate_id,))
-        _add_edges(
-            edges, source, "blockingDependency", assessment.blocking_dependency_ids
-        )
+        _add_assessment_edges(edges, assessment)
 
     for gap in model.gaps:
         _add_edges(edges, gap.id, "domain", gap.domain_ids)
@@ -249,11 +255,19 @@ def _reference_edges(
     )
 
 
+def _add_assessment_edges(sink: list[dict[str, Any]], assessment: CapabilityAssessment) -> None:
+    source = str(assessment.domain_id)
+    _add_edges(sink, source, "assessmentDomain", (source,))
+    _add_edges(sink, source, "assessmentEvidence", assessment.evidence_ids)
+    _add_edges(sink, source, "nextHardGate", (assessment.next_hard_gate_id,))
+    _add_edges(sink, source, "blockingDependency", assessment.blocking_dependency_ids)
+
+
 def _add_edges(
     sink: list[dict[str, Any]],
-    source: Any,
+    source: str,
     relation: str,
-    targets: Iterable[Any],
+    targets: Iterable[str],
 ) -> None:
     source_id = str(source)
     for target in targets:

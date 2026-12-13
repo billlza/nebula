@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from tools.universe_os_gap_analysis.identifiers import (
     ReferenceId,
@@ -22,8 +22,8 @@ from tools.universe_os_gap_analysis.models import (
     EvidenceRecord,
     EvidenceScope,
     EvidenceStatus,
-    ExecutionState,
     ExcludedPath,
+    ExecutionState,
     FindingSeverity,
     GapCategory,
     GapEntry,
@@ -74,6 +74,19 @@ class IdentifierTests(unittest.TestCase):
             with self.subTest(path=invalid), self.assertRaises((TypeError, ValueError)):
                 RepositoryPath(invalid)
 
+    def test_repository_path_rejects_every_spelling_of_the_relative_root(self) -> None:
+        for path in (".", "./", "./.", ".//./", "././/./."):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                RepositoryPath(path)
+
+    def test_repository_path_preserves_unicode_and_rejects_ascii_controls(self) -> None:
+        for code in (*range(32), 92, 127):
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, "portable POSIX"):
+                RepositoryPath(f"docs/a{chr(code)}b.md")
+        for path in ("docs/a b.md", "文档/说明.md", "docs/a~b", "docs/a\x80b"):
+            with self.subTest(path=path):
+                self.assertEqual(RepositoryPath(path), path)
+
 
 class ClosedEnumTests(unittest.TestCase):
     def test_evidence_status_is_the_required_closed_set(self) -> None:
@@ -106,7 +119,7 @@ class TypedModelTests(unittest.TestCase):
             describe="v1.0.0-dirty",
             tags=("v1.0.0",),
             worktree_clean=False,
-            assessed_at_utc=datetime(2025, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+            assessed_at_utc=datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC),
             fingerprint_algorithm="sha256-length-prefixed-v1",
             worktree_fingerprint="worktree-hash",
             tracked_diff_hash="diff-hash",

@@ -14,13 +14,13 @@ from unittest import mock
 
 import tools.universe_os_gap_analysis as package
 from tests.universe_os_gap_analysis.test_inventory import _revision, _write_fixture
-from tools.universe_os_gap_analysis import adapter_io
-from tools.universe_os_gap_analysis import inventory as facade
 from tools.universe_os_gap_analysis import (
+    adapter_io,
     inventory_classification,
     inventory_discovery,
     inventory_types,
 )
+from tools.universe_os_gap_analysis import inventory as facade
 from tools.universe_os_gap_analysis.models import (
     ExcludedPath,
     ExecutionState,
@@ -137,6 +137,19 @@ class InventoryFacadeCompatibilityTests(unittest.TestCase):
 
 
 class InventoryFacadeSafetyTests(unittest.TestCase):
+    def test_symbols_remain_line_local_and_case_ids_keep_both_sources(self) -> None:
+        anchors = facade.SourceInventoryDiscoverer._anchors
+        source = "class First; struct Second; class First;\r\nfn\u2028Missing\nMaCro (Demo)\n"
+        self.assertEqual(
+            anchors("test.nb", SourceCategory.SOURCE_CODE, source.encode()),
+            ("File:test.nb", "Symbol:Demo", "Symbol:First", "Symbol:Second"),
+        )
+        case = "tests/cases/test/TST-001-sample/case.toml"
+        self.assertEqual(
+            anchors(case, SourceCategory.TEST, b"  id = 'TST-002-other'\n"),
+            ("CaseId:TST-001-sample", "CaseId:TST-002-other", f"File:{case}", "ManifestKey:id"),
+        )
+
     def test_large_source_keeps_full_hash_while_bounding_anchor_payload(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -190,11 +203,10 @@ class InventoryFacadeSafetyTests(unittest.TestCase):
                     inventory_discovery,
                     "stat_identity",
                     side_effect=((1,), (1,), (1,), (2,)),
-                ):
-                    with self.assertRaises(facade.InventoryError) as captured:
-                        facade.SourceInventoryDiscoverer._read_regular(
-                            root_fd, "README.md", "README.md"
-                        )
+                ), self.assertRaises(facade.InventoryError) as captured:
+                    facade.SourceInventoryDiscoverer._read_regular(
+                        root_fd, "README.md", "README.md"
+                    )
             finally:
                 os.close(root_fd)
 

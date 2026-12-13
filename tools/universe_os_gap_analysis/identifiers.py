@@ -7,18 +7,20 @@ import json
 import re
 from pathlib import PurePosixPath
 from typing import Any
+from typing import Self as _Self
 
 _ID_PATTERN = re.compile(
     r"^[A-Za-z][A-Za-z0-9_.:]*(?:-[A-Za-z0-9_.:]+)*$"
 )
 _PREFIX_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 _WINDOWS_DRIVE_PATTERN = re.compile(r"^[A-Za-z]:$")
+_NON_PORTABLE = re.compile(r"[\\\x00-\x1f\x7f]")
 
 
 class StableId(str):
     """Validated stable object identifier with non-empty hyphen-separated segments."""
 
-    def __new__(cls, value: str) -> "StableId":
+    def __new__(cls, value: str) -> _Self:
         if not isinstance(value, str):
             raise TypeError("stable ID must be a string")
         if not _ID_PATTERN.fullmatch(value):
@@ -30,7 +32,7 @@ class ReferenceId(StableId):
     """A typed reference to another stable assessment object."""
 
 
-def repository_path(value: str) -> "RepositoryPath":
+def repository_path(value: str) -> RepositoryPath:
     """Construct a validated repository-relative POSIX path."""
 
     return RepositoryPath(value)
@@ -39,16 +41,17 @@ def repository_path(value: str) -> "RepositoryPath":
 class RepositoryPath(str):
     """Normalized portable POSIX path below, but never equal to, the repository root."""
 
-    def __new__(cls, value: str) -> "RepositoryPath":
+    def __new__(cls, value: str) -> _Self:
         if not isinstance(value, str):
             raise TypeError("repository path must be a string")
         if not value or value in {".", ".."}:
             raise ValueError("repository path must identify an entry below the root")
-        if "\\" in value or any(ord(character) < 32 or ord(character) == 127 for character in value):
+        if _NON_PORTABLE.search(value):
             raise ValueError(f"repository path is not portable POSIX syntax: {value!r}")
         path = PurePosixPath(value)
         if (
-            path.is_absolute()
+            not path.parts
+            or path.is_absolute()
             or any(part in {"", ".", ".."} for part in path.parts)
             or _WINDOWS_DRIVE_PATTERN.fullmatch(path.parts[0]) is not None
         ):

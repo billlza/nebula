@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
+from tools.universe_os_gap_analysis.claim_guard import guard_evidence
+from tools.universe_os_gap_analysis.evaluator import (
+    ChecklistEvaluator,
+    ChecklistItem,
+    EvidenceLayer,
+)
 from tools.universe_os_gap_analysis.language_evaluator import (
     LANGUAGE_TYPE_SYSTEM_CHECKLIST,
     evaluate_language_type_system,
 )
 from tools.universe_os_gap_analysis.models import (
     EvidenceKind,
+    EvidenceStatus,
     TargetLevel,
     VerificationState,
 )
@@ -18,6 +26,54 @@ from .test_language_evaluator import _bundle, _record
 
 
 class DeclarativeEvaluatorScopeTests(unittest.TestCase):
+    def test_directory_root_descendants_and_gate_only_matches_remain_separate(self) -> None:
+        item = ChecklistItem(
+            key="paths",
+            title="Paths",
+            aspect="language-semantics",
+            specification_paths=("spec/", "spec/body.md"),
+            compatibility_policy_paths=("spec/body.md",),
+            test_gate_refs=("TST-001",),
+            acceptance_evidence=("spec and test",),
+        )
+        checklist = replace(LANGUAGE_TYPE_SYSTEM_CHECKLIST, items=(item,))
+        root = _record(claim_key="root", source_path="spec")
+        body = _record(claim_key="body", source_path="spec/body.md")
+        gate = _record(claim_key="case:TST-001:status", source_path="tests/case")
+        other = _record(claim_key="other", source_path="specs/body.md")
+        records = [root, body, gate, other]
+        for order in (records, records[::-1]):
+            draft = ChecklistEvaluator().evaluate(checklist, _bundle(order))
+            (finding,) = draft.findings
+            self.assertEqual(
+                finding.evidence_by_layer,
+                {
+                    EvidenceLayer.SPECIFICATION: tuple(sorted((root.id, body.id))),
+                    EvidenceLayer.COMPATIBILITY_POLICY: (body.id,),
+                    EvidenceLayer.TEST_GATE: (gate.id,),
+                },
+            )
+            self.assertNotIn(other.id, draft.domain.evidence_ids)
+
+    def test_partial_guard_overrides_only_its_own_record_in_one_evaluation(self) -> None:
+        spec = _record(claim_key="language", source_path="spec/language_core.md")
+        grammar = _record(
+            claim_key="grammar", source_path="spec/grammar.ebnf", status=EvidenceStatus.PLANNED
+        )
+        guarded = guard_evidence(_bundle([spec]))
+        (claim,) = guarded.claims
+        guarded = replace(guarded, claims=(replace(claim, status=EvidenceStatus.UNSUPPORTED),))
+        bundle = _bundle([spec, grammar])
+        evaluator = ChecklistEvaluator()
+        for guard, status in (
+            (guarded, EvidenceStatus.PLANNED),
+            (None, EvidenceStatus.EXPERIMENTAL),
+        ):
+            draft = evaluator.evaluate(LANGUAGE_TYPE_SYSTEM_CHECKLIST, bundle, guard)
+            finding = draft.finding_for("lexical-rules")
+            assert finding is not None
+            self.assertIs(finding.current_status, status)
+
     def test_wrong_scope_or_unvalidated_parser_is_context_only(self) -> None:
         records = [
             _record(

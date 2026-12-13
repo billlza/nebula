@@ -185,17 +185,24 @@ class ChecklistEvaluator:
         if guarded is not None and not isinstance(guarded, GuardedEvidence):
             raise TypeError("guarded must be a GuardedEvidence or None")
 
-        records = bundle.records
+        records = self._candidate_records(checklist, bundle.records)
+        statuses = {str(record.id): record.status for record in records}
+        if guarded is not None:
+            for claim in guarded.claims:
+                if claim.evidence_id in statuses:
+                    statuses[str(claim.evidence_id)] = claim.status
         findings: list[ChecklistItemFinding] = []
         gaps: list[GapEntry] = []
         domain_evidence: set[ReferenceId] = set()
         domain_id = reference(checklist.domain_id)
 
         for item in checklist.items:
-            matched = self._match_item(
-                item, records, str(checklist.domain_id), checklist.target_level
+            matched = self._match_item(item, records, str(domain_id), checklist.target_level)
+            status = max(
+                (statuses[ref] for ref in matched.admitted_ids),
+                key=STATUS_STRENGTH_RANK.__getitem__,
+                default=EvidenceStatus.UNKNOWN,
             )
-            status = self._current_status(matched, records, guarded)
             item_gaps = self.classify_item_gaps(
                 checklist=checklist,
                 item=item,
@@ -245,7 +252,7 @@ class ChecklistEvaluator:
         *,
         checklist: DeclarativeChecklist,
         item: ChecklistItem,
-        matched: "_MatchedLayers",
+        matched: _MatchedLayers,
         current_status: EvidenceStatus,
         domain_id: ReferenceId,
     ) -> tuple[GapEntry, ...]:
@@ -330,16 +337,37 @@ class ChecklistEvaluator:
     # -- helpers ---------------------------------------------------------- #
 
     @staticmethod
+    def _candidate_records(
+        checklist: DeclarativeChecklist, records: tuple[EvidenceRecord, ...]
+    ) -> tuple[EvidenceRecord, ...]:
+        """Filter once by the union of selectors. Admission remains per item."""
+
+        paths: set[str] = set()
+        gates: set[str] = set()
+        for item in checklist.items:
+            paths.update(
+                item.specification_paths, item.implementation_entries, item.compatibility_policy_paths
+            )
+            gates.update(item.test_gate_refs)
+        directories = tuple(entry for entry in paths if entry.endswith("/"))
+        return tuple(
+            record
+            for record in records
+            if record.source_path in paths
+            or any(_path_matches(record.source_path, entry) for entry in directories)
+            or any(gate in record.claim_key for gate in gates)
+        )
+
+    @staticmethod
     def _match_item(
         item: ChecklistItem,
         records: tuple[EvidenceRecord, ...],
         capability_id: str,
         target_level: TargetLevel,
-    ) -> "_MatchedLayers":
+    ) -> _MatchedLayers:
         matched = _MatchedLayers()
         for record in records:
             source_path = str(record.source_path)
-            ref = reference(record.id)
             specification_match = any(
                 _path_matches(source_path, entry)
                 for entry in item.specification_paths
@@ -355,15 +383,9 @@ class ChecklistEvaluator:
             gate_match = any(
                 gate_ref in record.claim_key for gate_ref in item.test_gate_refs
             )
-            if not any(
-                (
-                    specification_match,
-                    implementation_match,
-                    compatibility_match,
-                    gate_match,
-                )
-            ):
+            if not (specification_match or implementation_match or compatibility_match or gate_match):
                 continue
+            ref = reference(record.id)
             if not record_may_describe_capability(
                 record, capability_id, target_level
             ):
@@ -381,28 +403,6 @@ class ChecklistEvaluator:
             if gate_match:
                 matched.add(EvidenceLayer.TEST_GATE, ref)
         return matched
-
-    @staticmethod
-    def _current_status(
-        matched: "_MatchedLayers",
-        records: tuple[EvidenceRecord, ...],
-        guarded: GuardedEvidence | None,
-    ) -> EvidenceStatus:
-        record_by_id = {str(record.id): record for record in records}
-        statuses: list[EvidenceStatus] = []
-        for ref in matched.admitted_ids:
-            key = str(ref)
-            if guarded is not None:
-                claim = guarded.claim_for(key)
-                if claim is not None:
-                    statuses.append(claim.status)
-                    continue
-            record = record_by_id.get(key)
-            if record is not None:
-                statuses.append(record.status)
-        if not statuses:
-            return EvidenceStatus.UNKNOWN
-        return max(statuses, key=lambda status: STATUS_STRENGTH_RANK[status])
 
     @staticmethod
     def _language_observed_fact(
