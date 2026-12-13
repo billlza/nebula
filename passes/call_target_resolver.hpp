@@ -2,6 +2,7 @@
 
 #include "nir/ir.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -39,6 +40,9 @@ struct FunctionCallTargetResolution {
 
 struct CallTargetResolution {
   std::unordered_map<std::string, FunctionCallTargetResolution> by_function;
+  // These describe the input before later passes can remove statements.
+  std::size_t function_count = 0;
+  std::size_t cfg_node_count = 0;
 
   ResolvedTargetState resolve(const std::string& function_name,
                               const nebula::nir::Expr::Call* call) const {

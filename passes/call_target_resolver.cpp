@@ -105,9 +105,9 @@ static void transfer_stmt(const Stmt& stmt, Env& env,
 }
 
 static FunctionCallTargetResolution resolve_function(
-    const Function& fn, const std::unordered_set<std::string>& known_functions) {
+    const nir::Cfg& cfg, const std::unordered_set<std::string>& known_functions) {
   FunctionCallTargetResolution out;
-  detail::solve_forward(nir::build_cfg(fn), Env{}, [&](const Stmt& stmt, Env& env) {
+  detail::solve_forward(cfg, Env{}, [&](const Stmt& stmt, Env& env) {
     transfer_stmt(stmt, env, known_functions, out);
   }, join_env);
   return out;
@@ -126,17 +126,21 @@ CallTargetResolution run_call_target_resolver(const nebula::nir::Program& p) {
   known_functions.insert("argv");
   known_functions.insert("args_count");
   known_functions.insert("args_get");
-  for (const auto& item : p.items) {
-    if (!std::holds_alternative<nebula::nir::Function>(item.node)) continue;
-    const auto& fn = std::get<nebula::nir::Function>(item.node);
-    known_functions.insert(nebula::nir::function_identity(fn));
-  }
-
   CallTargetResolution out;
   for (const auto& item : p.items) {
-    if (!std::holds_alternative<nebula::nir::Function>(item.node)) continue;
-    const auto& fn = std::get<nebula::nir::Function>(item.node);
-    out.by_function.insert({nebula::nir::function_identity(fn), resolve_function(fn, known_functions)});
+    if (const auto* fn = std::get_if<Function>(&item.node)) {
+      ++out.function_count;
+      known_functions.insert(nir::function_identity(*fn));
+    }
+  }
+
+  out.by_function.reserve(out.function_count);
+  for (const auto& item : p.items) {
+    const auto* fn = std::get_if<Function>(&item.node);
+    if (!fn) continue;
+    const auto cfg = nir::build_cfg(*fn);
+    out.cfg_node_count += cfg.nodes.size();
+    out.by_function.emplace(nir::function_identity(*fn), resolve_function(cfg, known_functions));
   }
   return out;
 }

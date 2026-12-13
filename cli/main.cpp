@@ -43,7 +43,6 @@
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
 #include "frontend/typecheck.hpp"
-#include "nir/cfg.hpp"
 #include "nir/cfg_ir.hpp"
 #include "nir/lower.hpp"
 #include "passes/escape_analysis.hpp"
@@ -3454,16 +3453,9 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
     auto nir_prog = nebula::nir::lower_to_nir(*result.typed_programs);
     result.async_explain = std::make_shared<nebula::passes::AsyncExplainResult>(
       nebula::passes::run_async_explain(nir_prog));
-    for (const auto &it : nir_prog.items) {
-      if (!std::holds_alternative<nebula::nir::Function>(it.node))
-        continue;
-      const auto &fn = std::get<nebula::nir::Function>(it.node);
-      auto cfg = nebula::nir::build_cfg(fn);
-      result.fn_count += 1;
-      result.cfg_nodes += cfg.nodes.size();
-    }
-
     auto call_resolution = nebula::passes::run_call_target_resolver(nir_prog);
+    result.fn_count = call_resolution.function_count;
+    result.cfg_nodes = call_resolution.cfg_node_count;
     nebula::passes::EscapeAnalysisOptions eopt;
     eopt.profile = to_escape_profile(opt.profile);
     auto escape = nebula::passes::run_escape_analysis(nir_prog, call_resolution, eopt);

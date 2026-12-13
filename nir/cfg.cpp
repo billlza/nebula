@@ -31,26 +31,24 @@ struct Builder {
 
   // Build returns fallthrough predecessor nodes after the statement/block.
   std::vector<NodeId> build_block(const Block& b, std::vector<NodeId> preds,
-                                  std::vector<std::string> regions,
-                                  std::vector<std::string> ann) {
+                                  const std::vector<std::string>& regions,
+                                  const std::vector<std::string>& ann) {
     for (const auto& s : b.stmts) {
       preds = build_stmt(s, std::move(preds), regions, ann);
     }
     return preds;
   }
 
-  std::vector<std::string> extend_ann(const std::vector<std::string>& base,
-                                      const std::vector<std::string>& add) {
-    std::vector<std::string> out = base;
-    out.insert(out.end(), add.begin(), add.end());
-    return out;
-  }
-
   std::vector<NodeId> build_stmt(const Stmt& s, std::vector<NodeId> preds,
-                                 std::vector<std::string> regions,
-                                 std::vector<std::string> ann) {
-    // Statement annotations scope over the statement's subtree (including loop/region bodies).
-    const std::vector<std::string> ann_here = extend_ann(ann, s.annotations);
+                                 const std::vector<std::string>& regions,
+                                 const std::vector<std::string>& ann) {
+    // Keep inherited context borrowed until a statement adds its own annotations.
+    std::vector<std::string> extended;
+    if (!s.annotations.empty()) {
+      extended = ann;
+      extended.insert(extended.end(), s.annotations.begin(), s.annotations.end());
+    }
+    const auto& ann_here = s.annotations.empty() ? ann : extended;
 
     // Helper: create a node for this statement and connect preds to it.
     auto mk_stmt_node = [&](const Stmt* sptr) -> NodeId {
@@ -67,8 +65,9 @@ struct Builder {
                         std::is_same_v<N, Stmt::ExprStmt> ||
                         std::is_same_v<N, Stmt::AssignVar> ||
                         std::is_same_v<N, Stmt::AssignField>) {
-            NodeId id = mk_stmt_node(&s);
-            return {id};
+            const auto id = mk_stmt_node(&s);
+            preds.assign(1, id);
+            return std::move(preds);
           } else if constexpr (std::is_same_v<N, Stmt::Return>) {
             NodeId id = mk_stmt_node(&s);
             add_edge(id, cfg.exit);
@@ -78,7 +77,7 @@ struct Builder {
             std::vector<std::string> regions_in = regions;
             regions_in.push_back(n.name);
             // Region itself doesn't create a CFG node; body is the control-flow.
-            return build_block(n.body, std::move(preds), std::move(regions_in), ann_here);
+            return build_block(n.body, std::move(preds), regions_in, ann_here);
           } else if constexpr (std::is_same_v<N, Stmt::Unsafe>) {
             // Unsafe introduces no control-flow change; preserve subtree traversal.
             return build_block(n.body, std::move(preds), regions, ann_here);
@@ -144,7 +143,7 @@ struct Builder {
 
 Cfg build_cfg(const Function& f) {
   Builder b;
-  b.cfg.nodes.reserve(64);
+  b.cfg.nodes.reserve(2 + (f.body ? f.body->stmts.size() : 0));
 
   b.cfg.entry = b.new_node(NodeKind::Entry, nullptr, {}, {});
   b.cfg.exit = b.new_node(NodeKind::Exit, nullptr, {}, {});

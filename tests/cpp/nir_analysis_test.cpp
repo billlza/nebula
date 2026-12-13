@@ -1,4 +1,5 @@
 #include "frontend/external_contract.hpp"
+#include "nir/cfg.hpp"
 #include "passes/call_target_resolver.hpp"
 #include "passes/dead_code_elim.hpp"
 #include "passes/escape_analysis.hpp"
@@ -49,6 +50,60 @@ const Expr::Call *add_call(Block &block, VarId id) {
   const auto *site = &std::get<Expr::Call>(value->node);
   append(block, Stmt::ExprStmt{std::move(value)});
   return site;
+}
+
+void check_linear_flow_and_counts() {
+  Program p;
+  p.items.emplace_back().node = StructDef{};
+  function(p, "target");
+  auto &external = function(p, "external");
+  external.is_extern = true;
+  external.body.reset();
+  auto &fn = function(p, "linear");
+  fn.annotations = {"owner"};
+  fn.params.push_back(Param{{}, 1, false, "live", Ty::Int()});
+  fn.params.push_back(Param{{}, 2, false, "unused", Ty::Int()});
+  fn.ret = Ty::Int();
+
+  Block nested;
+  append(nested, Stmt::Let{3, "callback", Ty::Callable({}, Ty::Void()),
+                           expr(Expr::VarRef{0, "target", std::nullopt})});
+  const auto *reachable = add_call(nested, 3);
+  nested.stmts.back().annotations = {"site"};
+  Block region;
+  append(region, Stmt::Unsafe{std::move(nested)});
+  region.stmts.back().annotations = {"inner"};
+  append(*fn.body, Stmt::Region{"workspace", std::move(region)});
+  fn.body->stmts.back().annotations = {"outer"};
+  append(*fn.body, Stmt::Return{var(1)});
+  const auto *unreachable = add_call(*fn.body, 3);
+  append(*fn.body, Stmt::Return{var(2)});
+
+  const auto graph = build_cfg(fn);
+  require(graph.nodes.size() == 7, "entry, exit and all statements count, including dead tails");
+  require(graph.nodes[3].region_stack == std::vector<std::string>{"workspace"} &&
+            graph.nodes[3].annotation_stack ==
+              std::vector<std::string>{"owner", "outer", "inner", "site"},
+          "nested context changed during graph construction");
+  require(graph.nodes[4].region_stack.empty() &&
+            graph.nodes[4].annotation_stack == std::vector<std::string>{"owner"} &&
+            graph.nodes[4].succ == std::vector<NodeId>{graph.exit},
+          "context leaked or return fell through to an unreachable call");
+
+  const auto targets = run_call_target_resolver(p);
+  require(targets.function_count == 3 && targets.cfg_node_count == 11,
+          "graph statistics must include empty and external functions but exclude data types");
+  const auto &sites = targets.by_function.at("linear").by_call;
+  require(sites.size() == 1 && sites.at(reachable).callee == "target" &&
+            !sites.contains(unreachable),
+          "straight-line resolution did not stop at the first return");
+  for (auto profile : {EscapeAnalysisProfile::Fast, EscapeAnalysisProfile::Deep}) {
+    const auto escapes = run_escape_analysis(p, targets, {profile});
+    const auto &summary = escapes.by_function.at("linear");
+    require(summary.return_depends_on_param == std::vector<bool>{true, false} &&
+              summary.param_may_escape == std::vector<bool>{true, false},
+            "unreachable return affected the parameter summary");
+  }
 }
 
 void check_call_targets() {
@@ -299,6 +354,7 @@ void check_cascading_dead_bindings() {
 } // namespace
 
 int main() {
+  check_linear_flow_and_counts();
   check_call_targets();
   check_escape_dependencies();
   check_nested_call_targets();

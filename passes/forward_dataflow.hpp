@@ -52,11 +52,31 @@ public:
   }
 };
 
+// Follow edges rather than storage order: a return can leave unreachable statements
+// in the graph. Check the entire reachable path before performing any transfers.
+inline bool has_linear_path(const nir::Cfg &cfg) {
+  for (auto id = cfg.entry; id != cfg.exit;) {
+    const auto &next = cfg.nodes[id].succ;
+    if (next.size() != 1 || (next.front() <= id && next.front() != cfg.exit))
+      return false;
+    id = next.front();
+  }
+  return true;
+}
+
 // Only a branch or a join needs a snapshot. Along a straight-line segment
 // the next statement has exactly one incoming edge and can reuse the state.
 // The CFG entry has no predecessors, so every reachable cycle crosses a join.
 template <typename Env, typename Transfer, typename Join>
 void solve_forward(const nir::Cfg &cfg, Env entry, Transfer transfer, Join join) {
+  if (has_linear_path(cfg)) {
+    for (auto id = cfg.entry; id != cfg.exit; id = cfg.nodes[id].succ.front()) {
+      if (const auto *stmt = cfg.nodes[id].stmt)
+        transfer(*stmt, entry);
+    }
+    return;
+  }
+
   std::vector<std::size_t> predecessors(cfg.nodes.size());
   for (const auto &node : cfg.nodes) {
     for (auto id : node.succ)
