@@ -1,0 +1,72 @@
+struct Router {
+  select: Fn(Int) -> Fn(Int) -> Int
+}
+
+enum Action {
+  Skip(Void)
+  Direct(Fn(Int) -> Int)
+  Select(Fn(Int) -> Fn(Int) -> Int)
+  Forward(Fn(Fn(Int) -> Int, Int) -> Int)
+}
+
+enum Event<T> {
+  Missing(Void)
+  Payload(T)
+  Label(String)
+}
+
+fn inc(x: Int) -> Int {
+  return x + 1
+}
+
+fn double_value(x: Int) -> Int {
+  return x * 2
+}
+
+fn choose(x: Int) -> Fn(Int) -> Int {
+  if x < 10 { return inc }
+  return double_value
+}
+
+fn apply(cb: Fn(Int) -> Int, x: Int) -> Int {
+  return cb(x)
+}
+
+fn dispatch(action: Action, x: Int) -> Int {
+  match action {
+    Skip => { return x }
+    Direct(cb) => { return cb(x) }
+    Select(f) => {
+      let cb = f(x)
+      return cb(x)
+    }
+    Forward(f) => { return f(inc, x) }
+  }
+}
+
+fn describe(event: Event<String>) -> String {
+  match event {
+    Missing => { return "" }
+    Payload(value) => { return value }
+    Label(value) => { return value }
+  }
+}
+
+fn main() -> Int {
+  let router = Router(choose)
+  let action = Select(router.select)
+  expect_eq(dispatch(Skip, 7), 7)
+  expect_eq(dispatch(Direct(inc), 4), 5)
+  expect_eq(dispatch(action, 8), 9)
+  expect_eq(dispatch(action, 21), 42)
+  expect_eq(dispatch(Forward(apply), 41), 42)
+
+  let text = "keep the original payload after constructing both variants"
+  let data = Payload(text)
+  if describe(data) != text { return 1 }
+  if describe(Label(text)) != text { return 2 }
+  if describe(data) != "keep the original payload after constructing both variants" { return 3 }
+  if describe(Missing) != "" { return 4 }
+  print("enum-callbacks-ok")
+  return 0
+}

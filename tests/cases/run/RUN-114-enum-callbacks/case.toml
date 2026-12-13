@@ -1,0 +1,6 @@
+id = "RUN-114-enum-callbacks"
+suite = "run"
+command = "run"
+source = "fixtures/enum_callbacks.nb"
+expect_rc = 0
+expect_stdout_contains = ["enum-callbacks-ok"]

@@ -114,6 +114,7 @@ static std::string emitted_cpp_type_name_for(const nebula::frontend::QualifiedNa
 }
 
 static std::string cpp_type(const Ty& t);
+static std::string cpp_decl(const Ty& t, const std::string& name, bool is_ref = false);
 
 // Defined later; recursive enum variant payloads are stored boxed (shared_ptr).
 using BoxedPayloads = std::unordered_set<std::string>;
@@ -197,20 +198,6 @@ static std::string task_cpp_type(const Ty& inner) {
 }
 
 static std::string cpp_type(const Ty& t) {
-  auto callable_sig = [&](const Ty& cty, const std::string& decorated_name) -> std::string {
-    std::ostringstream os;
-    const std::string ret =
-        cty.callable_ret ? cpp_type(*cty.callable_ret) : std::string("void");
-    os << ret << " (" << decorated_name << ")(";
-    for (std::size_t i = 0; i < cty.callable_params.size(); ++i) {
-      if (i) os << ", ";
-      os << cpp_type(cty.callable_params[i]);
-      if (i < cty.callable_params_ref.size() && cty.callable_params_ref[i]) os << "&";
-    }
-    os << ")";
-    return os.str();
-  };
-
   switch (t.kind) {
   case Ty::Kind::Int: return "std::int64_t";
   case Ty::Kind::Float: return "double";
@@ -338,30 +325,33 @@ static std::string cpp_type(const Ty& t) {
     }
     return emitted_cpp_type_name_for(t.qualified_name, t.name);
   case Ty::Kind::TypeParam: return t.name;
-  case Ty::Kind::Callable: return callable_sig(t, "*");
+  case Ty::Kind::Callable: return cpp_decl(t, "");
   case Ty::Kind::Unknown: return "auto";
   }
   return "auto";
 }
 
-static std::string cpp_decl(const Ty& t, const std::string& name, bool is_ref = false) {
+static std::string cpp_decl(const Ty& t, const std::string& name, bool is_ref) {
   if (t.kind != Ty::Kind::Callable) {
-    if (is_ref) return cpp_type(t) + "& " + name;
-    return cpp_type(t) + " " + name;
+    std::string type = cpp_type(t);
+    if (is_ref) type += '&';
+    if (!name.empty()) type.append(" ").append(name);
+    return type;
   }
 
+  // A function pointer wraps its name. If it returns another callback, the
+  // whole declarator must occupy the name slot of the returned pointer.
   std::ostringstream os;
-  const std::string ret = t.callable_ret ? cpp_type(*t.callable_ret) : std::string("void");
-  os << ret << " (*";
+  os << "(*";
   if (is_ref) os << "&";
   os << name << ")(";
   for (std::size_t i = 0; i < t.callable_params.size(); ++i) {
     if (i) os << ", ";
-    os << cpp_type(t.callable_params[i]);
-    if (i < t.callable_params_ref.size() && t.callable_params_ref[i]) os << "&";
+    const bool by_ref = i < t.callable_params_ref.size() && t.callable_params_ref[i];
+    os << cpp_decl(t.callable_params[i], "", by_ref);
   }
   os << ")";
-  return os.str();
+  return t.callable_ret ? cpp_decl(*t.callable_ret, os.str()) : "void " + os.str();
 }
 
 static bool is_string_or_aggregate(const Ty& t) {
@@ -1575,23 +1565,17 @@ static void emit_enum_def(Cpp& out, const EnumDef& e, const BoxedPayloads& boxed
   out.line("struct " + cpp_name + " {");
   out.indent++;
   for (const auto& variant : e.variants) {
-    const std::string payload_cpp =
-        (variant.payload.kind == Ty::Kind::Void) ? "std::monostate" : cpp_type(variant.payload);
     out.line("struct " + variant.name + " {");
     out.indent++;
+    // Construction sites already use braces. Initialize the member directly
+    // instead of copying an owned payload through a by-value constructor.
     if (variant.payload.kind != Ty::Kind::Void) {
       if (is_boxed_variant_payload(boxed, enum_id, variant.name)) {
-        // Recursive payload: store boxed so the enum is a finite, complete type.
-        // The constructor takes the box directly; construction sites wrap the
-        // value with std::make_shared where the payload type is complete.
-        out.line("std::shared_ptr<" + payload_cpp + "> value;");
-        out.line(variant.name + "(std::shared_ptr<" + payload_cpp + "> value_) : value(std::move(value_)) {}");
+        // The box is constructed where the recursive payload is complete.
+        out.line("std::shared_ptr<" + cpp_type(variant.payload) + "> value;");
       } else {
-        out.line(payload_cpp + " value;");
-        out.line(variant.name + "(" + payload_cpp + " value_) : value(value_) {}");
+        out.line(cpp_decl(variant.payload, "value") + ";");
       }
-    } else {
-      out.line(variant.name + "() = default;");
     }
     out.indent--;
     out.line("};");
@@ -1604,8 +1588,9 @@ static void emit_enum_def(Cpp& out, const EnumDef& e, const BoxedPayloads& boxed
   }
   storage << "> data;";
   out.line(storage.str());
-  for (const auto& variant : e.variants) {
-    out.line(cpp_name + "(" + variant.name + " value) : data(std::move(value)) {}");
+  for (std::size_t i = 0; i < e.variants.size(); ++i) {
+    out.line(cpp_name + "(" + e.variants[i].name + " value) : data(std::in_place_index<" +
+             std::to_string(i) + ">, std::move(value)) {}");
   }
   out.indent--;
   out.line("};");
