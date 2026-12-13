@@ -252,6 +252,15 @@ add_test(
   COMMAND nebula-verified-executable-lease-tests
 )
 
+if(APPLE)
+  add_executable(nebula-darwin-process-group-tests tests/cpp/darwin_process_group_test.cpp)
+  target_include_directories(nebula-darwin-process-group-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
+  target_link_libraries(nebula-darwin-process-group-tests PRIVATE Threads::Threads)
+  nebula_enable_project_warnings(nebula-darwin-process-group-tests)
+  add_test(NAME nebula-darwin-process-group-tests COMMAND nebula-darwin-process-group-tests)
+  set_tests_properties(nebula-darwin-process-group-tests PROPERTIES TIMEOUT 20)
+endif()
+
 if(UNIX)
   add_executable(nebula-compiler-process-containment-tests
     tests/cpp/compiler_process_containment_test.cpp

@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
-#include <sys/sysctl.h>
+#include "darwin_process_group.hpp"
 #endif
 
 namespace fs = std::filesystem;
@@ -91,69 +91,6 @@ CompilerLeaderObservation observe_process_group_leader(pid_t pid) {
                                           std::to_string(pid) + ": " + std::strerror(wait_error)};
   }
 }
-
-#if defined(__APPLE__)
-bool darwin_process_group_has_only_zombies(pid_t process_group, pid_t expected_leader,
-                                           std::string &detail) {
-  constexpr std::size_t kMaxProcessGroupMembers = 4096U;
-  constexpr std::size_t kMaxSnapshotAttempts = 3U;
-  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PGRP, static_cast<int>(process_group)};
-  for (std::size_t attempt = 0; attempt < kMaxSnapshotAttempts; ++attempt) {
-    std::size_t requested_bytes = 0U;
-    if (::sysctl(mib, 4U, nullptr, &requested_bytes, nullptr, 0U) != 0) {
-      detail = "Darwin process-group audit size query failed: " + std::string(std::strerror(errno));
-      return false;
-    }
-    if (requested_bytes == 0U) {
-      detail = "Darwin process-group audit returned an empty snapshot";
-      return false;
-    }
-    constexpr std::size_t kMaxSnapshotBytes = kMaxProcessGroupMembers * sizeof(kinfo_proc);
-    if (requested_bytes > kMaxSnapshotBytes) {
-      detail = "Darwin process-group audit exceeded its 4096-member bound";
-      return false;
-    }
-    const std::size_t requested_records =
-      requested_bytes / sizeof(kinfo_proc) + (requested_bytes % sizeof(kinfo_proc) == 0U ? 0U : 1U);
-    const std::size_t capacity = std::min(kMaxProcessGroupMembers, requested_records + 16U);
-    std::vector<kinfo_proc> processes(capacity);
-    std::size_t snapshot_bytes = processes.size() * sizeof(kinfo_proc);
-    if (::sysctl(mib, 4U, processes.data(), &snapshot_bytes, nullptr, 0U) != 0) {
-      const int snapshot_error = errno;
-      if (snapshot_error == ENOMEM && attempt + 1U < kMaxSnapshotAttempts)
-        continue;
-      detail = "Darwin process-group audit failed: " + std::string(std::strerror(snapshot_error));
-      return false;
-    }
-    if (snapshot_bytes == 0U || snapshot_bytes > processes.size() * sizeof(kinfo_proc) ||
-        snapshot_bytes % sizeof(kinfo_proc) != 0U) {
-      detail = "Darwin process-group audit returned a malformed snapshot";
-      return false;
-    }
-    bool found_leader = false;
-    for (std::size_t index = 0U; index < snapshot_bytes / sizeof(kinfo_proc); ++index) {
-      const kinfo_proc &process = processes[index];
-      if (process.kp_eproc.e_pgid != process_group) {
-        detail = "Darwin process-group audit returned a mismatched process group";
-        return false;
-      }
-      if (process.kp_proc.p_pid == expected_leader)
-        found_leader = true;
-      if (process.kp_proc.p_stat != SZOMB) {
-        detail = "Darwin process group still contains a live process";
-        return false;
-      }
-    }
-    if (!found_leader) {
-      detail = "Darwin process-group audit did not retain the expected zombie leader";
-      return false;
-    }
-    return true;
-  }
-  detail = "Darwin process-group audit could not obtain a stable bounded snapshot";
-  return false;
-}
-#endif
 
 #if defined(__linux__)
 bool linux_process_group_has_only_zombies(pid_t process_group, pid_t expected_leader,
@@ -244,7 +181,8 @@ bool linux_process_group_has_only_zombies(pid_t process_group, pid_t expected_le
 bool process_group_has_only_zombies(pid_t process_group, pid_t expected_leader,
                                     std::string &detail) {
 #if defined(__APPLE__)
-  return darwin_process_group_has_only_zombies(process_group, expected_leader, detail);
+  return nebula::cli::darwin::observe_group(process_group, expected_leader, detail) ==
+         nebula::cli::darwin::GroupState::OnlyZombies;
 #elif defined(__linux__)
   return linux_process_group_has_only_zombies(process_group, expected_leader, detail);
 #else
@@ -295,7 +233,9 @@ bool signal_owned_process_group(pid_t pid, int signal_number, bool leader_exited
 #if defined(__APPLE__)
   if (signal_error == EPERM && leader_exited) {
     std::string audit_detail;
-    if (darwin_process_group_has_only_zombies(pid, pid, audit_detail))
+    if (nebula::cli::darwin::confirm_exited_group(
+          pid, std::chrono::steady_clock::now() + kFinalOperationTimeout, kObservationInterval,
+          audit_detail))
       return true;
     detail = "permission denied while signaling process group " + std::to_string(pid) + "; " +
              audit_detail;
@@ -401,7 +341,22 @@ void emergency_process_group_cleanup(pid_t pid) noexcept {
   if (::kill(-pid, SIGKILL) != 0) {
     const int group_error = errno;
     group_cleanup_failed = group_error != ESRCH;
-    if (::kill(pid, SIGKILL) != 0 && errno != ESRCH) {
+#if defined(__APPLE__)
+    if (group_error == EPERM && info.si_pid == pid &&
+        (info.si_code == CLD_EXITED || info.si_code == CLD_KILLED || info.si_code == CLD_DUMPED)) {
+      try {
+        std::string detail;
+        group_cleanup_failed = !nebula::cli::darwin::confirm_exited_group(
+            pid, std::chrono::steady_clock::now() + kFinalOperationTimeout, kObservationInterval,
+            detail);
+      } catch (...) {
+        nebula::cli::fatal_cleanup(
+          "[cmd] fatal: could not audit exited group during exception cleanup\n");
+      }
+    }
+#endif
+    if ((group_cleanup_failed || group_error == ESRCH) && ::kill(pid, SIGKILL) != 0 &&
+        errno != ESRCH) {
       constexpr char message[] =
         "[cmd] fatal: could not terminate process during exception cleanup\n";
       nebula::cli::fatal_cleanup(message);

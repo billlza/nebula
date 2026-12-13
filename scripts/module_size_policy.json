@@ -58,7 +58,7 @@
     },
     {
       "path": "cli/compiler_process.cpp",
-      "maximum_logical_lines": 536
+      "maximum_logical_lines": 492
     },
     {
       "path": "cli/elf_object.cpp",
