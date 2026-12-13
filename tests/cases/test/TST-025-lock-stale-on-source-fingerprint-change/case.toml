@@ -26,3 +26,4 @@ expect_rc = 1
 kind = "shell"
 run = "grep -F '\"code\":\"NBL-CLI-LOCK-STALE\"' work/stale-lock.json"
 expect_rc = 0
+expect_stdout_contains = ["source fingerprint changed for package package-dep"]

@@ -113,6 +113,17 @@ std::optional<std::string> hash_project_text(const std::filesystem::path &path,
   return hash.encode();
 }
 
+std::optional<std::string>
+fingerprint_mismatch(const ::LockedPackage &pkg, std::string_view source, std::string_view integrity) {
+  // The integrity fingerprint incorporates the source fingerprint. Report the
+  // source first when both changed so callers can identify the original input.
+  if (pkg.source_fingerprint != source)
+    return "source fingerprint changed for package " + pkg.name;
+  if (pkg.integrity_fingerprint != integrity)
+    return "integrity fingerprint changed for package " + pkg.name;
+  return std::nullopt;
+}
+
 std::optional<LocalFingerprints>
 local_package_fingerprints(const ::LockedPackage &pkg, const ::PackageManifest &manifest,
                            std::string &detail) {

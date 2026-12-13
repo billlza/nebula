@@ -26,6 +26,9 @@ struct LocalFingerprints {
   std::string integrity;
 };
 
+[[nodiscard]] std::optional<std::string>
+fingerprint_mismatch(const ::LockedPackage &pkg, std::string_view source, std::string_view integrity);
+
 // The caller has checked or just computed pkg.manifest_hash. Registry
 // packages have a separate, bounded snapshot protocol.
 [[nodiscard]] std::optional<LocalFingerprints>

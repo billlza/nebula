@@ -3,7 +3,7 @@
 #include "local_registry_types.hpp"
 #include "project_path_identity_internal.hpp"
 
-#include <algorithm>
+#include <map>
 #include <set>
 #include <system_error>
 #include <utility>
@@ -98,8 +98,9 @@ std::vector<std::filesystem::path> collect_package_source_files(const ::LockedPa
                                                                 const ::PackageManifest &manifest,
                                                                 std::string *strict_error,
                                                                 bool *strict_limit_exceeded) {
-  std::vector<std::filesystem::path> files;
-  std::set<std::string> seen;
+  // The lock format orders normalized paths by their generic spelling.
+  // Use the same key for deduplication and ordering, computing it only once.
+  std::map<std::string, fs::path> ordered;
   std::set<std::string> strictly_inspected;
   const LocalRegistryTreeLimits publish_limits;
   std::uintmax_t strict_total_bytes = 0U;
@@ -220,17 +221,14 @@ std::vector<std::filesystem::path> collect_package_source_files(const ::LockedPa
     if (!inspect_publish_bounds(candidate, status)) {
       return;
     }
-    const std::filesystem::path normalized =
+    std::filesystem::path normalized =
       std::filesystem::absolute(candidate, error).lexically_normal();
     if (error) {
       record_error("failed to normalize package build input " + candidate.string() + ": " +
                    error.message());
       return;
     }
-    if (!seen.insert(normalized.string()).second) {
-      return;
-    }
-    files.push_back(normalized);
+    ordered.try_emplace(normalized.generic_string(), std::move(normalized));
   };
   auto add_directory = [&](const std::filesystem::path &directory,
                            bool include_all_regular_files = false) {
@@ -325,10 +323,9 @@ std::vector<std::filesystem::path> collect_package_source_files(const ::LockedPa
     add_file(package.root / header.template_path);
   }
 
-  std::sort(files.begin(), files.end(),
-            [](const std::filesystem::path &left, const std::filesystem::path &right) {
-              return left.generic_string() < right.generic_string();
-            });
+  std::vector<fs::path> files;
+  files.reserve(ordered.size());
+  for (auto& entry : ordered) files.push_back(std::move(entry.second));
   return files;
 }
 

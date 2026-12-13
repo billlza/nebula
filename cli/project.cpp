@@ -33,6 +33,7 @@ using nebula::cli::project_detail::acquire_locked_registry_read_leases;
 using nebula::cli::project_detail::acquire_registry_read_lease;
 using nebula::cli::project_detail::collect_package_source_files;
 using nebula::cli::project_detail::ensure_git_checkout;
+using nebula::cli::project_detail::fingerprint_mismatch;
 using nebula::cli::project_detail::git_head_revision;
 using nebula::cli::project_detail::hash_project_text;
 using nebula::cli::project_detail::local_package_fingerprints;
@@ -449,9 +450,11 @@ bounded_registry_package_fingerprint(const LockedPackage& pkg,
     result.detail = first.error.operation + ": " + first.error.detail;
     return result;
   }
-  std::unordered_map<std::string, nebula::cli::FileDigest> expected_files;
+  // The first snapshot stays intact through both fingerprint passes.
+  std::unordered_map<std::string, const nebula::cli::FileDigest*> expected_files;
+  expected_files.reserve(first.value->regular_files.size());
   for (const nebula::cli::DirectoryTreeFileSnapshot& file : first.value->regular_files) {
-    expected_files.emplace(file.relative_path.generic_string(), file.content);
+    expected_files.emplace(file.relative_path.generic_string(), &file.content);
   }
 
   std::string collection_error;
@@ -463,17 +466,17 @@ bounded_registry_package_fingerprint(const LockedPackage& pkg,
   }
   std::ostringstream source_identity;
   for (const fs::path& file : source_files) {
-    const fs::path relative = file.lexically_relative(pkg.root);
-    const auto expected = expected_files.find(relative.generic_string());
+    const std::string relative = file.lexically_relative(pkg.root).generic_string();
+    const auto expected = expected_files.find(relative);
     if (relative.empty() || expected == expected_files.end()) {
       result.detail = "registry source file is absent from its bounded tree snapshot: " +
                       file.string();
       return result;
     }
-    const auto legacy_hash = stable_text_file_hash(file, expected->second, limits, result.detail);
+    const auto legacy_hash = stable_text_file_hash(file, *expected->second, limits, result.detail);
     if (!legacy_hash.has_value())
       return result;
-    source_identity << "path=" << relative.generic_string() << "\n";
+    source_identity << "path=" << relative << "\n";
     source_identity << "hash=" << *legacy_hash << "\n";
   }
   result.source_fingerprint = stable_hash_string(source_identity.str());
@@ -826,47 +829,42 @@ std::optional<fs::path> default_workspace_member_manifest(const fs::path& worksp
   return std::nullopt;
 }
 
-bool lockfile_is_stale(std::string& read_error,
-                       const ProjectLock& lock,
-                       const fs::path& root_manifest_path,
-                       BoundedRegistryPackageFingerprintMap* observed_registry = nullptr) {
-  if (lock.schema_version != ProjectLock::kSchemaVersion) return true;
-  if (lock.toolchain_schema_version != ProjectLock::kToolchainSchemaVersion) return true;
-  if (lock.cache_schema_version != ProjectLock::kCacheSchemaVersion) return true;
+std::optional<std::string> lockfile_mismatch(std::string& read_error, const ProjectLock& lock,
+                                             const fs::path& root_manifest_path,
+                                             BoundedRegistryPackageFingerprintMap& observed_registry) {
+  if (lock.schema_version != ProjectLock::kSchemaVersion) return "lockfile schema changed";
+  if (lock.toolchain_schema_version != ProjectLock::kToolchainSchemaVersion) return "toolchain schema changed";
+  if (lock.cache_schema_version != ProjectLock::kCacheSchemaVersion) return "cache schema changed";
 
   if (!root_manifest_path.empty()) {
     std::vector<Diagnostic> diags;
     PackageManifest manifest;
-    if (!read_package_manifest(root_manifest_path, manifest, diags, DiagnosticStage::Build)) return true;
-    if (lock.root_manifest_hash != manifest_fingerprint(manifest)) return true;
+    if (!read_package_manifest(root_manifest_path, manifest, diags, DiagnosticStage::Build))
+      return "root manifest could not be verified";
+    if (lock.root_manifest_hash != manifest_fingerprint(manifest)) return "root manifest changed";
   }
 
   for (const auto& pkg : lock.packages) {
-    if (pkg.manifest_path.empty()) return true;
-
+    if (pkg.manifest_path.empty()) return "missing manifest path for package " + pkg.name;
     std::vector<Diagnostic> diags;
     PackageManifest manifest;
-    if (!read_package_manifest(pkg.manifest_path, manifest, diags, DiagnosticStage::Build)) return true;
-    if (pkg.manifest_hash != manifest_fingerprint(manifest)) return true;
+    if (!read_package_manifest(pkg.manifest_path, manifest, diags, DiagnosticStage::Build))
+      return "manifest could not be verified for package " + pkg.name;
+    if (pkg.manifest_hash != manifest_fingerprint(manifest)) return "manifest changed for package " + pkg.name;
     if (pkg.source_kind == "registry") {
-      const BoundedRegistryPackageFingerprint bounded =
-          bounded_registry_package_fingerprint(pkg, manifest);
-      if (!bounded.ok() || pkg.source_fingerprint != bounded.source_fingerprint ||
-          pkg.integrity_fingerprint != bounded.integrity_fingerprint) {
-        return true;
-      }
-      if (observed_registry != nullptr) {
-        observed_registry->insert_or_assign(pkg.name + "@" + pkg.version, bounded);
-      }
+      auto bounded = bounded_registry_package_fingerprint(pkg, manifest);
+      if (!bounded.ok()) return "cannot verify registry package " + pkg.name + ": " + bounded.detail;
+      if (auto issue = fingerprint_mismatch(pkg, bounded.source_fingerprint, bounded.integrity_fingerprint))
+        return issue;
+      observed_registry.insert_or_assign(pkg.name + "@" + pkg.version, std::move(bounded));
     } else {
       const auto observed = local_package_fingerprints(pkg, manifest, read_error);
-      if (!observed || pkg.source_fingerprint != observed->source ||
-          pkg.integrity_fingerprint != observed->integrity)
-        return true;
+      if (!observed) return "cannot verify local package " + pkg.name;
+      if (auto issue = fingerprint_mismatch(pkg, observed->source, observed->integrity)) return issue;
     }
   }
 
-  return false;
+  return std::nullopt;
 }
 
 bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
@@ -2247,7 +2245,7 @@ bool load_project_input(const fs::path& input,
         return false;
       }
       std::string read_error;
-      if (lockfile_is_stale(read_error, lock, root_manifest_path, &observed_registry_packages)) {
+      if (auto reason = lockfile_mismatch(read_error, lock, root_manifest_path, observed_registry_packages)) {
         if (!read_error.empty()) {
           diags.push_back(make_cli_diag(
               Severity::Error, "NBL-CLI-PROJ-IO", "cannot verify locked project inputs",
@@ -2258,7 +2256,7 @@ bool load_project_input(const fs::path& input,
         diags.push_back(make_cli_diag(
             Severity::Error, "NBL-CLI-LOCK-STALE",
             "dependency lockfile is stale: " + lock_path.string(), stage, DiagnosticRisk::High,
-            "manifest, workspace member set, or dependency manifests changed after lockfile generation",
+            std::move(*reason),
             "package graph may no longer match source state",
             {"run nebula update to refresh nebula.lock"}));
         return false;

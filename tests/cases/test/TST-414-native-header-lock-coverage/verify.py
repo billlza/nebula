@@ -58,6 +58,8 @@ for header in headers:
             check = invoke("check", str(app), "--diag-format", "json")
             if check.returncode != 1 or "NBL-CLI-LOCK-STALE" not in check.stdout + check.stderr:
                 raise AssertionError(f"expected a stale dependency lock: {check!r}")
+            if "source fingerprint changed for package nebula-crypto" not in check.stdout + check.stderr:
+                raise AssertionError(f"missing native source diagnostic: {check!r}")
             if lock.read_bytes() != original_lock:
                 raise AssertionError("checking a stale lock must not repair it")
         changed = refresh()
