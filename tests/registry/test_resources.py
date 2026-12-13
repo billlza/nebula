@@ -72,6 +72,82 @@ class FragmentedBuffer(io.BytesIO):
 
 
 class BoundedResourceTests(unittest.TestCase):
+    def test_implicit_archive_directories_use_the_tree_budget_before_creation(self) -> None:
+        payload = io.BytesIO()
+        with tarfile.open(fileobj=payload, mode="w:gz") as archive:
+            item = tarfile.TarInfo("src/lib/value.nb")
+            item.size = 3
+            archive.addfile(item, io.BytesIO(b"abc"))
+            # An explicit entry for the inferred parent must not count twice.
+            parent = tarfile.TarInfo("src/lib")
+            parent.type = tarfile.DIRTYPE
+            archive.addfile(parent)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload.seek(0)
+            with self.assertRaisesRegex(RegistryLimitError, "entry limit"):
+                extract_package_archive(payload, root, ArchiveLimits(max_entries=2))
+            self.assertEqual(list(root.iterdir()), [])
+            payload.seek(0)
+            tree = extract_package_archive(payload, root, ArchiveLimits(max_entries=3))
+            self.assertEqual([item.path for item in tree.entries], ["src", "src/lib", "src/lib/value.nb"])
+            self.assertEqual((root / "src/lib/value.nb").read_bytes(), b"abc")
+
+    def test_archive_order_and_size_limits_for_nested_and_empty_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory)
+            (package / "z").mkdir()
+            (package / "z" / "empty").touch()
+            (package / "a").mkdir()
+            (package / "a" / "body").write_bytes(b"x" * (IO_CHUNK_BYTES + 1))
+            (package / "a.txt").write_bytes(b"last")
+            output = io.BytesIO()
+            with self.assertRaisesRegex(RegistryLimitError, "entry limit"):
+                write_package_archive(package, output, ArchiveLimits(max_entries=4))
+            self.assertEqual(output.tell(), 0)
+            limits = ArchiveLimits(max_entries=5, max_total_bytes=IO_CHUNK_BYTES + 5)
+            size = write_package_archive(package, output, limits)
+            self.assertEqual(size, len(output.getvalue()))
+            output.seek(0)
+            with tarfile.open(fileobj=output, mode="r:gz") as archive:
+                self.assertEqual(archive.getnames(), ["a", "a.txt", "a/body", "z", "z/empty"])
+                self.assertEqual(archive.getmember("z/empty").size, 0)
+                with archive.extractfile("a/body") as body:
+                    self.assertEqual(body.read(), b"x" * (IO_CHUNK_BYTES + 1))
+
+    def test_archive_rejects_source_change_after_enumeration(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory)
+            member = package / "value.nb"
+            member.write_bytes(b"before")
+
+            class ConcurrentSave(io.BytesIO):
+                def write(self, data: bytes) -> int:
+                    if not self.tell():
+                        member.write_bytes(b"a later save")
+                    return super().write(data)
+
+            with self.assertRaisesRegex(RegistryResourceError, "changed"):
+                write_package_archive(package, ConcurrentSave())
+            self.assertEqual(member.read_bytes(), b"a later save")
+
+    def test_publish_archive_must_match_the_validated_package(self) -> None:
+        identity = PackageIdentity("snapshot_pkg", "1.0.0")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "package"
+            write_package(root, identity, "one")
+            _, validated = validate_package_root(root, identity)
+            output = io.BytesIO()
+            write_package_archive(root, output, expected_tree=validated)
+            self.assertGreater(output.tell(), 0)
+            member = root / "src" / "lib.nb"
+            old = member.read_bytes()
+            changed = old.replace(b"one", b"two")
+            self.assertNotEqual(old, changed)
+            member.write_bytes(changed)
+            with self.assertRaisesRegex(RegistryResourceError, "changed since validation"):
+                write_package_archive(root, io.BytesIO(), expected_tree=validated)
+
     def test_copy_completes_short_writes_and_preserves_next_frame(self) -> None:
         payload = bytes(range(256)) * (IO_CHUNK_BYTES // 256 + 1)
         source = io.BytesIO(payload + b"next")

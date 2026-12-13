@@ -64,7 +64,9 @@ Design notes:
 
 - The hosted registry stores the same package tree shape as the local registry.
 - The client preserves existing `nebula.lock` semantics by mirroring remote packages into a local registry root before calling `nebula fetch`.
-- Package publish still goes through the existing `nebula publish` staging flow, then uploads the staged package tree as an archive.
+- Package publish stages the package with `nebula publish`. The client checks the bytes streamed
+  into the archive against both the validated package snapshot and a fresh read of the tree.
+  If either check fails, publication stops before upload.
 - Package names match `[a-z0-9][a-z0-9_-]{0,127}`; `std` and non-portable Windows device names are
   rejected. Exact versions match `[0-9a-z][0-9a-z._+-]{0,127}`. The canonical lowercase grammar
   keeps version-to-path identity injective on case-insensitive filesystems and remains a path
@@ -103,7 +105,7 @@ Resource limits:
 | Compressed upload/download/archive | 64 MiB |
 | Single extracted file | 64 MiB |
 | Total extracted package | 256 MiB |
-| Archive members | 10,000 |
+| Archive members and expanded tree entries, including implicit parent directories | 10,000 each |
 | Archive path | 1,024 UTF-8 bytes |
 | Archive path component | 255 UTF-8 bytes |
 | Exact dependencies per manifest | 256 |

@@ -24,7 +24,6 @@ from registry_resources import (
     read_bounded,
 )
 
-
 _WINDOWS_RESERVED = {
     "CON",
     "PRN",
@@ -116,8 +115,14 @@ def _portable_archive_path(raw_name: str, limits: ArchiveLimits) -> str:
     return "/".join(components)
 
 
-def _open_regular_file(path: Path) -> BinaryIO:
+def _identity(status: os.stat_result) -> tuple[int, int, int, int]:
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
+
+
+def _open_regular_file(path: Path, *, expected: os.stat_result | None = None) -> BinaryIO:
     before = _require_plain_file(path)
+    if expected is not None and _identity(before) != _identity(expected):
+        raise RegistryResourceError(f"package file changed after enumeration: {path}")
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -129,9 +134,7 @@ def _open_regular_file(path: Path) -> BinaryIO:
         after = os.fstat(descriptor)
         if not stat.S_ISREG(after.st_mode) or _is_reparse(after):
             raise RegistryArchiveError(f"package file changed to a non-regular object: {path}")
-        before_identity = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
-        after_identity = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
-        if before_identity != after_identity:
+        if _identity(before) != _identity(after):
             raise RegistryResourceError(f"package file changed while it was opened: {path}")
         return os.fdopen(descriptor, "rb", closefd=True)
     except Exception:
@@ -152,7 +155,13 @@ def _walk_plain_tree(root: Path, limits: ArchiveLimits) -> list[tuple[str, Path,
     while stack:
         relative_parent, directory = stack.pop()
         try:
-            children = sorted(os.scandir(directory), key=lambda child: child.name)
+            children = []
+            with os.scandir(directory) as stream:
+                for child in stream:
+                    if len(entries) + len(children) >= limits.max_entries:
+                        raise RegistryLimitError("package tree exceeds the configured entry limit")
+                    children.append(child)
+            children.sort(key=lambda child: child.name)
         except OSError as exc:
             raise RegistryResourceError(f"cannot enumerate package tree: {directory}") from exc
         next_directories: list[tuple[str, Path]] = []
@@ -174,40 +183,71 @@ def _walk_plain_tree(root: Path, limits: ArchiveLimits) -> list[tuple[str, Path,
             else:
                 raise RegistryArchiveError(f"package tree contains a special file: {relative}")
             entries.append((normalized, path, status))
-            if len(entries) > limits.max_entries:
-                raise RegistryLimitError("package tree exceeds the configured entry limit")
-        for item in reversed(next_directories):
-            stack.append(item)
-    entries.sort(key=lambda item: item[0])
+        stack.extend(reversed(next_directories))
+    # Pop entries in lexical order so paths and stat records are released as
+    # the digest table grows.
+    entries.sort(key=lambda item: item[0], reverse=True)
     return entries
 
 
-def snapshot_tree(root: Path, limits: ArchiveLimits = ArchiveLimits()) -> TreeSnapshot:
+class _DigestReader:
+    """Hash the exact bytes consumed by tar or by the independent verification pass."""
+
+    def __init__(self, source: BinaryIO):
+        self.source = source
+        self.total = 0
+        self.digest = hashlib.sha256()
+
+    def read(self, size: int) -> bytes:
+        chunk = self.source.read(size)
+        self.total += len(chunk)
+        self.digest.update(chunk)
+        return chunk
+
+
+def _member(relative: str, size: int | None) -> tarfile.TarInfo:
+    info = tarfile.TarInfo(relative)
+    info.uid = info.gid = info.mtime = 0
+    info.uname = info.gname = ""
+    info.type = tarfile.DIRTYPE if size is None else tarfile.REGTYPE
+    info.mode = 0o700 if size is None else 0o600
+    info.size = 0 if size is None else size
+    return info
+
+
+def _snapshot_entries(
+    entries: list[tuple[str, Path, os.stat_result]],
+    archive: tarfile.TarFile | None = None,
+) -> TreeSnapshot:
     snapshots: list[TreeEntrySnapshot] = []
-    for relative, path, status in _walk_plain_tree(root, limits):
+    while entries:
+        relative, path, status = entries.pop()
         if stat.S_ISDIR(status.st_mode):
+            if archive is not None:
+                archive.addfile(_member(relative, None))
             snapshots.append(TreeEntrySnapshot(relative, "directory"))
             continue
-        digest = hashlib.sha256()
-        total = 0
-        with _open_regular_file(path) as source:
-            while True:
-                chunk = source.read(IO_CHUNK_BYTES)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > limits.max_file_bytes:
-                    raise RegistryLimitError("package file exceeds the configured archive limit")
-                digest.update(chunk)
-            after = os.fstat(source.fileno())
-            observed_identity = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
-            expected_identity = (status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns)
-            if observed_identity != expected_identity:
+
+        with _open_regular_file(path, expected=status) as source:
+            reader = _DigestReader(source)
+            if archive is not None:
+                archive.addfile(_member(relative, status.st_size), reader)
+            else:
+                while reader.total < status.st_size:
+                    if not reader.read(min(IO_CHUNK_BYTES, status.st_size - reader.total)):
+                        break
+            if (
+                reader.total != status.st_size
+                or source.read(1)
+                or _identity(os.fstat(source.fileno())) != _identity(status)
+            ):
                 raise RegistryResourceError(f"package file changed while hashing: {relative}")
-        if total != status.st_size:
-            raise RegistryResourceError(f"package file changed while hashing: {relative}")
-        snapshots.append(TreeEntrySnapshot(relative, "file", total, digest.hexdigest()))
+        snapshots.append(TreeEntrySnapshot(relative, "file", reader.total, reader.digest.hexdigest()))
     return TreeSnapshot(tuple(snapshots))
+
+
+def snapshot_tree(root: Path, limits: ArchiveLimits = ArchiveLimits()) -> TreeSnapshot:
+    return _snapshot_entries(_walk_plain_tree(root, limits))
 
 
 class _BoundedWriter:
@@ -232,38 +272,34 @@ class _BoundedWriter:
         self.destination.flush()
 
 
+def _archive_snapshot(
+    package_root: Path, bounded: _BoundedWriter, limits: ArchiveLimits
+) -> TreeSnapshot:
+    entries = _walk_plain_tree(package_root, limits)
+    try:
+        with (
+            gzip.GzipFile(filename="", mode="wb", fileobj=bounded, mtime=0) as compressed,
+            tarfile.open(
+                fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT, copybufsize=IO_CHUNK_BYTES
+            ) as archive,
+        ):
+            return _snapshot_entries(entries, archive)
+    except (tarfile.TarError, OSError) as exc:
+        raise RegistryArchiveError("failed to create bounded package archive") from exc
+
+
 def write_package_archive(
     package_root: Path,
     destination: BinaryIO,
     limits: ArchiveLimits = ArchiveLimits(),
+    *,
+    expected_tree: TreeSnapshot | None = None,
 ) -> int:
-    first = snapshot_tree(package_root, limits)
     bounded = _BoundedWriter(destination, limits.max_archive_bytes)
-    try:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=bounded, mtime=0) as compressed:
-            with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as archive:
-                for entry in first.entries:
-                    info = tarfile.TarInfo(entry.path)
-                    info.uid = 0
-                    info.gid = 0
-                    info.uname = ""
-                    info.gname = ""
-                    info.mtime = 0
-                    if entry.kind == "directory":
-                        info.type = tarfile.DIRTYPE
-                        info.mode = 0o700
-                        info.size = 0
-                        archive.addfile(info)
-                        continue
-                    info.type = tarfile.REGTYPE
-                    info.mode = 0o600
-                    info.size = entry.size
-                    with _open_regular_file(package_root / Path(entry.path)) as source:
-                        archive.addfile(info, source)
-    except (tarfile.TarError, OSError) as exc:
-        raise RegistryArchiveError("failed to create bounded package archive") from exc
-    second = snapshot_tree(package_root, limits)
-    if first != second:
+    first = _archive_snapshot(package_root, bounded, limits)
+    if expected_tree is not None and first != expected_tree:
+        raise RegistryResourceError("package tree changed since validation")
+    if first != snapshot_tree(package_root, limits):
         raise RegistryResourceError("package tree changed while its archive was created")
     destination.flush()
     return bounded.count
@@ -330,6 +366,11 @@ def extract_package_archive(
                 if any(ancestor in file_paths for ancestor in ancestors):
                     raise RegistryArchiveError("archive member descends through a file")
                 known_directories.update(ancestors)
+                # Count the tree that will exist on disk, including parents
+                # inferred from a file path. A later directory header is free.
+                added = int(relative not in known_directories)
+                if len(known_directories) + len(file_paths) + added > limits.max_entries:
+                    raise RegistryLimitError("archive exceeds the configured entry limit")
 
                 if member.isdir():
                     if relative in file_paths:

@@ -1,4 +1,5 @@
-#!/usr/bin/env python3
+"""Client for the hosted registry, invoked with the selected Python interpreter."""
+
 from __future__ import annotations
 
 import argparse
@@ -7,12 +8,17 @@ import os
 import subprocess
 import tempfile
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 from urllib import error, request
 
-from registry_archive import TreeSnapshot, extract_package_archive, write_package_archive
+from registry_archive import (
+    TreeSnapshot,
+    extract_package_archive,
+    write_package_archive,
+)
 from registry_contract import (
     PackageIdentity,
     RegistryContractError,
@@ -50,7 +56,6 @@ from registry_transaction import (
     RegistryTransactionError,
 )
 
-
 MAX_TIMEOUT_SECONDS = 300.0
 
 
@@ -84,9 +89,11 @@ def http_download(
     destination: Path,
 ) -> int:
     req = request.Request(url, headers=registry_headers(token), method="GET")
-    with registry_opener().open(req, timeout=timeout_seconds) as response:
-        with destination.open("xb") as output:
-            return copy_http_response(response, output, maximum=MAX_ARCHIVE_BYTES)
+    with (
+        registry_opener().open(req, timeout=timeout_seconds) as response,
+        destination.open("xb") as output,
+    ):
+        return copy_http_response(response, output, maximum=MAX_ARCHIVE_BYTES)
 
 
 def http_put_archive(
@@ -221,7 +228,9 @@ def run_nebula(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([binary, *args], cwd=cwd, env=env, text=True, capture_output=True)
+    return subprocess.run(
+        [binary, *args], cwd=cwd, env=env, text=True, capture_output=True, check=False
+    )
 
 
 def nebula_child_environment(**overrides: str) -> dict[str, str]:
@@ -297,10 +306,10 @@ def command_push(args: argparse.Namespace) -> int:
             return result.returncode
 
         package_root = temp_root / identity.name / identity.version
-        validate_package_payload(package_root, identity)
+        _, validated_tree = validate_package_payload(package_root, identity)
         archive_path = Path(tmp_dir) / "package.tar.gz"
         with archive_path.open("xb") as archive_file:
-            write_package_archive(package_root, archive_file)
+            write_package_archive(package_root, archive_file, expected_tree=validated_tree)
         payload = http_put_archive(
             args.endpoint.archive(identity, force=args.force),
             args.token,
