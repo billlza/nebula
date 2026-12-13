@@ -29,6 +29,8 @@ struct EmitOptions {
   // The CLI compiles all Nebula definitions into one executable unit. Keep
   // strong definitions by default for embedders and separate library builds.
   bool single_unit_executable = false;
+  // A resolved identity, never a spelling shared by multiple packages.
+  std::optional<std::string> benchmark_identity;
 
   static EmitOptions for_executable() {
     EmitOptions opt;

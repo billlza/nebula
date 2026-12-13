@@ -1,0 +1,131 @@
+id = "BEN-014-package-benchmark-selection"
+suite = "bench"
+description = "Select a single benchmark by package and name without timing imported benchmarks"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+mkdir -p work/selection/app/src work/selection/lib/src
+cat > work/selection/nebula.toml <<'EOF'
+schema_version = 1
+[workspace]
+members = ["app", "lib"]
+EOF
+cat > work/selection/app/nebula.toml <<'EOF'
+schema_version = 1
+[package]
+name = "app"
+version = "0.1.0"
+entry = "src/main.nb"
+src_dir = "src"
+[dependencies]
+lib = "0.1.0"
+EOF
+cat > work/selection/lib/nebula.toml <<'EOF'
+schema_version = 1
+[package]
+name = "lib"
+version = "0.1.0"
+entry = "src/lib.nb"
+src_dir = "src"
+EOF
+cat > work/selection/app/src/main.nb <<'EOF'
+module main
+import lib::lib
+import other
+@bench
+async fn selected() -> Void { expect_eq(ping(), 42) }
+@bench
+fn repeated() -> Void { print("unexpected local benchmark") }
+fn main() -> Void {}
+EOF
+cat > work/selection/app/src/other.nb <<'EOF'
+module other
+@bench
+fn repeated() -> Void { print("unexpected second module") }
+EOF
+cat > work/selection/lib/src/lib.nb <<'EOF'
+module lib
+fn ping() -> Int { return 42 }
+@bench
+fn selected() -> Void { print("unexpected shadow") }
+@bench
+fn dependency_only() -> Void { print("unexpected dependency") }
+EOF
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/selection"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/selection", "--bench-name", "selected"]
+expect_rc = 0
+expect_stdout_contains = ["NEBULA_BENCH", "samples=1000"]
+forbid_stdout_contains = ["unexpected local", "unexpected second", "unexpected shadow", "unexpected dependency"]
+must_exist = ["benchmark_results/latency.csv"]
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cp benchmark_results/latency.csv work/success.csv
+python3 - <<'PY'
+import csv
+from pathlib import Path
+import math
+with Path("work/success.csv").open(encoding="utf-8", newline="") as stream:
+    (row,) = csv.DictReader(stream)
+# One operation per measured iteration. The CLI rounds both printed numbers.
+if not math.isclose(float(row["throughput_ops_s"]) * float(row["mean_ms"]), 1000.0, rel_tol=1e-4):
+    raise SystemExit("throughput counted other functions")
+PY
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/selection/app", "--bench-name", "dependency_only"]
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-BENCH-NAME", "no matching package benchmark"]
+forbid_stdout_contains = ["NEBULA_BENCH "]
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/selection", "--bench-name", "repeated"]
+expect_rc = 1
+expect_stdout_contains = ["NBL-CLI-BENCH-NAME", "ambiguous package benchmark"]
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--dir", "work/selection/app/src", "--bench-name", "selected"]
+expect_rc = 1
+expect_stdout_contains = ["--bench-name requires a project or workspace target"]
+
+[[steps]]
+kind = "nebula"
+command = "bench"
+args = ["--bench-name", "selected", "--bench-name", "selected"]
+expect_rc = 2
+expect_stdout_contains = ["duplicate option: --bench-name"]
+
+[[steps]]
+kind = "nebula"
+command = "test"
+args = ["--bench-name", "selected"]
+expect_rc = 2
+expect_stdout_contains = ["unknown option: --bench-name"]
+
+[[steps]]
+kind = "shell"
+run = "cmp work/success.csv benchmark_results/latency.csv"
+expect_rc = 0

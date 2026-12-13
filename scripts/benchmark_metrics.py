@@ -6,6 +6,7 @@ import json
 import math
 import re
 import subprocess
+from pathlib import Path
 from typing import Any
 
 
@@ -127,4 +128,44 @@ def parse_bench_output(text: str) -> dict[str, Any]:
         result = normalize_latency_metrics(data)
     if result is None:
         raise InvalidMeasurement("missing benchmark measurements")
+    return result
+
+
+def parse_package_benchmark(text: str) -> dict[str, Any]:
+    metrics = parse_bench_output(text)
+    # The driver prints both values with six significant digits. Their product
+    # recovers the number of calls per iteration, allowing for two roundings.
+    if not math.isclose(metrics["mean_ms"] * metrics["throughput_ops_s"], 1000.0, rel_tol=1e-5):
+        raise InvalidMeasurement("expected exactly one package benchmark per iteration")
+    return metrics
+
+
+def run_package_benchmark(binary: Path, project: Path, cwd: Path, workload_id: str) -> dict[str, Any]:
+    """Measure one named workload even if imported packages also declare benchmarks."""
+    name = f"bench_{workload_id}"
+    bench = subprocess.run(
+        [str(binary), "bench", "--dir", str(project), "--bench-name", name],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    result: dict[str, Any] = {
+        "benchmark_name": name,
+        "project_dir": str(project),
+        "returncode": bench.returncode,
+        "stdout": bench.stdout,
+        "stderr": bench.stderr,
+        "metrics": {},
+    }
+    if bench.returncode:
+        result["status"] = "bench_failed"
+        return result
+    try:
+        result["metrics"] = parse_package_benchmark(bench.stdout + "\n" + bench.stderr)
+    except InvalidMeasurement as exc:
+        result["status"] = "parse_failed"
+        result["stderr"] += f"\n{exc}"
+        return result
+    result["status"] = "ok"
     return result

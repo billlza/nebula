@@ -18,6 +18,7 @@ if __package__:
         InvalidMeasurement,
         normalize_memory_metrics,
         parse_bench_output,
+        run_package_benchmark,
         toolchain_record,
     )
 else:
@@ -25,6 +26,7 @@ else:
         InvalidMeasurement,
         normalize_memory_metrics,
         parse_bench_output,
+        run_package_benchmark,
         toolchain_record,
     )
 
@@ -455,38 +457,8 @@ def run_nebula_workload(binary: Path, workload: dict[str, Any], build_root: Path
     if runner == "resident_memory":
         return run_nebula_resident_memory_workload(binary, workload, build_root)
 
-    bench = run_command([str(binary), "bench", "--dir", str(project_dir)], workload_root)
-    if bench.returncode != 0:
-        return {
-            "workload": workload["id"],
-            "status": "bench_failed",
-            "project_dir": str(project_dir),
-            "returncode": bench.returncode,
-            "metrics": {},
-            "stdout": bench.stdout,
-            "stderr": bench.stderr,
-        }
-    try:
-        metrics = parse_bench_output(bench.stdout + "\n" + bench.stderr)
-    except InvalidMeasurement as exc:
-        return {
-            "workload": workload["id"],
-            "status": "parse_failed",
-            "project_dir": str(project_dir),
-            "returncode": bench.returncode,
-            "metrics": {},
-            "stdout": bench.stdout,
-            "stderr": bench.stderr + f"\n{exc}",
-        }
-    return {
-        "workload": workload["id"],
-        "status": "ok",
-        "project_dir": str(project_dir),
-        "returncode": bench.returncode,
-        "metrics": metrics,
-        "stdout": bench.stdout,
-        "stderr": bench.stderr,
-    }
+    result = run_package_benchmark(binary, project_dir, workload_root, workload["id"])
+    return {"workload": workload["id"], **result}
 
 
 def run_nebula_resident_memory_workload(binary: Path, workload: dict[str, Any], build_root: Path) -> dict[str, Any]:

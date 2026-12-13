@@ -67,7 +67,7 @@ USAGE:
               [--max-root-causes N] [--root-cause-v2 auto|on|off]
               [--root-cause-top-k N] [--root-cause-min-covered N]
               [--cache-report on|off] [--cache-report-format text|json]
-  nebula bench [--dir PATH] [--mode debug|release] [--profile auto|fast|deep] [--diag-format text|json]
+  nebula bench [--dir PATH] [--bench-name NAME] [--mode debug|release] [--profile auto|fast|deep] [--diag-format text|json]
                [--analysis-tier basic|smart|deep] [--diag-view raw|grouped]
                [--warn-policy strict|balanced|lenient] [--diag-budget-ms MS]
                [--diag-grouping-delay-ms MS]
@@ -456,17 +456,9 @@ bool parse_cli_options(const std::vector<std::string>& args,
       if (!value.has_value())
         return false;
       opt.freestanding_toolchain_root = fs::path(*value);
-    } else if (tok == "--reuse") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--reuse" && run_only_options_allowed) {
       opt.reuse = true;
-    } else if (tok == "--no-build") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--no-build" && run_only_options_allowed) {
       opt.no_build = true;
     } else if (tok == "--mode") {
       auto value = next_value("--mode");
@@ -765,16 +757,20 @@ bool parse_cli_options(const std::vector<std::string>& args,
       auto value = next_value("--disk-cache-dir");
       if (!value.has_value()) return false;
       opt.disk_cache_dir = *value;
-    } else if (tok == "--disk-cache-prune") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--disk-cache-prune" && run_only_options_allowed) {
       opt.disk_cache_prune = true;
     } else if (tok == "--out-dir") {
       auto value = next_value("--out-dir");
       if (!value.has_value()) return false;
       opt.out_dir = *value;
+    } else if (tok == "--bench-name" && cmd == "bench") {
+      auto name = next_value(tok);
+      if (!name) return false;
+      if (opt.bench_name || name->empty() || name->front() == '-') {
+        err = opt.bench_name ? "duplicate option: --bench-name" : "invalid --bench-name value";
+        return false;
+      }
+      opt.bench_name = std::move(*name);
     } else if (tok == "--dir") {
       auto value = next_value("--dir");
       if (!value.has_value()) return false;

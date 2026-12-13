@@ -165,6 +165,7 @@ struct CliOptions {
   fs::path disk_cache_dir = ".nebula-cache";
   fs::path out_dir = "generated_cpp";
   fs::path dir = "examples";
+  std::optional<std::string> bench_name;
   fs::path repo_root = ".";
   fs::path self_executable;
   fs::path include_root;

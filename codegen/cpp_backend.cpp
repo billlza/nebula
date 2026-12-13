@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <sstream>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -2305,47 +2306,31 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
       out.line("std::cerr << (__nebula_test_centis % 100) << \"s\\n\";");
       out.line("return __nebula_test_failed == 0 ? 0 : 1;");
     } else if (opt.main_mode == MainMode::RunBench) {
+      std::vector<std::string> calls;
+      for (const auto* fn : ordered) {
+        if (!has_annotation(fn->annotations, "bench")) continue;
+        const auto identity = nebula::nir::function_identity(*fn);
+        if (opt.benchmark_identity && *opt.benchmark_identity != identity) continue;
+        const auto call = emitted_cpp_name_for_identity(function_symbols, identity, fn->name) + "()";
+        calls.push_back(fn->is_async ? "nebula::rt::block_on(" + call + ");" : call + ";");
+      }
+      if (opt.benchmark_identity && calls.size() != 1) {
+        throw std::invalid_argument("expected exactly one benchmark matching the selected identity");
+      }
       out.line("using Clock = std::chrono::steady_clock;");
       out.line("std::vector<double> samples_ms;");
-      out.line("int bench_fns = 0;");
-      for (const auto* fn : ordered) {
-        if (has_annotation(fn->annotations, "bench")) out.line("bench_fns += 1;");
-      }
+      out.line("const std::size_t bench_fns = " + std::to_string(calls.size()) + ";");
       out.line("const int warmup = 50;");
       out.line("const int iters = 1000;");
       out.line("for (int i = 0; i < warmup; ++i) {");
       out.indent++;
-      for (const auto* fn : ordered) {
-        if (has_annotation(fn->annotations, "bench")) {
-          const std::string fn_name =
-              emitted_cpp_name_for_identity(function_symbols,
-                                            nebula::nir::function_identity(*fn),
-                                            fn->name);
-          if (fn->is_async) {
-            out.line("nebula::rt::block_on(" + fn_name + "());");
-          } else {
-            out.line(fn_name + "();");
-          }
-        }
-      }
+      for (const auto& call : calls) out.line(call);
       out.indent--;
       out.line("}");
       out.line("for (int i = 0; i < iters; ++i) {");
       out.indent++;
       out.line("auto t0 = Clock::now();");
-      for (const auto* fn : ordered) {
-        if (has_annotation(fn->annotations, "bench")) {
-          const std::string fn_name =
-              emitted_cpp_name_for_identity(function_symbols,
-                                            nebula::nir::function_identity(*fn),
-                                            fn->name);
-          if (fn->is_async) {
-            out.line("nebula::rt::block_on(" + fn_name + "());");
-          } else {
-            out.line(fn_name + "();");
-          }
-        }
-      }
+      for (const auto& call : calls) out.line(call);
       out.line("auto t1 = Clock::now();");
       out.line("double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();");
       out.line("samples_ms.push_back(ms);");

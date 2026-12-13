@@ -34,6 +34,11 @@ Nebula CLI is defined by three orthogonal axes:
   project/workspace target. At least one benchmark must run. The command atomically replaces
   `benchmark_results/latency.csv` only after all benchmarks produce complete, valid results.
   Missing or incomplete results fail the command and preserve the previous report.
+  By default the harness includes all reachable packages' `@bench` functions. For a project or
+  workspace, `--bench-name NAME` selects exactly one annotated function by its local name in the
+  target package. A dependency cannot satisfy this selection. Missing or ambiguous names fail
+  before execution and leave the previous report unchanged. Both benchmark matrices select
+  `bench_<workload id>` so throughput counts one workload per iteration.
 - async `@bench fn` is supported; the generated harness `block_on`s each async benchmark
 - `nebula new <path>`: scaffold a project root or repo-preview workspace starter depending on the
   selected template

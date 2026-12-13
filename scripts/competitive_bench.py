@@ -17,12 +17,14 @@ if __package__:
     from .benchmark_metrics import (
         InvalidMeasurement,
         parse_bench_output,
+        run_package_benchmark,
         toolchain_record,
     )
 else:
     from benchmark_metrics import (
         InvalidMeasurement,
         parse_bench_output,
+        run_package_benchmark,
         toolchain_record,
     )
 
@@ -468,38 +470,8 @@ def run_nebula_workload(binary: Path, workload: dict[str, Any], build_root: Path
 
     run_dir = build_root / "nebula" / workload["id"]
     run_dir.mkdir(parents=True, exist_ok=True)
-    bench = run_command([str(binary), "bench", "--dir", str(project_dir)], run_dir)
-    if bench.returncode != 0:
-        return {
-            "language": "nebula",
-            "status": "bench_failed",
-            "project_dir": str(project_dir),
-            "returncode": bench.returncode,
-            "metrics": {},
-            "stdout": bench.stdout,
-            "stderr": bench.stderr,
-        }
-    try:
-        metrics = parse_bench_output(bench.stdout + "\n" + bench.stderr)
-    except InvalidMeasurement as exc:
-        return {
-            "language": "nebula",
-            "status": "parse_failed",
-            "project_dir": str(project_dir),
-            "returncode": bench.returncode,
-            "metrics": {},
-            "stdout": bench.stdout,
-            "stderr": bench.stderr + f"\n{exc}",
-        }
-    return {
-        "language": "nebula",
-        "status": "ok",
-        "project_dir": str(project_dir),
-        "returncode": bench.returncode,
-        "metrics": metrics,
-        "stdout": bench.stdout,
-        "stderr": bench.stderr,
-    }
+    result = run_package_benchmark(binary, project_dir, run_dir, workload["id"])
+    return {"language": "nebula", **result}
 
 
 def delta_pct(current: float, baseline: float, *, lower_is_better: bool = False) -> float | None:

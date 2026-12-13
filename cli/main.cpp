@@ -512,8 +512,8 @@ static void emit_zero_test_summary(std::chrono::steady_clock::time_point started
   std::cerr << (centis % 100) << "s\n";
 }
 
-static bool analyze_loaded_project(const LoadedCompileInput &loaded, const CliOptions &opt,
-                                   CompilePipelineResult &analysis) {
+static bool analyze_loaded_input(const LoadedCompileInput &loaded, const fs::path &source,
+                                 const CliOptions &opt, CompilePipelineResult &analysis) {
   CompilePipelineOptions popt;
   const AnalysisProfile requested =
     opt.profile_explicit ? opt.analysis_profile : AnalysisProfile::Fast;
@@ -527,7 +527,7 @@ static bool analyze_loaded_project(const LoadedCompileInput &loaded, const CliOp
   popt.panic_policy = opt.panic_policy;
   popt.include_lint = should_include_lint_in_build_stage(opt);
   popt.budget_ms = opt.diag_budget_ms;
-  popt.source_path = loaded.entry_file.string();
+  popt.source_path = source.string();
   popt.cache_key_source = loaded.cache_key_source;
   popt.target = opt.target;
   popt.stage = nebula::frontend::DiagnosticStage::Build;
@@ -541,7 +541,7 @@ static bool analyze_loaded_project(const LoadedCompileInput &loaded, const CliOp
                                                     const LoadedCompileInput &loaded) {
   const auto started = std::chrono::steady_clock::now();
   CompilePipelineResult analysis;
-  if (!analyze_loaded_project(loaded, opt, analysis))
+  if (!analyze_loaded_input(loaded, loaded.entry_file, opt, analysis))
     return 1;
   if (!nir_has_fn_with_ann(*analysis.nir_prog, "test")) {
     emit_zero_test_summary(started);
@@ -631,23 +631,17 @@ static bool record_bench_result(const CliOptions &opt, const fs::path &binary,
   return true;
 }
 
-static int cmd_bench_project_target(const CliOptions &opt, const LoadedCompileInput &loaded) {
-  nebula::cli::BenchmarkReport report;
-  CompilePipelineResult analysis;
-  if (!analyze_loaded_project(loaded, opt, analysis))
-    return 1;
-  if (!nir_has_fn_with_ann(*analysis.nir_prog, "bench"))
-    return publish_bench_report(opt, report);
-  const std::optional<nebula::cli::ResolvedHostedToolchain> toolchain =
-    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable,
-                                     nebula::frontend::DiagnosticStage::Build);
-  if (!toolchain.has_value())
-    return 1;
+static int bench_selection_error(const CliOptions &opt, const std::string &detail) {
+  auto d = make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-BENCH-NAME", detail,
+                         nebula::frontend::DiagnosticStage::Build,
+                         nebula::frontend::DiagnosticRisk::High,
+                         "select exactly one @bench in the target package", "latency CSV is unchanged");
+  emit_diagnostics({d}, opt, std::cerr);
+  return 1;
+}
 
-  const fs::path out_cpp = cpp_output_path(loaded.entry_file, opt, "_bench");
-  const fs::path out_bin = opt.out_dir / (loaded.entry_file.stem().string() + "_bench.out");
-
-  nebula::codegen::EmitOptions eopt;
+static bool write_bench_driver(const CliOptions &opt, const CompilePipelineResult &analysis,
+                               const fs::path &out_cpp, nebula::codegen::EmitOptions eopt = {}) {
   eopt.main_mode = nebula::codegen::MainMode::RunBench;
   eopt.strict_region = effective_strict_region(opt.runtime_profile, opt.strict_region, opt.no_std);
   eopt.runtime_profile = opt.runtime_profile;
@@ -663,10 +657,45 @@ static int cmd_bench_project_target(const CliOptions &opt, const LoadedCompileIn
                            nebula::frontend::DiagnosticRisk::High,
                            "output directory is not writable", "bench build cannot proceed");
     emit_diagnostics({d}, opt, std::cerr);
-    return 1;
+    return false;
   }
 
   std::cerr << "wrote: " << out_cpp.string() << "\n";
+  return true;
+}
+
+static int cmd_bench_project_target(const CliOptions &opt, const LoadedCompileInput &loaded) {
+  nebula::cli::BenchmarkReport report;
+  CompilePipelineResult analysis;
+  if (!analyze_loaded_input(loaded, loaded.entry_file, opt, analysis))
+    return 1;
+  nebula::codegen::EmitOptions eopt;
+  if (opt.bench_name) {
+    for (const auto &item : analysis.nir_prog->items) {
+      const auto *fn = std::get_if<nebula::nir::Function>(&item.node);
+      if (!fn || fn->qualified_name.package_name != loaded.project_name ||
+          fn->qualified_name.local_name != *opt.bench_name || !has_annotation(fn->annotations, "bench"))
+        continue;
+      if (eopt.benchmark_identity)
+        return bench_selection_error(opt, "ambiguous package benchmark: " + *opt.bench_name);
+      eopt.benchmark_identity = nebula::nir::function_identity(*fn);
+    }
+    if (!eopt.benchmark_identity)
+      return bench_selection_error(opt, "no matching package benchmark: " + *opt.bench_name);
+  } else if (!nir_has_fn_with_ann(*analysis.nir_prog, "bench")) {
+    return publish_bench_report(opt, report);
+  }
+  const std::optional<nebula::cli::ResolvedHostedToolchain> toolchain =
+    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable,
+                                     nebula::frontend::DiagnosticStage::Build);
+  if (!toolchain.has_value())
+    return 1;
+
+  const fs::path out_cpp = cpp_output_path(loaded.entry_file, opt, "_bench");
+  const fs::path out_bin = opt.out_dir / (loaded.entry_file.stem().string() + "_bench.out");
+
+  if (!write_bench_driver(opt, analysis, out_cpp, std::move(eopt)))
+    return 1;
   if (compile_cpp(opt, *toolchain, out_cpp, out_bin, CompileFlavor::Bench, loaded.host_cxx_sources,
                   loaded.native_inputs) != 0) {
     return 1;
@@ -4501,6 +4530,8 @@ int cmd_bench(const CliOptions &opt) {
   CacheReportScope cache_scope(opt);
   if (is_explicit_project_target(opt.dir))
     return cmd_bench_project_target(opt.dir, opt);
+  if (opt.bench_name)
+    return bench_selection_error(opt, "--bench-name requires a project or workspace target");
   const auto files = list_nb_files(opt.dir);
   if (files.empty()) {
     auto d = make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-BENCH-EMPTY",
@@ -4514,10 +4545,6 @@ int cmd_bench(const CliOptions &opt) {
 
   nebula::cli::BenchmarkReport report;
   int failed = 0;
-  const AnalysisProfile requested =
-    opt.profile_explicit ? opt.analysis_profile : AnalysisProfile::Fast;
-  const AnalysisProfile resolved_profile = resolve_profile(opt.mode, requested);
-  const AnalysisTier tier = resolve_analysis_tier(opt.mode, opt.analysis_tier);
   const std::optional<nebula::cli::ResolvedHostedToolchain> toolchain =
     resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable,
                                      nebula::frontend::DiagnosticStage::Build);
@@ -4534,26 +4561,8 @@ int cmd_bench(const CliOptions &opt) {
       continue;
     }
 
-    CompilePipelineOptions popt;
-    popt.mode = opt.mode;
-    popt.profile = resolved_profile;
-    popt.analysis_tier = tier;
-    popt.strict_region =
-      effective_strict_region(opt.runtime_profile, opt.strict_region, opt.no_std);
-    popt.warnings_as_errors = opt.warnings_as_errors;
-    popt.no_std = effective_no_std(opt.runtime_profile, opt.no_std);
-    popt.runtime_profile = opt.runtime_profile;
-    popt.panic_policy = opt.panic_policy;
-    popt.include_lint = should_include_lint_in_build_stage(opt);
-    popt.budget_ms = opt.diag_budget_ms;
-    popt.source_path = file.string();
-    popt.cache_key_source = loaded.cache_key_source;
-    popt.target = opt.target;
-    popt.stage = nebula::frontend::DiagnosticStage::Build;
-
-    auto analysis = run_compile_pipeline(loaded.compile_sources, popt);
-    emit_diagnostics(analysis.diags, opt, std::cerr);
-    if (analysis.has_error || !analysis.nir_prog || !analysis.rep_owner) {
+    CompilePipelineResult analysis;
+    if (!analyze_loaded_input(loaded, file, opt, analysis)) {
       failed = 1;
       continue;
     }
@@ -4564,28 +4573,10 @@ int cmd_bench(const CliOptions &opt) {
     const fs::path out_cpp = cpp_output_path(file, opt, "_bench");
     const fs::path out_bin = opt.out_dir / (file.stem().string() + "_bench.out");
 
-    nebula::codegen::EmitOptions eopt;
-    eopt.main_mode = nebula::codegen::MainMode::RunBench;
-    eopt.strict_region =
-      effective_strict_region(opt.runtime_profile, opt.strict_region, opt.no_std);
-    eopt.runtime_profile = opt.runtime_profile;
-    eopt.target = opt.target;
-    eopt.panic_policy = opt.panic_policy;
-    const std::string cpp = nebula::codegen::default_backend().emit_translation_unit(
-      *analysis.nir_prog, *analysis.rep_owner, eopt);
-
-    if (!write_text_file(out_cpp, cpp)) {
-      auto d = make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-IO002",
-                             "failed to write generated C++: " + out_cpp.string(),
-                             nebula::frontend::DiagnosticStage::Build,
-                             nebula::frontend::DiagnosticRisk::High,
-                             "output directory is not writable", "bench build cannot proceed");
-      emit_diagnostics({d}, opt, std::cerr);
+    if (!write_bench_driver(opt, analysis, out_cpp)) {
       failed = 1;
       continue;
     }
-
-    std::cerr << "wrote: " << out_cpp.string() << "\n";
     if (compile_cpp(opt, *toolchain, out_cpp, out_bin, CompileFlavor::Bench) != 0) {
       failed = 1;
       continue;

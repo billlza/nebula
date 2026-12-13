@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, str(Path(os.environ["NEBULA_REPO_ROOT"]) / "scripts"))
 import app_platform_bench
 import competitive_bench
-from benchmark_metrics import InvalidMeasurement, toolchain_record
+from benchmark_metrics import InvalidMeasurement, parse_package_benchmark, toolchain_record
 
 record = dict(
     warmup_iterations=50, measure_iterations=1000, samples=1000,
@@ -23,6 +23,16 @@ record = dict(
     perf_capability="unsupported", perf_counters="unsupported", perf_reason="not_implemented",
 )
 line = "NEBULA_BENCH " + " ".join(f"{key}={value}" for key, value in record.items())
+for calls, rate in ((1, 311.522), (2, 623.044)):
+    data = json.dumps(dict(record, mean_ms=3.21004, throughput_ops_s=rate))
+    try:
+        parse_package_benchmark(data)
+    except InvalidMeasurement as exc:
+        if calls != 2 or "one package benchmark" not in str(exc):
+            raise
+    else:
+        if calls != 1:
+            raise SystemExit("accepted multiple calls for a named package benchmark")
 for parser in (app_platform_bench.parse_bench_output, competitive_bench.parse_bench_output):
     for data in (line, json.dumps(record)):
         if parser("compiler log\n" + data + "\nresult written") != record:

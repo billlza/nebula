@@ -42,9 +42,13 @@ for workload in ('thin_host_bridge_roundtrip', 'thin_host_payload_command_roundt
     item = results[workload]
     if item.get('status') != 'ok':
         raise SystemExit(f'workload did not run successfully: {item!r}')
+    if item.get('benchmark_name') != f'bench_{workload}':
+        raise SystemExit(f'wrong benchmark selected: {item!r}')
     metrics = item.get('metrics', {})
     if 'mean_ms' not in metrics or 'throughput_ops_s' not in metrics:
         raise SystemExit(f'workload metrics missing expected fields: {item!r}')
+    if abs(metrics['mean_ms'] * metrics['throughput_ops_s'] - 1000) > 0.01:
+        raise SystemExit(f'unexpected calls per iteration: {metrics!r}')
 print('app-platform-nebula-thin-host-bench-ok')
 PY
 """
