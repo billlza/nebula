@@ -1,219 +1,60 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
-import http.client
 import json
-import os
-import selectors
-import shutil
 import subprocess
 import sys
 import tempfile
-import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "tests" / "lib"))
+try:
+    from release_control_plane_workspace import (
+        copy_example,
+        fetch_workspace,
+        require_success,
+        run_ctl,
+        start_service,
+        terminate_process,
+        wait_until_health_ok,
+        wait_until_ready_ok,
+    )
+finally:
+    sys.path.pop(0)
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Verify the release-control-plane publishable internal-app standard")
     p.add_argument("--binary", required=True, help="path to the nebula compiler binary")
-    p.add_argument("--work-dir", default="", help="workspace scratch directory; defaults to a temp dir")
-    p.add_argument("--keep-work-dir", action="store_true", help="do not delete the scratch directory")
+    p.add_argument("--work-dir", default="", help="parent for a new, retained workspace (defaults to temporary storage)")
+    p.add_argument("--keep-work-dir", action="store_true", help="keep the workspace even when --work-dir is omitted")
     return p.parse_args()
 
 
-def repo_root_from(script_path: Path) -> Path:
-    return script_path.resolve().parents[1]
-
-
-def run_checked(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None, context: str) -> subprocess.CompletedProcess[str]:
-    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=cwd)
-    if proc.returncode != 0:
-        print(proc.stdout, end="")
-        print(proc.stderr, end="", file=sys.stderr)
-        raise SystemExit(f"{context} failed: rc={proc.returncode}")
-    return proc
-
-
-def copy_example(repo_root: Path, dest: Path) -> None:
-    shutil.rmtree(dest, ignore_errors=True)
-    shutil.copytree(
-        repo_root / "examples" / "release_control_plane_workspace",
-        dest,
-        ignore=shutil.ignore_patterns(".service-out", ".ctl-out", "state", "tmp", "nebula.lock"),
-    )
-    rewrites = {
-        'db_sqlite = { path = "../../../../official/nebula-db-sqlite" }':
-            f'db_sqlite = {{ path = "{repo_root / "official" / "nebula-db-sqlite"}" }}',
-        'db_postgres = { path = "../../../../official/nebula-db-postgres" }':
-            f'db_postgres = {{ path = "{repo_root / "official" / "nebula-db-postgres"}" }}',
-        'crypto = { path = "../../../../official/nebula-crypto" }':
-            f'crypto = {{ path = "{repo_root / "official" / "nebula-crypto"}" }}',
-        'auth_pkg = { path = "../../../../official/nebula-auth" }':
-            f'auth_pkg = {{ path = "{repo_root / "official" / "nebula-auth"}" }}',
-        'app_config = { path = "../../../../official/nebula-config" }':
-            f'app_config = {{ path = "{repo_root / "official" / "nebula-config"}" }}',
-        'jobs_pkg = { path = "../../../../official/nebula-jobs" }':
-            f'jobs_pkg = {{ path = "{repo_root / "official" / "nebula-jobs"}" }}',
-        'tls = { path = "../../../../official/nebula-tls" }':
-            f'tls = {{ path = "{repo_root / "official" / "nebula-tls"}" }}',
-    }
-    for manifest in [
-        dest / "apps" / "service" / "nebula.toml",
-        dest / "apps" / "ctl" / "nebula.toml",
-        dest / "packages" / "core" / "nebula.toml",
-    ]:
-        if not manifest.exists():
-            continue
-        text = manifest.read_text(encoding="utf-8")
-        for old, new in rewrites.items():
-            text = text.replace(old, new)
-        manifest.write_text(text, encoding="utf-8")
-
-
-def collect_observe_events(text: str) -> list[dict[str, Any]]:
-    events: list[dict[str, Any]] = []
-    for raw_line in text.splitlines():
-        json_start = raw_line.find("{")
-        if json_start < 0:
-            continue
-        try:
-            payload = json.loads(raw_line[json_start:])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(payload, dict):
-            events.append(payload)
-    return events
-
-
-def finish_process(proc: subprocess.Popen[str], stderr_chunks: list[str]) -> tuple[str, str]:
-    if proc.poll() is None:
-        proc.terminate()
-        try:
-            stdout, stderr = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout, stderr = proc.communicate(timeout=5)
+@contextmanager
+def verification_root(work_dir: str, *, keep: bool) -> Iterator[Path]:
+    # A caller can reuse a directory or run several verifications in parallel.
+    # Only the temporary directory we created is ours to clean up.
+    if work_dir or keep:
+        parent = Path(work_dir).resolve() if work_dir else None
+        if parent is not None:
+            parent.mkdir(parents=True, exist_ok=True)
+        root = Path(tempfile.mkdtemp(prefix="rcp-", dir=parent))
+        print(f"retaining verification directory: {root}", file=sys.stderr)
+        yield root
     else:
-        stdout, stderr = proc.communicate(timeout=5)
-    stderr_chunks.append(stderr)
-    return stdout, "".join(stderr_chunks)
-
-
-def fail_with_process(proc: subprocess.Popen[str], stderr_chunks: list[str], message: str) -> None:
-    stdout, stderr = finish_process(proc, stderr_chunks)
-    print(stdout, end="")
-    print(stderr, end="", file=sys.stderr)
-    raise SystemExit(message)
-
-
-def wait_for_listener_bound(proc: subprocess.Popen[str], stderr_chunks: list[str], timeout: float = 15.0) -> int:
-    if proc.stderr is None:
-        raise RuntimeError("service stderr must be captured")
-    selector = selectors.DefaultSelector()
-    selector.register(proc.stderr, selectors.EVENT_READ)
-    deadline = time.time() + timeout
-    try:
-        while time.time() < deadline:
-            if proc.poll() is not None:
-                fail_with_process(proc, stderr_chunks, f"service exited before listener_bound: rc={proc.returncode}")
-            for key, _ in selector.select(timeout=0.05):
-                line = key.fileobj.readline()
-                if not line:
-                    continue
-                stderr_chunks.append(line)
-                for payload in collect_observe_events(line):
-                    if payload.get("event") == "listener_bound":
-                        port = payload.get("port")
-                        if not isinstance(port, int) or port <= 0:
-                            fail_with_process(proc, stderr_chunks, f"invalid listener_bound payload: {payload!r}")
-                        return port
-    finally:
-        selector.close()
-    fail_with_process(proc, stderr_chunks, "timed out waiting for listener_bound")
-    raise AssertionError("unreachable")
-
-
-def http_request(port: int, method: str, path: str, *, body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, str]:
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        conn.request(method, path, body=body, headers=headers or {})
-        resp = conn.getresponse()
-        return resp.status, resp.read().decode("utf-8")
-    finally:
-        conn.close()
-
-
-def wait_until_health_ok(proc: subprocess.Popen[str], stderr_chunks: list[str], port: int, timeout: float = 20.0) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            fail_with_process(proc, stderr_chunks, f"service exited before health check: rc={proc.returncode}")
-        try:
-            status, body = http_request(port, "GET", "/healthz")
-            if status == 200 and json.loads(body).get("status") == "ok":
-                return
-        except Exception:
-            time.sleep(0.1)
-    fail_with_process(proc, stderr_chunks, "service did not become healthy")
-
-
-def wait_until_ready_ok(proc: subprocess.Popen[str], stderr_chunks: list[str], port: int, timeout: float = 20.0) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            fail_with_process(proc, stderr_chunks, f"service exited before readiness check: rc={proc.returncode}")
-        try:
-            status, body = http_request(port, "GET", "/readyz")
-            if status == 200 and json.loads(body).get("status") == "ready":
-                return
-        except Exception:
-            time.sleep(0.1)
-    fail_with_process(proc, stderr_chunks, "service did not become ready")
-
-
-def start_service(binary: Path, root: Path, env: dict[str, str]) -> tuple[subprocess.Popen[str], list[str], int]:
-    out_dir = root / ".service-out"
-    run_checked(
-        [str(binary), "build", str(root / "apps" / "service"), "--out-dir", str(out_dir)],
-        context="service build",
-    )
-    service_binary = out_dir / "main.out"
-    service_env = {
-        **os.environ,
-        "NEBULA_BIND_HOST": "127.0.0.1",
-        "NEBULA_PORT": "0",
-        **env,
-    }
-    proc = subprocess.Popen(
-        [str(service_binary)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=service_env,
-    )
-    stderr_chunks: list[str] = []
-    port = wait_for_listener_bound(proc, stderr_chunks)
-    wait_until_health_ok(proc, stderr_chunks, port)
-    wait_until_ready_ok(proc, stderr_chunks, port)
-    return proc, stderr_chunks, port
+        with tempfile.TemporaryDirectory(prefix="rcp-") as scratch:
+            yield Path(scratch)
 
 
 def ctl(binary: Path, root: Path, *args: str, out_dir: Path, no_build: bool = True) -> subprocess.CompletedProcess[str]:
-    cmd = [
-        str(binary),
-        "run",
-        str(root / "apps" / "ctl"),
-        "--run-gate",
-        "none",
-        "--out-dir",
-        str(out_dir),
-    ]
-    if no_build:
-        cmd.append("--no-build")
-    cmd.extend(["--", *args])
-    return run_checked(cmd, context="ctl " + " ".join(args[:3]))
+    result = run_ctl(str(binary), root, *args, out_dir=out_dir, no_build=no_build)
+    require_success(result, "ctl " + " ".join(args[:3]))
+    return result
 
 
 def ctl_json(binary: Path, root: Path, *args: str, out_dir: Path, no_build: bool = True) -> dict[str, Any]:
@@ -285,7 +126,7 @@ def require_static_asset_contract(root: Path) -> None:
 
 def verify_publishable_standard(binary: Path, root: Path) -> None:
     require_static_asset_contract(root)
-    run_checked([str(binary), "fetch", str(root)], context="workspace fetch")
+    fetch_workspace(str(binary), root)
 
     state_dir = root / "state"
     ctl_out = root / ".ctl-out"
@@ -304,8 +145,10 @@ def verify_publishable_standard(binary: Path, root: Path) -> None:
         "APP_WORKER_TOKEN": worker_token,
     }
 
-    proc, stderr_chunks, port = start_service(binary, root, service_env)
+    proc, output, port = start_service(str(binary), root, service_env, startup_timeout=15.0)
     try:
+        wait_until_health_ok(proc, output, port)
+        wait_until_ready_ok(proc, output, port)
         base_url = f"http://127.0.0.1:{port}"
         ctl(binary, root, "control-plane-validate", "--url", base_url, out_dir=ctl_out, no_build=False)
 
@@ -505,33 +348,20 @@ def verify_publishable_standard(binary: Path, root: Path) -> None:
             if expected not in event_kinds:
                 raise SystemExit(f"missing audit event {expected!r}: {sorted(event_kinds)!r}")
     finally:
-        finish_process(proc, stderr_chunks)
+        terminate_process(proc, output)
 
 
 def main() -> int:
     args = parse_args()
-    repo_root = repo_root_from(Path(__file__))
     binary = Path(args.binary).resolve()
-    if not binary.exists():
+    if not binary.is_file():
         raise SystemExit(f"nebula binary not found: {binary}")
 
-    temp_root: tempfile.TemporaryDirectory[str] | None = None
-    if args.work_dir:
-        work_root = Path(args.work_dir).resolve()
-        shutil.rmtree(work_root, ignore_errors=True)
-        work_root.mkdir(parents=True, exist_ok=True)
-    else:
-        temp_root = tempfile.TemporaryDirectory(prefix="nebula-rcp-standard.")
-        work_root = Path(temp_root.name)
-
-    workspace = work_root / "release_control_plane_workspace"
-    try:
-        copy_example(repo_root, workspace)
+    with verification_root(args.work_dir, keep=args.keep_work_dir) as root:
+        workspace = root / "release_control_plane_workspace"
+        copy_example(REPO_ROOT, workspace)
         verify_publishable_standard(binary, workspace)
-        print("release-control-plane-publishable-standard-ok")
-    finally:
-        if temp_root is not None and not args.keep_work_dir:
-            temp_root.cleanup()
+    print("release-control-plane-publishable-standard-ok")
     return 0
 
 

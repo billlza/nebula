@@ -58,6 +58,7 @@ __all__ = [
     "start_service",
     "terminate_process",
     "wait_until_health_ok",
+    "wait_until_ready_ok",
     "write_private_text",
 ]
 
@@ -106,11 +107,14 @@ ServiceProcess = LongLivedProcess
 
 def _rewrite_path_dependencies(
     manifest_path: Path,
-    replacements: dict[str, tuple[str, Path]],
+    repo_root: Path,
+    replacements: dict[str, str],
 ) -> None:
     manifest_text = manifest_path.read_text(encoding="utf-8")
     expected_paths: dict[str, str] = {}
-    for dependency, (relative_path, absolute_path) in replacements.items():
+    for dependency, package in replacements.items():
+        relative_path = f"../../../../official/{package}"
+        absolute_path = repo_root / "official" / package
         canonical_line = f'{dependency} = {{ path = "{relative_path}" }}'
         occurrence_count = manifest_text.count(canonical_line)
         if occurrence_count != 1:
@@ -119,7 +123,8 @@ def _rewrite_path_dependencies(
                 f"dependency; found {occurrence_count}"
             )
         resolved_path = absolute_path.resolve(strict=True)
-        encoded_path = json.dumps(str(resolved_path))
+        # TOML does not accept JSON's escaped UTF-16 surrogate pairs.
+        encoded_path = json.dumps(str(resolved_path), ensure_ascii=False)
         replacement = f"{dependency} = {{ path = {encoded_path} }}"
         manifest_text = manifest_text.replace(canonical_line, replacement, 1)
         expected_paths[dependency] = str(resolved_path)
@@ -144,74 +149,36 @@ def copy_example(repo_root: Path, dest: Path) -> None:
         dest.unlink()
     elif dest.exists():
         shutil.rmtree(dest)
-    shutil.copytree(repo_root / "examples" / "release_control_plane_workspace", dest)
+    shutil.copytree(
+        repo_root / "examples" / "release_control_plane_workspace",
+        dest,
+        ignore=shutil.ignore_patterns(".service-out", ".ctl-out", "state", "tmp", "nebula.lock"),
+    )
     for directory, _, _ in os.walk(dest):
         Path(directory).chmod(stat.S_IRWXU)
 
-    official_root = repo_root / "official"
     _rewrite_path_dependencies(
         dest / "apps" / "service" / "nebula.toml",
+        repo_root,
         {
-            "db_sqlite": (
-                "../../../../official/nebula-db-sqlite",
-                official_root / "nebula-db-sqlite",
-            ),
-            "db_postgres": (
-                "../../../../official/nebula-db-postgres",
-                official_root / "nebula-db-postgres",
-            ),
-            "crypto": (
-                "../../../../official/nebula-crypto",
-                official_root / "nebula-crypto",
-            ),
-            "auth_pkg": (
-                "../../../../official/nebula-auth",
-                official_root / "nebula-auth",
-            ),
-            "app_config": (
-                "../../../../official/nebula-config",
-                official_root / "nebula-config",
-            ),
-            "jobs_pkg": (
-                "../../../../official/nebula-jobs",
-                official_root / "nebula-jobs",
-            ),
+            "db_sqlite": "nebula-db-sqlite",
+            "db_postgres": "nebula-db-postgres",
+            "crypto": "nebula-crypto",
+            "auth_pkg": "nebula-auth",
+            "app_config": "nebula-config",
+            "jobs_pkg": "nebula-jobs",
         },
     )
     _rewrite_path_dependencies(
         dest / "packages" / "core" / "nebula.toml",
-        {
-            "jobs_pkg": (
-                "../../../../official/nebula-jobs",
-                official_root / "nebula-jobs",
-            ),
-            "app_config": (
-                "../../../../official/nebula-config",
-                official_root / "nebula-config",
-            ),
-        },
+        repo_root,
+        {"jobs_pkg": "nebula-jobs", "app_config": "nebula-config"},
     )
     _rewrite_path_dependencies(
         dest / "apps" / "ctl" / "nebula.toml",
-        {
-            "tls": (
-                "../../../../official/nebula-tls",
-                official_root / "nebula-tls",
-            ),
-            "crypto": (
-                "../../../../official/nebula-crypto",
-                official_root / "nebula-crypto",
-            ),
-            "auth_pkg": (
-                "../../../../official/nebula-auth",
-                official_root / "nebula-auth",
-            ),
-        },
+        repo_root,
+        {"tls": "nebula-tls", "crypto": "nebula-crypto", "auth_pkg": "nebula-auth"},
     )
-
-    lock_path = dest / "nebula.lock"
-    if lock_path.exists():
-        lock_path.unlink()
 
 
 def _require_prebuilt_executable(executable: Path, context: str) -> Path:
@@ -354,16 +321,18 @@ def start_prebuilt_service(
 def start_service(binary: str,
                   root: Path,
                   extra_env: dict[str, str] | None = None,
-                  build_env: dict[str, str] | None = None) -> tuple[ServiceProcess, ServiceOutput, int]:
+                  build_env: dict[str, str] | None = None,
+                  *,
+                  startup_timeout: float = 10.0) -> tuple[ServiceProcess, ServiceOutput, int]:
     service_binary = build_service_binary(binary, root, env=build_env)
-    return _start_service_binary(service_binary, extra_env)
+    return _start_service_binary(service_binary, extra_env, startup_timeout)
 
 
 def _start_service_binary(
     service_binary: Path,
     extra_env: dict[str, str] | None,
+    startup_timeout: float = 10.0,
 ) -> tuple[ServiceProcess, ServiceOutput, int]:
-    startup_timeout = 10.0
     env = {
         **os.environ,
         "NEBULA_BIND_HOST": "127.0.0.1",
@@ -458,6 +427,24 @@ def wait_until_health_ok(proc: ServiceProcess,
                          output: ServiceOutput,
                          port: int,
                          timeout: float = 20.0) -> None:
+    _wait_until_status(proc, output, port, "/healthz", "ok", timeout)
+
+
+def wait_until_ready_ok(proc: ServiceProcess,
+                        output: ServiceOutput,
+                        port: int,
+                        timeout: float = 20.0) -> None:
+    _wait_until_status(proc, output, port, "/readyz", "ready", timeout)
+
+
+def _wait_until_status(
+    proc: ServiceProcess,
+    output: ServiceOutput,
+    port: int,
+    path: str,
+    expected: str,
+    timeout: float,
+) -> None:
     if type(port) is not int or port < 1 or port > 65535:
         raise ValueError("health-check port must be an integer in the range 1..65535")
     if (
@@ -473,7 +460,7 @@ def wait_until_health_ok(proc: ServiceProcess,
             _fail_with_service_output(
                 proc,
                 output,
-                f"service exited before /healthz became ready: rc={proc.returncode}",
+                f"service exited before {path} became ready: rc={proc.returncode}",
             )
         try:
             remaining = deadline - time.monotonic()
@@ -483,7 +470,7 @@ def wait_until_health_ok(proc: ServiceProcess,
                 "127.0.0.1",
                 port,
                 "GET",
-                "/healthz",
+                path,
                 timeout=min(5.0, remaining),
                 max_response_bytes=MAX_HEALTH_RESPONSE_BYTES,
             )
@@ -491,7 +478,7 @@ def wait_until_health_ok(proc: ServiceProcess,
             _fail_with_service_output(
                 proc,
                 output,
-                f"service /healthz response exceeded its size limit: {exc}",
+                f"service {path} response exceeded its size limit: {exc}",
             )
         except (OSError, http.client.HTTPException):
             time.sleep(0.1)
@@ -503,18 +490,18 @@ def wait_until_health_ok(proc: ServiceProcess,
                 _fail_with_service_output(
                     proc,
                     output,
-                    f"service /healthz returned invalid JSON: {exc}",
+                    f"service {path} returned invalid JSON: {exc}",
                 )
             if not isinstance(payload, dict):
                 _fail_with_service_output(
                     proc,
                     output,
-                    "service /healthz returned a non-object JSON payload",
+                    f"service {path} returned a non-object JSON payload",
                 )
-            if payload.get("status") == "ok":
+            if payload.get("status") == expected:
                 return
         time.sleep(0.1)
-    _fail_with_service_output(proc, output, "service did not become healthy in time")
+    _fail_with_service_output(proc, output, f"service {path} did not report {expected} in time")
 
 
 def http_request(host: str,

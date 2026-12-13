@@ -325,10 +325,6 @@
       "maximum_logical_lines": 746
     },
     {
-      "path": "scripts/verify_release_control_plane_standard.py",
-      "maximum_logical_lines": 482
-    },
-    {
       "path": "std/http.nb",
       "maximum_logical_lines": 564
     },
@@ -406,7 +402,7 @@
     },
     {
       "path": "tests/lib/release_control_plane_workspace.py",
-      "maximum_logical_lines": 528
+      "maximum_logical_lines": 511
     },
     {
       "path": "tests/lib/service_probe.py",
