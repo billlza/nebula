@@ -25,10 +25,8 @@ from ..claim_guard import (
 )
 from ..current_evidence import is_admitted_implementation, record_applies_to_capability
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES,
-    strongest_status as _strongest_status,
-)
+from ..evidence_policy import IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES
+from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -43,12 +41,10 @@ from ..models import (
     VerificationState,
 )
 from .abi_backend_catalog import ABI_BACKEND_CHECKLIST
-from .abi_backend_matching import (
-    assess_primitive_object as _assess_primitive_object,
-    assess_t1_independence as _assess_t1_independence,
-    matching_records as _matching_records,
-    record_satisfies as _record_satisfies,
-)
+from .abi_backend_matching import assess_primitive_object as _assess_primitive_object
+from .abi_backend_matching import assess_t1_independence as _assess_t1_independence
+from .abi_backend_matching import matching_records as _matching_records
+from .abi_backend_matching import record_satisfies as _record_satisfies
 from .abi_backend_results import (
     AbiBackendDomainDraft,
     AbiBackendEvaluation,
@@ -227,9 +223,9 @@ class AbiBackendEvaluator:
             severity=Severity.CRITICAL,
             dependencies=(),
             acceptance_evidence=(
-                "A complete production compiler dependency inventory and an accepted "
-                "independent backend/bootstrap path with no generated-C++ or "
-                "external-clang production dependency.",
+                ("A complete production compiler dependency inventory and an accepted "
+                 "independent backend/bootstrap path with no generated-C++ or "
+                 "external-clang production dependency."),
             ),
             recommended_owner_area="Compiler & ABI",
             dependency_criticality=3,

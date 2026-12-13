@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from ..identifiers import StableId
 from .kernel_hardware_driver_types import (
+    _DOC_KERNEL_BOUNDARY,
     CapabilityAspect,
     SubsystemChecklistItem,
-    _DOC_KERNEL_BOUNDARY,
 )
 
 _DRIVER_ITEMS: tuple[SubsystemChecklistItem, ...] = (
@@ -18,8 +18,8 @@ _DRIVER_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.2", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of device discovery/enumeration in a "
-            "kernel-owned driver framework.",
+            ("Direct implementation evidence of device discovery/enumeration in a "
+             "kernel-owned driver framework."),
         ),
         non_claims=("No device-discovery implementation exists; the gate registry has no driver gate.",),
         owner_area="Drivers & Hardware",
@@ -36,8 +36,8 @@ _DRIVER_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.2", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a bus abstraction (e.g. PCI/USB) "
-            "used by drivers.",
+            ("Direct implementation evidence of a bus abstraction (e.g. PCI/USB) "
+             "used by drivers."),
         ),
         non_claims=("No bus-abstraction implementation exists.",),
         owner_area="Drivers & Hardware",
@@ -54,8 +54,8 @@ _DRIVER_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.2", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a driver lifecycle (registration, "
-            "bind, unload) in a kernel-owned framework.",
+            ("Direct implementation evidence of a driver lifecycle (registration, "
+             "bind, unload) in a kernel-owned framework."),
         ),
         non_claims=("No driver lifecycle implementation exists.",),
         owner_area="Drivers & Hardware",
@@ -72,8 +72,8 @@ _DRIVER_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.2", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of driver isolation/containment with "
-            "capability-checked hardware access.",
+            ("Direct implementation evidence of driver isolation/containment with "
+             "capability-checked hardware access."),
         ),
         non_claims=("No driver isolation implementation exists.",),
         owner_area="Drivers & Hardware",
@@ -90,8 +90,8 @@ _DRIVER_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.2", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of device interrupt routing to driver "
-            "handlers.",
+            ("Direct implementation evidence of device interrupt routing to driver "
+             "handlers."),
         ),
         non_claims=("No interrupt-routing implementation exists; it cannot be inferred from boot evidence.",),
         owner_area="Drivers & Hardware",
@@ -108,8 +108,8 @@ _DRIVER_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.2", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of DMA-safe memory policy enforced for "
-            "drivers.",
+            ("Direct implementation evidence of DMA-safe memory policy enforced for "
+             "drivers."),
         ),
         non_claims=("No DMA-safety implementation exists; it cannot be inferred from boot evidence.",),
         owner_area="Drivers & Hardware",
@@ -211,8 +211,8 @@ _DRIVER_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.2", "10.6"),
         acceptance_evidence=(
-            "Direct implementation and process evidence qualifying supported "
-            "hardware for the driver framework.",
+            ("Direct implementation and process evidence qualifying supported "
+             "hardware for the driver framework."),
         ),
         non_claims=("No hardware qualification process or evidence exists.",),
         owner_area="Drivers & Hardware",

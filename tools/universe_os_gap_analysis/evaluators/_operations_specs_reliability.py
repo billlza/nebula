@@ -10,7 +10,6 @@ from ._operations_types import (
     OperationsGroup,
 )
 
-
 RELIABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
     OperationsChecklistItem(
         capability_id=StableId("capability-reliability-bounded-execution"),
@@ -29,8 +28,8 @@ RELIABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.4",),
         acceptance_evidence=(
-            "A bounded-execution guarantee for the freestanding substrate with "
-            "direct implementation evidence.",
+            ("A bounded-execution guarantee for the freestanding substrate with "
+             "direct implementation evidence."),
         ),
         non_claims=("No bounded-execution guarantee exists for a freestanding substrate.",),
         owner_area="Freestanding Runtime",
@@ -52,8 +51,8 @@ RELIABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.4",),
         acceptance_evidence=(
-            "A fault-containment mechanism enforced by an OS isolation boundary with "
-            "direct implementation evidence.",
+            ("A fault-containment mechanism enforced by an OS isolation boundary with "
+             "direct implementation evidence."),
         ),
         non_claims=("No OS-enforced fault-containment mechanism exists.",),
         owner_area="Userspace & Isolation",
@@ -74,8 +73,8 @@ RELIABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.4",),
         acceptance_evidence=(
-            "Transactional state updates for OS storage/state with direct "
-            "implementation evidence.",
+            ("Transactional state updates for OS storage/state with direct "
+             "implementation evidence."),
         ),
         non_claims=("No Nebula-owned transactional state mechanism exists.",),
         owner_area="System Services",
@@ -97,8 +96,8 @@ RELIABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.4",),
         acceptance_evidence=(
-            "A crash-consistency guarantee for OS storage/state with direct "
-            "implementation evidence.",
+            ("A crash-consistency guarantee for OS storage/state with direct "
+             "implementation evidence."),
         ),
         non_claims=("No Nebula-owned crash-consistency guarantee exists.",),
         owner_area="System Services",
@@ -120,8 +119,8 @@ RELIABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.4",),
         acceptance_evidence=(
-            "A power-loss durability guarantee for OS storage with direct "
-            "implementation evidence.",
+            ("A power-loss durability guarantee for OS storage with direct "
+             "implementation evidence."),
         ),
         non_claims=("No Nebula-owned power-loss durability guarantee exists.",),
         owner_area="System Services",
@@ -143,14 +142,14 @@ RELIABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.VERIFICATION,
         requirement_refs=("9.4", "9.5"),
         acceptance_evidence=(
-            "A deterministic/reproducible rebuild with direct current implementation "
-            "evidence, and every trust assumption (trusted tools, cooperative "
-            "descendants, caller-controlled directories, host security services) "
-            "recorded as a limitation.",
+            ("A deterministic/reproducible rebuild with direct current implementation "
+             "evidence, and every trust assumption (trusted tools, cooperative "
+             "descendants, caller-controlled directories, host security services) "
+             "recorded as a limitation."),
         ),
         non_claims=(
-            "Reproducible-build evidence is scoped to the hosted toolchain and "
-            "depends on its recorded trust assumptions.",
+            ("Reproducible-build evidence is scoped to the hosted toolchain and "
+             "depends on its recorded trust assumptions."),
         ),
         owner_area="Release Engineering",
     ),
@@ -171,8 +170,8 @@ RELIABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.4",),
         acceptance_evidence=(
-            "Operable recovery behavior for the OS platform with direct "
-            "implementation evidence.",
+            ("Operable recovery behavior for the OS platform with direct "
+             "implementation evidence."),
         ),
         non_claims=("No Nebula-owned OS recovery behavior exists.",),
         owner_area="Operations",

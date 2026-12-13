@@ -10,7 +10,6 @@ from .application_ecosystem_types import (
     ResponsibilityGroup,
 )
 
-
 ECOSYSTEM_CHECKLIST: tuple[MaturityChecklistItem, ...] = (
     MaturityChecklistItem(
         capability_id=StableId("capability-ecosystem-package-breadth"),
@@ -28,12 +27,12 @@ ECOSYSTEM_CHECKLIST: tuple[MaturityChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("11.4",),
         acceptance_evidence=(
-            "A broad, maintained package ecosystem with direct implementation "
-            "evidence beyond preview tiers.",
+            ("A broad, maintained package ecosystem with direct implementation "
+             "evidence beyond preview tiers."),
         ),
         non_claims=(
-            "Current official packages are largely installed/repo preview and do "
-            "not constitute a broad independent package ecosystem.",
+            ("Current official packages are largely installed/repo preview and do "
+             "not constitute a broad independent package ecosystem."),
         ),
         security_sensitive=False,
         owner_area="Ecosystem",
@@ -49,8 +48,8 @@ ECOSYSTEM_CHECKLIST: tuple[MaturityChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("11.4",),
         acceptance_evidence=(
-            "Comprehensive, maintained documentation covering the supported "
-            "language, tooling, and package surface.",
+            ("Comprehensive, maintained documentation covering the supported "
+             "language, tooling, and package surface."),
         ),
         non_claims=(),
         security_sensitive=False,
@@ -67,8 +66,8 @@ ECOSYSTEM_CHECKLIST: tuple[MaturityChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("11.4",),
         acceptance_evidence=(
-            "Maintained starter projects and templates for common application "
-            "shapes with direct implementation evidence.",
+            ("Maintained starter projects and templates for common application "
+             "shapes with direct implementation evidence."),
         ),
         non_claims=(),
         security_sensitive=False,
@@ -90,8 +89,8 @@ ECOSYSTEM_CHECKLIST: tuple[MaturityChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("11.4",),
         acceptance_evidence=(
-            "A governed compatibility policy with enforced backward-compatibility "
-            "guarantees and direct implementation evidence.",
+            ("A governed compatibility policy with enforced backward-compatibility "
+             "guarantees and direct implementation evidence."),
         ),
         non_claims=(),
         security_sensitive=False,
@@ -112,8 +111,8 @@ ECOSYSTEM_CHECKLIST: tuple[MaturityChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("11.4",),
         acceptance_evidence=(
-            "A documented, active contributor workflow with direct evidence of "
-            "sustained external contribution.",
+            ("A documented, active contributor workflow with direct evidence of "
+             "sustained external contribution."),
         ),
         non_claims=(),
         security_sensitive=False,
@@ -157,12 +156,12 @@ ECOSYSTEM_CHECKLIST: tuple[MaturityChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("11.4",),
         acceptance_evidence=(
-            "A sustained security-maintenance process with vulnerability response "
-            "and direct implementation evidence.",
+            ("A sustained security-maintenance process with vulnerability response "
+             "and direct implementation evidence."),
         ),
         non_claims=(
-            "Security-sensitive packages remain preview without a proven "
-            "vulnerability-response process.",
+            ("Security-sensitive packages remain preview without a proven "
+             "vulnerability-response process."),
         ),
         security_sensitive=True,
         owner_area="Security",
@@ -178,8 +177,8 @@ ECOSYSTEM_CHECKLIST: tuple[MaturityChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("11.4",),
         acceptance_evidence=(
-            "A committed long-term support lifecycle with direct implementation "
-            "evidence.",
+            ("A committed long-term support lifecycle with direct implementation "
+             "evidence."),
         ),
         non_claims=(),
         security_sensitive=False,

@@ -10,7 +10,6 @@ from ._operations_types import (
     OperationsGroup,
 )
 
-
 OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
     # Compiler / hosted-service scope (Requirement 9.1).
     OperationsChecklistItem(
@@ -33,13 +32,13 @@ OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.VERIFICATION,
         requirement_refs=("9.1", "9.2"),
         acceptance_evidence=(
-            "Compiler diagnostics, LSP, formatter, and explain-data tooling with "
-            "direct current implementation evidence; scoped to hosted developer "
-            "tooling, not OS observability.",
+            ("Compiler diagnostics, LSP, formatter, and explain-data tooling with "
+             "direct current implementation evidence; scoped to hosted developer "
+             "tooling, not OS observability."),
         ),
         non_claims=(
-            "Compiler diagnostics and hosted developer tooling are not boot, "
-            "kernel, driver, or userspace observability.",
+            ("Compiler diagnostics and hosted developer tooling are not boot, "
+             "kernel, driver, or userspace observability."),
         ),
         owner_area="Developer Tooling",
     ),
@@ -64,13 +63,13 @@ OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.VERIFICATION,
         requirement_refs=("9.1", "9.2"),
         acceptance_evidence=(
-            "Debugger integration, stack traces, symbol resolution, and crash-dump "
-            "support with direct current implementation evidence in the hosted "
-            "toolchain.",
+            ("Debugger integration, stack traces, symbol resolution, and crash-dump "
+             "support with direct current implementation evidence in the hosted "
+             "toolchain."),
         ),
         non_claims=(
-            "Hosted debug tooling does not provide kernel or userspace crash "
-            "observability for an OS substrate.",
+            ("Hosted debug tooling does not provide kernel or userspace crash "
+             "observability for an OS substrate."),
         ),
         owner_area="Developer Tooling",
     ),
@@ -96,12 +95,12 @@ OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.VERIFICATION,
         requirement_refs=("9.1", "9.2"),
         acceptance_evidence=(
-            "Hosted-service profiling, tracing, metrics, and log tooling with "
-            "direct current implementation evidence; scoped to hosted adjacency.",
+            ("Hosted-service profiling, tracing, metrics, and log tooling with "
+             "direct current implementation evidence; scoped to hosted adjacency."),
         ),
         non_claims=(
-            "Hosted-service observability runs on the host OS and is not OS-substrate "
-            "observability.",
+            ("Hosted-service observability runs on the host OS and is not OS-substrate "
+             "observability."),
         ),
         owner_area="Backend & Observability",
     ),
@@ -123,8 +122,8 @@ OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.1", "9.2"),
         acceptance_evidence=(
-            "Boot-stage observability owned by the Nebula boot chain with direct "
-            "implementation evidence.",
+            ("Boot-stage observability owned by the Nebula boot chain with direct "
+             "implementation evidence."),
         ),
         non_claims=("No Nebula-owned boot observability exists.",),
         owner_area="Boot & Kernel",
@@ -146,8 +145,8 @@ OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.1", "9.2"),
         acceptance_evidence=(
-            "Kernel observability (logging, tracing, metrics) owned by a Nebula "
-            "kernel with direct implementation evidence.",
+            ("Kernel observability (logging, tracing, metrics) owned by a Nebula "
+             "kernel with direct implementation evidence."),
         ),
         non_claims=("No Nebula kernel exists, so no kernel observability exists.",),
         owner_area="Boot & Kernel",
@@ -168,8 +167,8 @@ OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.1", "9.2"),
         acceptance_evidence=(
-            "Driver observability owned by a Nebula driver model with direct "
-            "implementation evidence.",
+            ("Driver observability owned by a Nebula driver model with direct "
+             "implementation evidence."),
         ),
         non_claims=("No Nebula driver model exists, so no driver observability exists.",),
         owner_area="Drivers & Hardware",
@@ -191,12 +190,12 @@ OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.1", "9.2"),
         acceptance_evidence=(
-            "Userspace observability owned by a Nebula isolated-userspace platform "
-            "with direct implementation evidence.",
+            ("Userspace observability owned by a Nebula isolated-userspace platform "
+             "with direct implementation evidence."),
         ),
         non_claims=(
-            "No Nebula-owned isolated userspace exists, so no userspace "
-            "observability exists.",
+            ("No Nebula-owned isolated userspace exists, so no userspace "
+             "observability exists."),
         ),
         owner_area="Userspace & Isolation",
     ),
@@ -217,12 +216,12 @@ OBSERVABILITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.1", "9.2"),
         acceptance_evidence=(
-            "Correlated kernel and userspace observability across an operable "
-            "Universe OS with direct implementation evidence.",
+            ("Correlated kernel and userspace observability across an operable "
+             "Universe OS with direct implementation evidence."),
         ),
         non_claims=(
-            "No kernel or userspace layers exist, so no kernel/user observability "
-            "correlation exists.",
+            ("No kernel or userspace layers exist, so no kernel/user observability "
+             "correlation exists."),
         ),
         owner_area="Operations",
     ),

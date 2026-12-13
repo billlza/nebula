@@ -21,7 +21,6 @@ from .final_validation_contract import (
 from .json_renderer import ASSESSMENT_JSON_ARTIFACT_NAME
 from .markdown_renderer import ARTIFACT_NAME as MARKDOWN_ARTIFACT_NAME
 
-
 _SUBSTRATE_LEVELS: frozenset[str] = frozenset(
     {
         "T2_Freestanding_Substrate",
@@ -51,11 +50,11 @@ _REQUIRED_SECTION_HEADINGS: tuple[str, ...] = (
 _PREREQUISITE_GATE_SCOPE_FRAGMENT = "passing prerequisite gate proves only"
 
 _OS_CLAIM_EXPANSION_PATTERNS: tuple[str, ...] = (
-    r"proves (?:a |an )?(?:bootable|linked image|linked elf|boot execution|"
-    r"kernel|freestanding runtime)",
-    r"(?:relocatable[- ]object|et_rel|primitive object)[^.\n]{0,80}"
-    r"(?:is a bootable|proves .*bootable|linked image|boot execution|"
-    r"is a kernel|proves .*kernel)",
+    (r"proves (?:a |an )?(?:bootable|linked image|linked elf|boot execution|"
+     r"kernel|freestanding runtime)"),
+    (r"(?:relocatable[- ]object|et_rel|primitive object)[^.\n]{0,80}"
+     r"(?:is a bootable|proves .*bootable|linked image|boot execution|"
+     r"is a kernel|proves .*kernel)"),
     r"t[2-5]_[a-z_]+ (?:is|are) achieved",
 )
 

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from ..identifiers import StableId
 from .kernel_hardware_driver_types import (
-    CapabilityAspect,
-    SubsystemChecklistItem,
     _DOC_KERNEL_BOUNDARY,
     _DOC_READINESS,
+    CapabilityAspect,
+    SubsystemChecklistItem,
 )
 
 _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
@@ -19,8 +19,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY, _DOC_READINESS),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a kernel entry path that receives "
-            "control and establishes early runtime invariants.",
+            ("Direct implementation evidence of a kernel entry path that receives "
+             "control and establishes early runtime invariants."),
         ),
         non_claims=("No kernel entry path exists.",),
         owner_area="Kernel",
@@ -37,8 +37,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a freestanding panic/abort path "
-            "without hosted unwind or C++ runtime dependencies.",
+            ("Direct implementation evidence of a freestanding panic/abort path "
+             "without hosted unwind or C++ runtime dependencies."),
         ),
         non_claims=("No freestanding kernel panic path exists.",),
         owner_area="Kernel",
@@ -55,8 +55,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of kernel synchronization primitives "
-            "(spinlocks/locks) safe for interrupt and multiprocessor contexts.",
+            ("Direct implementation evidence of kernel synchronization primitives "
+             "(spinlocks/locks) safe for interrupt and multiprocessor contexts."),
         ),
         non_claims=("No kernel synchronization primitives exist.",),
         owner_area="Kernel",
@@ -73,12 +73,12 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a kernel scheduler selecting "
-            "execution contexts, backed by timer and context-switch support.",
+            ("Direct implementation evidence of a kernel scheduler selecting "
+             "execution contexts, backed by timer and context-switch support."),
         ),
         non_claims=(
-            "No kernel scheduler exists; hosted service-manager examples are not "
-            "scheduler evidence.",
+            ("No kernel scheduler exists; hosted service-manager examples are not "
+             "scheduler evidence."),
         ),
         owner_area="Kernel",
         dependency_criticality=3,
@@ -94,8 +94,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of context-frame save/restore and "
-            "context switching between execution contexts.",
+            ("Direct implementation evidence of context-frame save/restore and "
+             "context switching between execution contexts."),
         ),
         non_claims=("No context-switching implementation exists.",),
         owner_area="Kernel",
@@ -112,8 +112,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a syscall dispatch path validating "
-            "syscall numbers, ABI version, and argument layout.",
+            ("Direct implementation evidence of a syscall dispatch path validating "
+             "syscall numbers, ABI version, and argument layout."),
         ),
         non_claims=("No syscall ABI or dispatch implementation exists.",),
         owner_area="Kernel",
@@ -130,8 +130,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of capability handles mediating access "
-            "to kernel objects and privileged operations.",
+            ("Direct implementation evidence of capability handles mediating access "
+             "to kernel objects and privileged operations."),
         ),
         non_claims=("No kernel capability model or enforcement exists.",),
         owner_area="Kernel",
@@ -148,8 +148,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a kernel IPC mechanism between "
-            "isolated contexts.",
+            ("Direct implementation evidence of a kernel IPC mechanism between "
+             "isolated contexts."),
         ),
         non_claims=("No kernel IPC implementation exists.",),
         owner_area="Kernel",
@@ -166,8 +166,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a kernel process model with process "
-            "lifecycle management.",
+            ("Direct implementation evidence of a kernel process model with process "
+             "lifecycle management."),
         ),
         non_claims=("No kernel process model exists.",),
         owner_area="Kernel",
@@ -184,8 +184,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of a kernel thread model with thread "
-            "lifecycle management.",
+            ("Direct implementation evidence of a kernel thread model with thread "
+             "lifecycle management."),
         ),
         non_claims=("No kernel thread model exists.",),
         owner_area="Kernel",
@@ -202,8 +202,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of enforced address-space isolation "
-            "between kernel and user contexts.",
+            ("Direct implementation evidence of enforced address-space isolation "
+             "between kernel and user contexts."),
         ),
         non_claims=("No address-space isolation implementation exists.",),
         owner_area="Kernel",
@@ -220,8 +220,8 @@ _KERNEL_ITEMS: tuple[SubsystemChecklistItem, ...] = (
         authoritative_paths=(_DOC_KERNEL_BOUNDARY,),
         requirement_refs=("10.3", "10.6"),
         acceptance_evidence=(
-            "Direct implementation evidence of kernel resource accounting and "
-            "quota enforcement.",
+            ("Direct implementation evidence of kernel resource accounting and "
+             "quota enforcement."),
         ),
         non_claims=("No kernel resource accounting implementation exists.",),
         owner_area="Kernel",

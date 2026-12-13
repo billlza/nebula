@@ -7,8 +7,8 @@ from ..models import GapCategory, TargetLevel
 from .abi_backend_specs import (
     ANALYSES_MARKERS,
     ASSEMBLER_MARKERS,
-    BOOTSTRAP_MARKERS,
     BOOT_ABI_MARKERS,
+    BOOTSTRAP_MARKERS,
     COMPILER_ABI_MARKERS,
     DEBUG_INFO_MARKERS,
     DRIVER_ABI_MARKERS,
@@ -32,7 +32,6 @@ from .abi_backend_types import (
     AbiScope,
 )
 
-
 ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
     AbiBackendChecklistItem(
         capability_id=StableId("capability-hosted-c-abi"),
@@ -46,13 +45,13 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.LANGUAGE,
         requirement_refs=("7.1",),
         acceptance_evidence=(
-            "A normative hosted C ABI contract covering imported extern contracts, "
-            "exported C ABI types, calling conventions, symbol rules, aggregate and "
-            "enum layout, alignment, versioning, and cross-language fixtures.",
+            ("A normative hosted C ABI contract covering imported extern contracts, "
+             "exported C ABI types, calling conventions, symbol rules, aggregate and "
+             "enum layout, alignment, versioning, and cross-language fixtures."),
         ),
         non_claims=(
-            "The hosted C ABI is a host-interop surface; it is not a freestanding "
-            "compiler, runtime, boot, syscall, driver, or package ABI.",
+            ("The hosted C ABI is a host-interop surface; it is not a freestanding "
+             "compiler, runtime, boot, syscall, driver, or package ABI."),
         ),
         owner_area="Compiler & ABI",
     ),
@@ -68,12 +67,12 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("7.2",),
         acceptance_evidence=(
-            "A freestanding compiler ABI defined and implemented independently of "
-            "the hosted C ABI and the host C++ toolchain.",
+            ("A freestanding compiler ABI defined and implemented independently of "
+             "the hosted C ABI and the host C++ toolchain."),
         ),
         non_claims=(
-            "No freestanding compiler ABI exists; hosted C ABI evidence does not "
-            "establish it.",
+            ("No freestanding compiler ABI exists; hosted C ABI evidence does not "
+             "establish it."),
         ),
         owner_area="Compiler & ABI",
     ),
@@ -89,8 +88,8 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("7.2",),
         acceptance_evidence=(
-            "A freestanding runtime ABI defined and implemented without a hosted "
-            "runtime dependency.",
+            ("A freestanding runtime ABI defined and implemented without a hosted "
+             "runtime dependency."),
         ),
         non_claims=("No freestanding runtime ABI exists.",),
         owner_area="Freestanding Runtime",
@@ -156,8 +155,8 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("7.2",),
         acceptance_evidence=(
-            "A package ABI defined and implemented for cross-package binary "
-            "compatibility.",
+            ("A package ABI defined and implemented for cross-package binary "
+             "compatibility."),
         ),
         non_claims=("No package ABI exists.",),
         owner_area="Compiler & ABI",
@@ -174,8 +173,8 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("7.3",),
         acceptance_evidence=(
-            "Frontend (lexer/parser/typechecker) implementation evidence for the "
-            "supported language surface.",
+            ("Frontend (lexer/parser/typechecker) implementation evidence for the "
+             "supported language surface."),
         ),
         non_claims=(),
         owner_area="Compiler & ABI",
@@ -267,12 +266,12 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("7.3",),
         acceptance_evidence=(
-            "A Nebula-owned native code generator that does not depend on generated "
-            "C++ or an external clang toolchain.",
+            ("A Nebula-owned native code generator that does not depend on generated "
+             "C++ or an external clang toolchain."),
         ),
         non_claims=(
-            "No direct native backend exists; production code generation targets "
-            "generated C++ compiled by an external host toolchain.",
+            ("No direct native backend exists; production code generation targets "
+             "generated C++ compiled by an external host toolchain."),
         ),
         owner_area="Compiler & ABI",
     ),
@@ -288,8 +287,8 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("7.3",),
         acceptance_evidence=(
-            "Assembler integration that emits machine code without a host toolchain "
-            "dependency.",
+            ("Assembler integration that emits machine code without a host toolchain "
+             "dependency."),
         ),
         non_claims=("No independent assembler integration exists.",),
         owner_area="Compiler & ABI",
@@ -306,12 +305,12 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("7.3",),
         acceptance_evidence=(
-            "Linker integration that produces linked images without a host toolchain "
-            "dependency.",
+            ("Linker integration that produces linked images without a host toolchain "
+             "dependency."),
         ),
         non_claims=(
-            "No independent linker integration exists; only clang-backed relocatable "
-            "objects are emitted.",
+            ("No independent linker integration exists; only clang-backed relocatable "
+             "objects are emitted."),
         ),
         owner_area="Compiler & ABI",
     ),
@@ -327,12 +326,12 @@ ABI_BACKEND_CHECKLIST: tuple[AbiBackendChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("7.3",),
         acceptance_evidence=(
-            "An accepted, reproducible independent bootstrap path with no generated "
-            "C++ or external clang dependency.",
+            ("An accepted, reproducible independent bootstrap path with no generated "
+             "C++ or external clang dependency."),
         ),
         non_claims=(
-            "No accepted independent bootstrap path exists; the compiler does not "
-            "self-host without the host toolchain.",
+            ("No accepted independent bootstrap path exists; the compiler does not "
+             "self-host without the host toolchain."),
         ),
         owner_area="Compiler & ABI",
     ),

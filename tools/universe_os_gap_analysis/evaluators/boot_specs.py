@@ -11,7 +11,6 @@ from ..identifiers import StableId
 from ..models import TargetLevel
 from .boot_types import BootGateSpec, BootStageKind
 
-
 # Parent T-level umbrella capabilities from ``catalog.CAPABILITY_DEFINITIONS``.
 _PARENT_T2 = StableId("capability-t2-freestanding-substrate")
 _PARENT_T3 = StableId("capability-t3-kernel-foundation")
@@ -34,12 +33,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=(),
         requirement_refs=("12.5", "15.7"),
         acceptance_evidence=(
-            "Normative low-level language semantics (layout, initialization, "
-            "destruction, aliasing, system-call boundaries) with direct evidence.",
+            ("Normative low-level language semantics (layout, initialization, "
+             "destruction, aliasing, system-call boundaries) with direct evidence."),
         ),
         non_claims=(
-            "This candidate is owned by the language/safety evaluators; the boot "
-            "evaluator only positions it as the chain root.",
+            ("This candidate is owned by the language/safety evaluators; the boot "
+             "evaluator only positions it as the chain root."),
         ),
         owner_area="Language & Safety",
     ),
@@ -51,12 +50,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("low-level-soundness",),
         requirement_refs=("12.5", "15.7"),
         acceptance_evidence=(
-            "A freestanding system ABI (calling convention, symbol, layout, and "
-            "alignment rules) independent of the hosted runtime.",
+            ("A freestanding system ABI (calling convention, symbol, layout, and "
+             "alignment rules) independent of the hosted runtime."),
         ),
         non_claims=(
-            "This candidate is owned by the ABI/backend evaluator; the boot chain "
-            "consumes it as the common predecessor of both parallel branches.",
+            ("This candidate is owned by the ABI/backend evaluator; the boot chain "
+             "consumes it as the common predecessor of both parallel branches."),
         ),
         owner_area="ABI & Backend",
     ),
@@ -68,12 +67,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("system-abi",),
         requirement_refs=("12.5", "12.7", "15.7"),
         acceptance_evidence=(
-            "An accepted independent backend/bootstrap path with no generated-C++ "
-            "or external host-toolchain production dependency.",
+            ("An accepted independent backend/bootstrap path with no generated-C++ "
+             "or external host-toolchain production dependency."),
         ),
         non_claims=(
-            "Owned by the ABI/backend evaluator; positioned here as the head of the "
-            "backend/bootstrap parallel branch.",
+            ("Owned by the ABI/backend evaluator; positioned here as the head of the "
+             "backend/bootstrap parallel branch."),
         ),
         owner_area="ABI & Backend",
         parallel_branch=BRANCH_BACKEND_BOOTSTRAP,
@@ -86,12 +85,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("independent-backend-bootstrap",),
         requirement_refs=("12.5", "12.7", "15.7"),
         acceptance_evidence=(
-            "A freestanding core/runtime (startup, static init, panic, allocation, "
-            "termination) with no hosted-runtime dependency.",
+            ("A freestanding core/runtime (startup, static init, panic, allocation, "
+             "termination) with no hosted-runtime dependency."),
         ),
         non_claims=(
-            "Owned by the freestanding-runtime evaluator; positioned here as the "
-            "backend/bootstrap-branch predecessor of the linked-ELF join.",
+            ("Owned by the freestanding-runtime evaluator; positioned here as the "
+             "backend/bootstrap-branch predecessor of the linked-ELF join."),
         ),
         owner_area="Freestanding Runtime",
         parallel_branch=BRANCH_BACKEND_BOOTSTRAP,
@@ -104,14 +103,14 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=(),
         requirement_refs=("7.7", "15.7"),
         acceptance_evidence=(
-            "Clang-backed ELF64 relocatable-object (ET_REL) emission for the "
-            "primitive freestanding type subset.",
+            ("Clang-backed ELF64 relocatable-object (ET_REL) emission for the "
+             "primitive freestanding type subset."),
         ),
         non_claims=(
-            "A primitive ET_REL relocatable-object proof is only an input to the "
-            "deterministic-linked-ELF join; it does not satisfy deterministic "
-            "linking, boot media, or boot execution, nor does it prove a direct "
-            "backend, linked image, runtime, or boot capability.",
+            ("A primitive ET_REL relocatable-object proof is only an input to the "
+             "deterministic-linked-ELF join; it does not satisfy deterministic "
+             "linking, boot media, or boot execution, nor does it prove a direct "
+             "backend, linked image, runtime, or boot capability."),
         ),
         owner_area="ABI & Backend",
         markers=(
@@ -133,12 +132,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("system-abi",),
         requirement_refs=("7.7", "10.1", "12.5"),
         acceptance_evidence=(
-            "A reproducible target specification (architecture, data layout, and "
-            "code model) with direct implementation evidence.",
+            ("A reproducible target specification (architecture, data layout, and "
+             "code model) with direct implementation evidence."),
         ),
         non_claims=(
-            "No reproducible boot target specification is implemented; a documented "
-            "target description is not target-specification evidence.",
+            ("No reproducible boot target specification is implemented; a documented "
+             "target description is not target-specification evidence."),
         ),
         owner_area="Boot Toolchain",
         markers=(
@@ -159,12 +158,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("system-abi",),
         requirement_refs=("7.7", "10.1", "12.5"),
         acceptance_evidence=(
-            "An implemented boot protocol / firmware handoff contract (entry state, "
-            "memory map, and hand-off registers) for a supported target.",
+            ("An implemented boot protocol / firmware handoff contract (entry state, "
+             "memory map, and hand-off registers) for a supported target."),
         ),
         non_claims=(
-            "No boot protocol or firmware handoff is implemented; this remains an "
-            "explicit non-claim.",
+            ("No boot protocol or firmware handoff is implemented; this remains an "
+             "explicit non-claim."),
         ),
         owner_area="Boot Toolchain",
         markers=(
@@ -186,12 +185,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("system-abi",),
         requirement_refs=("7.7", "10.1", "12.5"),
         acceptance_evidence=(
-            "An implemented freestanding entry point that establishes an initial "
-            "execution environment before runtime startup.",
+            ("An implemented freestanding entry point that establishes an initial "
+             "execution environment before runtime startup."),
         ),
         non_claims=(
-            "No freestanding boot entry point is implemented; this remains an "
-            "explicit non-claim.",
+            ("No freestanding boot entry point is implemented; this remains an "
+             "explicit non-claim."),
         ),
         owner_area="Boot Toolchain",
         markers=(
@@ -212,12 +211,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("system-abi",),
         requirement_refs=("7.7", "12.5"),
         acceptance_evidence=(
-            "Implemented linker scripts and linker inputs that place sections and "
-            "symbols deterministically for a freestanding image.",
+            ("Implemented linker scripts and linker inputs that place sections and "
+             "symbols deterministically for a freestanding image."),
         ),
         non_claims=(
-            "No linker script or linker-input control is implemented; this remains "
-            "an explicit non-claim.",
+            ("No linker script or linker-input control is implemented; this remains "
+             "an explicit non-claim."),
         ),
         owner_area="Boot Toolchain",
         markers=(
@@ -239,12 +238,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("system-abi",),
         requirement_refs=("7.7", "12.5"),
         acceptance_evidence=(
-            "Implemented relocation processing that resolves relocation entries "
-            "during linking for a freestanding image.",
+            ("Implemented relocation processing that resolves relocation entries "
+             "during linking for a freestanding image."),
         ),
         non_claims=(
-            "No relocation processing is implemented; a primitive relocatable-object "
-            "emission is not relocation-support evidence.",
+            ("No relocation processing is implemented; a primitive relocatable-object "
+             "emission is not relocation-support evidence."),
         ),
         owner_area="Boot Toolchain",
         markers=(
@@ -265,8 +264,8 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("system-abi",),
         requirement_refs=("7.7", "12.5"),
         acceptance_evidence=(
-            "An implemented startup object (crt-equivalent) that prepares the "
-            "environment and transfers control to the freestanding entry point.",
+            ("An implemented startup object (crt-equivalent) that prepares the "
+             "environment and transfers control to the freestanding entry point."),
         ),
         non_claims=(
             "No startup object is implemented; this remains an explicit non-claim.",
@@ -300,12 +299,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         ),
         requirement_refs=("7.7", "12.5", "12.7", "15.7"),
         acceptance_evidence=(
-            "A deterministic, fully linked ELF image produced from the freestanding "
-            "runtime and the complete boot toolchain, reproducible across builds.",
+            ("A deterministic, fully linked ELF image produced from the freestanding "
+             "runtime and the complete boot toolchain, reproducible across builds."),
         ),
         non_claims=(
-            "No deterministic linked ELF image exists; a primitive ET_REL "
-            "relocatable-object proof does not satisfy this join gate.",
+            ("No deterministic linked ELF image exists; a primitive ET_REL "
+             "relocatable-object proof does not satisfy this join gate."),
         ),
         owner_area="Boot Chain",
         markers=(
@@ -326,12 +325,12 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=(JOIN_GATE_KEY,),
         requirement_refs=("7.7", "10.1", "12.5", "15.7"),
         acceptance_evidence=(
-            "A bootable media artifact assembled from the deterministic linked ELF "
-            "image (disk/ISO image) suitable for a supported target.",
+            ("A bootable media artifact assembled from the deterministic linked ELF "
+             "image (disk/ISO image) suitable for a supported target."),
         ),
         non_claims=(
-            "No boot media assembly exists; boot media requires a deterministic "
-            "linked ELF and cannot be produced from a relocatable object alone.",
+            ("No boot media assembly exists; boot media requires a deterministic "
+             "linked ELF and cannot be produced from a relocatable object alone."),
         ),
         owner_area="Boot Chain",
         markers=(
@@ -352,13 +351,13 @@ BOOT_CHAIN_SPECS: tuple[BootGateSpec, ...] = (
         dependency_keys=("boot-media",),
         requirement_refs=("7.7", "10.1", "12.5", "15.7"),
         acceptance_evidence=(
-            "A reproducible QEMU boot that executes the boot media and emits the "
-            "expected serial output for a supported target.",
+            ("A reproducible QEMU boot that executes the boot media and emits the "
+             "expected serial output for a supported target."),
         ),
         non_claims=(
-            "No QEMU boot execution exists; a passing serial-hello would prove only "
-            "boot execution and would not imply drivers, interrupts, MMU, "
-            "scheduler, syscalls, isolation, storage, networking, or userspace.",
+            ("No QEMU boot execution exists; a passing serial-hello would prove only "
+             "boot execution and would not imply drivers, interrupts, MMU, "
+             "scheduler, syscalls, isolation, storage, networking, or userspace."),
         ),
         owner_area="Boot Chain",
         markers=(

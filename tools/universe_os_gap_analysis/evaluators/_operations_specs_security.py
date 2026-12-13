@@ -10,7 +10,6 @@ from ._operations_types import (
     OperationsGroup,
 )
 
-
 SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
     # Compiler / hosted scope (Requirement 9.3).
     OperationsChecklistItem(
@@ -31,12 +30,12 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.VERIFICATION,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "Compiler supply-chain controls and artifact-integrity evidence (SBOM, "
-            "provenance, attestation) with direct current implementation evidence.",
+            ("Compiler supply-chain controls and artifact-integrity evidence (SBOM, "
+             "provenance, attestation) with direct current implementation evidence."),
         ),
         non_claims=(
-            "Compiler supply-chain evidence is scoped to hosted tooling releases and "
-            "cannot raise OS-substrate security maturity.",
+            ("Compiler supply-chain evidence is scoped to hosted tooling releases and "
+             "cannot raise OS-substrate security maturity."),
         ),
         owner_area="Release Engineering",
     ),
@@ -57,8 +56,8 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "Package trust and signature-verification controls with direct current "
-            "implementation evidence.",
+            ("Package trust and signature-verification controls with direct current "
+             "implementation evidence."),
         ),
         non_claims=(
             "Package trust controls are scoped to the hosted package ecosystem.",
@@ -82,8 +81,8 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.VERIFICATION,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "An unsafe-usage audit that enumerates and reviews unsafe boundaries "
-            "with direct current implementation evidence.",
+            ("An unsafe-usage audit that enumerates and reviews unsafe boundaries "
+             "with direct current implementation evidence."),
         ),
         non_claims=(
             "No systematic unsafe-usage audit is demonstrated for the toolchain.",
@@ -108,8 +107,8 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "A Nebula-owned capability-based security enforcement mechanism with "
-            "direct implementation evidence.",
+            ("A Nebula-owned capability-based security enforcement mechanism with "
+             "direct implementation evidence."),
         ),
         non_claims=("No Nebula-owned capability enforcement mechanism exists.",),
         owner_area="Boot & Kernel",
@@ -131,12 +130,12 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "Nebula-owned process isolation and privilege separation enforced by an "
-            "OS boundary with direct implementation evidence.",
+            ("Nebula-owned process isolation and privilege separation enforced by an "
+             "OS boundary with direct implementation evidence."),
         ),
         non_claims=(
-            "No Nebula-owned process isolation or privilege-separation boundary "
-            "exists.",
+            ("No Nebula-owned process isolation or privilege-separation boundary "
+             "exists."),
         ),
         owner_area="Userspace & Isolation",
     ),
@@ -157,8 +156,8 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "A secure/verified boot chain owned by Nebula with direct implementation "
-            "evidence.",
+            ("A secure/verified boot chain owned by Nebula with direct implementation "
+             "evidence."),
         ),
         non_claims=(
             "No linked, bootable image exists, so no secure/verified boot exists.",
@@ -183,8 +182,8 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "A Nebula-owned secret and cryptographic key lifecycle (provisioning, "
-            "rotation, revocation) with direct implementation evidence.",
+            ("A Nebula-owned secret and cryptographic key lifecycle (provisioning, "
+             "rotation, revocation) with direct implementation evidence."),
         ),
         non_claims=(
             "No Nebula-owned OS secret or cryptographic key lifecycle exists.",
@@ -208,12 +207,12 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "A Nebula-owned secure update mechanism with rollback protection and "
-            "direct implementation evidence.",
+            ("A Nebula-owned secure update mechanism with rollback protection and "
+             "direct implementation evidence."),
         ),
         non_claims=(
-            "No Nebula-owned OS secure-update or rollback-protection mechanism "
-            "exists.",
+            ("No Nebula-owned OS secure-update or rollback-protection mechanism "
+             "exists."),
         ),
         owner_area="Security Operations",
     ),
@@ -234,12 +233,12 @@ SECURITY_CHECKLIST: tuple[OperationsChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("9.3",),
         acceptance_evidence=(
-            "An operable incident-response capability for the OS platform with "
-            "direct implementation/process evidence.",
+            ("An operable incident-response capability for the OS platform with "
+             "direct implementation/process evidence."),
         ),
         non_claims=(
-            "No OS-platform incident-response capability is demonstrated for a "
-            "Nebula-owned substrate.",
+            ("No OS-platform incident-response capability is demonstrated for a "
+             "Nebula-owned substrate."),
         ),
         owner_area="Security Operations",
     ),

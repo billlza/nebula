@@ -10,7 +10,6 @@ from .userspace_services_shell_types import (
     UserspaceGateGroup,
 )
 
-
 USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
     # Isolation: the process boundary and the facilities it mediates.
     UserspaceChecklistItem(
@@ -33,12 +32,12 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.5", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned process/syscall boundary with address-space isolation "
-            "and direct current implementation evidence, not a hosted control plane.",
+            ("A Nebula-owned process/syscall boundary with address-space isolation "
+             "and direct current implementation evidence, not a hosted control plane."),
         ),
         non_claims=(
-            "No Nebula-owned process/syscall boundary exists; hosted service-manager "
-            "examples are not an OS process supervisor.",
+            ("No Nebula-owned process/syscall boundary exists; hosted service-manager "
+             "examples are not an OS process supervisor."),
         ),
         owner_area="Userspace & Isolation",
     ),
@@ -58,8 +57,8 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.5", "10.6", "12.6"),
         acceptance_evidence=(
-            "An implemented sandbox/confinement mechanism enforced by the "
-            "Nebula-owned process/capability boundary.",
+            ("An implemented sandbox/confinement mechanism enforced by the "
+             "Nebula-owned process/capability boundary."),
         ),
         non_claims=("No application sandboxing or confinement mechanism exists.",),
         owner_area="Userspace & Isolation",
@@ -80,8 +79,8 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.4", "10.6", "12.6"),
         acceptance_evidence=(
-            "An implemented IPC mechanism mediated by the Nebula-owned process "
-            "and capability boundary.",
+            ("An implemented IPC mechanism mediated by the Nebula-owned process "
+             "and capability boundary."),
         ),
         non_claims=("No Nebula-owned inter-process communication mechanism exists.",),
         owner_area="Userspace & Isolation",
@@ -103,8 +102,8 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.4", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned filesystem and storage stack with direct implementation "
-            "evidence.",
+            ("A Nebula-owned filesystem and storage stack with direct implementation "
+             "evidence."),
         ),
         non_claims=("No Nebula-owned filesystem or storage stack exists.",),
         owner_area="System Services",
@@ -146,12 +145,12 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.4", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned service manager that supervises isolated OS services, "
-            "not a hosted service-manager example.",
+            ("A Nebula-owned service manager that supervises isolated OS services, "
+             "not a hosted service-manager example."),
         ),
         non_claims=(
-            "Hosted service-manager examples are userspace control-plane examples, "
-            "not an OS process supervisor or service isolation manager.",
+            ("Hosted service-manager examples are userspace control-plane examples, "
+             "not an OS process supervisor or service isolation manager."),
         ),
         owner_area="System Services",
     ),
@@ -174,8 +173,8 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.4", "10.6", "12.6"),
         acceptance_evidence=(
-            "Nebula-owned identity, policy, time, and configuration services with "
-            "direct implementation evidence.",
+            ("Nebula-owned identity, policy, time, and configuration services with "
+             "direct implementation evidence."),
         ),
         non_claims=(
             "No Nebula-owned identity, policy, time, or configuration services exist.",
@@ -198,12 +197,12 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.5", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned user runtime and command environment running above the "
-            "process/syscall boundary with direct implementation evidence.",
+            ("A Nebula-owned user runtime and command environment running above the "
+             "process/syscall boundary with direct implementation evidence."),
         ),
         non_claims=(
-            "No Nebula-owned user runtime or command environment exists; current CLI "
-            "tools run on the host OS.",
+            ("No Nebula-owned user runtime or command environment exists; current CLI "
+             "tools run on the host OS."),
         ),
         owner_area="Userspace Runtime",
     ),
@@ -224,12 +223,12 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.5", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned application model and developer SDK targeting the "
-            "isolated userspace platform with direct implementation evidence.",
+            ("A Nebula-owned application model and developer SDK targeting the "
+             "isolated userspace platform with direct implementation evidence."),
         ),
         non_claims=(
-            "No Nebula-owned application model or developer SDK for an isolated "
-            "userspace platform exists.",
+            ("No Nebula-owned application model or developer SDK for an isolated "
+             "userspace platform exists."),
         ),
         owner_area="Userspace Runtime",
     ),
@@ -249,12 +248,12 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.ECOSYSTEM,
         requirement_refs=("10.5", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned application distribution mechanism for the isolated "
-            "userspace platform with direct implementation evidence.",
+            ("A Nebula-owned application distribution mechanism for the isolated "
+             "userspace platform with direct implementation evidence."),
         ),
         non_claims=(
-            "No Nebula-owned application distribution mechanism for an isolated "
-            "userspace platform exists.",
+            ("No Nebula-owned application distribution mechanism for an isolated "
+             "userspace platform exists."),
         ),
         owner_area="Ecosystem",
     ),
@@ -277,8 +276,8 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.4", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned install/update/rollback mechanism for the OS platform "
-            "with direct implementation evidence.",
+            ("A Nebula-owned install/update/rollback mechanism for the OS platform "
+             "with direct implementation evidence."),
         ),
         non_claims=(
             "No Nebula-owned OS install, update, or rollback mechanism exists.",
@@ -301,8 +300,8 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.4", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned backup and recovery mechanism for the OS platform with "
-            "direct implementation evidence.",
+            ("A Nebula-owned backup and recovery mechanism for the OS platform with "
+             "direct implementation evidence."),
         ),
         non_claims=("No Nebula-owned backup or recovery mechanism exists.",),
         owner_area="Update & Recovery",
@@ -326,12 +325,12 @@ USERSPACE_CHECKLIST: tuple[UserspaceChecklistItem, ...] = (
         unsatisfied_category=GapCategory.IMPLEMENTATION,
         requirement_refs=("10.5", "10.6", "12.6"),
         acceptance_evidence=(
-            "A Nebula-owned GUI/accessibility/command shell for the isolated "
-            "userspace platform with direct implementation evidence.",
+            ("A Nebula-owned GUI/accessibility/command shell for the isolated "
+             "userspace platform with direct implementation evidence."),
         ),
         non_claims=(
-            "No Nebula-owned GUI, accessibility, or command shell for an isolated "
-            "userspace platform exists.",
+            ("No Nebula-owned GUI, accessibility, or command shell for an isolated "
+             "userspace platform exists."),
         ),
         owner_area="Product Shell",
     ),
