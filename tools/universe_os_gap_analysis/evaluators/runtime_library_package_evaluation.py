@@ -154,7 +154,7 @@ class RuntimeLibraryPackageEvaluator:
                 target_level=domain.target_level,
                 description=domain.description,
                 mandatory_for_target=domain.mandatory_for_target,
-                parent_id=item.parent_capability_id,
+                parent_id=reference(item.parent_capability_id),
                 evidence_ids=supporting_ids,
                 gap_ids=(reference(gap.id),),
             )

@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
-from typing import Iterable, Iterator
+from pathlib import Path
 
 from .adapter_io import stat_identity
 from .identifiers import RepositoryPath, stable_id
@@ -158,7 +158,7 @@ class SourceInventoryDiscoverer:
         directory_fd: int,
         prefix: str,
         excluded: tuple[str, ...],
-    ) -> Iterator[tuple[str, str]]:
+    ) -> Iterator[tuple[RepositoryPath, str]]:
         try:
             with os.scandir(directory_fd) as iterator:
                 directory_entries = sorted(
@@ -179,8 +179,9 @@ class SourceInventoryDiscoverer:
             | getattr(os, "O_NOFOLLOW", 0)
         )
         for entry in directory_entries:
-            relative = entry.name if not prefix else f"{prefix}/{entry.name}"
-            self._validate_relative(relative)
+            relative = self._validate_relative(
+                entry.name if not prefix else f"{prefix}/{entry.name}"
+            )
             if self._is_excluded(relative, excluded):
                 continue
             try:
@@ -226,10 +227,10 @@ class SourceInventoryDiscoverer:
                 )
 
     @staticmethod
-    def _validate_relative(relative: str) -> None:
+    def _validate_relative(relative: str) -> RepositoryPath:
         try:
             relative.encode("utf-8", errors="strict")
-            RepositoryPath(PurePosixPath(relative).as_posix())
+            return RepositoryPath(relative)
         except (UnicodeError, TypeError, ValueError) as error:
             raise InventoryError(
                 "INV-PATH-INVALID",

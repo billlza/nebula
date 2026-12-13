@@ -2,26 +2,26 @@
 
 from __future__ import annotations
 
+from .identifiers import reference
 from .roadmap_types import RoadmapLane, RoadmapWorkstream
 
+_WS_LANGUAGE = reference("pre-kernel-language-soundness")
+_WS_SYSTEM_ABI = reference("pre-kernel-freestanding-system-abi")
+_WS_BACKEND = reference("pre-kernel-independent-backend-bootstrap")
+_WS_RUNTIME = reference("pre-kernel-freestanding-core-runtime")
+_WS_BOOT_TOOLCHAIN = reference("pre-kernel-complete-boot-toolchain")
+_WS_PRIMITIVE_OBJECT = reference("pre-kernel-primitive-et-rel-object")
+_WS_LINKED_ELF = reference("pre-kernel-deterministic-linked-elf")
+_WS_BOOT_MEDIA = reference("pre-kernel-boot-media")
+_WS_QEMU_PROOF = reference("pre-kernel-qemu-serial-proof")
 
-_WS_LANGUAGE = "pre-kernel-language-soundness"
-_WS_SYSTEM_ABI = "pre-kernel-freestanding-system-abi"
-_WS_BACKEND = "pre-kernel-independent-backend-bootstrap"
-_WS_RUNTIME = "pre-kernel-freestanding-core-runtime"
-_WS_BOOT_TOOLCHAIN = "pre-kernel-complete-boot-toolchain"
-_WS_PRIMITIVE_OBJECT = "pre-kernel-primitive-et-rel-object"
-_WS_LINKED_ELF = "pre-kernel-deterministic-linked-elf"
-_WS_BOOT_MEDIA = "pre-kernel-boot-media"
-_WS_QEMU_PROOF = "pre-kernel-qemu-serial-proof"
-
-_WS_MEMORY = "post-boot-memory-management-mmu"
-_WS_INTERRUPTS = "post-boot-interrupts"
-_WS_SCHEDULER_SYSCALL = "post-boot-scheduler-syscall-capability"
-_WS_DRIVERS = "post-boot-drivers-dma"
-_WS_ISOLATION_USERSPACE = "post-boot-process-isolation-userspace"
-_WS_STORAGE_NETWORK = "post-boot-storage-networking"
-_WS_UPDATE_RECOVERY_SHELL = "post-boot-update-recovery-product-shell"
+_WS_MEMORY = reference("post-boot-memory-management-mmu")
+_WS_INTERRUPTS = reference("post-boot-interrupts")
+_WS_SCHEDULER_SYSCALL = reference("post-boot-scheduler-syscall-capability")
+_WS_DRIVERS = reference("post-boot-drivers-dma")
+_WS_ISOLATION_USERSPACE = reference("post-boot-process-isolation-userspace")
+_WS_STORAGE_NETWORK = reference("post-boot-storage-networking")
+_WS_UPDATE_RECOVERY_SHELL = reference("post-boot-update-recovery-product-shell")
 
 _BRANCH_BACKEND_RUNTIME = "backend-and-runtime"
 _BRANCH_BOOT_TOOLCHAIN = "boot-toolchain"

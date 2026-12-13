@@ -227,17 +227,17 @@ def evaluate_target_achievement(
 
         # 1) Mandatory domains for this level.
         level_reqs = requirements_by_level.get(level, [])
-        satisfied_domains: list[str] = []
+        satisfied_domains: list[ReferenceId] = []
         unmet_domains: list[UnmetDomain] = []
         mandatory_domain_ids = {req.domain_id for req in level_reqs}
         for req in level_reqs:
             effective = assessment.effective_score_of(req.domain_id)
             if int(effective) >= int(req.minimum_maturity):
-                satisfied_domains.append(req.domain_id)
+                satisfied_domains.append(reference(req.domain_id))
             else:
                 unmet_domains.append(
                     UnmetDomain(
-                        domain_id=req.domain_id,
+                        domain_id=reference(req.domain_id),
                         effective_score=effective,
                         required_minimum=req.minimum_maturity,
                     )
@@ -329,12 +329,12 @@ def evaluate_target_achievement(
                 validation_ok=validation_ok,
                 satisfied_mandatory_domain_ids=tuple(satisfied_domains),
                 unmet_mandatory_domains=tuple(unmet_domains),
-                satisfied_gate_ids=tuple(satisfied_gates),
-                unsatisfied_gate_ids=tuple(unsatisfied_gates),
-                next_hard_gate_id=next_gate,
-                blocking_dependency_ids=tuple(blocking_dependencies),
+                satisfied_gate_ids=tuple(reference(item) for item in satisfied_gates),
+                unsatisfied_gate_ids=tuple(reference(item) for item in unsatisfied_gates),
+                next_hard_gate_id=reference(next_gate) if next_gate is not None else None,
+                blocking_dependency_ids=tuple(reference(item) for item in blocking_dependencies),
                 active_blockers=active_blockers,
-                blocking_conflict_ids=tuple(blocking_conflicts),
+                blocking_conflict_ids=tuple(reference(item) for item in blocking_conflicts),
                 limitations=limitations,
                 rationale=rationale,
             )

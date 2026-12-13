@@ -4,12 +4,14 @@ import hashlib
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
+from tools.universe_os_gap_analysis.identifiers import RepositoryPath
 from tools.universe_os_gap_analysis.inventory import (
     REQUIRED_SOURCE_CATEGORIES,
     InventoryError,
+    SourceInventoryDiscoverer,
     classify_source_path,
     discover_source_inventory,
 )
@@ -19,7 +21,6 @@ from tools.universe_os_gap_analysis.models import (
     RevisionOrigin,
     SourceCategory,
 )
-
 
 _FIXTURE_FILES = {
     "README.md": "# Fixture Repository\n\n## Current Boundary\n",
@@ -60,7 +61,7 @@ def _revision(*, clean: bool) -> AssessmentRevision:
         describe="fixture",
         tags=(),
         worktree_clean=clean,
-        assessed_at_utc=datetime(2025, 1, 1, tzinfo=timezone.utc),
+        assessed_at_utc=datetime(2025, 1, 1, tzinfo=UTC),
         fingerprint_algorithm="fixture",
         worktree_fingerprint="fixture-worktree",
         tracked_diff_hash="fixture-diff",
@@ -81,6 +82,16 @@ def _write_fixture(root: Path, *, omit: str | None = None) -> None:
 
 
 class SourceClassificationTests(unittest.TestCase):
+    def test_inventory_validates_the_original_relative_path(self) -> None:
+        path = SourceInventoryDiscoverer._validate_relative("a/b")
+        self.assertIsInstance(path, RepositoryPath)
+        self.assertEqual(path, "a/b")
+        for alias in ("./a/b", "a//b", "a/./b", "a/b/", "a/b/."):
+            with self.subTest(path=alias), self.assertRaises(InventoryError) as caught:
+                SourceInventoryDiscoverer._validate_relative(alias)
+            self.assertEqual(caught.exception.code, "INV-PATH-INVALID")
+            self.assertEqual(caught.exception.path, alias)
+
     def test_required_path_classes_are_exclusive_and_explicit(self) -> None:
         examples = {
             "frontend/compiler.cpp": SourceCategory.SOURCE_CODE,

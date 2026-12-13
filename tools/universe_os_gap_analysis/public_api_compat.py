@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from types import FunctionType
 from typing import TypeVar
 
 _PublicType = TypeVar("_PublicType", bound=type)
-_PublicFunction = TypeVar("_PublicFunction", bound=FunctionType)
+_PublicFunction = TypeVar("_PublicFunction", bound=Callable[..., object])
 
 
 def bind_public_type(model_type: _PublicType, module_name: str) -> _PublicType:
@@ -14,6 +15,7 @@ def bind_public_type(model_type: _PublicType, module_name: str) -> _PublicType:
 
     model_type.__module__ = module_name
     for member in vars(model_type).values():
+        candidates: tuple[object, ...]
         if isinstance(member, (classmethod, staticmethod)):
             candidates = (member.__func__,)
         elif isinstance(member, property):
@@ -38,6 +40,8 @@ def bind_public_function(
 ) -> _PublicFunction:
     """Bind a moved public function to its compatibility facade module."""
 
+    if not isinstance(function, FunctionType):
+        raise TypeError("only Python functions can be bound to a facade")
     function.__module__ = module_name
     return function
 

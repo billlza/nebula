@@ -391,15 +391,16 @@ def _finding(
     requirement_refs: Iterable[str],
     object_refs: Iterable[str],
 ) -> ValidationFinding:
-    return ValidationFinding(
+    return ValidationFinding.from_references(
         severity=FindingSeverity.ERROR,
         code=code,
-        requirement_refs=tuple(str(ref) for ref in requirement_refs),
-        object_refs=tuple(_ref_token(ref) for ref in object_refs),
+        requirement_refs=(str(ref) for ref in requirement_refs),
+        object_refs=(_ref_token(ref) for ref in object_refs),
     )
 
 
-_REF_DISALLOWED = re.compile(r"[^A-Za-z0-9_.:-]")
+# A hyphen must separate two nonempty segments of the stable identifier.
+_REF_DISALLOWED = re.compile(r"[^A-Za-z0-9_.:-]|-(?=-|\Z)")
 
 
 def _ref_token(value: object) -> str:

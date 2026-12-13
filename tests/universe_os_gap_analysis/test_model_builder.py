@@ -21,10 +21,11 @@ from __future__ import annotations
 
 import dataclasses
 import unittest
-from unittest import mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
+from tools.universe_os_gap_analysis import artifact_profile
 from tools.universe_os_gap_analysis.model_builder import (
     RPT_DUPLICATE_ARTIFACT,
     RPT_PARITY_FOREIGN_FACT,
@@ -36,9 +37,8 @@ from tools.universe_os_gap_analysis.model_builder import (
     canonical_reference_ids,
     publish_assessment,
 )
-from tools.universe_os_gap_analysis import artifact_profile
-from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
 from tools.universe_os_gap_analysis.models import AssessmentModel, TargetLevel
+from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
 
 # Reuse the fully-populated, internally consistent model the validator tests
 # build, so these tests aggregate/publish exactly what the pipeline produces.
@@ -213,6 +213,38 @@ class PublishRenderFailureTests(unittest.TestCase):
         result = publish_assessment(model, (_json_renderer, _json_renderer))
         self.assertFalse(result.published)
         self.assertIn(RPT_DUPLICATE_ARTIFACT, _codes(result))
+
+    def test_diagnostic_labels_cannot_break_a_failed_publication(self) -> None:
+        model = build_valid_model()
+
+        def broken(_model: AssessmentModel) -> RenderedArtifact:
+            raise RuntimeError("renderer failed")
+
+        def duplicate(_model: AssessmentModel) -> RenderedArtifact:
+            return RenderedArtifact(name=broken.__name__, content=b"entry")
+
+        with TemporaryDirectory() as directory:
+            prior = Path(directory) / "previous"
+            prior.write_bytes(b"original")
+            for label in ("release--2.json", "trailing-", "--", "unchanged-name"):
+                broken.__name__ = label
+                for code, renderers in (
+                    (RPT_RENDER_FAILED, (broken,)),
+                    (RPT_DUPLICATE_ARTIFACT, (duplicate, duplicate)),
+                ):
+                    with self.subTest(label=label, code=code):
+                        result = publish_assessment(model, renderers, output_dir=directory)
+                        self.assertFalse(result.published)
+                        self.assertEqual(result.written_paths, ())
+                        (finding,) = result.findings
+                        self.assertEqual(finding.code, code)
+                        (token,) = finding.object_refs
+                        if label == "unchanged-name":
+                            self.assertEqual(token, label)
+                        self.assertNotIn("--", token)
+                        self.assertFalse(token.endswith("-"))
+                        self.assertEqual(list(Path(directory).iterdir()), [prior])
+                        self.assertEqual(prior.read_bytes(), b"original")
 
     def test_oversized_artifact_profile_fails_before_commit(self) -> None:
         def oversized(_model: AssessmentModel) -> RenderedArtifact:

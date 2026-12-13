@@ -80,6 +80,7 @@ def _resolve_score(
     gate: HardGate, gate_scores: Mapping[str, int] | None
 ) -> MaturityScore:
     gate_id = str(gate.id)
+    raw: int
     if gate_scores is None:
         raw = gate.maturity_score
     else:
@@ -217,8 +218,8 @@ def build_hard_gate_graph(
             )
         validated_edges.append(
             GateEdge(
-                dependent_id=dependent,
-                dependency_id=dependency,
+                dependent_id=reference(dependent),
+                dependency_id=reference(dependency),
                 blocking=raw.blocking,
                 cap_rationale=raw.cap_rationale,
             )

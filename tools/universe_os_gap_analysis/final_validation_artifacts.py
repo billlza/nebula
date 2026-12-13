@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -153,7 +154,7 @@ def load_artifacts(directory: Path, sink: FindingSink) -> dict[str, bytes]:
     total_bytes = 0
     directory_fd = -1
     if (
-        os.name == "posix"
+        sys.platform != "win32"
         and hasattr(os, "O_DIRECTORY")
         and hasattr(os, "O_NOFOLLOW")
         and os.open in os.supports_dir_fd

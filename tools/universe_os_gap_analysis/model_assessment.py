@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from .identifiers import ReferenceId, StableId, reference
@@ -200,6 +201,24 @@ class ValidationFinding:
     code: str
     requirement_refs: tuple[str, ...]
     object_refs: tuple[ReferenceId, ...]
+
+    @classmethod
+    def from_references(
+        cls,
+        *,
+        severity: FindingSeverity,
+        code: str,
+        requirement_refs: Iterable[str],
+        object_refs: Iterable[str],
+    ) -> ValidationFinding:
+        """Validate string references collected by renderers and model checks."""
+
+        return cls(
+            severity=severity,
+            code=code,
+            requirement_refs=tuple(requirement_refs),
+            object_refs=tuple(reference(item) for item in object_refs),
+        )
 
     def __post_init__(self) -> None:
         _require_enum("severity", self.severity, FindingSeverity)

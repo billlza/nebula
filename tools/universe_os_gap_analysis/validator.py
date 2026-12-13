@@ -129,10 +129,10 @@ class _FindingSink:
         object_refs: Iterable[object] = (),
     ) -> None:
         self.findings.append(
-            ValidationFinding(
+            ValidationFinding.from_references(
                 severity=FindingSeverity.ERROR,
                 code=code,
-                requirement_refs=tuple(str(ref) for ref in requirement_refs),
+                requirement_refs=(str(ref) for ref in requirement_refs),
                 object_refs=_safe_object_refs(object_refs),
             )
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import io
 import os
 import signal
 import subprocess
@@ -16,9 +17,29 @@ from unittest import mock
 
 from tools.universe_os_gap_analysis import execution_process
 from tools.universe_os_gap_analysis.execution import ExecutionOutcome
+from tools.universe_os_gap_analysis.execution_stream_capture import _StreamCollector
 
 
 class ExecutionProcessTests(unittest.TestCase):
+    def test_close_failure_keeps_the_first_stream_error(self) -> None:
+        class FailingClose(io.BytesIO):
+            def close(self) -> None:
+                super().close()
+                raise OSError(errno.EIO, "failed to close output")
+
+        for initial in (None, ValueError("failed to capture output")):
+            with self.subTest(initial=initial):
+                collector = _StreamCollector(FailingClose(), 32)
+                collector.error = initial
+                collector.close()
+                self.assertTrue(collector.stream.closed)
+                if initial is None:
+                    self.assertIsInstance(collector.error, OSError)
+                    self.assertIn("failed to close output", str(collector.error))
+                else:
+                    self.assertIs(collector.error, initial)
+                    self.assertIn("failed to close output", initial.__notes__[0])
+
     def _run(
         self,
         root: Path,

@@ -18,6 +18,7 @@ from tests.universe_os_gap_analysis.legacy_public_surface_manifest import (
     SURFACES,
 )
 from tools.universe_os_gap_analysis.execution import ExecutionPolicy
+from tools.universe_os_gap_analysis.public_api_compat import bind_public_function
 
 
 def _defined_functions(model_type: type) -> tuple[FunctionType, ...]:
@@ -43,6 +44,17 @@ def _defined_functions(model_type: type) -> tuple[FunctionType, ...]:
 
 
 class LegacyPublicSurfaceTests(unittest.TestCase):
+    def test_binding_a_callable_instance_cannot_change_its_identity(self) -> None:
+        class Renderer:
+            def __call__(self) -> str:
+                return "value"
+
+        renderer = Renderer()
+        with self.assertRaisesRegex(TypeError, "only Python functions"):
+            bind_public_function(renderer, "other.facade")
+        self.assertNotIn("__module__", vars(renderer))
+        self.assertEqual(renderer(), "value")
+
     def test_frozen_legacy_names_have_no_missing_or_extra_bindings(self) -> None:
         for module_name, expected_names in LEGACY_PUBLIC_NAMES.items():
             facade = importlib.import_module(module_name)

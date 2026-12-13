@@ -28,6 +28,7 @@ from tools.universe_os_gap_analysis.baseline import _anchor_evidence_id
 from tools.universe_os_gap_analysis.baseline_evaluations import (
     DomainVerdict,
     EvaluationCollection,
+    _dedupe_by_id,
 )
 from tools.universe_os_gap_analysis.hard_gate_graph import (
     GRF_UNKNOWN_NODE,
@@ -101,6 +102,20 @@ class GapDependencyBindingTests(unittest.TestCase):
             replace(domain, dependency_gate_ids=("local-group",))
             for domain in self.domains
         )
+
+    def test_identical_gap_reuse_preserves_first_occurrence(self) -> None:
+        second = replace(self.gap, id="gap.second")
+        gaps = _dedupe_by_id((self.gap, second, replace(self.gap)))
+        self.assertEqual(gaps, (self.gap, second))
+        self.assertIs(gaps[0], self.gap)
+
+    def test_conflicting_gap_definitions_cannot_discard_a_verdict(self) -> None:
+        changed = replace(self.gap, recommendation="Different owner recommendation")
+        for pair in ((self.gap, changed), (changed, self.gap)):
+            with self.subTest(first=pair[0].recommendation):
+                with self.assertRaisesRegex(ValueError, "conflicting gap definitions") as error:
+                    _dedupe_by_id(pair)
+                self.assertIn(str(self.gap.id), str(error.exception))
 
     def _evaluations(self, domains):
         return EvaluationCollection(

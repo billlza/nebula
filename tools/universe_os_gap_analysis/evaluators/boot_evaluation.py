@@ -136,7 +136,9 @@ class BootEvaluator:
         # partial guards and checklist order cannot leak such records into
         # boot-stage status, supporting IDs or satisfaction.
         matches = tuple(bundle.match_checklist(BOOT_CHAIN_SPECS))
-        object_ids = {claim.evidence_id for claim in guarded.claims if claim.is_primitive_object}
+        object_ids: set[StableId] = {
+            claim.evidence_id for claim in guarded.claims if claim.is_primitive_object
+        }
         object_ids.update(
             record.id for spec, records in matches if spec.is_primitive_object for record in records
         )
@@ -198,7 +200,7 @@ class BootEvaluator:
 
         return BootStageAssessment(
             key=spec.key,
-            gate_id=spec.gate_id,
+            gate_id=reference(spec.gate_id),
             kind=spec.kind,
             observed_status=observed_status,
             maturity=maturity,

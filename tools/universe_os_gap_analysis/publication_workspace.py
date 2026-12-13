@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import sys
 from pathlib import Path
 
 from .publication_ownership import _is_link_like
@@ -69,7 +70,7 @@ def generation_present(path: Path) -> bool:
 
 
 def _fsync_directory(directory: Path) -> None:
-    if os.name == "nt":
+    if sys.platform == "win32":
         return
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_DIRECTORY", 0)
     descriptor = os.open(directory, flags)
@@ -83,7 +84,7 @@ def prepare_workspace(workspace: Path) -> None:
     workspace.mkdir(mode=0o700, exist_ok=True)
     if _is_link_like(workspace) or not workspace.is_dir():
         raise OSError(f"publication workspace is not a private directory: {workspace}")
-    if os.name != "nt":
+    if sys.platform != "win32":
         metadata = workspace.stat()
         if metadata.st_uid != os.geteuid():
             raise PermissionError(

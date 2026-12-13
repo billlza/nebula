@@ -5,13 +5,14 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Protocol
 
+from .artifact_profile import SizedArtifact
 from .publication_artifacts import _validated_artifact_names
 from .publication_ownership import (
     _is_link_like,
@@ -27,11 +28,6 @@ from .publication_workspace import (
     transaction_marker_present,
     write_transaction_marker,
 )
-
-
-class _Artifact(Protocol):
-    name: str
-    content: bytes
 
 
 class _PublishRecoveryError(OSError):
@@ -57,7 +53,7 @@ _OLD_DIRECTORY = "old"
 
 def _atomic_commit(
     output_dir: str | os.PathLike[str],
-    artifacts: Sequence[_Artifact],
+    artifacts: Sequence[SizedArtifact],
     *,
     pre_commit_check: Callable[[], None] | None = None,
 ) -> tuple[str, ...]:
@@ -80,7 +76,10 @@ def _atomic_commit(
     if destination.exists() and not destination.is_dir():
         raise NotADirectoryError(f"output path is not a directory: {destination}")
 
-    stored_artifacts = (*artifacts, ownership_artifact(destination))
+    stored_artifacts: tuple[SizedArtifact, ...] = (
+        *artifacts,
+        ownership_artifact(destination),
+    )
     stored_names = _validated_artifact_names(stored_artifacts)
     artifact_names = stored_names[:-1]
     validate_output_ownership(destination)
@@ -138,7 +137,7 @@ def _atomic_commit(
     )
 
 
-def _stage_generation(pending: Path, artifacts: Sequence[_Artifact]) -> None:
+def _stage_generation(pending: Path, artifacts: Sequence[SizedArtifact]) -> None:
     generation = pending / _NEW_DIRECTORY
     generation.mkdir()
     # Track parents before children so every directory is synced bottom-up.
@@ -418,7 +417,7 @@ def _thread_lock(key: str) -> Iterator[None]:
 
 
 def _lock_descriptor(descriptor: int) -> None:
-    if os.name == "nt":  # pragma: no cover - exercised by the Windows lane.
+    if sys.platform == "win32":  # pragma: no cover - exercised by the Windows lane.
         import msvcrt
 
         if os.fstat(descriptor).st_size == 0:

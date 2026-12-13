@@ -301,10 +301,10 @@ def validate_catalog() -> None:
     node_ids = {item.id for item in SHORTEST_EVIDENCE_PATH_TEMPLATE}
     if len(node_ids) != len(SHORTEST_EVIDENCE_PATH_TEMPLATE):
         raise ValueError("evidence-path node IDs must be unique")
-    for item in SHORTEST_EVIDENCE_PATH_TEMPLATE:
-        unknown = set(item.dependency_ids) - node_ids
+    for node in SHORTEST_EVIDENCE_PATH_TEMPLATE:
+        unknown = set(node.dependency_ids) - node_ids
         if unknown:
-            raise ValueError(f"evidence-path node {item.id} has unknown dependencies")
+            raise ValueError(f"evidence-path node {node.id} has unknown dependencies")
 
     dependencies = {
         str(item.id): item.dependency_ids for item in SHORTEST_EVIDENCE_PATH_TEMPLATE

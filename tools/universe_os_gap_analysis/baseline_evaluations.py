@@ -99,15 +99,15 @@ def _status_from_values(statuses: Iterable[EvidenceStatus]) -> EvidenceStatus:
     return max(materialized, key=lambda status: STATUS_STRENGTH_RANK[status])
 
 
-def _dedupe_by_id(items: Iterable[object]) -> tuple:
-    seen: set[str] = set()
-    ordered: list[object] = []
+def _dedupe_by_id(items: Iterable[GapEntry]) -> tuple[GapEntry, ...]:
+    """Keep shared gaps in first-seen order without losing conflicting evidence."""
+
+    by_id: dict[str, GapEntry] = {}
     for item in items:
-        key = str(item.id)  # type: ignore[attr-defined]
-        if key not in seen:
-            seen.add(key)
-            ordered.append(item)
-    return tuple(ordered)
+        previous = by_id.setdefault(item.id, item)
+        if previous != item:
+            raise ValueError(f"conflicting gap definitions for {item.id}")
+    return tuple(by_id.values())
 
 
 def collect_evaluations(
@@ -148,35 +148,35 @@ def collect_evaluations(
     gaps.extend(language.gaps)
 
     memory = evaluate_memory_concurrency_safety(bundle, guarded)
-    for draft in memory.domain_drafts:
+    for memory_draft in memory.domain_drafts:
         add(
-            draft.domain,
-            status=draft.observed_status,
-            evidence_ids=draft.supporting_evidence_ids,
-            limitations=draft.limitations,
-            satisfied=draft.satisfied,
+            memory_draft.domain,
+            status=memory_draft.observed_status,
+            evidence_ids=memory_draft.supporting_evidence_ids,
+            limitations=memory_draft.limitations,
+            satisfied=memory_draft.satisfied,
         )
     gaps.extend(memory.gaps)
 
     abi = evaluate_abi_backend(bundle, guarded)
-    for draft in abi.domain_drafts:
+    for abi_draft in abi.domain_drafts:
         add(
-            draft.domain,
-            status=draft.observed_status,
-            evidence_ids=draft.supporting_evidence_ids,
-            limitations=draft.limitations,
-            satisfied=draft.satisfied,
+            abi_draft.domain,
+            status=abi_draft.observed_status,
+            evidence_ids=abi_draft.supporting_evidence_ids,
+            limitations=abi_draft.limitations,
+            satisfied=abi_draft.satisfied,
         )
     gaps.extend(abi.gaps)
 
     runtime = evaluate_runtime_library_package(bundle, guarded)
-    for draft in runtime.domain_drafts:
+    for runtime_draft in runtime.domain_drafts:
         add(
-            draft.domain,
-            status=draft.observed_status,
-            evidence_ids=draft.supporting_evidence_ids,
-            limitations=draft.limitations,
-            satisfied=draft.satisfied,
+            runtime_draft.domain,
+            status=runtime_draft.observed_status,
+            evidence_ids=runtime_draft.supporting_evidence_ids,
+            limitations=runtime_draft.limitations,
+            satisfied=runtime_draft.satisfied,
         )
     gaps.extend(runtime.gaps)
 
@@ -199,49 +199,49 @@ def collect_evaluations(
     gaps.extend(boot.gaps)
 
     kernel = evaluate_kernel_hardware_driver(bundle, guarded)
-    for draft in kernel.domain_drafts:
+    for kernel_draft in kernel.domain_drafts:
         add(
-            draft.domain,
-            status=draft.observed_status,
-            evidence_ids=draft.supporting_evidence_ids,
-            limitations=draft.limitations,
-            satisfied=draft.has_direct_implementation,
-            score_cap=draft.raw_maturity_score,
+            kernel_draft.domain,
+            status=kernel_draft.observed_status,
+            evidence_ids=kernel_draft.supporting_evidence_ids,
+            limitations=kernel_draft.limitations,
+            satisfied=kernel_draft.has_direct_implementation,
+            score_cap=kernel_draft.raw_maturity_score,
         )
     gaps.extend(kernel.gaps)
 
     userspace = evaluate_userspace_services_shell(bundle, guarded)
-    for draft in userspace.domain_drafts:
+    for userspace_draft in userspace.domain_drafts:
         add(
-            draft.domain,
-            status=draft.observed_status,
-            evidence_ids=draft.supporting_evidence_ids,
-            limitations=draft.limitations,
-            satisfied=draft.satisfied,
-            score_cap=draft.maturity_score,
+            userspace_draft.domain,
+            status=userspace_draft.observed_status,
+            evidence_ids=userspace_draft.supporting_evidence_ids,
+            limitations=userspace_draft.limitations,
+            satisfied=userspace_draft.satisfied,
+            score_cap=userspace_draft.maturity_score,
         )
     gaps.extend(userspace.gaps)
 
     operations = evaluate_observability_security_reliability(bundle, guarded)
-    for draft in operations.domain_drafts:
+    for operations_draft in operations.domain_drafts:
         add(
-            draft.domain,
-            status=draft.observed_status,
-            evidence_ids=draft.supporting_evidence_ids,
-            limitations=draft.limitations,
-            satisfied=draft.satisfied,
-            score_cap=draft.maturity_score,
+            operations_draft.domain,
+            status=operations_draft.observed_status,
+            evidence_ids=operations_draft.supporting_evidence_ids,
+            limitations=operations_draft.limitations,
+            satisfied=operations_draft.satisfied,
+            score_cap=operations_draft.maturity_score,
         )
     gaps.extend(operations.gaps)
 
     application = evaluate_application_ecosystem_release(bundle, guarded)
-    for draft in application.maturity_drafts():
+    for application_draft in application.maturity_drafts():
         add(
-            draft.domain,
-            status=draft.observed_status,
-            evidence_ids=draft.supporting_evidence_ids,
-            limitations=draft.limitations,
-            satisfied=draft.satisfied,
+            application_draft.domain,
+            status=application_draft.observed_status,
+            evidence_ids=application_draft.supporting_evidence_ids,
+            limitations=application_draft.limitations,
+            satisfied=application_draft.satisfied,
         )
     gaps.extend(application.gaps)
     gaps.extend(

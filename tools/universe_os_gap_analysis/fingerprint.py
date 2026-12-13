@@ -6,9 +6,10 @@ import hashlib
 import os
 import stat
 import subprocess
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import NoReturn
 
 from .identifiers import RepositoryPath
 from .models import ExcludedPath
@@ -217,7 +218,7 @@ class WorktreeFingerprintProvider:
                 )
         return tuple(
             ExcludedPath(
-                path=path,
+                path=RepositoryPath(path),
                 reason=OUTPUT_EXCLUSION_REASON,
                 rule_version=OUTPUT_EXCLUSION_RULE_VERSION,
             )
@@ -395,7 +396,7 @@ class WorktreeFingerprintProvider:
         try:
             result = subprocess.run(
                 command, cwd=root, env=environment, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                capture_output=True, check=False,
                 timeout=_GIT_TIMEOUT_SECONDS,
             )
         except FileNotFoundError as error:
@@ -420,7 +421,7 @@ class WorktreeFingerprintProvider:
     @staticmethod
     def _fail(
         code: str, message: str, operation: str, cause: BaseException | None = None
-    ) -> None:
+    ) -> NoReturn:
         error = RevisionBindingError(code, message, operation=operation)
         if cause is None:
             raise error

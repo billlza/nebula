@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from .evidence_core import ClaimInput, EvidenceBundle
-from .identifiers import ReferenceId, StableId, reference, stable_id
+from .identifiers import ReferenceId, RepositoryPath, StableId, reference, stable_id
 from .models import (
     ConfidenceRating,
     EvidenceRecord,
@@ -54,6 +54,8 @@ def _build_record(
         raise ValueError(
             f"pathless claim {candidate.claim_key!r} cannot become an EvidenceRecord"
         )
+    if not isinstance(source_path, RepositoryPath):
+        raise TypeError("claim source path was not normalized")
     status = candidate.status
     return EvidenceRecord(
         id=record_id,

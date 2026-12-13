@@ -20,7 +20,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO
 
 from .execution_models import ExecutionOutcome
 from .execution_stream_capture import _StreamCollector
@@ -168,16 +168,8 @@ def run_process(
 def terminate_process(process: subprocess.Popen[bytes]) -> None:
     """Kill an inherited POSIX process group and synchronously reap its leader."""
 
-    if os.name != "posix":
-        raise RuntimeError(
-            "reliable process-tree containment is unavailable on this platform"
-        )
-    _terminate_posix_process_group(process)
-
-
-def _terminate_posix_process_group(process: subprocess.Popen[bytes]) -> None:
     try:
-        os.killpg(process.pid, signal.SIGKILL)
+        _signal_process_group(process.pid, terminate=True)
     except ProcessLookupError:
         if process.poll() is None:
             raise RuntimeError(
@@ -189,7 +181,7 @@ def _terminate_posix_process_group(process: subprocess.Popen[bytes]) -> None:
 
 def _cleanup_after_unexpected_error(
     process: subprocess.Popen[bytes],
-    streams: tuple[BinaryIO, BinaryIO],
+    streams: tuple[IO[bytes], IO[bytes]],
     terminate: Callable[[subprocess.Popen[bytes]], None],
     execution_error: BaseException,
 ) -> None:
@@ -202,7 +194,7 @@ def _cleanup_after_unexpected_error(
             except BaseException:
                 # Reap the real child even if a custom termination hook failed.
                 # A successful reap must still report the hook failure.
-                _terminate_posix_process_group(process)
+                terminate_process(process)
                 raise
     except BaseException as error:
         error.add_note(
@@ -213,8 +205,8 @@ def _cleanup_after_unexpected_error(
 
 def _capture_lifecycle(
     process: subprocess.Popen[bytes],
-    stdout: BinaryIO,
-    stderr: BinaryIO,
+    stdout: IO[bytes],
+    stderr: IO[bytes],
     artifact_limit: int,
     deadline: float,
     terminate: Callable[[subprocess.Popen[bytes]], None],
@@ -255,7 +247,7 @@ def _capture_lifecycle(
                 try:
                     process.wait(timeout=wait_seconds)
                 except subprocess.TimeoutExpired:
-                    pass
+                    continue
 
         if timed_out or lingering_descendants or errors:
             try:
@@ -293,9 +285,7 @@ def _register_collectors(
 ) -> None:
     for collector in collectors:
         try:
-            descriptor = collector.stream.fileno()
-            os.set_blocking(descriptor, False)
-            selector.register(descriptor, selectors.EVENT_READ, data=collector)
+            collector.register(selector)
         except (OSError, ValueError) as error:
             collector.error = error
             errors.append(f"output capture setup failed: {error}")
@@ -401,14 +391,14 @@ def _finish_termination(
         if group_remaining:
             errors.append("process group remained after termination")
     if selector.get_map():
-        error = RuntimeError(
+        pipe_error = RuntimeError(
             "output pipes remained open after process-group termination"
         )
-        errors.append(str(error))
-        _close_remaining(selector, error)
+        errors.append(str(pipe_error))
+        _close_remaining(selector, pipe_error)
     for collector in collectors:
         if not collector.stream.closed:
-            _close_stream(collector, None)
+            collector.close()
 
 
 def _close_remaining(selector: selectors.BaseSelector, error: BaseException) -> None:
@@ -425,25 +415,22 @@ def _close_collector(
     descriptor: int,
     collector: _StreamCollector,
 ) -> None:
-    try:
+    if descriptor in selector.get_map():
         selector.unregister(descriptor)
-    except KeyError:
-        pass
-    _close_stream(collector, collector.error)
+    collector.close()
 
 
-def _close_stream(
-    collector: _StreamCollector, prior_error: BaseException | None
-) -> None:
-    try:
-        collector.stream.close()
-    except OSError as error:
-        collector.error = prior_error or error
+def _signal_process_group(process_group_id: int, *, terminate: bool) -> None:
+    if sys.platform == "win32" or os.name != "posix":
+        raise RuntimeError(
+            "reliable process-tree containment is unavailable on this platform"
+        )
+    os.killpg(process_group_id, signal.SIGKILL if terminate else 0)
 
 
 def _process_group_exists(process_group_id: int) -> bool:
     try:
-        os.killpg(process_group_id, 0)
+        _signal_process_group(process_group_id, terminate=False)
     except ProcessLookupError:
         return False
     return True

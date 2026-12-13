@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import PurePosixPath
-from typing import Protocol, Sequence
+from typing import Protocol
 
 
 class _NamedArtifact(Protocol):
-    name: str
+    @property
+    def name(self) -> str: ...
 
 
 _WINDOWS_INVALID_CHARACTERS = frozenset('<>:"|?*')

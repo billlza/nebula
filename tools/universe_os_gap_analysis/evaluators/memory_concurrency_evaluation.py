@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES,
-    strongest_status as _strongest_status,
-)
+from ..evidence_policy import IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES
+from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -24,12 +22,12 @@ from ..public_api_compat import bind_public_function, bind_public_type
 from .memory_concurrency_catalog import MEMORY_SAFETY_CHECKLIST
 from .memory_concurrency_matching import (
     concurrency_model_strength as _concurrency_model_strength,
-    current_or_specified as _current_or_specified,
-    exclusion_limitations as _exclusion_limitations,
-    is_satisfied as _is_satisfied,
-    matching_records as _matching_records,
-    safety_model_strength as _safety_model_strength,
 )
+from .memory_concurrency_matching import current_or_specified as _current_or_specified
+from .memory_concurrency_matching import exclusion_limitations as _exclusion_limitations
+from .memory_concurrency_matching import is_satisfied as _is_satisfied
+from .memory_concurrency_matching import matching_records as _matching_records
+from .memory_concurrency_matching import safety_model_strength as _safety_model_strength
 from .memory_concurrency_specs import (
     CONCURRENCY_CAPABILITY_ID,
     HARDWARE_LOWLEVEL_CAPABILITY_ID,
@@ -37,13 +35,13 @@ from .memory_concurrency_specs import (
     UNSAFE_FFI_CAPABILITY_ID,
 )
 from .memory_concurrency_types import (
+    _PUBLIC_MODULE,
     CapabilityKind,
     ConcurrencyModelStrength,
     MemorySafetyChecklistItem,
     MemorySafetyDomainDraft,
     MemorySafetyEvaluation,
     SafetyModelStrength,
-    _PUBLIC_MODULE,
 )
 
 
@@ -166,7 +164,7 @@ class MemoryConcurrencySafetyEvaluator:
                 target_level=domain.target_level,
                 description=domain.description,
                 mandatory_for_target=domain.mandatory_for_target,
-                parent_id=item.parent_capability_id,
+                parent_id=reference(item.parent_capability_id),
                 evidence_ids=supporting_ids,
                 gap_ids=(reference(gap.id),),
             )

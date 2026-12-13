@@ -337,11 +337,11 @@ def render_tables(model: AssessmentModel) -> tuple[RenderedArtifact, ...]:
 # Bidirectional ID/reference parity against the canonical model.               #
 # --------------------------------------------------------------------------- #
 def _finding(code: str, requirement_refs: Sequence[str], object_refs: Sequence[str]) -> ValidationFinding:
-    return ValidationFinding(
+    return ValidationFinding.from_references(
         severity=FindingSeverity.ERROR,
         code=code,
-        requirement_refs=tuple(requirement_refs),
-        object_refs=tuple(object_refs),
+        requirement_refs=requirement_refs,
+        object_refs=object_refs,
     )
 
 
@@ -355,8 +355,14 @@ def _parse_json_table(artifact: RenderedArtifact) -> list[dict[str, Any]]:
     return rows
 
 
+def _table_reference(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError("table identifier must be a string")
+    return reference(value)
+
+
 def _collect_references(
-    rows: Sequence[Mapping[str, Any]], key_column: str, reference_columns: Sequence[str]
+    rows: Sequence[Mapping[str, object]], key_column: str, reference_columns: Sequence[str]
 ) -> tuple[list[str], list[str]]:
     """Return (row-key ids, referenced ids) drawn from a parsed table."""
 
@@ -365,13 +371,13 @@ def _collect_references(
     for row in rows:
         # Finding object references are validated identifiers too. Reject malformed
         # input here so it cannot raise while constructing an error report.
-        keys.append(reference(row.get(key_column)))
+        keys.append(_table_reference(row.get(key_column)))
         for column in reference_columns:
             value = row.get(column)
             if column == "nextHardGate":
-                references.append(reference(value))
+                references.append(_table_reference(value))
             elif isinstance(value, list):
-                references.extend(reference(item) for item in value)
+                references.extend(_table_reference(item) for item in value)
             else:
                 raise TypeError("table reference column must be an array of identifiers")
     return keys, references

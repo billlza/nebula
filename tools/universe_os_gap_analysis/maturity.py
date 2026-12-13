@@ -148,7 +148,7 @@ def compute_raw_score(inp: DomainMaturityInput) -> MaturityScore:
     if direct_score is MaturityScore.ABSENT:
         return MaturityScore.ABSENT
 
-    score = direct_score
+    score: MaturityScore = direct_score
 
     # Rung 3+ is gated on the three score-3 conditions. Without them, a domain
     # cannot exceed a repeatable repository-local implementation (rung 2).
@@ -276,14 +276,14 @@ def assess_domains(
         blocking_dependency_ids = tuple(reference(dep) for dep in blocking_deps)
 
         assessment = CapabilityAssessment(
-            domain_id=inp.domain_id,
+            domain_id=reference(inp.domain_id),
             raw_score=raw,
             effective_score=effective,
             confidence=inp.confidence,
             evidence_status=inp.evidence_status,
             evidence_ids=evidence_ids,
             limitations=limitations,
-            next_hard_gate_id=next_gate,
+            next_hard_gate_id=reference(next_gate),
             blocking_dependency_ids=blocking_dependency_ids,
             rationale=rationale,
         )

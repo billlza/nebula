@@ -268,8 +268,8 @@ class ExecutionEvidence:
         if self.argv_digest is not None:
             _digest("argv_digest", self.argv_digest)
         command = tuple(self.redacted_command)
-        for value in command:
-            validate_text("redacted command item", value, allow_empty=True)
+        for argument in command:
+            validate_text("redacted command item", argument, allow_empty=True)
         object.__setattr__(self, "redacted_command", command)
         if not isinstance(self.outcome, ExecutionOutcome):
             raise TypeError("outcome must be ExecutionOutcome")

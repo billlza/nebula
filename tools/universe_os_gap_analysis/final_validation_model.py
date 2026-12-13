@@ -52,6 +52,8 @@ def _reader(kind: Any) -> _Reader:
             raise TypeError("only optional model fields are supported")
         read_value = _reader(element)
         return lambda value: None if value is None else read_value(value)
+    if not isinstance(kind, type):
+        raise TypeError(f"unsupported assessment field type: {kind}")
     if kind in (ReferenceId, StableId, RepositoryPath) or issubclass(kind, Enum):
         return lambda value: kind(_require(value, str))
     if not is_dataclass(kind):
