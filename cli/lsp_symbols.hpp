@@ -1,11 +1,15 @@
 #pragma once
 
+#include "lsp_positions.hpp"
+
 #include "frontend/source.hpp"
+#include "frontend/token.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -18,6 +22,38 @@ using frontend::QualifiedName;
 using frontend::SourceFile;
 
 enum class SymbolKind : std::uint8_t { Function, Struct, Enum, EnumVariant, Ui, Local };
+
+// A declaration span begins at its keyword, or at the name for an enum
+// variant. Use the original tokens so comments and repeated names cannot be
+// mistaken for the identifier. Call in source order, parent before children.
+class OutlineCursor {
+public:
+  OutlineCursor(std::string_view text, std::span<const frontend::Token> tokens)
+      : columns(text), tokens_(tokens) {}
+
+  const frontend::Span &identifier(const frontend::Span &declaration,
+                                   std::string_view name, SymbolKind kind) {
+    using frontend::TokenKind;
+    const auto offset = declaration.start.offset;
+    while (!tokens_.empty() && tokens_.front().span.start.offset < offset)
+      tokens_ = tokens_.subspan(1);
+    if (tokens_.empty() || tokens_.front().span.start.offset != offset)
+      throw std::logic_error("document symbol has no declaration token");
+
+    const auto first = tokens_.front().kind;
+    const std::size_t index = kind == SymbolKind::EnumVariant ? 0
+        : (first == TokenKind::KwExtern || first == TokenKind::KwAsync) ? 2 : 1;
+    if (index >= tokens_.size() || tokens_[index].kind != TokenKind::Ident ||
+        tokens_[index].lexeme != name || tokens_[index].span.end.offset > declaration.end.offset)
+      throw std::logic_error("document symbol name disagrees with its declaration");
+    return tokens_[index].span;
+  }
+
+  Utf16Columns columns;
+
+private:
+  std::span<const frontend::Token> tokens_;
+};
 
 struct SymbolDefinition {
   std::string name;

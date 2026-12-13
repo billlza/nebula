@@ -1,0 +1,11 @@
+id = "TST-412-lsp-document-symbol-ranges"
+suite = "test"
+description = "Keep each document selection on its identifier inside the full UTF-16 declaration range"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-412-lsp-document-symbol-ranges/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["document-symbol-ranges-ok"]

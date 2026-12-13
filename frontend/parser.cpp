@@ -174,11 +174,8 @@ Program Parser::parse_program() {
 }
 
 Item Parser::parse_item_with_annotations() {
-  auto ann = parse_annotations();
-  return parse_item(std::move(ann));
-}
-
-Item Parser::parse_item(std::vector<std::string> annotations) {
+  const Token& first = peek();
+  auto annotations = parse_annotations();
   const Token& t = peek();
   Item it;
   switch (t.kind) {
@@ -200,8 +197,9 @@ Item Parser::parse_item(std::vector<std::string> annotations) {
     throw ParseError("expected item (fn/extern fn/struct/enum/ui)", t.span);
   }
 
-  // span: conservatively set to child span
-  it.span = std::visit([](auto&& n) { return n.span; }, it.node);
+  // The complete item includes annotations, modifiers and closing delimiters.
+  // The child retains its own diagnostic span, starting at its keyword.
+  it.span = make_span(first.span.start, toks_[i_ - 1].span.end, first.span.source_path);
   return it;
 }
 
@@ -559,11 +557,11 @@ Enum Parser::parse_enum(std::vector<std::string> annotations) {
     const Token& vname = expect(TokenKind::Ident, "variant name");
     expect(TokenKind::LParen, "`(`");
     Type payload = parse_type();
-    expect(TokenKind::RParen, "`)`");
+    const Token& rp = expect(TokenKind::RParen, "`)`");
     Variant v;
     v.name = vname.lexeme;
     v.payload = std::move(payload);
-    v.span = make_span(vname.span.start, v.payload.span.end, vname.span.source_path);
+    v.span = make_span(vname.span.start, rp.span.end, vname.span.source_path);
     vars.push_back(std::move(v));
     (void)match(TokenKind::Comma); // permissive optional comma
   }

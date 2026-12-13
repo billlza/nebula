@@ -3,6 +3,7 @@
 #include "format_alignment.hpp"
 #include "host_process.hpp"
 #include "lsp_edits.hpp"
+#include "lsp_positions.hpp"
 #include "lsp_reference_sites.hpp"
 #include "lsp_symbols.hpp"
 #include "project.hpp"
@@ -34,7 +35,11 @@
 
 namespace {
 
+using nebula::cli::lsp::decode_utf8_scalar;
 using nebula::cli::lsp::DocumentSymbols;
+using nebula::cli::lsp::OutlineCursor;
+using nebula::cli::lsp::Utf16Columns;
+using nebula::cli::lsp::utf16_units_for_codepoint;
 using nebula::cli::lsp::named_symbols;
 using nebula::cli::lsp::ReferenceSite;
 using nebula::cli::lsp::resolve_semantic_reference;
@@ -1033,50 +1038,6 @@ LspHeaderParseResult read_lsp_headers(std::istream& in) {
   return {false, false, {}, "invalid request header: unterminated header block"};
 }
 
-struct Utf8Scalar {
-  std::uint32_t codepoint = 0;
-  std::size_t byte_length = 1;
-};
-
-int utf16_units_for_codepoint(std::uint32_t codepoint) {
-  return codepoint > 0xFFFF ? 2 : 1;
-}
-
-Utf8Scalar decode_utf8_scalar(std::string_view text, std::size_t offset) {
-  const auto continuation = [&](std::size_t index) {
-    return index < text.size() &&
-           (static_cast<unsigned char>(text[index]) & 0xC0u) == 0x80u;
-  };
-
-  const unsigned char lead = static_cast<unsigned char>(text[offset]);
-  if (lead < 0x80u) return {lead, 1};
-  if ((lead & 0xE0u) == 0xC0u && continuation(offset + 1)) {
-    const std::uint32_t codepoint =
-        (static_cast<std::uint32_t>(lead & 0x1Fu) << 6) |
-        static_cast<std::uint32_t>(static_cast<unsigned char>(text[offset + 1]) & 0x3Fu);
-    if (codepoint >= 0x80u) return {codepoint, 2};
-  }
-  if ((lead & 0xF0u) == 0xE0u && continuation(offset + 1) && continuation(offset + 2)) {
-    const std::uint32_t codepoint =
-        (static_cast<std::uint32_t>(lead & 0x0Fu) << 12) |
-        (static_cast<std::uint32_t>(static_cast<unsigned char>(text[offset + 1]) & 0x3Fu) << 6) |
-        static_cast<std::uint32_t>(static_cast<unsigned char>(text[offset + 2]) & 0x3Fu);
-    if (codepoint >= 0x800u && !(codepoint >= 0xD800u && codepoint <= 0xDFFFu)) {
-      return {codepoint, 3};
-    }
-  }
-  if ((lead & 0xF8u) == 0xF0u && continuation(offset + 1) && continuation(offset + 2) &&
-      continuation(offset + 3)) {
-    const std::uint32_t codepoint =
-        (static_cast<std::uint32_t>(lead & 0x07u) << 18) |
-        (static_cast<std::uint32_t>(static_cast<unsigned char>(text[offset + 1]) & 0x3Fu) << 12) |
-        (static_cast<std::uint32_t>(static_cast<unsigned char>(text[offset + 2]) & 0x3Fu) << 6) |
-        static_cast<std::uint32_t>(static_cast<unsigned char>(text[offset + 3]) & 0x3Fu);
-    if (codepoint >= 0x10000u && codepoint <= 0x10FFFFu) return {codepoint, 4};
-  }
-  return {lead, 1};
-}
-
 std::optional<std::string_view> line_text_at(std::string_view text, int line_zero_based) {
   if (line_zero_based < 0) return std::nullopt;
   std::size_t start = 0;
@@ -1837,9 +1798,9 @@ std::string fallback_variant_detail(const SourceFile& source,
   return "variant " + enum_name + "::" + payload;
 }
 
-void append_fallback_symbol_definitions(const SourceFile& source, std::vector<SymbolDefinition>& out) {
-  Lexer lex(source.text, source.path);
-  auto tokens = lex.lex_all();
+void append_fallback_symbol_definitions(const SourceFile& source,
+                                        const std::vector<nebula::frontend::Token>& tokens,
+                                        std::vector<SymbolDefinition>& out) {
   for (std::size_t i = 0; i < tokens.size();) {
     const auto& tok = tokens[i];
     if (tok.kind == nebula::frontend::TokenKind::KwExtern &&
@@ -1979,6 +1940,10 @@ void append_fallback_symbol_definitions(const SourceFile& source, std::vector<Sy
     }
     i += 1;
   }
+}
+
+void append_fallback_symbol_definitions(const SourceFile& source, std::vector<SymbolDefinition>& out) {
+  append_fallback_symbol_definitions(source, Lexer(source.text, source.path).lex_all(), out);
 }
 
 [[maybe_unused]] std::vector<SymbolDefinition> collect_symbol_definitions(
@@ -4251,41 +4216,8 @@ struct SemanticTokenEntry {
   int modifiers = 0;
 };
 
-// Only pass positions from this buffer's lexer, in token order. Advancing
-// once avoids rescanning every preceding line for each UTF-16 coordinate.
-class SemanticTokenColumns {
-public:
-  explicit SemanticTokenColumns(std::string_view text) : text_(text) {}
-
-  int advance_to(const nebula::frontend::SourcePos& position) {
-    if (position.offset < byte_ || position.offset > text_.size())
-      throw std::logic_error("semantic token is outside the ordered lexer stream");
-    while (byte_ < position.offset) {
-      if (text_[byte_] == '\n') {
-        ++byte_;
-        units_ = 0;
-        line_ended_ = false;
-      } else if (line_ended_ || text_[byte_] == '\r') {
-        ++byte_;
-        line_ended_ = true;
-      } else {
-        const auto scalar = decode_utf8_scalar(text_, byte_);
-        units_ += utf16_units_for_codepoint(scalar.codepoint);
-        byte_ += scalar.byte_length;
-      }
-    }
-    return units_;
-  }
-
-private:
-  std::string_view text_;
-  std::size_t byte_ = 0;
-  int units_ = 0;
-  bool line_ended_ = false;
-};
-
 void append_semantic_token(std::vector<SemanticTokenEntry>& out,
-                           SemanticTokenColumns& columns,
+                           Utf16Columns& columns,
                            const nebula::frontend::Span& span,
                            LspSemanticTokenType type) {
   const int start = columns.advance_to(span.start);
@@ -4330,7 +4262,7 @@ std::optional<cli_json::Value> semantic_tokens_result_json(
   const auto references = index_references(parsed, typed, tokens);
   const DocumentSymbols index(symbols, path);
   const auto* current = find_source_by_path(sources, path);
-  SemanticTokenColumns columns(text);
+  Utf16Columns columns(text);
   std::vector<SemanticTokenEntry> entries;
   entries.reserve(tokens.size());
   for (std::size_t i = 0; i < tokens.size(); ++i) {
@@ -4545,84 +4477,84 @@ std::optional<cli_json::Value> completion_result_json(
   return cli_json::Value(std::move(items));
 }
 
-cli_json::Value json_document_symbol(const std::string& text,
-                                     std::string name,
-                                     std::int64_t kind,
+cli_json::Value json_document_symbol(OutlineCursor& cursor,
+                                     const std::string& name,
+                                     SymbolKind kind,
                                      const nebula::frontend::Span& range,
-                                     const nebula::frontend::Span& selection_range,
-                                     const std::string& detail = {},
-                                     cli_json::Value::Array children = {}) {
+                                     const nebula::frontend::Span& declaration,
+                                     const std::string& detail,
+                                     std::span<const Variant> variants = {}) {
+  const auto& selection = cursor.identifier(declaration, name, kind);
+  const int start = cursor.columns.advance_to(range.start);
+  const int name_start = cursor.columns.advance_to(selection.start);
+  const int name_end = cursor.columns.advance_to(selection.end);
+
   cli_json::Value::Object item;
-  item["name"] = cli_json::Value(std::move(name));
-  item["kind"] = json_i64(kind);
-  item["range"] = json_range_from_span(text, range);
-  item["selectionRange"] = json_range_from_span(text, selection_range);
+  item["name"] = cli_json::Value(name);
+  item["kind"] = json_i64(lsp_document_symbol_kind(kind));
+  item["selectionRange"] = json_range_value(
+      selection.start.line - 1, name_start, selection.end.line - 1, name_end);
   if (!detail.empty()) item["detail"] = cli_json::Value(detail);
-  if (!children.empty()) item["children"] = cli_json::Value(std::move(children));
+  // Children occur after the parent name but before its closing delimiter.
+  if (!variants.empty()) {
+    cli_json::Value::Array children;
+    children.reserve(variants.size());
+    for (const auto& variant : variants) {
+      children.push_back(json_document_symbol(
+          cursor, variant.name, SymbolKind::EnumVariant, variant.span, variant.span,
+          enum_variant_detail(name, variant)));
+    }
+    item["children"] = cli_json::Value(std::move(children));
+  }
+  item["range"] = json_range_value(
+      range.start.line - 1, start, range.end.line - 1, cursor.columns.advance_to(range.end));
   return cli_json::Value(std::move(item));
 }
 
-std::optional<cli_json::Value> document_symbols_result_json(
-    const std::string& path,
-    const std::string& text,
-    const std::unordered_map<std::string, LspDocumentState>* docs = nullptr) {
-  (void)docs;
+cli_json::Value document_symbols_result_json(const std::string& path, const std::string& text) {
+  Parser parser(Lexer(text, path).lex_all());
   cli_json::Value::Array out;
-  if (auto program = parse_lsp_program(path, text); program.has_value()) {
-    for (const auto& item : program->items) {
-      std::visit(
-          [&](auto&& node) {
-            using N = std::decay_t<decltype(node)>;
-            if constexpr (std::is_same_v<N, Function>) {
-              const auto range = node.body.has_value() ? node.body->span : node.span;
-              out.push_back(json_document_symbol(
-                  text, node.name, lsp_document_symbol_kind(SymbolKind::Function), range, node.span,
-                  function_symbol_detail(node)));
-            } else if constexpr (std::is_same_v<N, Struct>) {
-              out.push_back(json_document_symbol(
-                  text, node.name, lsp_document_symbol_kind(SymbolKind::Struct), node.span, node.span,
-                  "struct " + node.name));
-            } else if constexpr (std::is_same_v<N, Enum>) {
-              cli_json::Value::Array children;
-              for (const auto& variant : node.variants) {
-                children.push_back(json_document_symbol(
-                    text,
-                    variant.name,
-                    lsp_document_symbol_kind(SymbolKind::EnumVariant),
-                    variant.span,
-                    variant.span,
-                    enum_variant_detail(node.name, variant)));
-              }
-              out.push_back(json_document_symbol(
-                  text,
-                  node.name,
-                  lsp_document_symbol_kind(SymbolKind::Enum),
-                  node.span,
-                  node.span,
-                  "enum " + node.name,
-                  std::move(children)));
-            } else if constexpr (std::is_same_v<N, Ui>) {
-              out.push_back(json_document_symbol(
-                  text, node.name, lsp_document_symbol_kind(SymbolKind::Ui), node.span, node.span,
-                  ui_symbol_detail(node)));
-            }
-          },
-          item.node);
+  Program program;
+  try {
+    program = parser.parse_program();
+  } catch (const nebula::frontend::FrontendError&) {
+    // An incomplete declaration can still expose a lexed name. Reuse the
+    // tokens from this buffer, never a previous version's offsets.
+    const auto tokens = std::move(parser).take_tokens();
+    SourceFile source;
+    source.path = path;
+    source.text = text;
+    std::vector<SymbolDefinition> symbols;
+    append_fallback_symbol_definitions(source, tokens, symbols);
+    OutlineCursor cursor(text, tokens);
+    for (const auto& symbol : symbols) {
+      if (symbol.local || symbol.kind == SymbolKind::EnumVariant) continue;
+      out.push_back(json_document_symbol(
+          cursor, symbol.name, symbol.kind, symbol.span, symbol.span, symbol.detail));
     }
     return cli_json::Value(std::move(out));
   }
 
-  SourceFile source;
-  source.path = path;
-  source.text = text;
-  auto symbols = collect_current_file_symbols_from_text(source, text);
-  const std::string requested_path = normalized_path_string(path);
-  for (const auto& symbol : symbols) {
-    if (symbol.local) continue;
-    if (normalized_path_string(symbol.span.source_path.str()) != requested_path) continue;
-    if (symbol.kind == SymbolKind::EnumVariant) continue;
-    out.push_back(json_document_symbol(
-        text, symbol.name, lsp_document_symbol_kind(symbol.kind), symbol.span, symbol.span, symbol.detail));
+  const auto tokens = std::move(parser).take_tokens();
+  OutlineCursor cursor(text, tokens);
+  out.reserve(program.items.size());
+  for (const auto& item : program.items) {
+    std::visit([&](const auto& node) {
+      using N = std::decay_t<decltype(node)>;
+      if constexpr (std::is_same_v<N, Function>) {
+        out.push_back(json_document_symbol(
+            cursor, node.name, SymbolKind::Function, item.span, node.span, function_symbol_detail(node)));
+      } else if constexpr (std::is_same_v<N, Struct>) {
+        out.push_back(json_document_symbol(
+            cursor, node.name, SymbolKind::Struct, item.span, node.span, "struct " + node.name));
+      } else if constexpr (std::is_same_v<N, Enum>) {
+        out.push_back(json_document_symbol(
+            cursor, node.name, SymbolKind::Enum, item.span, node.span, "enum " + node.name, node.variants));
+      } else if constexpr (std::is_same_v<N, Ui>) {
+        out.push_back(json_document_symbol(
+            cursor, node.name, SymbolKind::Ui, item.span, node.span, ui_symbol_detail(node)));
+      }
+    }, item.node);
   }
   return cli_json::Value(std::move(out));
 }
@@ -6307,10 +6239,8 @@ int cmd_lsp(const std::vector<std::string>& args, const CliOptions& opt) {
             if (!read_source(path, text, diags, nebula::frontend::DiagnosticStage::Build)) text.clear();
           }
           if (!text.empty()) {
-            if (auto result = document_symbols_result_json(path, text, &docs); result.has_value()) {
-              lsp_write_response(id_json, *result);
-              return false;
-            }
+            lsp_write_response(id_json, document_symbols_result_json(path, text));
+            return false;
           }
         } else {
           lsp_write_error(id_json, -32602,

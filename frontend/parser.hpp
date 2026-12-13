@@ -56,7 +56,6 @@ private:
   std::vector<std::string> parse_annotations();
   std::string parse_module_path(bool allow_package_qualifier = false);
   Item parse_item_with_annotations();
-  Item parse_item(std::vector<std::string> annotations);
   Function parse_function(std::vector<std::string> annotations,
                           bool is_extern = false,
                           bool is_async = false);
