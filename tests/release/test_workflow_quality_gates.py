@@ -201,6 +201,8 @@ class WorkflowQualityGateTests(unittest.TestCase):
                 packages = setup.split("install: >-", 1)[1].split()
                 self.assertIn("git", packages)
                 self.assertIn("diffutils", packages)
+                step = workflow.split("- name: Run Contract Tests (MSYS2)", 1)[1].split("- name:", 1)[0]
+                self.assertIn('with_windows_sqlite.py --compiler "${{ matrix.binary }}"', step)
 
     def test_sqlite_is_scoped_to_the_windows_contract_steps(self) -> None:
         for workflow in (self.release, self.contract):

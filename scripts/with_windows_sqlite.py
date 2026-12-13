@@ -1,4 +1,4 @@
-"""Verify SQLite's official Windows x64 archive for the MSYS2 contract jobs."""
+"""Prepare the compiler, PowerShell and verified SQLite for Windows contract jobs."""
 
 from __future__ import annotations
 
@@ -51,16 +51,48 @@ def stage_sqlite(archive: bytes, directory: Path) -> Path:
     return target
 
 
+def stage_compiler_runtime(binary: Path) -> None:
+    # A missing-tool contract intentionally clears PATH. Its compiler still
+    # needs the same runtime DLLs that ship alongside a released executable.
+    from release_lib import bundle_windows_runtime_deps
+
+    compiler = binary.resolve(strict=True)
+    libraries = bundle_windows_runtime_deps(compiler, compiler.parent)
+    print(f"Staged {len(libraries)} Windows compiler runtime libraries", flush=True)
+    subprocess.run(
+        [str(compiler), "--version"],
+        env=dict(os.environ, PATH=""),
+        check=True,
+        timeout=30,
+    )
+
+
+def installer_shell_directory() -> Path:
+    # MSYS2's minimal PATH excludes the hosted runner's PowerShell 7 installation.
+    # Expose just that directory to contract tests, without inheriting the host PATH.
+    executable = Path(os.environ["ProgramFiles"]) / "PowerShell" / "7" / "pwsh.exe"
+    subprocess.run(
+        [str(executable), "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"],
+        check=True,
+        timeout=30,
+    )
+    return executable.parent
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", type=Path, help="stage and verify this compiler with PATH cleared")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="test command and arguments")
     args = parser.parse_args()
     if not args.command:
         parser.error("a test command is required")
+    env = os.environ.copy()
+    if args.compiler is not None:
+        stage_compiler_runtime(args.compiler)
+        env["PATH"] += os.pathsep + str(installer_shell_directory())
     with tempfile.TemporaryDirectory(prefix="nebula-sqlite-") as directory:
         path = stage_sqlite(download(), Path(directory))
         print(f"Verified SQLite {VERSION} for Windows x64 at {path}", flush=True)
-        env = os.environ.copy()
         env["PATH"] = directory + os.pathsep + env["PATH"]
         return subprocess.run(args.command, check=False, env=env).returncode
 

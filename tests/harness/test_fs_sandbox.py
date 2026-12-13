@@ -15,6 +15,23 @@ def mode(path: Path) -> int:
 
 
 class CaseSandboxPermissionTests(unittest.TestCase):
+    def test_long_case_names_leave_space_for_nested_windows_sdk_paths(self) -> None:
+        case = "TST-290-control-plane-installed-preview-platform-proof-smoke"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "fixtures").mkdir()
+            first = make_case_sandbox(case, root)
+            self.addCleanup(cleanup_case_sandbox, first)
+            second = make_case_sandbox(case, root)
+            self.addCleanup(cleanup_case_sandbox, second)
+            self.assertNotEqual(first, second)
+            for directory in (first, second):
+                self.assertIn("TST-290", directory.name)
+                if os.name == "nt":
+                    self.assertLess(len(directory.name), 24)
+                else:
+                    self.assertIn(case, directory.name)
+
     def test_copied_fixtures_remove_shared_write_bits_without_losing_execute(
         self,
     ) -> None:

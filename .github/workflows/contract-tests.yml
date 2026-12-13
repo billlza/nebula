@@ -196,7 +196,7 @@ jobs:
         if: matrix.shell_kind == 'msys2'
         shell: msys2 {0}
         run: |
-          python3 -W error scripts/with_windows_sqlite.py \
+          python3 -W error scripts/with_windows_sqlite.py --compiler "${{ matrix.binary }}" \
             python3 -W error tests/run.py --suite all --report text --binary ${{ matrix.binary }} \
               --shard ${{ matrix.shard }}/4 --balance-shards \
               --timeout 600 \

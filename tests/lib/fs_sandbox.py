@@ -31,8 +31,11 @@ def _remove_shared_write_permissions(root: Path) -> None:
 
 def make_case_sandbox(case_id: str, tests_root: Path) -> Path:
     safe_id = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in case_id)
+    # Leave space for nested installed SDK paths on Windows. mkdtemp still
+    # supplies its random suffix and the report retains the complete case ID.
+    prefix = f"nb-{safe_id[:7]}-" if os.name == "nt" else f"nebula-{safe_id}-"
     try:
-        base = Path(tempfile.mkdtemp(prefix=f"nebula-{safe_id}-"))
+        base = Path(tempfile.mkdtemp(prefix=prefix))
     except OSError as exc:
         raise SandboxCreationError(f"failed to allocate case sandbox: {exc}") from exc
 

@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Iterable
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -145,39 +145,32 @@ def find_cmake_build_dir(binary: Path) -> Path:
     raise SystemExit(f"could not locate CMake build directory for binary: {binary}")
 
 
-def _run_checked(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, check=True, capture_output=True, text=True)
-
-
-def _normalize_windows_dependency_path(raw_path: str) -> Path:
-    raw = raw_path.strip()
-    if os.name == "nt" and raw.startswith("/"):
-        cygpath = shutil.which("cygpath")
-        if cygpath is not None:
-            proc = _run_checked([cygpath, "-w", raw])
-            raw = proc.stdout.strip()
-    return Path(raw)
-
-
-def _iter_windows_runtime_deps(binary: Path) -> Iterable[Path]:
-    ldd = shutil.which("ldd")
-    if ldd is None:
-        raise SystemExit("windows release packaging requires `ldd` to discover runtime DLLs")
-    proc = subprocess.run([ldd, str(binary)], check=True, capture_output=True, text=True)
-    for line in proc.stdout.splitlines():
-        text = line.strip()
-        if "=>" not in text:
-            continue
-        name, rhs = text.split("=>", 1)
-        location = rhs.split("(", 1)[0].strip()
-        if not location:
-            continue
-        if location.lower() == "not found":
-            raise SystemExit(f"missing runtime dependency for {binary.name}: {name.strip()}")
-        dep = _normalize_windows_dependency_path(location)
-        if dep.suffix.lower() != ".dll":
-            continue
-        yield dep
+def _iter_windows_runtime_deps(binary: Path) -> list[Path]:
+    # Use the same Windows compiler tooling as the build, with one dependency
+    # graph for CI and release packaging. Parsing localized ldd output is lossy.
+    script = Path(__file__).resolve().parents[1] / "cmake" / "WindowsRuntimeDependencies.cmake"
+    with tempfile.TemporaryDirectory(prefix="nebula-runtime-") as temporary:
+        listing = Path(temporary) / "dependencies.txt"
+        subprocess.run(
+            [
+                "cmake",
+                f"-DNEBULA_BINARY={binary.resolve(strict=True).as_posix()}",
+                f"-DNEBULA_OUTPUT={listing.as_posix()}",
+                "-P",
+                str(script),
+            ],
+            check=True,
+            timeout=90,
+        )
+        dependencies = []
+        for name in listing.read_text(encoding="utf-8").splitlines():
+            if not name:
+                continue
+            dependency = Path(name)
+            if not dependency.is_absolute() or dependency.suffix.lower() != ".dll" or not dependency.is_file():
+                raise SystemExit(f"invalid Windows runtime dependency for {binary.name}: {name!r}")
+            dependencies.append(dependency)
+        return dependencies
 
 
 def bundle_windows_runtime_deps(binary: Path, dest_dir: Path) -> list[Path]:
@@ -191,12 +184,11 @@ def bundle_windows_runtime_deps(binary: Path, dest_dir: Path) -> list[Path]:
         if resolved in seen:
             continue
         seen.add(resolved)
-        dep_lower = str(resolved).lower()
-        if dep_lower.startswith(str(system_root).lower()):
+        if resolved.is_relative_to(system_root):
             continue
-        if not resolved.exists():
-            raise SystemExit(f"runtime dependency not found on disk: {resolved}")
         target = dest_dir / resolved.name
+        if resolved == target.absolute():
+            continue
         shutil.copy2(resolved, target)
         copied.append(target)
     return copied
