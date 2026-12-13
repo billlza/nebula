@@ -99,18 +99,21 @@ inline GroupState observe_group(pid_t process_group, pid_t expected_leader, std:
   return GroupState::Unavailable;
 }
 
-// After waitid(WNOWAIT) confirms the leader's exit, a helper can still appear
-// live in the first snapshot even when the group signal returned EPERM. Wait
-// only while the same zombie leader is present. Never resend a signal or
-// consume the wait status here.
-inline bool confirm_exited_group(pid_t leader, std::chrono::steady_clock::time_point deadline,
-                                 std::chrono::milliseconds interval, std::string &detail) {
+// Darwin may return EPERM as a group is exiting, before waitid reports the
+// leader's status. The sole waiter retains the unreaped leader throughout.
+// Require its presence in every snapshot, never let an observed exit reverse,
+// and never consume the wait status or send a second signal here.
+inline bool confirm_group_exit(pid_t leader, bool leader_exited,
+                               std::chrono::steady_clock::time_point deadline,
+                               std::chrono::milliseconds interval, std::string &detail) {
   for (;;) {
     const auto state = observe_group(leader, leader, detail);
     if (state == GroupState::OnlyZombies)
       return true;
-    if (state != GroupState::LiveMembers)
+    if (state == GroupState::Unavailable || (leader_exited && state == GroupState::LiveLeader))
       return false;
+    if (state == GroupState::LiveMembers)
+      leader_exited = true;
     const auto now = std::chrono::steady_clock::now();
     if (now >= deadline) {
       detail = "Darwin process group still contains a live member at the cleanup deadline";

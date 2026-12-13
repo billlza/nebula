@@ -14,7 +14,7 @@
 namespace {
 using namespace std::chrono_literals;
 using nebula::cli::darwin::classify_group;
-using nebula::cli::darwin::confirm_exited_group;
+using nebula::cli::darwin::confirm_group_exit;
 using nebula::cli::darwin::GroupState;
 using nebula::cli::darwin::observe_group;
 using Clock = std::chrono::steady_clock;
@@ -117,12 +117,13 @@ bool check_real_group() {
   std::string detail;
   if (observe_group(group, group, detail) != GroupState::LiveLeader)
     return false;
-  if (confirm_exited_group(group, Clock::now() + 1s, 1ms, detail))
+  if (confirm_group_exit(group, true, Clock::now() + 1s, 1ms, detail) ||
+      detail.find("deadline") != std::string::npos)
     return false;
   leader.finish();
   if (!leader.exited() || observe_group(group, group, detail) != GroupState::LiveMembers)
     return false;
-  if (confirm_exited_group(group, Clock::now() + 25ms, 2ms, detail) ||
+  if (confirm_group_exit(group, true, Clock::now() + 25ms, 2ms, detail) ||
       detail.find("deadline") == std::string::npos)
     return false;
   // The failed audit must not consume either status or stop the live member.
@@ -132,14 +133,33 @@ bool check_real_group() {
     std::this_thread::sleep_for(35ms);
     member.finish();
   });
-  const bool confirmed = confirm_exited_group(group, Clock::now() + 2s, 2ms, detail);
+  const bool confirmed = confirm_group_exit(group, true, Clock::now() + 2s, 2ms, detail);
   release.join();
   return confirmed && detail.empty() && leader.exited() && member.exited();
+}
+
+bool check_pending_exit() {
+  Child leader;
+  if (!leader.start(0))
+    return false;
+  const auto group = leader.pid();
+  std::string detail;
+  if (confirm_group_exit(group, false, Clock::now() + 25ms, 2ms, detail) ||
+      detail.find("deadline") == std::string::npos ||
+      observe_group(group, group, detail) != GroupState::LiveLeader)
+    return false;
+  std::jthread release([&leader] {
+    std::this_thread::sleep_for(35ms);
+    leader.finish();
+  });
+  const bool confirmed = confirm_group_exit(group, false, Clock::now() + 2s, 2ms, detail);
+  release.join();
+  return confirmed && detail.empty() && leader.exited();
 }
 } // namespace
 
 int main() {
-  if (!check_snapshots() || !check_real_group()) {
+  if (!check_snapshots() || !check_real_group() || !check_pending_exit()) {
     std::cerr << "Darwin group observation did not preserve the leader and its members\n";
     return EXIT_FAILURE;
   }

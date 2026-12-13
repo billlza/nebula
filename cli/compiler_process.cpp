@@ -231,14 +231,13 @@ bool signal_owned_process_group(pid_t pid, int signal_number, bool leader_exited
   if (signal_error == ESRCH && leader_exited)
     return true;
 #if defined(__APPLE__)
-  if (signal_error == EPERM && leader_exited) {
-    std::string audit_detail;
-    if (nebula::cli::darwin::confirm_exited_group(
-          pid, std::chrono::steady_clock::now() + kFinalOperationTimeout, kObservationInterval,
-          audit_detail))
+  if (signal_error == EPERM && (leader_exited || signal_number == SIGKILL)) {
+    if (nebula::cli::darwin::confirm_group_exit(
+          pid, leader_exited, std::chrono::steady_clock::now() + kFinalOperationTimeout,
+          kObservationInterval, detail))
       return true;
-    detail = "permission denied while signaling process group " + std::to_string(pid) + "; " +
-             audit_detail;
+    detail =
+      "permission denied while signaling process group " + std::to_string(pid) + "; " + detail;
     return false;
   }
 #endif
@@ -342,13 +341,15 @@ void emergency_process_group_cleanup(pid_t pid) noexcept {
     const int group_error = errno;
     group_cleanup_failed = group_error != ESRCH;
 #if defined(__APPLE__)
-    if (group_error == EPERM && info.si_pid == pid &&
-        (info.si_code == CLD_EXITED || info.si_code == CLD_KILLED || info.si_code == CLD_DUMPED)) {
+    const bool exited =
+      info.si_pid == pid &&
+      (info.si_code == CLD_EXITED || info.si_code == CLD_KILLED || info.si_code == CLD_DUMPED);
+    if (group_error == EPERM && (info.si_pid == 0 || exited)) {
       try {
         std::string detail;
-        group_cleanup_failed = !nebula::cli::darwin::confirm_exited_group(
-            pid, std::chrono::steady_clock::now() + kFinalOperationTimeout, kObservationInterval,
-            detail);
+        group_cleanup_failed = !nebula::cli::darwin::confirm_group_exit(
+          pid, exited, std::chrono::steady_clock::now() + kFinalOperationTimeout,
+          kObservationInterval, detail);
       } catch (...) {
         nebula::cli::fatal_cleanup(
           "[cmd] fatal: could not audit exited group during exception cleanup\n");
@@ -389,11 +390,9 @@ void emergency_process_group_cleanup(pid_t pid) noexcept {
     constexpr char message[] = "[cmd] fatal: could not reap process during exception cleanup\n";
     nebula::cli::fatal_cleanup(message);
   }
-  if (group_cleanup_failed) {
-    constexpr char message[] =
-      "[cmd] fatal: process group cleanup was incomplete during exception cleanup\n";
-    nebula::cli::fatal_cleanup(message);
-  }
+  if (group_cleanup_failed)
+    nebula::cli::fatal_cleanup(
+      "[cmd] fatal: process group cleanup was incomplete during exception cleanup\n");
 }
 
 CompilerContainmentOutcome clean_compiler_process_group(CompilerProcessControl &control, pid_t pid,
