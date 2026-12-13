@@ -3891,13 +3891,15 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     compiled_depfiles.reserve(sources.size());
   }
   for (std::size_t i = 0; i < sources.size(); ++i) {
-    const fs::path obj =
-      obj_dir / (sources[i].source.stem().string() + "_" + std::to_string(i) + ".o");
+    // The workspace is private to this batch. A position is unique even
+    // for duplicate basenames, and does not grow a valid source past NAME_MAX.
+    const auto unit = std::to_string(i);
+    const fs::path obj = obj_dir / (unit + ".o");
     auto &compile_cmd = commands.emplace_back(std::move(sources[i].compiler_arguments));
     compile_cmd.insert(compile_cmd.begin(), toolchain.compiler_argv0());
     if (compiled_native_dependencies != nullptr) {
-      const fs::path depfile = obj_dir / ("native_" + std::to_string(i) + ".d");
-      const std::string target = "nebula_compiled_native_" + std::to_string(i);
+      const fs::path depfile = obj_dir / (unit + ".d");
+      const std::string target = "nebula_compiled_native_" + unit;
       compile_cmd.push_back("-MD");
       compile_cmd.push_back("-MF");
       compile_cmd.push_back(depfile.string());

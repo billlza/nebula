@@ -1,0 +1,11 @@
+id = "BLD-027-hosted-output-names"
+suite = "build"
+description = "A valid long C source and an extensionless executable survive staging, publication, and verified execution"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/build/BLD-027-hosted-output-names/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["hosted output names verified"]

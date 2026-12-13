@@ -20,15 +20,23 @@ void test_containment(const fs::path &root) {
   fs::create_directory(pkg);
   fs::create_directory(root / "pkg-other");
   require(path_is_within(pkg, pkg), "root must contain itself");
+  using nebula::cli::project_detail::path_dependency_root;
+  const auto sibling = path_dependency_root(pkg / ".." / "pkg-other");
+  require(fs::equivalent(sibling, root / "pkg-other"), "sibling package identity changed");
   require(path_is_within(pkg / "src" / "generated.hpp", pkg), "missing leaf under package");
   require(!path_is_within(root / "pkg-other", pkg), "sibling sharing the package prefix");
   require(!path_is_within(pkg / "src" / ".." / ".." / "file", pkg), "parent traversal");
 #if defined(_WIN32)
   require(!path_is_within("D:/src/input.nb", "C:/src"), "unrelated volume roots");
+  require(sibling == fs::absolute(root / "pkg-other"), "sibling path kept redundant components");
+  const fs::path literal = LR"(\\?\C:\pkg\..\dependency)";
+  require(path_dependency_root(literal) == literal, "verbatim path was rewritten");
 #else
   fs::create_directory_symlink(root / "pkg-other", pkg / "other");
   fs::create_directory_symlink(pkg, root / "alias");
   require(!path_is_within(pkg / "other" / "input.nb", pkg), "outside directory link");
+  require(fs::equivalent(path_dependency_root(pkg / "other" / ".."), root),
+          "parent after a symlink must be resolved by the filesystem");
   require(path_is_within(root / "alias" / "input.nb", pkg), "canonical root alias");
   fs::create_directory_symlink("loop", pkg / "loop");
   require(!path_is_within(pkg / "loop" / "input.nb", pkg), "unresolvable ancestor");

@@ -45,6 +45,17 @@ struct HostedArtifactTransactionPlan {
         generated_header(std::move(generated_header_path)),
         import_library(std::move(import_library_path)), protected_inputs(std::move(inputs)),
         protected_directories(std::move(directories)) {}
+
+  [[nodiscard]] std::filesystem::path
+  artifact_staging_name(std::filesystem::path name) const {
+#if defined(_WIN32)
+    // The MinGW driver adds .exe to an extensionless executable. Request
+    // that name explicitly inside the private staging directory only.
+    if (!generated_header && !import_library && !name.has_extension())
+      name += L".exe";
+#endif
+    return name;
+  }
 };
 
 struct HostedArtifactStagingPaths {

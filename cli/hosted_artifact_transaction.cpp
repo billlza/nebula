@@ -2649,9 +2649,9 @@ begin_hosted_artifact_transaction(const HostedArtifactTransactionPlan &plan) {
     implementation->locks.push_back(std::move(lock));
   }
 
-  // Each publication entry gets a distinct private directory. The compiler
-  // still sees the public basename (important for library/import-library
-  // naming), while staged and backup names can never alias another entry.
+  // Each publication entry gets a distinct private directory. Library
+  // basenames stay unchanged for import-library naming. A private Windows
+  // executable suffix cannot alias another entry or a public sibling.
   implementation->staging_directories.reserve(outputs.size());
   for (const fs::path &output : outputs) {
     const fs::path parent = output.parent_path();
@@ -2694,13 +2694,13 @@ begin_hosted_artifact_transaction(const HostedArtifactTransactionPlan &plan) {
     entry.initial_existed = initial_output_states[index].exists;
     if (entry.initial_existed)
       entry.initial_identity = initial_output_states[index].identity;
-    entry.staged = directory.path / outputs[index].filename();
-    entry.backup = directory.path / (outputs[index].filename().string() + ".backup");
-    entry.rollback_quarantine = directory.path / (outputs[index].filename().string() + ".rollback");
+    const auto name = entry.destination.filename();
+    entry.staged = directory.path / (index == 0U ? plan.artifact_staging_name(name) : name);
+    entry.backup = directory.path / (name.string() + ".backup");
+    entry.rollback_quarantine = directory.path / (name.string() + ".rollback");
     implementation->entries.push_back(std::move(entry));
   }
 
-  implementation->artifact_index = 0U;
   implementation->metadata_index = outputs.size() - 1U;
   implementation->protected_paths = std::move(protected_inputs);
   implementation->protected_identities = std::move(protected_identities);

@@ -1070,9 +1070,9 @@ bool resolve_project_lock_from_manifest(const fs::path& manifest_path,
           std::string source_kind = "path";
           std::string source_hint;
           if (dep.kind == ManifestDependencyKind::Path) {
-            dep_manifest_path = fs::absolute(node.locked.root / dep.path) / "nebula.toml";
-            source_kind = "path";
-            source_hint = fs::absolute(node.locked.root / dep.path).string();
+            const auto root = nebula::cli::project_detail::path_dependency_root(node.locked.root / dep.path);
+            dep_manifest_path = root / "nebula.toml";
+            source_hint = root.string();
           } else if (dep.kind == ManifestDependencyKind::Git) {
             const std::string checkout_id = dep.alias + "-" + stable_hash_string(dep.git + "#" + dep.rev);
             const fs::path checkout_root = cache_root / checkout_id;
