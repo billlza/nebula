@@ -759,22 +759,9 @@ bool remove_staging_directory(StagingDirectory &directory, std::string &detail) 
                               : "bound staging directory path disappeared before cleanup";
       return false;
     }
-
-    {
-      std::error_code enumeration_error;
-      const fs::directory_iterator first(directory.path, enumeration_error);
-      if (enumeration_error) {
-        detail =
-          "failed to enumerate staging directory before cleanup: " + enumeration_error.message();
-        return false;
-      }
-      if (first != fs::directory_iterator{}) {
-        detail = "staging directory is not empty; refusing root deletion";
-        return false;
-      }
-    }
   }
 
+  // Check emptiness under the retained lock, including pending child deletions.
   if (!delete_bound_windows_directory(directory.path, directory.handle, directory.phase, detail))
     return false;
 

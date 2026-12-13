@@ -45,6 +45,7 @@ struct WindowsDeletionOpen final {
 
 enum class WindowsDirectoryPhase : std::uint8_t {
   Active,
+  WaitingForEmpty,
   Drained,
   DeletionBound,
   DeletionMarked,

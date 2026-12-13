@@ -17,6 +17,9 @@
 namespace nebula::cli {
 namespace {
 
+// Eight retries request at most 255 ms of sleep per deletion operation.
+constexpr std::array<DWORD, 8> kDeletionDelaysMs{1, 2, 4, 8, 16, 32, 64, 128};
+
 constexpr bool all_file_id_bytes(const std::array<std::uint8_t, 16U> &file_id,
                                  std::uint8_t expected) noexcept {
   for (std::uint8_t byte : file_id) {
@@ -63,18 +66,16 @@ DWORD read_windows_object_identity(HANDLE handle, WindowsObjectIdentity &identit
 
 WindowsDeletionOpen reopen_windows_file_for_deletion(HANDLE file) noexcept {
   // A reader that still denies delete sharing can outlive process exit.
-  // Keep the original handle open throughout. At most 255 ms of requested
-  // sleep across eight retries, and no retry for permissions or other errors.
-  constexpr std::array<DWORD, 8> delays{1, 2, 4, 8, 16, 32, 64, 128};
+  // Keep the original handle open throughout and retry only sharing conflicts.
   constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
   for (unsigned attempt = 0;; ++attempt) {
     HANDLE next = ::ReOpenFile(file, GENERIC_READ | DELETE, sharing, FILE_FLAG_OPEN_REPARSE_POINT);
     if (next != INVALID_HANDLE_VALUE)
       return {next, ERROR_SUCCESS, attempt + 1};
     const DWORD error = ::GetLastError();
-    if (error != ERROR_SHARING_VIOLATION || attempt == delays.size())
+    if (error != ERROR_SHARING_VIOLATION || attempt == kDeletionDelaysMs.size())
       return {INVALID_HANDLE_VALUE, error, attempt + 1};
-    ::Sleep(delays[attempt]);
+    ::Sleep(kDeletionDelaysMs[attempt]);
   }
 }
 
@@ -138,7 +139,27 @@ HANDLE lock_windows_directory(const std::filesystem::path &path) noexcept {
 
 bool delete_bound_windows_directory(const std::filesystem::path &path, HANDLE &handle,
                                      WindowsDirectoryPhase &phase, std::string &detail) {
-  if (phase == WindowsDirectoryPhase::Active) {
+  if (phase == WindowsDirectoryPhase::Active || phase == WindowsDirectoryPhase::WaitingForEmpty) {
+    // A removed child may remain listed until its last reader closes. Keep
+    // the original no-delete-sharing handle during the wait. A later cleanup
+    // must not remove entries that appeared after the initial enumeration.
+    phase = WindowsDirectoryPhase::WaitingForEmpty;
+    for (unsigned attempt = 0;; ++attempt) {
+      std::error_code error;
+      const bool empty = std::filesystem::is_empty(path, error);
+      if (error) {
+        detail = "failed to check bound directory before deletion: " + error.message();
+        return false;
+      }
+      if (empty)
+        break;
+      if (attempt == kDeletionDelaysMs.size()) {
+        detail = "bound directory is still nonempty after child cleanup (attempts=" +
+                 std::to_string(attempt + 1) + ")";
+        return false;
+      }
+      ::Sleep(kDeletionDelaysMs[attempt]);
+    }
     // Retain a live identity while releasing the no-delete-sharing lock.
     if (!change_directory_handle(path, handle, FILE_READ_ATTRIBUTES,
                                  kDirectorySharing | FILE_SHARE_DELETE, detail))

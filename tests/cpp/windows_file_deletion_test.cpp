@@ -74,6 +74,78 @@ bool exercise(const fs::path &path, HANDLE reader) {
   return ok;
 }
 
+// A successful DeleteFile can leave the entry linked until its last reader
+// closes. Exercise this with real handles, separately from a file that nobody
+// has requested to delete.
+bool exercise_directory(const fs::path &path) {
+  using nebula::cli::delete_bound_windows_directory;
+  using nebula::cli::WindowsDirectoryPhase;
+  const auto child = path / "unit.o";
+  if (!::CreateDirectoryW(path.c_str(), nullptr))
+    return check(false, "create directory fixture", ::GetLastError());
+  HANDLE directory = nebula::cli::lock_windows_directory(path);
+  if (directory == INVALID_HANDLE_VALUE) {
+    const auto error = ::GetLastError();
+    if (!::RemoveDirectoryW(path.c_str()))
+      check(false, "remove unbound fixture", ::GetLastError());
+    return check(false, "bind directory fixture", error);
+  }
+  constexpr DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  HANDLE reader = ::CreateFileW(child.c_str(), GENERIC_READ, sharing, nullptr, CREATE_NEW,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (reader == INVALID_HANDLE_VALUE) {
+    const auto error = ::GetLastError();
+    close_handle(directory);
+    if (!::RemoveDirectoryW(path.c_str()))
+      check(false, "remove empty fixture", ::GetLastError());
+    return check(false, "create retained entry", error);
+  }
+
+  const HANDLE original = directory;
+  auto phase = WindowsDirectoryPhase::Active;
+  std::string detail;
+  const bool removed = delete_bound_windows_directory(path, directory, phase, detail);
+  bool ok = !removed && phase == WindowsDirectoryPhase::WaitingForEmpty &&
+            directory == original && detail.find("attempts=9") != std::string::npos;
+  if (!ok)
+    std::cerr << "a nonempty directory must stay bound after the last attempt: " << detail << '\n';
+  if (::GetFileAttributesW(child.c_str()) == INVALID_FILE_ATTRIBUTES)
+    ok &= check(false, "retain the unmarked entry", ::GetLastError());
+
+  if (!::DeleteFileW(child.c_str())) {
+    const auto error = ::GetLastError();
+    close_handle(reader);
+    if (directory != INVALID_HANDLE_VALUE)
+      close_handle(directory);
+    if (!::DeleteFileW(child.c_str()) || !::RemoveDirectoryW(path.c_str()))
+      check(false, "remove retained fixture after error", ::GetLastError());
+    return check(false, "request entry deletion", error);
+  }
+  bool closed = false;
+  std::thread release_reader([&] {
+    ::Sleep(45);
+    closed = close_handle(reader);
+  });
+  detail.clear();
+  const bool completed = delete_bound_windows_directory(path, directory, phase, detail);
+  release_reader.join();
+  if (!completed || !closed || phase != WindowsDirectoryPhase::DeletionMarked ||
+      directory != INVALID_HANDLE_VALUE) {
+    std::cerr << "last reader release did not complete bound directory cleanup: " << detail << '\n';
+    if (directory != INVALID_HANDLE_VALUE)
+      close_handle(directory);
+    if (!::RemoveDirectoryW(path.c_str()))
+      check(false, "remove directory fixture after error", ::GetLastError());
+    return false;
+  }
+  if (::GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
+    return check(false, "remove drained directory", ERROR_ALREADY_EXISTS);
+  const auto error = ::GetLastError();
+  ok &= check(error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND,
+              "verify directory absence", error);
+  return ok;
+}
+
 } // namespace
 
 int main() {
@@ -89,5 +161,8 @@ int main() {
   bool ok = exercise(path, reader);
   if (!::DeleteFileW(path.c_str()))
     ok &= check(false, "remove reader fixture", ::GetLastError());
+  auto directory_path = path;
+  directory_path += L".dir";
+  ok &= exercise_directory(directory_path);
   return ok ? 0 : 1;
 }
