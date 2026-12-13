@@ -199,26 +199,24 @@ int main(int argc, char **argv) {
   nebula::test::PrivateFixtureDirectory fixture("hosted-toolchain");
   const auto &temporary = fixture.path();
   std::error_code error;
-  const std::filesystem::path fake_compiler = temporary / self.filename();
-  std::filesystem::copy_file(self, fake_compiler, std::filesystem::copy_options::overwrite_existing,
-                             error);
-  expect(!error, "copy fake compiler executable", failures);
-  std::filesystem::permissions(fake_compiler, std::filesystem::perms::owner_exec,
-                               std::filesystem::perm_options::add, error);
-  expect(!error, "make fake compiler executable", failures);
+  const auto copy_tool = [&](const std::filesystem::path &name) {
+    const auto tool = temporary / name;
+    std::filesystem::copy_file(self, tool, std::filesystem::copy_options::overwrite_existing,
+                               error);
+    expect(!error, "copy hosted tool fixture", failures);
+    std::filesystem::permissions(tool, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add, error);
+    expect(!error, "make hosted tool fixture executable", failures);
+    return tool;
+  };
+  const auto fake_compiler = copy_tool(self.filename());
   std::filesystem::path compiler_command = fake_compiler;
 #if !defined(_WIN32)
   compiler_command = temporary / "clang++";
   std::filesystem::create_symlink(fake_compiler.filename(), compiler_command, error);
   expect(!error, "create logical clang++ compiler alias", failures);
 #endif
-  const std::filesystem::path fake_archiver = temporary / "fake-archiver";
-  std::filesystem::copy_file(self, fake_archiver, std::filesystem::copy_options::overwrite_existing,
-                             error);
-  expect(!error, "copy fake archiver executable", failures);
-  std::filesystem::permissions(fake_archiver, std::filesystem::perms::owner_exec,
-                               std::filesystem::perm_options::add, error);
-  expect(!error, "make fake archiver executable", failures);
+  const auto fake_archiver = copy_tool("fake-archiver");
 
   const std::optional<std::string> prior_epoch = environment_value("SOURCE_DATE_EPOCH");
   expect(set_environment("SOURCE_DATE_EPOCH", std::string("1")),
@@ -358,14 +356,37 @@ int main(int argc, char **argv) {
                         {toolchain.compiler_argv0(), "--verify-epoch"}, 1000U);
     expect(snapshot_execution.succeeded(),
            "compiler execution must receive the resolved environment snapshot", failures);
-    const nebula::cli::HostProcessResult argv0_drift = toolchain.execute(
-      toolchain.compiler().executable,
-      {toolchain.compiler().executable.string(), "--verify-epoch"}, 1000U);
-    expect(!argv0_drift.started &&
-             argv0_drift.infrastructure_error.find("bound logical argv[0]") != std::string::npos,
-           "compiler execution must reject logical argv[0] drift", failures);
     expect(set_environment("SOURCE_DATE_EPOCH", std::string("1")),
            "restore compiler environment marker", failures);
+
+    const auto verify_argv0_drift = [&](const nebula::cli::ResolvedHostedToolchain &resolved) {
+      const auto &executable = resolved.compiler().executable;
+      // With an alias the canonical path itself is drift. Direct invocations
+      // already bind that exact spelling, so exercise a different logical name.
+      std::string other = executable.string();
+      if (other == resolved.compiler_argv0())
+        other += ".changed";
+      const auto drift = resolved.execute(executable, {other, "--verify-epoch"}, 1000U);
+      expect(!drift.started &&
+               drift.infrastructure_error.find("bound logical argv[0]") != std::string::npos,
+             "compiler execution must reject logical argv[0] drift", failures);
+    };
+    verify_argv0_drift(toolchain);
+    if (toolchain.compiler_argv0() != toolchain.compiler().executable.string()) {
+      auto direct_request = request;
+      direct_request.compiler_command = toolchain.compiler().executable.string();
+      const auto direct = nebula::cli::resolve_hosted_toolchain(direct_request);
+      expect(direct.ok(), "resolve compiler without an alias", failures);
+      if (direct.ok()) {
+        const auto &resolved = *direct.value;
+        expect(resolved.compiler_argv0() == resolved.compiler().executable.string(),
+               "direct compiler invocation must bind its canonical name", failures);
+        expect(resolved.execute(resolved.compiler().executable,
+                                {resolved.compiler_argv0(), "--verify-epoch"}, 1000U).succeeded(),
+               "direct compiler invocation must accept its bound name", failures);
+        verify_argv0_drift(resolved);
+      }
+    }
 
     nebula::cli::HostedToolchainRequest invalid_standard = request;
     invalid_standard.cxx_standard_override = std::string("-std=c++23 -fno-rtti");
@@ -375,31 +396,9 @@ int main(int argc, char **argv) {
              invalid_resolution.detail.find("one NUL-free") != std::string::npos,
            "multi-argument standard override must fail explicitly", failures);
 
-    const std::filesystem::path broken_archiver = temporary / "broken-archiver";
-    std::filesystem::copy_file(self, broken_archiver,
-                               std::filesystem::copy_options::overwrite_existing, error);
-    expect(!error, "copy failing archiver fixture", failures);
-    std::filesystem::permissions(broken_archiver, std::filesystem::perms::owner_exec,
-                                 std::filesystem::perm_options::add, error);
-    expect(!error, "make failing archiver fixture executable", failures);
-    nebula::cli::HostedToolchainRequest broken_archiver_request = request;
-    broken_archiver_request.archiver_command = broken_archiver.string();
-    const nebula::cli::HostedToolchainResolutionResult broken_archiver_resolution =
-      nebula::cli::resolve_hosted_toolchain(broken_archiver_request);
-    expect(!broken_archiver_resolution.ok() &&
-             broken_archiver_resolution.detail.find(
-               "host archiver capability probe failed with exit status 86") != std::string::npos,
-           "archiver capability failure must remain explicit", failures);
-
     const auto verify_rejected_archiver = [&](std::string_view filename,
                                               std::string_view expected_detail) {
-      const std::filesystem::path fixture = temporary / filename;
-      std::filesystem::copy_file(self, fixture, std::filesystem::copy_options::overwrite_existing,
-                                 error);
-      expect(!error, "copy rejected archiver fixture", failures);
-      std::filesystem::permissions(fixture, std::filesystem::perms::owner_exec,
-                                   std::filesystem::perm_options::add, error);
-      expect(!error, "make rejected archiver fixture executable", failures);
+      const auto fixture = copy_tool(filename);
       nebula::cli::HostedToolchainRequest rejected_request = request;
       rejected_request.archiver_command = fixture.string();
       const nebula::cli::HostedToolchainResolutionResult rejected =
@@ -407,17 +406,13 @@ int main(int argc, char **argv) {
       expect(!rejected.ok() && rejected.detail.find(expected_detail) != std::string::npos,
              "invalid archiver capability output must fail closed", failures);
     };
+    verify_rejected_archiver("broken-archiver",
+                             "host archiver capability probe failed with exit status 86");
     verify_rejected_archiver("bad-magic-archiver", "invalid archive header");
     verify_rejected_archiver("warning-archiver", "produced unexpected output");
     verify_rejected_archiver("missing-member-archiver", "did not retain exactly");
 
-    const std::filesystem::path empty_object_compiler = temporary / "empty-object-compiler";
-    std::filesystem::copy_file(self, empty_object_compiler,
-                               std::filesystem::copy_options::overwrite_existing, error);
-    expect(!error, "copy empty-object compiler fixture", failures);
-    std::filesystem::permissions(empty_object_compiler, std::filesystem::perms::owner_exec,
-                                 std::filesystem::perm_options::add, error);
-    expect(!error, "make empty-object compiler fixture executable", failures);
+    const auto empty_object_compiler = copy_tool("empty-object-compiler");
     nebula::cli::HostedToolchainRequest empty_object_request = request;
     empty_object_request.compiler_command = empty_object_compiler.string();
     const nebula::cli::HostedToolchainResolutionResult empty_object_resolution =

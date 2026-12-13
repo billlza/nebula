@@ -382,7 +382,7 @@
     },
     {
       "path": "tests/cpp/hosted_toolchain_test.cpp",
-      "maximum_logical_lines": 433
+      "maximum_logical_lines": 426
     },
     {
       "path": "tests/cpp/protocol_abi_contract_test.cpp",
