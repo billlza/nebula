@@ -7,7 +7,7 @@ kind = "shell"
 # Builds a release-control-plane workspace incl. vendored crypto native C; the
 # 120s default per-step timeout was exceeded (rc=124) on the slower CI runner.
 timeout = 400
-run = """
+run = '''
 python3 - <<'PY'
 import json
 import os
@@ -17,6 +17,7 @@ from pathlib import Path
 
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "tests" / "lib"))
+from release_control_plane_shell import require_shell_run
 from release_control_plane_workspace import (
     copy_example,
     fetch_workspace,
@@ -106,17 +107,14 @@ try:
 
     sidecar = run_ctl(binary, root, "shell", "worker", "run-once", "--worker-id", "deploy-worker", "--allowlist-file", str(shell_allowlist_path), "--work-dir", str(work_dir), "--url", base_url, "--token", worker_token, "--json", out_dir=ctl_out, no_build=True)
     require_success(sidecar, "deploy shell worker run-once")
-    completed = json.loads(sidecar.stdout).get("run", {})
-    if completed.get("meta", {}).get("status") != "completed":
-        raise SystemExit(f"deploy workflow did not complete: {completed!r}")
-
     run_view = run_ctl(binary, root, "workflow", "run", "--app", "control-plane", "--channel", "prod", "--run-id", str(run_id), "--url", base_url, "--token", reader_token, "--json", out_dir=ctl_out, no_build=True)
     require_success(run_view, "workflow run view")
-    stages = json.loads(run_view.stdout).get("run", {}).get("meta", {}).get("stages", [])
-    deploy_stage = next((stage for stage in stages if stage.get("stage_name") == "deploy"), {})
-    payload_out = deploy_stage.get("meta", {}).get("result_payload", {})
-    if payload_out.get("kind") != "shell_task_result" or payload_out.get("stdout") != "deploy local\\n" or payload_out.get("exit_code") != 0:
-        raise SystemExit(f"unexpected deploy result payload: {payload_out!r}")
+    for receipt in (sidecar, run_view):
+        require_shell_run(
+            json.loads(receipt.stdout)["run"], host=os.name, run_id=run_id,
+            stage_name="deploy", worker_id="deploy-worker", event_id="deploy-event-1",
+            exit_code=0, stdout="deploy local\n", stderr="",
+        )
 finally:
     terminate_process(proc, service_output)
 
@@ -143,6 +141,6 @@ if "startup preflight failed: distributed_deploy_orchestration preview requires 
 
 print("release-control-plane-deploy-sidecar-ok")
 PY
-"""
+'''
 expect_rc = 0
 expect_stdout_contains = ["release-control-plane-deploy-sidecar-ok"]
