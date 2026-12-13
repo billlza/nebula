@@ -92,6 +92,38 @@ def write_package(root: Path, identity: PackageIdentity) -> None:
     )
 
 
+class RegistryStartupTests(unittest.TestCase):
+    def test_failed_port_publication_closes_bound_socket(self) -> None:
+        listeners: list[socket.socket] = []
+
+        class ObservedServer(RegistryServer):
+            def server_bind(self) -> None:
+                super().server_bind()
+                listeners.append(self.socket)
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            target = base / "server.port"
+            target.mkdir()
+            try:
+                with self.assertRaises(OSError), ObservedServer(
+                    ("127.0.0.1", 0),
+                    RegistryHandler,
+                    registry=RegistryRoot(base / "registry"),
+                    token=None,
+                    port_file=target,
+                    request_timeout_seconds=2.0,
+                ):
+                    self.fail("a directory cannot be replaced by a port record")
+                self.assertEqual(len(listeners), 1)
+                self.assertEqual(listeners[0].fileno(), -1)
+                self.assertTrue(target.is_dir())
+                self.assertFalse(list(base.glob(".server.port.*")))
+            finally:
+                for listener in listeners:
+                    listener.close()
+
+
 class RequestHeaderBoundaryTests(unittest.TestCase):
     def setUp(self) -> None:
         TrackingRegistryHandler.authorization_attempted.clear()

@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEST_LIB = REPO_ROOT / "tests" / "lib"
 sys.path.insert(0, str(TEST_LIB))
@@ -22,6 +21,54 @@ import service_probe
 class _FinishedProcess:
     containment_complete = True
     returncode = 0
+
+
+class HostedRegistryReadinessTests(unittest.TestCase):
+    def launch(self, base: Path, port_file: Path):
+        process, output = service_probe.start_process(
+            [
+                sys.executable,
+                str(REPO_ROOT / "tooling" / "registry" / "server.py"),
+                "serve",
+                "--root",
+                str(base / "registry"),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--port-file",
+                str(port_file),
+                "--announce-ready",
+            ],
+            "registry_listening",
+            env={**os.environ, "NEBULA_REGISTRY_TOKEN": "readiness-test"},
+        )
+        self.addCleanup(service_probe.terminate_process, process, output)
+        return process, output
+
+    def test_port_record_and_live_service_must_match_announcement(self) -> None:
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        port_file = base / "server.port"
+        process, output = self.launch(base, port_file)
+        port = scenario.wait_for_server(port_file, process, output)
+        self.assertEqual(output.monitor.payload(), {"event": "registry_listening", "port": port})
+        self.assertEqual(port_file.read_bytes(), str(port).encode("ascii"))
+        port_file.write_bytes(str(port).encode("ascii") + b"0")
+        with self.assertRaisesRegex(scenario.HostedRegistryScenarioError, "does not match"):
+            scenario.wait_for_server(port_file, process, output)
+        port_file.unlink()
+        with self.assertRaises(FileNotFoundError):
+            scenario.wait_for_server(port_file, process, output)
+
+    def test_failed_publication_cannot_announce_a_port(self) -> None:
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        port_file = base / "server.port"
+        port_file.mkdir()
+        process, output = self.launch(base, port_file)
+        with self.assertRaisesRegex(scenario.HostedRegistryScenarioError, "before readiness"):
+            scenario.wait_for_server(port_file, process, output)
+        self.assertIsNone(output.monitor.payload())
+        self.assertTrue(port_file.is_dir())
 
 
 class HostedRegistryScenarioCleanupTests(unittest.TestCase):

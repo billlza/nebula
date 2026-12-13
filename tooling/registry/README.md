@@ -30,6 +30,12 @@ behind a TLS terminator. The explicit `--allow-insecure-non-loopback` escape hat
 for an already isolated development network; it does not make bearer credentials or packages safe
 from an on-path attacker. The client likewise accepts plain HTTP only for loopback endpoints.
 
+Use `--port 0` to let the operating system select a port. `--port-file PATH` publishes
+the selected port as decimal digits by atomic replacement. Add `--announce-ready` to receive one
+JSON line on standard error after the socket is listening and any requested port file has been
+published. For example, `{"event": "registry_listening", "port": 49152}` identifies the selected
+port. Supervisors can then verify the file and request `GET /healthz`.
+
 Client:
 
 ```bash

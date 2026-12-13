@@ -16,7 +16,6 @@ from registry_transaction import (
     RegistryRoot,
 )
 
-
 MAX_CONCURRENT_REQUESTS = 64
 MAX_REQUEST_HEADER_BYTES = 64 * 1024
 
@@ -239,6 +238,11 @@ class RegistryServer(ThreadingHTTPServer):
         self.request_timeout_seconds = request_timeout_seconds
         self._request_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
         super().__init__(server_address, handler_cls)
+
+    def server_activate(self) -> None:
+        # Keep port publication inside TCPServer's bind/activate transaction.
+        # If it fails, the constructor closes the listening socket immediately.
+        super().server_activate()
         self._write_port_file()
 
     def _write_port_file(self) -> None:

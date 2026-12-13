@@ -6,6 +6,7 @@ import json
 import math
 import os
 import stat
+import sys
 import tempfile
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -51,7 +52,6 @@ from registry_transaction import (
     RegistryRoot,
     RegistryTransactionError,
 )
-
 
 MAX_TIMEOUT_SECONDS = 300.0
 MAX_LIST_ENTRIES = 10_000
@@ -328,6 +328,12 @@ def serve(args: argparse.Namespace) -> int:
         request_timeout_seconds=args.timeout_seconds,
     )
     try:
+        if args.announce_ready:
+            print(
+                json.dumps({"event": "registry_listening", "port": server.server_port}),
+                file=sys.stderr,
+                flush=True,
+            )
         server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
         return 0
@@ -352,6 +358,11 @@ def parse_args() -> argparse.Namespace:
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8080)
     serve_parser.add_argument("--port-file", help="Atomically write the chosen port to this file")
+    serve_parser.add_argument(
+        "--announce-ready",
+        action="store_true",
+        help="Emit a JSON listening event on stderr after publishing any requested port file",
+    )
     serve_parser.add_argument(
         "--token", default=os.environ.get("NEBULA_REGISTRY_TOKEN"), help="Bearer token required for API access"
     )

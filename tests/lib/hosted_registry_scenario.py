@@ -3,23 +3,33 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
+from contextlib import closing
+from http.client import HTTPConnection
 from pathlib import Path
-from urllib import error, request
 
 from process_containment import (
     ContainedCommandResult,
+    LongLivedProcess,
     ProcessContainmentPolicy,
     run_contained_command,
 )
-from service_probe import start_process, terminate_process
-
+from service_probe import (
+    ServiceProbeOutput,
+    ServiceProbeWaitError,
+    await_observe_event,
+    start_process,
+    terminate_process,
+)
 
 COMMAND_TIMEOUT_SECONDS = 90.0
 SERVER_START_TIMEOUT_SECONDS = 10.0
+REGISTRY_LISTENING = "registry_listening"
 MAX_CAPTURED_OUTPUT_BYTES = 1024 * 1024
+MAX_HEALTH_BYTES = 64
 TEST_TOKEN = "dev-token"
 
 
@@ -64,28 +74,43 @@ def run_command(
     return result
 
 
-def wait_for_server(port_file: Path, process, output) -> int:
+def wait_for_server(port_file: Path, process: LongLivedProcess, output: ServiceProbeOutput) -> int:
     deadline = time.monotonic() + SERVER_START_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            stdout, stderr = output.snapshots()
-            raise HostedRegistryScenarioError(
-                f"registry server exited before readiness: rc={process.returncode}\n"
-                f"stdout:\n{stdout}\nstderr:\n{stderr}"
-            )
-        try:
-            port_text = port_file.read_text(encoding="ascii").strip()
-            port = int(port_text)
-            if not 0 < port <= 65535:
-                raise ValueError("port is outside the TCP range")
-            with request.urlopen(
-                f"http://127.0.0.1:{port}/healthz", timeout=0.2
-            ) as response:
-                if response.status == 200:
-                    return port
-        except (FileNotFoundError, ValueError, error.URLError, TimeoutError):
-            time.sleep(0.05)
-    raise HostedRegistryScenarioError("registry server health probe timed out")
+    try:
+        event = await_observe_event(
+            process, output, REGISTRY_LISTENING, SERVER_START_TIMEOUT_SECONDS, timeout_mode="exact"
+        )
+    except ServiceProbeWaitError as exc:
+        stdout, stderr = output.snapshots()
+        raise HostedRegistryScenarioError(
+            f"registry server failed before readiness: {exc}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        ) from exc
+
+    port = event.get("port")
+    if type(port) is not int or not 0 < port <= 65535:
+        raise HostedRegistryScenarioError("invalid registry listening port")
+    # The publisher has closed the temporary file and completed the rename.
+    # A missing or unreadable record at this point is a startup failure.
+    with port_file.open("rb") as stream:
+        if stream.read(6) != str(port).encode("ascii"):
+            raise HostedRegistryScenarioError("port file does not match registry announcement")
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise HostedRegistryScenarioError("registry server health probe timed out")
+    with closing(HTTPConnection("127.0.0.1", port, timeout=remaining)) as client:
+        client.request("GET", "/healthz")
+        with client.getresponse() as response:
+            if response.status != 200:
+                raise HostedRegistryScenarioError(f"registry health probe returned HTTP {response.status}")
+            body = response.read(MAX_HEALTH_BYTES + 1)
+            if len(body) > MAX_HEALTH_BYTES or json.loads(body) != {"status": "ok"}:
+                raise HostedRegistryScenarioError("invalid registry health response")
+    if time.monotonic() > deadline:
+        raise HostedRegistryScenarioError("registry server health probe timed out")
+    if process.poll() is not None:
+        raise HostedRegistryScenarioError("registry server exited during the health probe")
+    return port
 
 
 def require_contains(text: str, expected: str, context: str) -> None:
@@ -226,10 +251,11 @@ def run_scenario(
         TEST_TOKEN,
         "--port-file",
         str(port_file),
+        "--announce-ready",
     ]
     process, output = start_process(
         command,
-        "hosted_registry_unused_observe_event",
+        REGISTRY_LISTENING,
         max_captured_bytes=MAX_CAPTURED_OUTPUT_BYTES,
         thread_name_prefix="hosted-registry-scenario",
     )
