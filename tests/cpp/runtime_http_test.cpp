@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <locale>
 #include <optional>
 #include <string>
@@ -103,6 +104,88 @@ bool check_responses() {
          result_ok_ref(complete).response.body.data == body;
 }
 
+bool check_request_fragments() {
+  const std::string body("a\0bc", 4);
+  const std::string fields = "Host: example.test\r\nConnection: close, Keep-Alive\r\n"
+                             "Content-Length: 04, 4\r\nContent-Length: 4";
+  const std::string head = "POST /data HTTP/1.1\r\n" + fields + "\r\n\r\n";
+  const std::string wire = head + body;
+  const auto exact = parse_http_request_message(wire, body.size());
+  if (!exact.ok || result_ok_ref(exact).headers != fields || result_ok_ref(exact).close_connection) return false;
+  const auto matches = [&](const HttpRequest& r) {
+    return r.path == "/data" && std::holds_alternative<HttpMethod::Post>(r.method.data) &&
+           r.body.data == body && r.headers == fields && !r.close_connection;
+  };
+  if (!matches(result_ok_ref(exact))) return false;
+  for (std::size_t split = 0; split <= wire.size(); ++split) {
+    HttpRequestReader reader(head.size(), body.size());
+    std::string first = wire.substr(0, split);
+    const auto step = reader.consume(first);
+    first.assign(first.size(), 'Z');
+    if (!step.ok || result_ok_ref(step) != (split == wire.size())) return false;
+    if (split != wire.size()) {
+      const auto last = reader.consume(wire.substr(split));
+      if (!last.ok || !result_ok_ref(last)) return false;
+    }
+    const auto complete = std::move(reader).take_request();
+    if (!complete.ok || !matches(result_ok_ref(complete))) return false;
+    if (reader.consume("").ok || std::move(reader).take_request().ok) return false;
+  }
+
+  HttpRequestReader single_byte(head.size(), body.size());
+  for (std::size_t i = 0; i < wire.size(); ++i) {
+    const auto step = single_byte.consume(std::string_view(wire).substr(i, 1));
+    if (!step.ok || result_ok_ref(step) != (i + 1 == wire.size())) return false;
+  }
+  const auto reconstructed = std::move(single_byte).take_message();
+  if (!reconstructed.ok || result_ok_ref(reconstructed) != wire) return false;
+  const std::string large_header = "X-Note: " + std::string(16384, 'v');
+  const auto request = [&] {
+    HttpRequestReader reader(32768, 0);
+    const std::string input = "GET /read HTTP/1.0\r\n" + large_header + "\r\n\r\n";
+    for (std::size_t i = 0; i < input.size(); i += 37) {
+      const auto step = reader.consume(input.substr(i, 37));
+      if (!step.ok) return err_result<HttpRequest>(result_err_ref(step));
+    }
+    return std::move(reader).take_request();
+  }();
+  if (!request.ok || result_ok_ref(request).headers != large_header ||
+      !result_ok_ref(request).close_connection || !result_ok_ref(request).body.data.empty()) return false;
+
+  HttpRequestReader short_header(head.size() - 1, body.size());
+  const auto too_long = short_header.consume(wire);
+  if (too_long.ok || result_err_ref(too_long) != "HTTP headers exceed configured limit" ||
+      short_header.consume("").ok || std::move(short_header).take_request().ok) return false;
+  HttpRequestReader short_body(head.size(), body.size() - 1);
+  const auto too_much = short_body.consume(head);
+  if (too_much.ok || result_err_ref(too_much) != "HTTP request body exceeds configured limit") return false;
+  HttpRequestReader incomplete(head.size(), body.size());
+  if (!incomplete.consume(head + "a").ok || std::move(incomplete).take_request().ok) return false;
+  HttpRequestReader extra(head.size(), body.size());
+  const auto start = extra.consume(head + "a");
+  if (!start.ok || result_ok_ref(start)) return false;
+  const auto over = extra.consume("bcde");
+  return !over.ok && result_err_ref(over) == "unexpected extra bytes after HTTP request body" &&
+         !std::move(extra).take_message().ok;
+}
+
+bool check_http_list_values() {
+  const auto max_text = std::to_string(std::numeric_limits<std::size_t>::max());
+  const auto value = parse_http_content_length_values("Content-Length:\t" + max_text + " ");
+  if (!value.ok || result_ok_ref(value) != std::numeric_limits<std::size_t>::max()) return false;
+  const std::vector<std::string> bad = {"", "1,", ",2", "+1", "-1", "8.0", "x", max_text + '0'};
+  for (const auto& text : bad) {
+    const auto parsed = parse_http_content_length_values("Content-Length: " + text);
+    if (parsed.ok || result_err_ref(parsed) != "invalid Content-Length header") return false;
+  }
+  const auto conflict = parse_http_content_length_values("Content-Length: 3\r\ncontent-length: 4");
+  if (conflict.ok || result_err_ref(conflict) != "conflicting Content-Length headers") return false;
+  const auto values = parse_http_connection_tokens("Connection: One,\tTWO\r\nconnection: three");
+  if (!values.ok || result_ok_ref(values) != std::vector<std::string>{"one", "two", "three"}) return false;
+  return !parse_http_transfer_codings("Transfer-Encoding: gzip,").ok &&
+         !parse_http_connection_tokens("Connection: keep-alive, , close").ok;
+}
+
 class GroupedNumbers : public std::numpunct<char> {
   char do_thousands_sep() const override { return ','; }
   std::string do_grouping() const override { return "\3"; }
@@ -194,6 +277,10 @@ bool check_pattern(const std::string& pattern, std::string_view path) {
 } // namespace
 
 int main() {
+  if (!check_request_fragments() || !check_http_list_values()) {
+    std::cerr << "HTTP request framing changed across read boundaries\n";
+    return 8;
+  }
   if (!check_serialization()) {
     std::cerr << "HTTP serialization changed header order, body bytes or decimal framing\n";
     return 7;

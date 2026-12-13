@@ -4332,15 +4332,13 @@ inline Result<bool, std::string> json_get_bool(const JsonValue& value, std::stri
   return ok_result(field->bool_value);
 }
 
-inline std::string ascii_lower(std::string text) {
-  for (char& ch : text) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return text;
+inline char ascii_lower_char(char ch) {
+  return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
 }
 
-inline char ascii_lower_char(char ch) {
-  return static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+inline std::string ascii_lower(std::string text) {
+  for (char& ch : text) ch = ascii_lower_char(ch);
+  return text;
 }
 
 inline std::string ascii_lower_copy(std::string_view text) {
@@ -4370,118 +4368,6 @@ inline std::string trim_http_token(std::string_view text) {
   return std::string(trim_http_token_view(text));
 }
 
-inline Result<std::optional<std::size_t>, std::string> parse_http_content_length_values(std::string_view headers) {
-  std::optional<std::size_t> out;
-  std::size_t cursor = 0;
-  while (cursor < headers.size()) {
-    const std::size_t line_end = headers.find("\r\n", cursor);
-    const std::string_view line =
-        line_end == std::string::npos ? headers.substr(cursor) : headers.substr(cursor, line_end - cursor);
-    const std::size_t colon = line.find(':');
-    if (colon != std::string::npos) {
-      const std::string_view name = trim_http_token_view(line.substr(0, colon));
-      if (ascii_ieq(name, "content-length")) {
-        std::string_view rest = line.substr(colon + 1);
-        while (true) {
-          const std::size_t comma = rest.find(',');
-          const std::string_view token =
-              trim_http_token_view(comma == std::string_view::npos ? rest : rest.substr(0, comma));
-          if (token.empty()) return err_result<std::optional<std::size_t>>("invalid Content-Length header");
-          std::size_t len = 0;
-          for (unsigned char ch : token) {
-            if (ch < '0' || ch > '9') {
-              return err_result<std::optional<std::size_t>>("invalid Content-Length header");
-            }
-            const std::size_t digit = static_cast<std::size_t>(ch - '0');
-            if (len > (std::numeric_limits<std::size_t>::max() - digit) / 10) {
-              return err_result<std::optional<std::size_t>>("invalid Content-Length header");
-            }
-            len = len * 10 + digit;
-          }
-          if (out.has_value() && *out != len) {
-            return err_result<std::optional<std::size_t>>("conflicting Content-Length headers");
-          }
-          out = len;
-          if (comma == std::string_view::npos) break;
-          rest = rest.substr(comma + 1);
-        }
-      }
-    }
-    if (line_end == std::string::npos) break;
-    cursor = line_end + 2;
-  }
-  return ok_result(out);
-}
-
-inline std::string join_http_header_tokens(const std::vector<std::string>& values) {
-  std::string out;
-  for (std::size_t i = 0; i < values.size(); ++i) {
-    if (i != 0) out += ", ";
-    out += values[i];
-  }
-  return out;
-}
-
-inline Result<std::vector<std::string>, std::string> parse_http_transfer_codings(std::string_view headers) {
-  std::vector<std::string> codings;
-  std::size_t cursor = 0;
-  while (cursor < headers.size()) {
-    const std::size_t line_end = headers.find("\r\n", cursor);
-    const std::string_view line =
-        line_end == std::string_view::npos ? headers.substr(cursor) : headers.substr(cursor, line_end - cursor);
-    const std::size_t colon = line.find(':');
-    if (colon != std::string_view::npos) {
-      const std::string_view name = trim_http_token_view(line.substr(0, colon));
-      if (ascii_ieq(name, "transfer-encoding")) {
-        std::string_view rest = line.substr(colon + 1);
-        while (true) {
-          const std::size_t comma = rest.find(',');
-          const std::string_view token =
-              trim_http_token_view(comma == std::string_view::npos ? rest : rest.substr(0, comma));
-          if (token.empty()) return err_result<std::vector<std::string>>("invalid Transfer-Encoding header");
-          codings.push_back(ascii_lower_copy(token));
-          if (comma == std::string_view::npos) break;
-          rest = rest.substr(comma + 1);
-        }
-      }
-    }
-    if (line_end == std::string_view::npos) break;
-    cursor = line_end + 2;
-  }
-  return ok_result(std::move(codings));
-}
-
-inline Result<std::vector<std::string>, std::string> parse_http_connection_tokens(std::string_view headers) {
-  std::vector<std::string> tokens;
-  std::size_t cursor = 0;
-  while (cursor < headers.size()) {
-    const std::size_t line_end = headers.find("\r\n", cursor);
-    const std::string_view line =
-        line_end == std::string_view::npos ? headers.substr(cursor) : headers.substr(cursor, line_end - cursor);
-    const std::size_t colon = line.find(':');
-    if (colon != std::string_view::npos) {
-      const std::string_view name = trim_http_token_view(line.substr(0, colon));
-      if (ascii_ieq(name, "connection")) {
-        std::string_view rest = line.substr(colon + 1);
-        while (true) {
-          const std::size_t comma = rest.find(',');
-          const std::string_view token =
-              trim_http_token_view(comma == std::string_view::npos ? rest : rest.substr(0, comma));
-          if (token.empty()) {
-            return err_result<std::vector<std::string>>("invalid Connection header");
-          }
-          tokens.push_back(ascii_lower_copy(token));
-          if (comma == std::string_view::npos) break;
-          rest = rest.substr(comma + 1);
-        }
-      }
-    }
-    if (line_end == std::string_view::npos) break;
-    cursor = line_end + 2;
-  }
-  return ok_result(std::move(tokens));
-}
-
 // Advance past each examined line. The returned view is valid while the
 // original header text is alive and unchanged.
 inline std::optional<std::string_view> next_http_header_value(std::string_view& headers,
@@ -4496,6 +4382,70 @@ inline std::optional<std::string_view> next_http_header_value(std::string_view& 
     }
   }
   return std::nullopt;
+}
+
+// Preserve the order of every repeated field and reject empty list entries,
+// including the trailing entry after a final comma.
+template <typename Visit>
+inline bool visit_http_tokens(std::string_view headers, std::string_view name, Visit visit) {
+  while (auto value = next_http_header_value(headers, name)) {
+    auto rest = *value;
+    while (true) {
+      const auto comma = rest.find(',');
+      const auto token = trim_http_token_view(rest.substr(0, comma));
+      if (token.empty() || !visit(token)) return false;
+      if (comma == std::string_view::npos) break;
+      rest.remove_prefix(comma + 1);
+    }
+  }
+  return true;
+}
+
+inline Result<std::optional<std::size_t>, std::string> parse_http_content_length_values(std::string_view headers) {
+  std::optional<std::size_t> length;
+  const char* error = "invalid Content-Length header";
+  const bool valid = visit_http_tokens(headers, "content-length", [&](std::string_view token) {
+    std::size_t value = 0;
+    const auto* end = token.data() + token.size();
+    const auto parsed = std::from_chars(token.data(), end, value, 10);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return false;
+    if (length && *length != value) {
+      error = "conflicting Content-Length headers";
+      return false;
+    }
+    length = value;
+    return true;
+  });
+  if (!valid) return err_result<std::optional<std::size_t>>(error);
+  return ok_result(length);
+}
+
+inline std::string join_http_header_tokens(const std::vector<std::string>& values) {
+  std::string out;
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    if (i != 0) out += ", ";
+    out += values[i];
+  }
+  return out;
+}
+
+inline Result<std::vector<std::string>, std::string> parse_http_tokens(std::string_view headers,
+                                                                        std::string_view name) {
+  std::vector<std::string> tokens;
+  const bool valid = visit_http_tokens(headers, name, [&](std::string_view token) {
+    tokens.push_back(ascii_lower_copy(token));
+    return true;
+  });
+  if (!valid) return err_result<std::vector<std::string>>("invalid " + std::string(name) + " header");
+  return ok_result(std::move(tokens));
+}
+
+inline Result<std::vector<std::string>, std::string> parse_http_transfer_codings(std::string_view headers) {
+  return parse_http_tokens(headers, "Transfer-Encoding");
+}
+
+inline Result<std::vector<std::string>, std::string> parse_http_connection_tokens(std::string_view headers) {
+  return parse_http_tokens(headers, "Connection");
 }
 
 inline std::optional<std::string> parse_http_header_value(std::string_view headers,
@@ -5024,82 +4974,144 @@ inline Result<HttpRequestFraming, std::string> parse_http_request_framing(std::s
   return ok_result(out);
 }
 
+struct HttpRequestLine {
+  HttpMethod method;
+  std::string path;
+  std::size_t headers_start;
+  bool close_by_default;
+};
+
+// Keep an offset rather than a view so the reader can transfer the header storage.
+inline Result<HttpRequestLine, std::string> parse_http_request_line(std::string_view head) {
+  const auto end = head.find("\r\n");
+  const auto line = head.substr(0, end);
+  const auto headers_start = end == std::string_view::npos ? head.size() : end + 2;
+  const auto first = line.find(' ');
+  if (first == std::string_view::npos) return err_result<HttpRequestLine>("malformed HTTP request line");
+  const auto second = line.find(' ', first + 1);
+  if (second == std::string_view::npos) return err_result<HttpRequestLine>("malformed HTTP request line");
+  const auto version = line.substr(second + 1);
+  if (version != "HTTP/1.1" && version != "HTTP/1.0") {
+    return err_result<HttpRequestLine>("unsupported HTTP version: " + std::string(version));
+  }
+  auto method = parse_http_method(line.substr(0, first));
+  if (result_is_err(method)) return err_result<HttpRequestLine>(result_err_move(method));
+  return ok_result(HttpRequestLine{result_ok_move(method), std::string(line.substr(first + 1, second - first - 1)),
+                                   headers_start, version == "HTTP/1.0"});
+}
+
+inline Result<HttpRequest, std::string> make_http_request(HttpRequestLine line, std::string headers,
+                                                         Bytes body) {
+  bool close = line.close_by_default;
+  const bool valid = visit_http_tokens(headers, "connection", [&](std::string_view token) {
+    if (ascii_ieq(token, "close")) close = true;
+    else if (ascii_ieq(token, "keep-alive")) close = false;
+    return true;
+  });
+  if (!valid) return err_result<HttpRequest>("invalid Connection header");
+  return ok_result(HttpRequest{std::move(line.method), std::move(line.path), std::move(body),
+                               std::move(headers), close});
+}
+
 inline Result<HttpRequest, std::string> parse_http_request_message(const std::string& message,
                                                                    std::size_t max_body_bytes) {
-  const std::string_view message_view = message;
-  const std::size_t header_end = message_view.find("\r\n\r\n");
-  if (header_end == std::string::npos) {
-    return err_result<HttpRequest>("incomplete HTTP request headers");
-  }
-
-  const std::size_t body_start = header_end + 4;
-  const std::string_view request_head = message_view.substr(0, header_end);
-  const std::string_view body = message_view.substr(body_start);
-
-  const std::size_t line_end = request_head.find("\r\n");
-  const std::string_view request_line =
-      line_end == std::string::npos ? request_head : request_head.substr(0, line_end);
-  const std::string_view headers =
-      line_end == std::string::npos ? std::string_view{} : request_head.substr(line_end + 2);
-
-  const std::size_t sp1 = request_line.find(' ');
-  if (sp1 == std::string::npos) return err_result<HttpRequest>("malformed HTTP request line");
-  const std::size_t sp2 = request_line.find(' ', sp1 + 1);
-  if (sp2 == std::string::npos) return err_result<HttpRequest>("malformed HTTP request line");
-
-  const std::string_view method_text = request_line.substr(0, sp1);
-  const std::string_view path = request_line.substr(sp1 + 1, sp2 - sp1 - 1);
-  const std::string_view version = request_line.substr(sp2 + 1);
-  if (version != "HTTP/1.1" && version != "HTTP/1.0") {
-    return err_result<HttpRequest>("unsupported HTTP version: " + std::string(version));
-  }
-
-  auto method = parse_http_method(method_text);
-  if (result_is_err(method)) {
-    return err_result<HttpRequest>(
-        result_err_move(method));
-  }
-
-  auto framing = parse_http_request_framing(request_head, max_body_bytes);
-  if (result_is_err(framing)) {
-    return err_result<HttpRequest>(
-        result_err_move(framing));
-  }
-  const auto parsed_framing =
-      result_ok_move(framing);
-  if (body.size() != parsed_framing.content_length) {
-    if (body.size() > parsed_framing.content_length) {
-      return err_result<HttpRequest>("unexpected extra bytes after HTTP request body");
-    }
-    return err_result<HttpRequest>("incomplete HTTP request body");
-  }
-
-  auto connection_tokens = parse_http_connection_tokens(headers);
-  if (result_is_err(connection_tokens)) {
-    return err_result<HttpRequest>(
-        result_err_move(connection_tokens));
-  }
-  bool close_connection = version == "HTTP/1.0";
-  for (const auto& token :
-       result_ok_ref(connection_tokens)) {
-    if (token == "close") {
-      close_connection = true;
-    } else if (token == "keep-alive") {
-      close_connection = false;
-    }
-  }
-
-  std::string owned_path(path);
-  std::string owned_headers(headers);
-  std::string owned_body(body);
-  return ok_result(HttpRequest{
-      result_ok_move(method),
-      std::move(owned_path),
-      Bytes{std::move(owned_body)},
-      std::move(owned_headers),
-      close_connection,
-  });
+  const std::string_view wire = message;
+  const auto end = wire.find("\r\n\r\n");
+  if (end == std::string_view::npos) return err_result<HttpRequest>("incomplete HTTP request headers");
+  const auto head = wire.substr(0, end);
+  const auto body = wire.substr(end + 4);
+  auto line = parse_http_request_line(head);
+  if (result_is_err(line)) return err_result<HttpRequest>(result_err_move(line));
+  auto framing = parse_http_request_framing(head, max_body_bytes);
+  if (result_is_err(framing)) return err_result<HttpRequest>(result_err_move(framing));
+  const auto length = result_ok_ref(framing).content_length;
+  if (body.size() > length) return err_result<HttpRequest>("unexpected extra bytes after HTTP request body");
+  if (body.size() < length) return err_result<HttpRequest>("incomplete HTTP request body");
+  const auto headers = head.substr(result_ok_ref(line).headers_start);
+  return make_http_request(result_ok_move(line), std::string(headers), Bytes{std::string(body)});
 }
+
+// One reader per request. The TCP and TLS transports deliver bounded reads.
+// Keep at most three already-scanned bytes in the next terminator search.
+class HttpRequestReader {
+public:
+  HttpRequestReader(std::size_t max_header_bytes, std::size_t max_body_bytes)
+      : max_header_(max_header_bytes), max_body_(max_body_bytes) {}
+
+  Result<bool, std::string> consume(std::string_view bytes) {
+    if (state_ != State::Reading) return fail("HTTP request reader already finished");
+    std::optional<std::size_t> head_end;
+    if (!length_) {
+      // For a complete first read only retain the head, not a second copy of the body.
+      auto input = bytes;
+      if (!head_.empty()) {
+        if (!bytes.empty()) head_.append(bytes);
+        input = head_;
+      }
+      const auto end = input.find("\r\n\r\n", search_from_);
+      if (end == std::string_view::npos) {
+        if (input.size() > max_header_) return fail("HTTP headers exceed configured limit");
+        if (head_.empty() && !bytes.empty()) {
+          head_.reserve(std::min<std::size_t>(max_header_, 4096));
+          head_.assign(bytes);
+        }
+        search_from_ = input.size() > 3 ? input.size() - 3 : 0;
+        return ok_result(false);
+      }
+      if (end + 4 > max_header_) return fail("HTTP headers exceed configured limit");
+      auto framing = parse_http_request_framing(input.substr(0, end), max_body_);
+      if (result_is_err(framing)) return fail(result_err_move(framing));
+      length_ = result_ok_ref(framing).content_length;
+      if (head_.empty()) head_.assign(input.substr(0, end));
+      else head_end = end;
+      bytes = input.substr(end + 4);
+    }
+    if (bytes.size() > *length_ - body_.size()) return fail("unexpected extra bytes after HTTP request body");
+    if (!bytes.empty()) {
+      // Grow with actual data. Never preallocate an entire large declared length.
+      if (body_.empty()) body_.reserve(std::min<std::size_t>(*length_, 16384));
+      body_.append(bytes);
+    }
+    if (head_end) head_.resize(*head_end);
+    if (body_.size() == *length_) state_ = State::Ready;
+    return ok_result(state_ == State::Ready);
+  }
+
+  Result<HttpRequest, std::string> take_request() && {
+    if (state_ != State::Ready) return err_result<HttpRequest>("HTTP request is not ready");
+    state_ = State::Finished;
+    auto line = parse_http_request_line(head_);
+    if (result_is_err(line)) return err_result<HttpRequest>(result_err_move(line));
+    const auto start = result_ok_ref(line).headers_start;
+    // Avoid retaining a large buffer for a short header block or long request line.
+    if (head_.size() - start < head_.capacity() / 2) {
+      return make_http_request(result_ok_move(line), head_.substr(start), Bytes{std::move(body_)});
+    }
+    head_.erase(0, start);
+    return make_http_request(result_ok_move(line), std::move(head_), Bytes{std::move(body_)});
+  }
+
+  Result<std::string, std::string> take_message() && {
+    if (state_ != State::Ready) return err_result<std::string>("HTTP request is not ready");
+    state_ = State::Finished;
+    return ok_result(join_string_views({head_, "\r\n\r\n", body_}));
+  }
+
+private:
+  Result<bool, std::string> fail(std::string message) {
+    state_ = State::Finished;
+    return err_result<bool>(std::move(message));
+  }
+
+  enum class State { Reading, Ready, Finished };
+  State state_ = State::Reading;
+  std::size_t max_header_;
+  std::size_t max_body_;
+  std::size_t search_from_ = 0;
+  std::optional<std::size_t> length_;
+  std::string head_;
+  std::string body_;
+};
 
 inline Result<std::string, std::string> http_header(const HttpRequest& request, std::string_view name) {
   auto value = parse_http_header_value(request.headers, name);
@@ -5814,46 +5826,11 @@ inline std::string build_http_response_message(const HttpResponse& response, boo
       response.body.data});
 }
 
-inline Future<Result<std::string, std::string>> read_http_message(const std::shared_ptr<SocketHandle>& handle,
-                                                                  std::size_t max_header_bytes,
-                                                                  std::size_t max_body_bytes) {
-  if (!handle || !handle->valid()) co_return err_result<std::string>("stream is closed");
-  std::string buffer;
-  buffer.reserve(std::min<std::size_t>(max_header_bytes + max_body_bytes, 16384));
-  std::optional<std::size_t> expected_total;
-
+inline Future<Result<HttpRequestReader, std::string>> read_http_request_frame(
+    std::shared_ptr<SocketHandle> handle, std::size_t max_header_bytes, std::size_t max_body_bytes) {
+  if (!handle || !handle->valid()) co_return err_result<HttpRequestReader>("stream is closed");
+  HttpRequestReader reader(max_header_bytes, max_body_bytes);
   while (true) {
-    if (!expected_total.has_value()) {
-      const std::size_t header_end = buffer.find("\r\n\r\n");
-      if (header_end != std::string::npos) {
-        if (header_end + 4 > max_header_bytes) {
-          co_return err_result<std::string>("HTTP headers exceed configured limit");
-        }
-        auto framing = parse_http_request_framing(std::string_view(buffer).substr(0, header_end),
-                                                 max_body_bytes);
-        if (result_is_err(framing)) {
-          co_return err_result<std::string>(
-              result_err_move(framing));
-        }
-        const auto parsed_framing =
-            result_ok_move(framing);
-        expected_total = header_end + 4 + parsed_framing.content_length;
-        if (buffer.size() >= *expected_total) {
-          if (buffer.size() > *expected_total) {
-            co_return err_result<std::string>("unexpected extra bytes after HTTP request body");
-          }
-          co_return ok_result(std::move(buffer));
-        }
-      } else if (buffer.size() > max_header_bytes) {
-        co_return err_result<std::string>("HTTP headers exceed configured limit");
-      }
-    } else if (buffer.size() >= *expected_total) {
-      if (buffer.size() > *expected_total) {
-        co_return err_result<std::string>("unexpected extra bytes after HTTP request body");
-      }
-      co_return ok_result(std::move(buffer));
-    }
-
     char chunk[4096];
 #if defined(_WIN32)
     const int rc = recv(handle->fd, chunk, static_cast<int>(sizeof(chunk)), 0);
@@ -5861,19 +5838,27 @@ inline Future<Result<std::string, std::string>> read_http_message(const std::sha
     const ssize_t rc = recv(handle->fd, chunk, sizeof(chunk), 0);
 #endif
     if (rc > 0) {
-      buffer.append(chunk, static_cast<std::size_t>(rc));
+      auto step = reader.consume(std::string_view(chunk, static_cast<std::size_t>(rc)));
+      if (result_is_err(step)) co_return err_result<HttpRequestReader>(result_err_move(step));
+      if (result_ok_ref(step)) co_return ok_result(std::move(reader));
       continue;
     }
-    if (rc == 0) {
-      co_return err_result<std::string>("unexpected EOF while reading HTTP message");
-    }
+    if (rc == 0) co_return err_result<HttpRequestReader>("unexpected EOF while reading HTTP message");
     const int err = last_socket_error_code();
     if (socket_error_is_interrupted(err)) continue;
     if (!socket_error_is_would_block(err)) {
-      co_return err_result<std::string>("HTTP read failed: " + socket_error_message(err));
+      co_return err_result<HttpRequestReader>("HTTP read failed: " + socket_error_message(err));
     }
     co_await IoAwaitable{handle->fd, Reactor::Interest::Read};
   }
+}
+
+inline Future<Result<std::string, std::string>> read_http_message(std::shared_ptr<SocketHandle> handle,
+                                                                  std::size_t max_header_bytes,
+                                                                  std::size_t max_body_bytes) {
+  auto frame = co_await read_http_request_frame(std::move(handle), max_header_bytes, max_body_bytes);
+  if (result_is_err(frame)) co_return err_result<std::string>(result_err_move(frame));
+  co_return result_ok_move(frame).take_message();
 }
 
 inline Future<Result<HttpRequest, std::string>> http_read_request(TcpStream stream,
@@ -5885,16 +5870,11 @@ inline Future<Result<HttpRequest, std::string>> http_read_request(TcpStream stre
   if (max_header_bytes <= 0 || max_body_bytes < 0) {
     co_return err_result<HttpRequest>("HTTP limits must be positive");
   }
-  auto message = co_await read_http_message(handle,
-                                            static_cast<std::size_t>(max_header_bytes),
-                                            static_cast<std::size_t>(max_body_bytes));
-  if (result_is_err(message)) {
-    co_return err_result<HttpRequest>(
-        result_err_move(message));
-  }
-  co_return parse_http_request_message(
-      result_ok_move(message),
-      static_cast<std::size_t>(max_body_bytes));
+  auto frame = co_await read_http_request_frame(std::move(handle),
+                                               static_cast<std::size_t>(max_header_bytes),
+                                               static_cast<std::size_t>(max_body_bytes));
+  if (result_is_err(frame)) co_return err_result<HttpRequest>(result_err_move(frame));
+  co_return result_ok_move(frame).take_request();
 }
 
 inline Future<Result<void, std::string>> http_write_response(TcpStream stream, HttpResponse response) {

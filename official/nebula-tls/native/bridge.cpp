@@ -1307,51 +1307,16 @@ Future<Result<HttpRequest, std::string>> tls_read_http_request_async(TlsServerSt
     co_return err_result<HttpRequest>(protocol_error);
   }
 
-  std::string buffer;
-  buffer.reserve(std::min<std::size_t>(static_cast<std::size_t>(max_header_bytes) +
-                                           static_cast<std::size_t>(max_body_bytes),
-                                       16384));
-  std::optional<std::size_t> expected_total;
-
+  nebula::rt::HttpRequestReader reader(static_cast<std::size_t>(max_header_bytes),
+                                        static_cast<std::size_t>(max_body_bytes));
   while (true) {
-    if (!expected_total.has_value()) {
-      const std::size_t header_end = buffer.find("\r\n\r\n");
-      if (header_end != std::string::npos) {
-        if (header_end + 4 > static_cast<std::size_t>(max_header_bytes)) {
-          co_return err_result<HttpRequest>("HTTP headers exceed configured limit");
-        }
-        auto framing = nebula::rt::parse_http_request_framing(std::string_view(buffer).substr(0, header_end),
-                                                              static_cast<std::size_t>(max_body_bytes));
-        if (result_is_err(framing)) {
-          co_return err_result<HttpRequest>(
-              result_err_move(framing));
-        }
-        const auto parsed_framing =
-            result_ok_move(framing);
-        expected_total = header_end + 4 + parsed_framing.content_length;
-        if (buffer.size() >= *expected_total) {
-          if (buffer.size() > *expected_total) {
-            co_return err_result<HttpRequest>("unexpected extra bytes after HTTP request body");
-          }
-          co_return nebula::rt::parse_http_request_message(buffer,
-                                                           static_cast<std::size_t>(max_body_bytes));
-        }
-      } else if (buffer.size() > static_cast<std::size_t>(max_header_bytes)) {
-        co_return err_result<HttpRequest>("HTTP headers exceed configured limit");
-      }
-    } else if (buffer.size() >= *expected_total) {
-      if (buffer.size() > *expected_total) {
-        co_return err_result<HttpRequest>("unexpected extra bytes after HTTP request body");
-      }
-      co_return nebula::rt::parse_http_request_message(buffer,
-                                                       static_cast<std::size_t>(max_body_bytes));
-    }
-
     char chunk[4096];
     const int rc =
         mbedtls_ssl_read(&self.state->ssl, reinterpret_cast<unsigned char*>(chunk), sizeof(chunk));
     if (rc > 0) {
-      buffer.append(chunk, static_cast<std::size_t>(rc));
+      auto step = reader.consume(std::string_view(chunk, static_cast<std::size_t>(rc)));
+      if (result_is_err(step)) co_return err_result<HttpRequest>(result_err_move(step));
+      if (result_ok_ref(step)) co_return std::move(reader).take_request();
       continue;
     }
     if (rc == 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
