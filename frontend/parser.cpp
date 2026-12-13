@@ -396,7 +396,7 @@ Type Parser::parse_type() {
   const Token& name = expect(TokenKind::Ident, "type name");
   Type t;
   t.name = name.lexeme;
-  t.span.start = name.span.start;
+  t.span = name.span;
 
   if ((t.name == "Fn" || t.name == "UnsafeFn") && at(TokenKind::LParen)) {
     t.is_unsafe_callable = (t.name == "UnsafeFn");
@@ -422,8 +422,6 @@ Type Parser::parse_type() {
     }
     const Token& gt = expect(TokenKind::Greater, "`>`");
     t.span.end = gt.span.end;
-  } else {
-    t.span.end = name.span.end;
   }
   return t;
 }
@@ -579,7 +577,7 @@ Enum Parser::parse_enum(std::vector<std::string> annotations) {
 Block Parser::parse_block() {
   const Token& lb = expect(TokenKind::LBrace, "`{`");
   Block b;
-  b.span.start = lb.span.start;
+  b.span = lb.span;
   while (!at(TokenKind::RBrace)) {
     auto ann = parse_annotations();
     b.stmts.push_back(parse_stmt_with_annotations(std::move(ann)));
@@ -667,10 +665,8 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     if (match(TokenKind::KwElse)) {
       if (at(TokenKind::KwIf)) {
         Block nested;
-        nested.span.start = peek().span.start;
         nested.stmts.push_back(parse_stmt());
-        nested.span.end = nested.stmts.back().span.end;
-        nested.span.source_path = nested.stmts.back().span.source_path;
+        nested.span = nested.stmts.back().span;
         else_body = std::move(nested);
       } else {
         else_body = parse_block();

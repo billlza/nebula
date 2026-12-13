@@ -7,9 +7,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -34,7 +37,6 @@ struct EnumInfo {
 struct FuncSigInfo {
   Span span{};
   TFunctionSig sig;
-  bool is_unsafe_callable = false;
 };
 
 struct ImportRef {
@@ -58,9 +60,9 @@ struct TypeCandidate {
 };
 
 struct VariantCandidate {
-  QualifiedName enum_name;
-  std::vector<std::string> enum_type_params;
-  TVariant variant;
+  const QualifiedName& enum_name;
+  const std::vector<std::string>& enum_type_params;
+  const TVariant& variant;
   std::uint32_t variant_index = 0;
 };
 
@@ -162,7 +164,9 @@ private:
   std::unordered_map<QualifiedName, FuncSigInfo, QualifiedNameHash> funcs_;
   std::unordered_map<std::string, std::vector<QualifiedName>> struct_names_;
   std::unordered_map<std::string, std::vector<QualifiedName>> enum_names_;
-  std::unordered_map<std::string, std::vector<QualifiedName>> func_names_;
+  // Function entries stay in funcs_ for the lifetime of this check, including across rehashes.
+  std::unordered_map<std::string, std::vector<const FuncSigInfo*>> func_names_;
+  std::optional<std::unordered_multimap<std::string_view, VariantCandidate>> variant_names_;
   std::unordered_map<std::string, FuncSigInfo> builtins_;
 
   using BindingId = std::uint32_t;
@@ -173,11 +177,9 @@ private:
     BindingId binding_id = kInvalidBindingId;
   };
 
-  struct VarInfo {
-    Ty ty = Ty::Unknown();
-    BindingId binding_id = kInvalidBindingId;
-  };
-  std::vector<std::unordered_map<std::string, VarInfo>> scopes_;
+  // Nested expression checks can push scopes while holding an outer binding.
+  // Appending a scope must keep references to the enclosing maps valid.
+  std::deque<std::unordered_map<std::string, BindingInfo>> scopes_;
   BindingId next_binding_id_ = 1;
 
   // Function-local state
@@ -294,34 +296,38 @@ private:
     });
   }
 
-  std::vector<QualifiedName> visible_function_candidates(const std::string& name) const {
-    std::vector<QualifiedName> matches;
+  std::vector<const FuncSigInfo*> visible_function_candidates(const std::string& name) const {
+    std::vector<const FuncSigInfo*> matches;
     if (current_unit_ == nullptr) return matches;
     auto it = func_names_.find(name);
     if (it == func_names_.end()) return matches;
-    std::unordered_set<QualifiedName, QualifiedNameHash> seen;
-    for (const auto& candidate : it->second) {
-      if (!is_visible_in_unit(*current_unit_, candidate)) continue;
-      if (seen.insert(candidate).second) matches.push_back(candidate);
+    for (const auto* candidate : it->second) {
+      if (is_visible_in_unit(*current_unit_, candidate->sig.qualified_name)) {
+        matches.push_back(candidate);
+      }
+    }
+    return matches;
+  }
+
+  std::vector<TypeCandidate> visible_struct_candidates(const std::string& name) const {
+    std::vector<TypeCandidate> matches;
+    if (current_unit_ == nullptr) return matches;
+    if (auto it = struct_names_.find(name); it != struct_names_.end()) {
+      for (const auto& candidate : it->second) {
+        if (is_visible_in_unit(*current_unit_, candidate)) {
+          matches.push_back(TypeCandidate{candidate, TypeDeclKind::Struct});
+        }
+      }
     }
     return matches;
   }
 
   std::vector<TypeCandidate> visible_type_candidates(const std::string& name) const {
-    std::vector<TypeCandidate> matches;
+    auto matches = visible_struct_candidates(name);
     if (current_unit_ == nullptr) return matches;
-    std::unordered_set<QualifiedName, QualifiedNameHash> seen_structs;
-    if (auto it = struct_names_.find(name); it != struct_names_.end()) {
-      for (const auto& candidate : it->second) {
-        if (is_visible_in_unit(*current_unit_, candidate) && seen_structs.insert(candidate).second) {
-          matches.push_back(TypeCandidate{candidate, TypeDeclKind::Struct});
-        }
-      }
-    }
-    std::unordered_set<QualifiedName, QualifiedNameHash> seen_enums;
     if (auto it = enum_names_.find(name); it != enum_names_.end()) {
       for (const auto& candidate : it->second) {
-        if (is_visible_in_unit(*current_unit_, candidate) && seen_enums.insert(candidate).second) {
+        if (is_visible_in_unit(*current_unit_, candidate)) {
           matches.push_back(TypeCandidate{candidate, TypeDeclKind::Enum});
         }
       }
@@ -329,27 +335,35 @@ private:
     return matches;
   }
 
-  std::vector<VariantCandidate> visible_variant_candidates(const std::string& name) const {
-    std::vector<VariantCandidate> matches;
+  std::vector<const VariantCandidate*> visible_variant_candidates(std::string_view name) {
+    std::vector<const VariantCandidate*> matches;
     if (current_unit_ == nullptr) return matches;
-    for (const auto& [enum_name, info] : enums_) {
-      if (!is_visible_in_unit(*current_unit_, enum_name)) continue;
-      for (std::size_t i = 0; i < info.variants.size(); ++i) {
-        const auto& variant = info.variants[i];
-        if (variant.name != name) continue;
-        matches.push_back(
-            VariantCandidate{enum_name, info.type_params, variant, static_cast<std::uint32_t>(i)});
+    // Expressions are checked after all enum bodies are final. Borrow their storage only
+    // within this checker and filter visibility per use, since each unit has its own imports.
+    if (!variant_names_) {
+      auto& index = variant_names_.emplace();
+      std::size_t count = 0;
+      for (const auto& entry : enums_) count += entry.second.variants.size();
+      index.reserve(count);
+      for (const auto& [owner, info] : enums_) {
+        for (std::size_t i = 0; i < info.variants.size(); ++i) {
+          const auto& variant = info.variants[i];
+          index.emplace(variant.name,
+                        VariantCandidate{owner, info.type_params, variant,
+                                         static_cast<std::uint32_t>(i)});
+        }
       }
     }
-    std::sort(matches.begin(), matches.end(), [](const VariantCandidate& lhs,
-                                                 const VariantCandidate& rhs) {
-      if (lhs.enum_name.package_name != rhs.enum_name.package_name) {
-        return lhs.enum_name.package_name < rhs.enum_name.package_name;
-      }
-      if (lhs.enum_name.module_name != rhs.enum_name.module_name) {
-        return lhs.enum_name.module_name < rhs.enum_name.module_name;
-      }
-      return lhs.enum_name.local_name < rhs.enum_name.local_name;
+    const auto range = variant_names_->equal_range(name);
+    for (auto it = range.first; it != range.second; ++it) {
+      const auto& candidate = it->second;
+      if (is_visible_in_unit(*current_unit_, candidate.enum_name)) matches.push_back(&candidate);
+    }
+    std::sort(matches.begin(), matches.end(), [](const auto* lhs, const auto* rhs) {
+      const auto& a = lhs->enum_name;
+      const auto& b = rhs->enum_name;
+      return std::tie(a.package_name, a.module_name, a.local_name, lhs->variant_index) <
+             std::tie(b.package_name, b.module_name, b.local_name, rhs->variant_index);
     });
     return matches;
   }
@@ -452,11 +466,8 @@ private:
     return true;
   }
 
-  std::optional<TypeCandidate> resolve_visible_type(const std::string& name, Span span) {
-    const auto matches = visible_type_candidates(name);
-    if (matches.empty()) return std::nullopt;
-    if (matches.size() == 1) return matches.front();
-
+  void report_ambiguous_type(const std::string& name, Span span,
+                             const std::vector<TypeCandidate>& matches) {
     std::string message = "ambiguous type name: " + name + " (candidates: ";
     for (std::size_t i = 0; i < matches.size(); ++i) {
       if (i != 0) message += ", ";
@@ -464,22 +475,17 @@ private:
     }
     message += ")";
     error("NBL-T096", std::move(message), span);
-    return std::nullopt;
   }
 
-  std::optional<QualifiedName> resolve_visible_function(const std::string& name, Span span) {
-    const auto matches = visible_function_candidates(name);
-    if (matches.empty()) return std::nullopt;
-    if (matches.size() == 1) return matches.front();
-
+  void report_ambiguous_function(const std::string& name, Span span,
+                                 const std::vector<const FuncSigInfo*>& matches) {
     std::string message = "ambiguous function name: " + name + " (candidates: ";
     for (std::size_t i = 0; i < matches.size(); ++i) {
       if (i != 0) message += ", ";
-      message += describe_symbol(matches[i]);
+      message += describe_symbol(matches[i]->sig.qualified_name);
     }
     message += ")";
     error("NBL-T097", std::move(message), span);
-    return std::nullopt;
   }
 
   bool has_local_type_name(const UnitInfo& unit, const std::string& name) const {
@@ -584,7 +590,7 @@ private:
   Ty callable_ty_from_sig(const FuncSigInfo& info) const {
     Ty ret = info.sig.ret;
     if (ret.kind == Ty::Kind::Unknown) ret = Ty::Unknown();
-    return Ty::Callable(info.sig.params, std::move(ret), info.is_unsafe_callable,
+    return Ty::Callable(info.sig.params, std::move(ret), info.sig.is_unsafe_callable,
                         info.sig.params_ref);
   }
 
@@ -1113,7 +1119,7 @@ private:
         [&](auto&& n) -> TExprPtr {
           using N = std::decay_t<decltype(n)>;
           if constexpr (std::is_same_v<N, Expr::Name>) {
-            if (lookup_var(n.ident).has_value()) return typecheck_expr(e);
+            if (lookup_binding(n.ident)) return typecheck_expr(e);
             if (!visible_function_candidates(n.ident).empty()) return typecheck_expr(e);
             if (builtins_.find(n.ident) != builtins_.end()) return typecheck_expr(e);
             auto matched = try_resolve_expected_zero_payload_variant(n.ident, *expected);
@@ -1278,7 +1284,7 @@ private:
       s.params = std::move(params);
       s.params_ref.assign(s.params.size(), false);
       s.ret = std::move(ret);
-      builtins_.insert({s.name, FuncSigInfo{Span{}, s}});
+      builtins_.emplace(std::move(name), FuncSigInfo{Span{}, std::move(s)});
     };
 
     add_builtin("expect_eq", {Ty::Int(), Ty::Int()}, Ty::Void());
@@ -1427,32 +1433,9 @@ private:
     return ty.type_args.front();
   }
 
-  void register_std_struct(std::string module_name,
-                           std::string local_name,
-                           std::vector<std::string> type_params) {
-    const QualifiedName qualified = std_name(std::move(module_name), std::move(local_name));
-    StructInfo info;
-    info.span = Span{};
-    info.type_params = std::move(type_params);
-    structs_.insert_or_assign(qualified, std::move(info));
-    struct_names_[qualified.local_name].push_back(qualified);
-  }
-
-  void register_std_enum_result() {
-    const QualifiedName qualified = std_name("result", "Result");
-    EnumInfo info;
-    info.span = Span{};
-    info.type_params = {"T", "E"};
-    TVariant ok;
-    ok.name = "Ok";
-    ok.payload = Ty::TypeParam("T");
-    TVariant err;
-    err.name = "Err";
-    err.payload = Ty::TypeParam("E");
-    info.variants.push_back(std::move(ok));
-    info.variants.push_back(std::move(err));
-    enums_.insert_or_assign(qualified, std::move(info));
-    enum_names_[qualified.local_name].push_back(qualified);
+  void register_function(const QualifiedName& qualified, Span span, TFunctionSig sig) {
+    auto [it, inserted] = funcs_.insert_or_assign(qualified, FuncSigInfo{span, std::move(sig)});
+    if (inserted) func_names_[qualified.local_name].push_back(&it->second);
   }
 
   void register_std_function(std::string module_name,
@@ -1468,9 +1451,8 @@ private:
     sig.params = std::move(params);
     sig.params_ref.assign(sig.params.size(), false);
     sig.ret = ret;
-    sig.body_ret = ret;
-    funcs_.insert_or_assign(qualified, FuncSigInfo{Span{}, sig, false});
-    func_names_[qualified.local_name].push_back(qualified);
+    sig.body_ret = std::move(ret);
+    register_function(qualified, Span{}, std::move(sig));
   }
 
   void install_std_symbols() {
@@ -1617,8 +1599,8 @@ private:
         std::visit(
             [&](auto&& n) {
               using N = std::decay_t<decltype(n)>;
-              const QualifiedName qualified = qualify(unit, n.name);
               if constexpr (std::is_same_v<N, Struct>) {
+                const QualifiedName qualified = qualify(unit, n.name);
                 if (structs_.find(qualified) != structs_.end() ||
                     enums_.find(qualified) != enums_.end()) {
                   error("NBL-T001", "duplicate type name: " + n.name, n.span);
@@ -1627,6 +1609,7 @@ private:
                 structs_.insert({qualified, StructInfo{n.span, n.type_params, {}}});
                 struct_names_[n.name].push_back(qualified);
               } else if constexpr (std::is_same_v<N, Enum>) {
+                const QualifiedName qualified = qualify(unit, n.name);
                 if (structs_.find(qualified) != structs_.end() ||
                     enums_.find(qualified) != enums_.end()) {
                   error("NBL-T001", "duplicate type name: " + n.name, n.span);
@@ -1675,15 +1658,14 @@ private:
 
     const auto type_matches = visible_type_candidates(syn.name);
     if (type_matches.size() > 1) {
-      resolve_visible_type(syn.name, syn.span);
+      report_ambiguous_type(syn.name, syn.span, type_matches);
       return Ty::Unknown();
     }
-    const auto resolved =
-        type_matches.empty() ? std::optional<TypeCandidate>{} : std::optional<TypeCandidate>{type_matches.front()};
-    const bool is_struct = resolved.has_value() && resolved->kind == TypeDeclKind::Struct;
-    const bool is_enum = resolved.has_value() && resolved->kind == TypeDeclKind::Enum;
+    const auto* resolved = type_matches.empty() ? nullptr : &type_matches.front();
+    const bool is_struct = resolved && resolved->kind == TypeDeclKind::Struct;
+    const bool is_enum = resolved && resolved->kind == TypeDeclKind::Enum;
     const std::size_t type_param_count = [&]() -> std::size_t {
-      if (!resolved.has_value()) return 0;
+      if (!resolved) return 0;
       if (resolved->kind == TypeDeclKind::Struct) {
         auto it = structs_.find(resolved->qualified_name);
         return it != structs_.end() ? it->second.type_params.size() : 0;
@@ -1780,8 +1762,7 @@ private:
         sig.ret = sig.is_async ? future_ty(sig.body_ret) : sig.body_ret;
         sig.is_unsafe_callable = has_annotation(fn.annotations, "unsafe");
 
-        funcs_.insert_or_assign(qualified, FuncSigInfo{fn.span, sig, sig.is_unsafe_callable});
-        func_names_[fn.name].push_back(qualified);
+        register_function(qualified, fn.span, std::move(sig));
       }
     }
     current_unit_ = nullptr;
@@ -1816,8 +1797,7 @@ private:
           sig.params.push_back(resolve_type(p.type, nullptr));
           sig.params_ref.push_back(p.is_ref);
         }
-        funcs_.insert_or_assign(qualified, FuncSigInfo{ui.span, sig, false});
-        func_names_[ui.name].push_back(qualified);
+        register_function(qualified, ui.span, std::move(sig));
       }
     }
     current_unit_ = nullptr;
@@ -1830,12 +1810,13 @@ private:
         std::visit(
             [&](auto&& n) {
               using N = std::decay_t<decltype(n)>;
-              const QualifiedName qualified = qualify(unit, n.name);
               if constexpr (std::is_same_v<N, Struct>) {
+                const QualifiedName qualified = qualify(unit, n.name);
                 auto itst = structs_.find(qualified);
                 if (itst == structs_.end()) return;
                 StructInfo& info = itst->second;
                 info.fields.clear();
+                info.fields.reserve(n.fields.size());
                 for (const auto& f : n.fields) {
                   TField tf;
                   tf.span = f.span;
@@ -1844,10 +1825,12 @@ private:
                   info.fields.push_back(std::move(tf));
                 }
               } else if constexpr (std::is_same_v<N, Enum>) {
+                const QualifiedName qualified = qualify(unit, n.name);
                 auto iten = enums_.find(qualified);
                 if (iten == enums_.end()) return;
                 EnumInfo& info = iten->second;
                 info.variants.clear();
+                info.variants.reserve(n.variants.size());
                 for (const auto& v : n.variants) {
                   TVariant tv;
                   tv.span = v.span;
@@ -1920,7 +1903,7 @@ private:
   }
 
   // Scope helpers
-  void push_scope() { scopes_.push_back({}); }
+  void push_scope() { scopes_.emplace_back(); }
   void pop_scope() {
     if (!scopes_.empty()) scopes_.pop_back();
   }
@@ -1943,22 +1926,16 @@ private:
     } else if (binding_id >= next_binding_id_) {
       next_binding_id_ = binding_id + 1;
     }
-    m.insert({name, VarInfo{std::move(ty), binding_id}});
+    m.emplace(name, BindingInfo{std::move(ty), binding_id});
     return binding_id;
   }
 
-  std::optional<BindingInfo> lookup_binding(const std::string& name) const {
+  const BindingInfo* lookup_binding(const std::string& name) const {
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
       auto jt = it->find(name);
-      if (jt != it->end()) return BindingInfo{jt->second.ty, jt->second.binding_id};
+      if (jt != it->end()) return &jt->second;
     }
-    return std::nullopt;
-  }
-
-  std::optional<Ty> lookup_var(const std::string& name) const {
-    auto binding = lookup_binding(name);
-    if (binding.has_value()) return binding->ty;
-    return std::nullopt;
+    return nullptr;
   }
 
   // Typecheck items
@@ -2138,8 +2115,7 @@ private:
     const bool prev_in_async_context = in_async_context_;
     const bool prev_current_async_fn = current_async_fn_;
     const bool prev_current_fn_has_ref_param = current_fn_has_ref_param_;
-    in_unsafe_fn_ = sig_it != funcs_.end() ? sig_it->second.is_unsafe_callable
-                                           : has_annotation(fn.annotations, "unsafe");
+    in_unsafe_fn_ = sig ? sig->is_unsafe_callable : has_annotation(fn.annotations, "unsafe");
     unsafe_depth_ = 0;
     loop_depth_ = 0;
     in_mapped_method_fn_ = false;
@@ -2222,7 +2198,7 @@ private:
     out->span = span;
     out->ty = std::move(ty);
     if (binding_id == kInvalidBindingId) {
-      if (auto binding = lookup_binding(name); binding.has_value()) binding_id = binding->binding_id;
+      if (const auto* binding = lookup_binding(name)) binding_id = binding->binding_id;
     }
     out->node = TExpr::VarRef{name, std::nullopt, binding_id};
     return out;
@@ -2275,7 +2251,7 @@ private:
     out->span = span;
     out->ty = std::move(field_ty);
     if (base_binding_id == kInvalidBindingId) {
-      if (auto binding = lookup_binding(base); binding.has_value()) base_binding_id = binding->binding_id;
+      if (const auto* binding = lookup_binding(base)) base_binding_id = binding->binding_id;
     }
     out->node = TExpr::FieldRef{base, std::move(field), base_binding_id};
     return out;
@@ -2407,7 +2383,7 @@ private:
     std::string name;
     do {
       name = std::string(prefix) + std::to_string(next_binding_id_++);
-    } while (lookup_var(name).has_value());
+    } while (lookup_binding(name));
     return name;
   }
 
@@ -2976,15 +2952,15 @@ private:
             auto e = typecheck_expr(*n.expr);
             out.node = TStmt::ExprStmt{std::move(e)};
           } else if constexpr (std::is_same_v<N, Stmt::AssignVar>) {
-            auto dst = lookup_binding(n.name);
-            auto v = typecheck_expr_with_expected(*n.value, dst.has_value() ? &dst->ty : nullptr);
+            const auto* dst = lookup_binding(n.name);
+            auto v = typecheck_expr_with_expected(*n.value, dst ? &dst->ty : nullptr);
             TStmt::AssignVar st;
             st.name = n.name;
             st.ty = Ty::Unknown();
             st.value = std::move(v);
-            st.binding_id = dst.has_value() ? dst->binding_id : kInvalidBindingId;
+            st.binding_id = dst ? dst->binding_id : kInvalidBindingId;
 
-            if (!dst.has_value()) {
+            if (!dst) {
               error("NBL-T083", "invalid assignment target: " + n.name, s.span);
             } else {
               check_borrow_access_conflict(make_whole_alias(dst->binding_id, n.name), s.span,
@@ -3000,13 +2976,12 @@ private:
             }
             out.node = std::move(st);
           } else if constexpr (std::is_same_v<N, Stmt::AssignField>) {
-            auto base_binding = lookup_binding(n.base);
+            const auto* base_binding = lookup_binding(n.base);
             TStmt::AssignField st;
             st.base = n.base;
             st.field = n.field;
             st.ty = Ty::Unknown();
-            st.base_binding_id =
-                base_binding.has_value() ? base_binding->binding_id : kInvalidBindingId;
+            st.base_binding_id = base_binding ? base_binding->binding_id : kInvalidBindingId;
 
             if (n.compound) {
               // The generated left operand already checks every member and
@@ -3719,8 +3694,7 @@ private:
             out->ty = Ty::String();
             out->node = TExpr::StringLit{n.value};
           } else if constexpr (std::is_same_v<N, Expr::Name>) {
-            auto binding = lookup_binding(n.ident);
-            if (binding.has_value()) {
+            if (const auto* binding = lookup_binding(n.ident)) {
               out->ty = binding->ty;
               out->node = TExpr::VarRef{n.ident, std::nullopt, binding->binding_id};
               check_borrow_access_conflict(make_whole_alias(binding->binding_id, n.ident), e.span,
@@ -3731,17 +3705,15 @@ private:
             const auto fn_matches = visible_function_candidates(n.ident);
             if (!fn_matches.empty()) {
               if (fn_matches.size() > 1) {
-                resolve_visible_function(n.ident, e.span);
+                report_ambiguous_function(n.ident, e.span, fn_matches);
                 out->ty = Ty::Unknown();
                 out->node = TExpr::VarRef{n.ident, std::nullopt, kInvalidBindingId};
                 return;
               }
-              const auto* fn_info = lookup_function_info(fn_matches.front());
-              if (fn_info != nullptr) {
-                out->ty = callable_ty_from_sig(*fn_info);
-                out->node = TExpr::VarRef{n.ident, fn_matches.front(), kInvalidBindingId};
-                return;
-              }
+              const auto& info = *fn_matches.front();
+              out->ty = callable_ty_from_sig(info);
+              out->node = TExpr::VarRef{n.ident, info.sig.qualified_name, kInvalidBindingId};
+              return;
             }
 
             auto builtin_it = builtins_.find(n.ident);
@@ -3754,8 +3726,8 @@ private:
             const auto variant_matches = visible_variant_candidates(n.ident);
             if (std::any_of(variant_matches.begin(),
                             variant_matches.end(),
-                            [&](const VariantCandidate& candidate) {
-                              return variant_payload_is_zero_arg(candidate.variant.payload);
+                            [](const VariantCandidate* candidate) {
+                              return variant_payload_is_zero_arg(candidate->variant.payload);
                             })) {
               error("NBL-T099",
                     "cannot infer enum type argument for variant: " + n.ident,
@@ -3828,7 +3800,7 @@ private:
               const auto fn_matches = visible_function_candidates(mapped_callee);
               if (!fn_matches.empty()) {
                 if (fn_matches.size() > 1) {
-                  resolve_visible_function(mapped_callee, e.span);
+                  report_ambiguous_function(mapped_callee, e.span, fn_matches);
                   std::vector<TExprPtr> user_args;
                   user_args.reserve(n.args.size());
                   for (const auto& a : n.args) user_args.push_back(typecheck_expr(*a));
@@ -3836,8 +3808,8 @@ private:
                   std::get<TExpr::Call>(out->node).args = std::move(args);
                   return;
                 }
-                mapped_symbol = fn_matches.front();
-                mapped_fn_info = lookup_function_info(*mapped_symbol);
+                mapped_fn_info = fn_matches.front();
+                mapped_symbol = mapped_fn_info->sig.qualified_name;
               }
             }
 
@@ -3872,7 +3844,7 @@ private:
               return;
             }
 
-            enforce_unsafe_call_context(mapped_callee, fn_info.is_unsafe_callable, e.span, fn_info.span);
+            enforce_unsafe_call_context(mapped_callee, sig.is_unsafe_callable, e.span, fn_info.span);
             const bool persist_ref_borrows = false;
             std::get<TExpr::Call>(out->node).args_ref = sig.params_ref;
 
@@ -3936,7 +3908,7 @@ private:
             }
             out->ty = sig.ret;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
-            if (auto callee_binding = lookup_binding(n.callee); callee_binding.has_value()) {
+            if (const auto* callee_binding = lookup_binding(n.callee)) {
               const Ty& var_ty = callee_binding->ty;
               if (var_ty.kind != Ty::Kind::Callable) {
                 std::vector<TExprPtr> args;
@@ -4017,10 +3989,7 @@ private:
             }
 
             // Call vs Ctor disambiguation here.
-            std::vector<TypeCandidate> struct_matches;
-            for (const auto& candidate : visible_type_candidates(n.callee)) {
-              if (candidate.kind == TypeDeclKind::Struct) struct_matches.push_back(candidate);
-            }
+            const auto struct_matches = visible_struct_candidates(n.callee);
             const auto variant_matches = visible_variant_candidates(n.callee);
             const auto fn_matches = visible_function_candidates(n.callee);
             const bool builtin_visible = builtins_.find(n.callee) != builtins_.end();
@@ -4028,10 +3997,18 @@ private:
                 !variant_matches.empty() &&
                 std::all_of(variant_matches.begin(),
                             variant_matches.end(),
-                            [&](const VariantCandidate& candidate) {
-                              return variant_payload_is_zero_arg(candidate.variant.payload);
+                            [](const VariantCandidate* candidate) {
+                              return variant_payload_is_zero_arg(candidate->variant.payload);
                             });
 
+            const bool prefer_function = n.args.empty() && only_zero_payload_variants &&
+                                         fn_matches.size() == 1 && struct_matches.empty() &&
+                                         !builtin_visible;
+            const bool has_variant = !variant_matches.empty() && !prefer_function;
+            const bool conflicting_callee =
+                ((!struct_matches.empty() || has_variant) &&
+                 (!fn_matches.empty() || builtin_visible)) ||
+                (!struct_matches.empty() && has_variant);
             if (struct_matches.size() > 1) {
               std::string message = "ambiguous constructor name: " + n.callee + " (candidates: ";
               for (std::size_t i = 0; i < struct_matches.size(); ++i) {
@@ -4040,30 +4017,14 @@ private:
               }
               message += ")";
               error("NBL-T098", std::move(message), e.span);
-            } else if (variant_matches.size() > 1 && struct_matches.empty() && fn_matches.empty() &&
-                       !builtin_visible) {
-              // Delay final ambiguity until after payload-based filtering below.
             } else if (fn_matches.size() > 1) {
-              resolve_visible_function(n.callee, e.span);
-            } else if ((struct_matches.size() == 1 ||
-                        (!variant_matches.empty() &&
-                         !(n.args.empty() && only_zero_payload_variants && fn_matches.size() == 1 &&
-                           struct_matches.empty() && !builtin_visible))) &&
-                       (!fn_matches.empty() || builtin_visible ||
-                        (struct_matches.size() == 1 && !variant_matches.empty()))) {
+              report_ambiguous_function(n.callee, e.span, fn_matches);
+            } else if (conflicting_callee) {
               std::string message = "ambiguous callee: " + n.callee + " resolves to both a type and a function";
               error("NBL-T098", std::move(message), e.span);
             }
 
-            const bool callee_ambiguous =
-                struct_matches.size() > 1 || fn_matches.size() > 1 ||
-                ((struct_matches.size() == 1 ||
-                  (!variant_matches.empty() &&
-                   !(n.args.empty() && only_zero_payload_variants && fn_matches.size() == 1 &&
-                     struct_matches.empty() && !builtin_visible))) &&
-                 (!fn_matches.empty() || builtin_visible ||
-                  (struct_matches.size() == 1 && !variant_matches.empty())));
-            if (callee_ambiguous) {
+            if (struct_matches.size() > 1 || fn_matches.size() > 1 || conflicting_callee) {
               std::vector<TExprPtr> args;
               args.reserve(n.args.size());
               for (const auto& a : n.args) args.push_back(typecheck_expr(*a));
@@ -4082,12 +4043,13 @@ private:
               for (const auto& a : n.args) args.push_back(typecheck_expr(*a));
 
               struct MatchedVariant {
-                VariantCandidate candidate;
+                const VariantCandidate& candidate;
                 Ty enum_type = Ty::Unknown();
               };
 
               std::vector<MatchedVariant> matched_variants;
-              for (const auto& candidate : variant_matches) {
+              for (const auto* match : variant_matches) {
+                const auto& candidate = *match;
                 const bool expects_zero = variant_payload_is_zero_arg(candidate.variant.payload);
                 if ((expects_zero && !args.empty()) || (!expects_zero && args.size() != 1)) continue;
 
@@ -4129,8 +4091,8 @@ private:
                 error("NBL-T098", std::move(message), e.span);
               } else if (matched_variants.empty()) {
                 bool has_zero_arg_variant = false;
-                for (const auto& candidate : variant_matches) {
-                  if (variant_payload_is_zero_arg(candidate.variant.payload)) {
+                for (const auto* candidate : variant_matches) {
+                  if (variant_payload_is_zero_arg(candidate->variant.payload)) {
                     has_zero_arg_variant = true;
                     break;
                   }
@@ -4153,7 +4115,7 @@ private:
                 return;
               }
 
-              out->ty = matched_variants.front().enum_type;
+              out->ty = std::move(matched_variants.front().enum_type);
               out->node = TExpr::Construct{matched_variants.front().candidate.enum_name.local_name,
                                            matched_variants.front().candidate.enum_name,
                                            matched_variants.front().candidate.variant.name,
@@ -4235,8 +4197,8 @@ private:
             const FuncSigInfo* fn_info = nullptr;
             std::optional<QualifiedName> resolved_callee;
             if (fn_matches.size() == 1) {
-              resolved_callee = fn_matches.front();
-              fn_info = lookup_function_info(*resolved_callee);
+              fn_info = fn_matches.front();
+              resolved_callee = fn_info->sig.qualified_name;
             } else if (fn_matches.empty()) {
               auto builtin_it = builtins_.find(n.callee);
               if (builtin_it != builtins_.end()) fn_info = &builtin_it->second;
@@ -4258,8 +4220,10 @@ private:
 
             const auto& sig = fn_info->sig;
             std::unordered_map<std::string, Ty> inferred;
+            std::vector<Ty> substituted;
             if (!sig.type_params.empty()) {
-              const std::unordered_set<std::string> type_param_set(sig.type_params.begin(), sig.type_params.end());
+              const std::unordered_set<std::string> type_param_set(sig.type_params.begin(),
+                                                                   sig.type_params.end());
               // Speculative probe to infer type arguments; an argument that
               // cannot stand alone (e.g. a bare zero-payload variant like `Nil`)
               // contributes nothing here and is resolved in the real pass below
@@ -4276,14 +4240,13 @@ private:
               if (!all_type_params_inferred(sig.type_params, inferred)) {
                 error("NBL-T123", "cannot infer type arguments for function: " + n.callee, e.span);
               }
+              substituted.reserve(sig.params.size());
+              for (const auto& param : sig.params) {
+                substituted.push_back(substitute_type_params(param, inferred));
+              }
             }
-            std::vector<Ty> instantiated_params;
-            instantiated_params.reserve(sig.params.size());
-            for (const auto& param : sig.params) {
-              instantiated_params.push_back(substitute_type_params(param, inferred));
-            }
-            const Ty instantiated_ret = substitute_type_params(sig.ret, inferred);
-            enforce_unsafe_call_context(n.callee, fn_info->is_unsafe_callable, e.span, fn_info->span);
+            const auto& instantiated_params = sig.type_params.empty() ? sig.params : substituted;
+            enforce_unsafe_call_context(n.callee, sig.is_unsafe_callable, e.span, fn_info->span);
             const bool persist_ref_borrows = false;
             if (n.args.size() != instantiated_params.size()) {
               error("NBL-T062",
@@ -4324,10 +4287,14 @@ private:
             if (persist_ref_borrows) {
               commit_pending_persistent_ref_borrows(pending_persistent_borrows);
             }
-            out->ty = instantiated_ret;
+            if (sig.type_params.empty()) {
+              out->ty = sig.ret;
+            } else {
+              out->ty = substitute_type_params(sig.ret, inferred);
+            }
             TExpr::Call direct_call;
             direct_call.callee = n.callee;
-            direct_call.resolved_callee = resolved_callee;
+            direct_call.resolved_callee = std::move(resolved_callee);
             direct_call.args = std::move(args);
             direct_call.args_ref = sig.params_ref;
             direct_call.kind = TExpr::CallKind::Direct;

@@ -1,0 +1,19 @@
+id = "TST-415-unit-symbol-visibility"
+suite = "test"
+description = "Resolve variants and callables using the importing unit, payload and argument context"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-415-unit-symbol-visibility/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["visibility-ok"]
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/visibility"
+args = ["--run-gate", "none"]
+expect_rc = 0
+expect_stdout_contains = ["word"]

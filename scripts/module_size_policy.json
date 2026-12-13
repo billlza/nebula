@@ -226,11 +226,11 @@
     },
     {
       "path": "frontend/parser.cpp",
-      "maximum_logical_lines": 932
+      "maximum_logical_lines": 928
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 4049
+      "maximum_logical_lines": 4015
     },
     {
       "path": "nir/cfg_ir.cpp",

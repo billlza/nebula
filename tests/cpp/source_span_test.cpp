@@ -66,6 +66,34 @@ void check_shared_storage() {
   require(anonymous.front().span.source_path.empty(), "undesired default path");
 }
 
+void check_type_and_block_spans() {
+  const std::string text = "fn render(x: Fn(Box<Int>) -> String) -> Result<Int, String> {\n"
+                           "  if true { } else if false { }\n"
+                           "}";
+  const auto tree = Parser(Lexer(text, "types.nb").lex_all()).parse_program();
+  const auto &fn = std::get<Function>(tree.items.at(0).node);
+  const auto &callback = fn.params.at(0).type;
+  const auto &branch = std::get<Stmt::If>(fn.body.value().stmts.at(0).node);
+  const auto check = [&](const Span &span, std::string_view expected) {
+    require(span.source_path == "types.nb" &&
+              span.source_path.str().data() == fn.span.source_path.str().data(),
+            "type or block lost its source file");
+    require(span.start.offset <= span.end.offset && span.end.offset <= text.size() &&
+              std::string_view(text).substr(span.start.offset,
+                                            span.end.offset - span.start.offset) == expected,
+            "type or block range changed");
+  };
+  check(callback.span, "Fn(Box<Int>) -> String");
+  check(callback.callable_params.at(0).span, "Box<Int>");
+  check(callback.callable_params.at(0).args.at(0).span, "Int");
+  require(callback.callable_ret != nullptr, "function type has no return type");
+  check(callback.callable_ret->span, "String");
+  check(fn.return_type.value().span, "Result<Int, String>");
+  check(fn.body.value().span, "{\n  if true { } else if false { }\n}");
+  check(branch.then_body.span, "{ }");
+  check(branch.else_body.value().span, "if false { }");
+}
+
 void check_numbers() {
   const auto tokens = Lexer("12_3.4_5e+6_7 2E-8", "numeric.nb").lex_all();
   require(tokens.size() == 3 && tokens[0].kind == TokenKind::FloatLit &&
@@ -147,6 +175,7 @@ void check_recursion_error() {
 int main() {
   try {
     check_shared_storage();
+    check_type_and_block_spans();
     check_numbers();
     check_assignment_spans();
     check_recursion_error();
