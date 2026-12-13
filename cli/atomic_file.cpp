@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <system_error>
 #include <vector>
 
@@ -24,8 +25,28 @@
 namespace nebula::cli {
 namespace {
 
+bool same_contents(const StableFilePrefix &file, std::string_view text) {
+  return file.file_size == text.size() && file.bytes.size() == text.size() &&
+         (text.empty() || std::memcmp(file.bytes.data(), text.data(), text.size()) == 0);
+}
+
+bool still_matches(const std::filesystem::path &path, std::string_view expected,
+                   std::string &detail) {
+  const auto current = read_stable_file_prefix(path, expected.size(), kMaxReusableArtifactBytes);
+  if (!current.ok()) {
+    detail = "could not recheck the original file: " + current.detail;
+    return false;
+  }
+  if (!same_contents(*current.value, expected)) {
+    detail = "file contents changed since they were read";
+    return false;
+  }
+  return true;
+}
+
 bool publish(const std::filesystem::path &path, std::string_view payload,
-             bool preserve_existing, std::string &detail) {
+             bool preserve_existing, std::string &detail,
+             std::optional<std::string_view> expected = std::nullopt) {
 #if defined(_WIN32)
   const auto windows_error_message = [](DWORD error) {
     return std::system_category().message(static_cast<int>(error));
@@ -90,26 +111,63 @@ bool publish(const std::filesystem::path &path, std::string_view payload,
     append_windows_cleanup_error("file close failed", ::GetLastError());
     complete = false;
   }
-  if (complete) {
-    // ReplaceFile preserves the destination security descriptor and attributes.
-    const BOOL published = preserve_existing
-      ? ::ReplaceFileW(path.c_str(), temporary_path.c_str(), nullptr, 0, nullptr, nullptr)
-      : ::MoveFileExW(temporary_path.c_str(), path.c_str(),
-                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    if (published == 0) {
-      detail = "file publication failed: " + windows_error_message(::GetLastError());
+  bool installed = false;
+  if (complete && preserve_existing) {
+    // ReplaceFileW preserves the destination's attributes and ACL. Without an
+    // explicit backup, ERROR_UNABLE_TO_MOVE_REPLACEMENT can lose the original.
+    // Reserve a fresh directory so the backup cannot overwrite a sibling.
+    auto directory = temporary_path;
+    directory += L".d";
+    const auto backup = directory / L"old";
+    if (!::CreateDirectoryW(directory.c_str(), nullptr)) {
+      detail = "could not reserve file backup: " + windows_error_message(::GetLastError());
       complete = false;
+    } else {
+      if (expected)
+        complete = still_matches(path, *expected, detail);
+      if (complete) {
+        installed = ::ReplaceFileW(path.c_str(), temporary_path.c_str(), backup.c_str(),
+                                   0, nullptr, nullptr) != 0;
+        if (!installed) {
+          const DWORD error = ::GetLastError();
+          detail = "file publication failed: " + windows_error_message(error);
+          complete = false;
+          // In this specific state Windows has moved the original to backup.
+          // Never overwrite another writer's file during recovery.
+          if (error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 &&
+              !::MoveFileExW(backup.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) {
+            append_windows_cleanup_error("original file restoration failed", ::GetLastError());
+            detail += "; inspect backup at " + backup.string();
+          }
+        } else if (!::DeleteFileW(backup.c_str())) {
+          const DWORD error = ::GetLastError();
+          detail = "replacement installed but could not remove backup " + backup.string() +
+                   ": " + windows_error_message(error);
+          return false;
+        }
+      }
+      if (!::RemoveDirectoryW(directory.c_str())) {
+        const DWORD error = ::GetLastError();
+        if (installed)
+          detail = "replacement installed";
+        append_windows_cleanup_error("file backup directory cleanup failed", error);
+        detail += " (" + directory.string() + ")";
+        complete = false;
+      }
     }
+  } else if (complete && !::MoveFileExW(temporary_path.c_str(), path.c_str(),
+                                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    detail = "file publication failed: " + windows_error_message(::GetLastError());
+    complete = false;
   }
-  if (!complete) {
+  if (!complete && !installed) {
     if (::DeleteFileW(temporary_path.c_str()) == 0) {
       const DWORD cleanup_error = ::GetLastError();
       if (cleanup_error != ERROR_FILE_NOT_FOUND)
         append_windows_cleanup_error("file staging cleanup failed", cleanup_error);
     }
-    return false;
   }
-  return true;
+  return complete;
 #else
   struct stat previous {};
   if (preserve_existing) {
@@ -165,6 +223,8 @@ bool publish(const std::filesystem::path &path, std::string_view payload,
     detail += "file close failed: " + std::string(std::strerror(close_error));
     complete = false;
   }
+  if (complete && expected)
+    complete = still_matches(path, *expected, detail);
   if (complete && ::rename(temporary_path.data(), path.c_str()) != 0) {
     detail = "file publication failed: " + std::string(std::strerror(errno));
     complete = false;
@@ -190,6 +250,12 @@ bool replace_file_atomically(const std::filesystem::path &path, std::string_view
   return publish(path, payload, false, detail);
 }
 
+bool replace_matching_file_atomically(const std::filesystem::path &path, std::string_view expected,
+                                      std::string_view payload, std::string &detail) {
+  detail.clear();
+  return publish(path, payload, true, detail, expected);
+}
+
 FileUpdate update_file_atomically(const std::filesystem::path &path, std::string_view payload,
                                   std::string &detail) {
   detail.clear();
@@ -198,8 +264,7 @@ FileUpdate update_file_atomically(const std::filesystem::path &path, std::string
     detail = prior.detail;
     return FileUpdate::Failed;
   }
-  if (prior.ok() && prior.value->file_size == payload.size() &&
-      (payload.empty() || std::memcmp(prior.value->bytes.data(), payload.data(), payload.size()) == 0))
+  if (prior.ok() && same_contents(*prior.value, payload))
     return FileUpdate::Unchanged;
 
   return publish(path, payload, prior.ok(), detail) ? FileUpdate::Written : FileUpdate::Failed;

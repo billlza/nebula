@@ -14,6 +14,13 @@ enum class FileUpdate { Failed, Unchanged, Written };
 [[nodiscard]] bool replace_file_atomically(const std::filesystem::path &path,
                                             std::string_view payload, std::string &detail);
 
+// Stage a complete replacement, then check that the existing regular file
+// still contains the expected bytes before publishing. This detects edits
+// observed at that check, without claiming a lock against concurrent writers.
+[[nodiscard]] bool replace_matching_file_atomically(const std::filesystem::path &path,
+                                                     std::string_view expected,
+                                                     std::string_view payload, std::string &detail);
+
 // Preserve identical files (including identity and timestamps), reject
 // non-regular inputs and replace a changed file without truncating readers.
 [[nodiscard]] FileUpdate update_file_atomically(const std::filesystem::path &path,

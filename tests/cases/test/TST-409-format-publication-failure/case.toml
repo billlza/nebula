@@ -1,0 +1,54 @@
+id = "TST-409-format-publication-failure"
+suite = "test"
+description = "A failed formatter write leaves the original file intact and no staging file"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path("work/format output")
+root.mkdir()
+source = root / "program.nb"
+original = b"fn main()->Int{" + b"".join(
+    f"let field{i}={i} ".encode() for i in range(128)
+) + b"return field0}\n"
+source.write_bytes(original)
+command = [os.environ["NEBULA_BINARY"], "fmt", str(source)]
+before = source.stat()
+if os.name == "nt":
+    # Keep a reader without delete sharing open through publication.
+    with source.open("rb", buffering=0) as reader:
+        result = subprocess.run(command, capture_output=True, timeout=30)
+        if reader.read() != original:
+            raise AssertionError("failed replacement changed an open reader's contents")
+else:
+    # Put the byte limit on this invocation only. A regular write is partial
+    # first, then fails when the program tries to finish the file.
+    launch = """
+import os, resource, signal, sys
+resource.setrlimit(resource.RLIMIT_FSIZE, (256, 256))
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+    failing = [sys.executable, "-I", "-c", launch, *command]
+    result = subprocess.run(failing, capture_output=True, timeout=30)
+if result.returncode != 1 or b"failed to write" not in result.stderr or b"formatted:" in result.stdout:
+    raise AssertionError(f"expected write failure, got {result!r}")
+after = source.stat()
+if not os.path.samestat(before, after) or before.st_mtime_ns != after.st_mtime_ns:
+    raise AssertionError("failed formatting replaced or modified the file")
+if source.read_bytes() != original or list(root.iterdir()) != [source]:
+    raise AssertionError("failed formatting lost bytes or left a staging file")
+subprocess.run(command, check=True, timeout=30)
+if b"let field127 = 127" not in source.read_bytes() or list(root.iterdir()) != [source]:
+    raise AssertionError("normal formatting did not publish the complete result")
+print("format-publication-ok")
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["format-publication-ok"]

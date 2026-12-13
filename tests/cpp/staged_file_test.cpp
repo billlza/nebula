@@ -1,3 +1,4 @@
+#include "cli/atomic_file.hpp"
 #include "cli/staged_file.hpp"
 #include "private_fixture_directory.hpp"
 
@@ -47,6 +48,39 @@ void check_exclusive_writes(const fs::path &root) {
   const std::string readback{std::istreambuf_iterator<char>(input),
                              std::istreambuf_iterator<char>()};
   require(!input.bad() && readback == data, "staged bytes changed");
+}
+
+void check_matching_update(const fs::path &root) {
+  using nebula::cli::replace_matching_file_atomically;
+  const fs::path directory = root / "update";
+  require(fs::create_directory(directory), "create update directory");
+  const auto path = directory / "source.nb";
+  std::string detail;
+  require(!replace_matching_file_atomically(path, "", "new", detail) && !detail.empty(),
+          "replacement recreated a missing source");
+  require(fs::is_empty(directory), "missing source left a staging file");
+  constexpr std::string_view original("a\0c", 3);
+  require(write_new_regular_file(path, original, detail), "create source");
+  const auto read = [&] {
+    std::ifstream input(path, std::ios::binary);
+    require(input.is_open(), "source disappeared");
+    std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    require(!input.bad(), "failed to read updated source");
+    return bytes;
+  };
+  for (const auto expected : {std::string_view("a\0b", 3), original.substr(0, 1),
+                              std::string_view("a\0cd", 4)}) {
+    require(!replace_matching_file_atomically(path, expected, "next", detail) && !detail.empty(),
+            "a stale snapshot overwrote the current source");
+    require(read() == original, "mismatched update changed original bytes");
+  }
+  require(replace_matching_file_atomically(path, original, "", detail) && detail.empty(),
+          "could not replace a matching file with empty contents");
+  require(read().empty(), "empty update was not published");
+  require(replace_matching_file_atomically(path, "", "next", detail) && detail.empty(),
+          "could not replace a matching empty file");
+  require(read() == "next", "replacement content changed");
+  require(fs::remove(path) && fs::is_empty(directory), "update left staging files");
 }
 
 #if !defined(_WIN32)
@@ -102,6 +136,7 @@ int main() {
   try {
     nebula::test::PrivateFixtureDirectory root("staged-file");
     check_exclusive_writes(root.path());
+    check_matching_update(root.path());
 #if !defined(_WIN32)
     check_sealing(root.path());
 #endif

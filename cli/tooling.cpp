@@ -1,3 +1,4 @@
+#include "atomic_file.hpp"
 #include "cli_shared.hpp"
 #include "format_alignment.hpp"
 #include "host_process.hpp"
@@ -5689,21 +5690,18 @@ int cmd_fmt(const std::vector<std::string>& args, const CliOptions& /*opt*/) {
     const std::string formatted = format_program_preserving_comments(original, file.string(), program);
     if (formatted != original) {
       Program reparsed;
-      if (!parse_format_source(file, formatted, reparsed, diags)) {
-        std::cerr << "error: formatter produced invalid syntax; original file retained: "
-                  << portable_cli_path(file.string()) << "\n";
+      const bool parsed = parse_format_source(file, formatted, reparsed, diags);
+      if (!parsed || !nebula::frontend::same_program_syntax(program, reparsed)) {
+        std::cerr << (parsed ? "error: formatting would change program syntax"
+                             : "error: formatter produced invalid syntax")
+                  << "; original file retained: " << portable_cli_path(file.string()) << "\n";
         for (const auto& d : diags) nebula::frontend::print_diagnostic(std::cerr, d);
         failed = 1;
         continue;
       }
-      if (!nebula::frontend::same_program_syntax(program, reparsed)) {
-        std::cerr << "error: formatting would change program syntax; original file retained: "
-                  << portable_cli_path(file.string()) << "\n";
-        failed = 1;
-        continue;
-      }
-      if (!write_text_file(file, formatted)) {
-        std::cerr << "error: failed to write " << portable_cli_path(file.string()) << "\n";
+      std::string detail;
+      if (!nebula::cli::replace_matching_file_atomically(file, original, formatted, detail)) {
+        std::cerr << "error: failed to write " << portable_cli_path(file.string()) << ": " << detail << "\n";
         failed = 1;
         continue;
       }
