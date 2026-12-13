@@ -1638,10 +1638,7 @@ def _darwin_group_has_only_zombies(process_group_id: int) -> bool:
     return not has_live_members
 
 
-def _parse_linux_process_record(
-    pid: int,
-    stat_text: str,
-) -> _PosixProcessRecord:
+def _parse_linux_process_record(pid: int, stat_text: str) -> _PosixProcessRecord:
     command_start = stat_text.find("(")
     command_end = stat_text.rfind(")")
     if command_start < 1 or command_end < command_start:
@@ -1677,27 +1674,32 @@ def _parse_linux_process_record(
     )
 
 
+def _read_linux_stat(pid: int) -> _PosixProcessRecord:
+    text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    return _parse_linux_process_record(pid, text)
+
+
 def _linux_read_process_record(
     pid: int,
     *,
     allow_permission_denied: bool = False,
 ) -> _PosixProcessRecord | None:
     try:
-        stat_text = (Path("/proc") / str(pid) / "stat").read_text(
-            encoding="utf-8",
-            errors="replace",
-        )
+        record = _read_linux_stat(pid)
+        # do_task_stat can lose the task's sighand during concurrent waitpid.
+        # Confirm its exact placeholder tuple once. Persistent invalid group IDs
+        # must still reach the ownership check, and WNOWAIT zombies stay visible.
+        if record.parent_pid == 0 and record.process_group_id == record.session_id == -1:
+            return _read_linux_stat(pid)
+        return record
     except (FileNotFoundError, ProcessLookupError):
         return None
     except PermissionError as exc:
         if allow_permission_denied:
             return None
-        raise InvocationError(
-            f"permission denied while auditing Linux process {pid}"
-        ) from exc
+        raise InvocationError(f"permission denied while auditing Linux process {pid}") from exc
     except OSError as exc:
         raise InvocationError(f"failed to audit Linux process {pid}: {exc}") from exc
-    return _parse_linux_process_record(pid, stat_text)
 
 
 def _linux_process_table() -> dict[int, _PosixProcessRecord]:

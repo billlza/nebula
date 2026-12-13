@@ -1,0 +1,21 @@
+id = "TST-402-linux-reaped-process-snapshot"
+suite = "test"
+description = "Confirm incomplete Linux process-group snapshots during concurrent wait and exit"
+
+[preconditions]
+platforms = ["linux"]
+reason = "Exercises Linux /proc process identities during child collection"
+
+[[steps]]
+kind = "shell"
+timeout = 20
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-402-linux-reaped-process-snapshot/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = [
+  "reaped-worker-confirmed",
+  "live-identity-confirmed",
+  "invalid-group-rejected",
+  "permission-error-retained",
+]
