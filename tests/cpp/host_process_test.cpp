@@ -77,39 +77,33 @@ int child_main(int argc, char **argv) {
     const nebula::cli::HostProcessResult child = nebula::cli::run_host_process(request);
     return child.succeeded() ? 0 : 98;
   }
-  if (mode == "cleanup-diagnostic-throw-driver") {
+  if (mode == "cleanup-diagnostic-throw-driver" || mode == "live-cleanup-retry-driver") {
+    const bool diagnostic = mode == "cleanup-diagnostic-throw-driver";
     if (argc != 3)
-      return 109;
+      return diagnostic ? 109 : 116;
     using namespace nebula::cli::host_process_testing;
     inject_unbounded_post_spawn_termination_failure_once();
-    inject_post_cleanup_diagnostic_exception_once();
     nebula::cli::HostProcessRequest request;
     request.executable_path = std::filesystem::absolute(argv[0]).lexically_normal();
-    request.arguments = {request.executable_path.string(), "long-delayed-marker", argv[2]};
+    request.arguments = {request.executable_path.string(),
+                         diagnostic ? "long-delayed-marker" : "very-long-delayed-marker", argv[2]};
     request.stdout_mode = nebula::cli::HostProcessStreamMode::Discard;
     request.stderr_mode = nebula::cli::HostProcessStreamMode::Discard;
-    try {
-      (void)nebula::cli::run_host_process(request);
-    } catch (...) {
-      return 113;
+    if (diagnostic) {
+      inject_post_cleanup_diagnostic_exception_once();
+      try {
+        (void)nebula::cli::run_host_process(request);
+      } catch (...) {
+        return 113;
+      }
+      return 110;
     }
-    return 110;
-  }
-  if (mode == "live-cleanup-retry-driver") {
-    if (argc != 3)
-      return 116;
-    using namespace nebula::cli::host_process_testing;
-    inject_unbounded_post_spawn_termination_failure_once();
-    nebula::cli::HostProcessRequest request;
-    request.executable_path = std::filesystem::absolute(argv[0]).lexically_normal();
-    request.arguments = {request.executable_path.string(), "very-long-delayed-marker", argv[2]};
-    request.stdout_mode = nebula::cli::HostProcessStreamMode::Discard;
-    request.stderr_mode = nebula::cli::HostProcessStreamMode::Discard;
     const nebula::cli::HostProcessResult result = nebula::cli::run_host_process(request);
     const std::uint64_t process_id = last_injected_process_id();
     const bool classified_unconfirmed =
       result.started && !result.completed() &&
-      result.infrastructure_error.find("failed to terminate") != std::string::npos;
+      result.infrastructure_error.find("failed to terminate") != std::string::npos &&
+      result.infrastructure_error.find("within 2000ms") != std::string::npos;
     return classified_unconfirmed && !unbounded_post_spawn_termination_failure_pending() &&
                injected_child_is_reaped(process_id) && !std::filesystem::exists(argv[2])
              ? 0
@@ -448,6 +442,9 @@ void run_live_cleanup_retry_case(const std::string &self, const std::filesystem:
   request.max_stderr_bytes = 4096U;
   request.timeout_milliseconds = 7000U;
   const nebula::cli::HostProcessResult result = nebula::cli::run_host_process(request);
+  if (!result.succeeded() || result.containment != HostProcessContainment::Confirmed)
+    std::cerr << "cleanup retry driver: timeout=" << result.timed_out << " exit=" << result.exit_code
+              << " error=" << result.infrastructure_error << '\n';
   expect(result.succeeded() && result.containment == HostProcessContainment::Confirmed,
          "live-owned child must be reaped by one emergency cleanup retry", failures);
   expect(!std::filesystem::exists(marker),

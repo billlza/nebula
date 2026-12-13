@@ -1445,35 +1445,32 @@ PosixLeaderCleanupOutcome cleanup_posix_leader_noexcept(pid_t pid) noexcept {
 #else
     constexpr bool inject_termination_failure = false;
 #endif
-    if (inject_termination_failure) {
-      errno = EPERM;
-      outcome.termination_requested = false;
-    } else {
-      outcome.termination_requested = ::kill(pid, SIGKILL) == 0;
-    }
+    outcome.termination_requested = !inject_termination_failure && ::kill(pid, SIGKILL) == 0;
     if (!outcome.termination_requested) {
       outcome.failure = PosixLeaderCleanupFailure::Kill;
-      outcome.system_error = errno;
+      outcome.system_error = inject_termination_failure ? EPERM : errno;
     }
   }
-  int status = 0;
-  constexpr unsigned kCleanupPollAttempts = 200U;
-  for (unsigned attempt = 0U; attempt < kCleanupPollAttempts; ++attempt) {
-    const pid_t waited = ::waitpid(pid, &status, WNOHANG);
+  // Scheduling delays count against the same two-second budget as the
+  // requested sleeps. Always try to collect the child once after waking.
+  using namespace std::chrono;
+  const auto deadline = steady_clock::now() + seconds(2);
+  while (true) {
+    const pid_t waited = ::waitpid(pid, &outcome.wait_status, WNOHANG);
     if (waited == pid) {
       outcome.reaped = true;
-      outcome.wait_status = status;
       return outcome;
     }
-    if (waited < 0) {
-      if (errno == EINTR)
-        continue;
+    if (waited < 0 && errno != EINTR) {
       outcome.failure = errno == ECHILD ? PosixLeaderCleanupFailure::OwnershipLost
                                         : PosixLeaderCleanupFailure::Wait;
       outcome.system_error = errno;
       return outcome;
     }
-    (void)::usleep(10'000U);
+    const auto remaining = ceil<microseconds>(deadline - steady_clock::now());
+    if (remaining <= microseconds::zero()) break;
+    if (waited == 0)
+      (void)::usleep(static_cast<useconds_t>(std::min(remaining, microseconds(10'000)).count()));
   }
   outcome.reap_timed_out = true;
   if (outcome.failure == PosixLeaderCleanupFailure::None)
@@ -1599,10 +1596,9 @@ void append_posix_leader_cleanup_outcome(const PosixLeaderCleanupOutcome &cleanu
     append_detail(detail, "POSIX host-process leader ownership was lost before reap confirmation");
     break;
   case PosixLeaderCleanupFailure::Timeout:
-    append_detail(detail, "POSIX host-process leader cleanup was not confirmed within 2000ms");
     break;
   }
-  if (cleanup.reap_timed_out && cleanup.failure != PosixLeaderCleanupFailure::Timeout) {
+  if (cleanup.reap_timed_out) {
     append_detail(detail, "POSIX host-process leader cleanup was not confirmed within 2000ms");
   }
 }
