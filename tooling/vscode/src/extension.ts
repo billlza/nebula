@@ -6,13 +6,13 @@ import {
   LanguageClient,
   LanguageClientOptions,
   ServerOptions,
-  TransportKind,
+  CloseAction,
+  State,
 } from "vscode-languageclient/node";
 
 let client: LanguageClient | undefined;
 let transition: Promise<void> = Promise.resolve();
 let outputChannel: vscode.LogOutputChannel | undefined;
-let lspCompletionAvailable = false;
 
 const vscodeLanguageSelector: vscode.DocumentSelector = [
   { language: "nebula", scheme: "file" },
@@ -80,27 +80,37 @@ async function runNebula(
 }
 
 async function startLanguageClient(): Promise<boolean> {
-
+  // Executables use stdio by default. An explicit transport appends "--stdio",
+  // which Nebula would interpret as the path of a recorded LSP input stream.
   const serverOptions: ServerOptions = {
     command: nebulaBinaryPath(),
     args: ["lsp"],
-    transport: TransportKind.stdio,
   };
 
   const clientOptions: LanguageClientOptions = {
     documentSelector: clientDocumentSelector,
     outputChannel: ensureOutputChannel(),
+    errorHandler: {
+      error: (...args) => defaultHandler.error(...args),
+      // A failed launch must settle before a manual restart or a settings change.
+      // Keep the client's bounded crash recovery for an initialized server.
+      closed: () => next.isRunning()
+        ? defaultHandler.closed()
+        : { action: CloseAction.DoNotRestart, handled: true },
+    },
   };
 
   const next = new LanguageClient("nebula", "Nebula Language Server", serverOptions, clientOptions);
+  const defaultHandler = next.createDefaultErrorHandler();
   try {
     await next.start();
     client = next;
-    lspCompletionAvailable = next.initializeResult?.capabilities?.completionProvider !== undefined;
     return true;
   } catch (error) {
     ensureOutputChannel().error(String(error));
-    await next.dispose();
+    // start() already closes a failed transport. The client rejects stop()
+    // in StartFailed, which would hide the original error and abort activation.
+    if (next.state !== State.StartFailed) await next.dispose();
     void vscode.window.showWarningMessage(
       "Nebula language server failed to start. Local editor features remain available.",
     );
@@ -113,9 +123,16 @@ async function startLanguageClient(): Promise<boolean> {
 function changeLanguageClient(start: boolean): Promise<boolean> {
   const current = transition.then(async () => {
     if (client !== undefined) {
-      await client.dispose();
+      if (client.state === State.Starting) {
+        // Join the language client's own restart before disposing the transport.
+        try {
+          await client.start();
+        } catch (error) {
+          ensureOutputChannel().error(String(error));
+        }
+      }
+      if (client.state !== State.StartFailed) await client.dispose();
       client = undefined;
-      lspCompletionAvailable = false;
     }
     return start && startLanguageClient();
   });
@@ -254,7 +271,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     vscode.languages.registerCompletionItemProvider(vscodeLanguageSelector, {
       provideCompletionItems() {
-        if (client !== undefined && lspCompletionAvailable) {
+        if (client?.isRunning() && client.initializeResult?.capabilities?.completionProvider !== undefined) {
           return [];
         }
         return keywordCompletions.map((keyword) => {

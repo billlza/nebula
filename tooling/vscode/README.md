@@ -1,6 +1,7 @@
 # Nebula VS Code Extension
 
-The extension requires VS Code 1.91 or later for the bundled language client.
+The extension requires VS Code 1.91 or later for the bundled language client. The API
+declaration starts at the same minimum and the lockfile pins the current type definitions.
 
 Current features:
 
@@ -38,4 +39,22 @@ cd tooling/vscode
 npm ci --ignore-scripts
 npm run compile
 npm test
+```
+
+The language client starts `nebula lsp` on standard input. When the CLI is missing, local
+keyword completion remains available. Set `nebula.binaryPath` to the installed CLI to reconnect.
+
+## Extension host test and packaging
+
+Run `npm run bundle` after compiling. The bundle includes the language client and its
+runtime dependencies. The VSIX retains their license files. Packaging with `vsce package`
+rebuilds the bundle automatically.
+
+Run the integration test on a desktop with a display. Pass the application executable
+(on macOS, the file inside `Contents/MacOS`), the built Nebula CLI, and optionally an
+unpacked VSIX's `extension` directory. The test uses a temporary profile, checks offline
+completion, restores the CLI, and verifies live diagnostics after a server restart.
+
+```bash
+node test/host.cjs "$VSCODE_EXECUTABLE" "$NEBULA_BINARY"
 ```

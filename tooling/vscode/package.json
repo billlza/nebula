@@ -71,6 +71,8 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
+    "bundle": "esbuild src/extension.ts --bundle --platform=node --target=node20 --external:vscode --minify --keep-names --outfile=out/extension.js",
+    "vscode:prepublish": "npm run compile && npm run bundle",
     "watch": "tsc -watch -p ./",
     "test": "node --test test/*.test.js"
   },
@@ -79,7 +81,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/vscode": "^1.150.0",
+    "@types/vscode": "^1.91.0",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   }
 }
