@@ -400,6 +400,20 @@ jobs:
       - name: Build
         run: cmake --build build -j
 
+      - name: Verify tracked project locks before running fixtures
+        shell: bash
+        run: |
+          # The repository-level implicit lock has no project manifest.
+          export NEBULA_BACKEND_SDK_ROOT="$PWD/official"
+          git ls-files -z -- '*/nebula.lock' > "$RUNNER_TEMP/project-locks"
+          test -s "$RUNNER_TEMP/project-locks"
+          while IFS= read -r -d '' lock; do
+            project="$(dirname "$lock")"
+            test -f "$project/nebula.toml"
+            build/nebula update "$project" </dev/null
+          done < "$RUNNER_TEMP/project-locks"
+          git diff --exit-code -- '*/nebula.lock'
+
       - name: Run Mainline A Focused Regressions
         run: |
           for case in \
