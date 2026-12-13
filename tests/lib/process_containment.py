@@ -13,10 +13,11 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import BinaryIO, Callable, Mapping, Sequence
+from typing import BinaryIO
 
 if os.name != "nt":
     import fcntl
@@ -33,6 +34,7 @@ WINDOWS_OUTPUT_DRAIN_POLL_SECONDS = 0.005
 DEFAULT_MAX_CAPTURED_OUTPUT_BYTES = 8 * 1024 * 1024
 DARWIN_PROCESS_AUDIT_MAX_PIDS = 256 * 1024
 POSIX_DESCENDANT_AUDIT_INTERVAL_SECONDS = 0.1
+LINUX_EXIT_CONFIRMATION_SECONDS = 0.010
 POSIX_DESCENDANT_SIGNAL_POLL_SECONDS = 0.1
 POSIX_EMPTY_AUDIT_CONFIRMATIONS = 2
 POSIX_CONTAINMENT_TOKEN_ENV = "_NEBULA_POSIX_CONTAINMENT_TOKENS"
@@ -197,11 +199,11 @@ class BoundedOutputCollector:
             self._thread.start()
         except BaseException as exc:
             self._stop_requested.set()
-            if self._thread.ident is None:
-                if isinstance(exc, Exception) or not self._drain_entered.wait(
-                    OUTPUT_DRAIN_ABORT_TIMEOUT_SECONDS
-                ):
-                    self._start_failed_before_thread = True
+            if self._thread.ident is None and (
+                isinstance(exc, Exception)
+                or not self._drain_entered.wait(OUTPUT_DRAIN_ABORT_TIMEOUT_SECONDS)
+            ):
+                self._start_failed_before_thread = True
             raise
         self._started = True
         return self
@@ -1218,11 +1220,8 @@ class _PosixExecGate:
             raise InvocationError(
                 "POSIX exec gate terminated before its readiness handshake"
             )
-        detail = bytes(payload)
-        if detail.startswith(POSIX_EXEC_GATE_READY_STATUS):
-            detail = detail[len(POSIX_EXEC_GATE_READY_STATUS) :]
-        if detail.startswith(POSIX_EXEC_GATE_ERROR_PREFIX):
-            detail = detail[len(POSIX_EXEC_GATE_ERROR_PREFIX) :]
+        detail = bytes(payload).removeprefix(POSIX_EXEC_GATE_READY_STATUS)
+        detail = detail.removeprefix(POSIX_EXEC_GATE_ERROR_PREFIX)
         diagnostic = detail.decode("utf-8", errors="replace").strip()
         if not diagnostic:
             diagnostic = "POSIX exec gate returned an invalid status protocol"
@@ -1703,9 +1702,8 @@ def _linux_read_process_record(
 
 
 def _linux_process_table() -> dict[int, _PosixProcessRecord]:
-    proc_root = Path("/proc")
     try:
-        entries = tuple(proc_root.iterdir())
+        entries = tuple(Path("/proc").iterdir())
     except OSError as exc:
         raise InvocationError(f"failed to enumerate Linux /proc: {exc}") from exc
     records: dict[int, _PosixProcessRecord] = {}
@@ -1733,56 +1731,60 @@ def _environment_records_have_containment_token(
     prefix = POSIX_CONTAINMENT_TOKEN_ENV.encode("ascii") + b"="
     expected = token.encode("ascii")
     for record in records:
-        if not record.startswith(prefix):
-            continue
-        value = record[len(prefix) :]
-        return expected in value.split(b":")
+        if record.startswith(prefix):
+            return expected in record[len(prefix) :].split(b":")
     return False
 
 
 def _linux_process_has_containment_token(
     expected_record: _PosixProcessRecord,
     token: str,
+    *,
+    deadline: float,
 ) -> bool:
-    pid = expected_record.identity.pid
-    before = _linux_read_process_record(pid)
-    if before is None or before.identity != expected_record.identity:
+    expected = expected_record.identity
+    pid = expected.pid
+
+    def still_live() -> bool:
+        current = _linux_read_process_record(pid)
+        return current is not None and current.identity == expected and current.is_live
+
+    if not still_live():
         return False
     proc_dir = Path("/proc") / str(pid)
     try:
-        owner_uid = proc_dir.stat().st_uid
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-    except OSError as exc:
-        raise InvocationError(
-            f"failed to identify Linux process {pid} while scanning containment anchors: {exc}"
-        ) from exc
-    if owner_uid != os.geteuid():
-        return False
-    try:
+        if proc_dir.stat().st_uid != os.geteuid():
+            return False
         with (proc_dir / "environ").open("rb", buffering=0) as handle:
             environment = handle.read(POSIX_PROCESS_ENVIRONMENT_MAX_BYTES + 1)
     except (FileNotFoundError, ProcessLookupError):
         return False
     except PermissionError as exc:
+        # Access can disappear shortly before the kernel publishes state Z.
+        # Recheck identity only, at most once more within the caller's budget.
+        # Never retry the denied read or infer exit from the error alone.
+        if not still_live():
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(remaining, LINUX_EXIT_CONFIRMATION_SECONDS))
+            if not still_live():
+                return False
         raise InvocationError(
-            f"permission denied while scanning same-uid Linux process {pid} environment"
+            f"permission denied while checking Linux process {pid} containment"
         ) from exc
     except OSError as exc:
         raise InvocationError(
-            f"failed to scan Linux process {pid} environment: {exc}"
+            f"failed to check Linux process {pid} containment: {exc}"
         ) from exc
     if len(environment) > POSIX_PROCESS_ENVIRONMENT_MAX_BYTES:
         raise InvocationError(
             f"Linux process {pid} environment exceeded the containment audit bound"
         )
     after = _linux_read_process_record(pid)
-    if after is None or after.identity != expected_record.identity:
+    if after is None or after.identity != expected:
         return False
-    return _environment_records_have_containment_token(
-        environment.split(b"\0"),
-        token,
-    )
+    return _environment_records_have_containment_token(environment.split(b"\0"), token)
 
 
 def _darwin_read_bsd_info_for_stable_audit(
@@ -1962,7 +1964,7 @@ def _posix_cooperative_member_identities(
         elif system == "Linux":
             if record.identity in domain.member_identities:
                 continue
-            matched = _linux_process_has_containment_token(record, token)
+            matched = _linux_process_has_containment_token(record, token, deadline=deadline)
         else:
             raise InvocationError(
                 f"containment token audit is unsupported on POSIX host {system!r}"

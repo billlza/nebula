@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -37,7 +39,101 @@ def read_after_exit(pid: int) -> runner._PosixProcessRecord | None:
     return record
 
 
+def verify_exit_during_audit(*, delayed: bool) -> None:
+    # Use only this child, with an explicit synthetic environment. A real
+    # kernel snapshot precedes every transition, including the retained exit.
+    token = "fixture-lifetime"
+    code = "import os; os.write(1,b'R'); os.read(0,1)"
+    with subprocess.Popen(
+        [sys.executable, "-I", "-S", "-c", code],
+        env={runner.POSIX_CONTAINMENT_TOKEN_ENV: token},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as child:
+        if child.stdin is None or child.stdout is None or child.stdout.read(1) != b"R":
+            raise AssertionError("child startup handshake failed")
+        observed = runner._linux_read_process_record(child.pid)
+        if observed is None or not observed.is_live:
+            raise AssertionError("fixture child was not live")
+
+        def check_live() -> bool:
+            return runner._linux_process_has_containment_token(
+                observed, token, deadline=time.monotonic() + 1
+            )
+
+        if not check_live():
+            raise AssertionError("lost the live child")
+
+        # Deny just the controlled child's supplemental read. A stable live
+        # process must fail closed and retain the original operating system error.
+        original = Path.open
+        target = Path("/proc") / str(child.pid) / "environ"
+
+        denied_reads = 0
+
+        def denied(path: Path, *args, **kwargs):
+            nonlocal denied_reads
+            if path == target:
+                denied_reads += 1
+                raise PermissionError("fixture read denied")
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "open", denied):
+            try:
+                check_live()
+            except runner.InvocationError as exc:
+                if not isinstance(exc.__cause__, PermissionError):
+                    raise
+            else:
+                raise AssertionError("denied access to a live process was treated as exit")
+            with patch.object(time, "sleep", side_effect=AssertionError("wait past deadline")):
+                try:
+                    runner._linux_process_has_containment_token(
+                        observed, token, deadline=time.monotonic() - 1
+                    )
+                except runner.InvocationError as exc:
+                    if not isinstance(exc.__cause__, PermissionError):
+                        raise
+                else:
+                    raise AssertionError("expired confirmation budget accepted a live denial")
+        print("live-denial-retained")
+
+        # The immediate case exits before the read. In the delayed case,
+        # first deny the read while it is still alive, then release the child
+        # just after the kernel returns a live confirmation. Only a further
+        # real snapshot can establish its exit. Neither case reaps it here.
+        denied_reads = 0
+        read_record = runner._linux_read_process_record
+        gate = child.stdin
+
+        def release_after_snapshot(pid: int) -> runner._PosixProcessRecord | None:
+            current = read_record(pid)
+            if pid == child.pid and not gate.closed and (not delayed or denied_reads):
+                gate.close()
+                os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+            return current
+
+        with (
+            patch.object(runner, "_linux_read_process_record", release_after_snapshot),
+            patch.object(Path, "open", denied) if delayed else nullcontext(),
+        ):
+            if check_live():
+                raise AssertionError("an exited process was reported as live")
+        if delayed and denied_reads != 1:
+            raise AssertionError(f"expected exactly one denied read, got {denied_reads}")
+        zombie = read_record(child.pid)
+        if zombie is None or zombie.identity != observed.identity or zombie.state != "Z":
+            raise AssertionError("exit audit lost or reaped the retained child")
+        if check_live():
+            raise AssertionError("a stale live snapshot matched a retained zombie")
+        if child.wait(timeout=5) != 0:
+            raise AssertionError("child failed")
+        print("delayed-exit-confirmed" if delayed else "retained-exit-confirmed")
+
+
 def verify() -> None:
+    verify_exit_during_audit(delayed=False)
+    verify_exit_during_audit(delayed=True)
     with subprocess.Popen([sys.executable, "-I", "-c", "pass"], start_new_session=True) as child:
         os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
         zombie = runner._linux_read_process_record(child.pid)
