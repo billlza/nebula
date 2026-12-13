@@ -14,6 +14,16 @@ from pathlib import Path
 root = Path("work/format output")
 root.mkdir()
 source = root / "program.nb"
+
+
+def verify_directory(stage):
+    # MSYS2 can mix separators in paths returned by iterdir(). Compare the
+    # exact directory entries independently of the file identity check.
+    names = os.listdir(root)
+    if names != [source.name]:
+        raise AssertionError(f"{stage} formatting left unexpected entries: {names!r}")
+
+
 original = b"fn main()->Int{" + b"".join(
     f"let field{i}={i} ".encode() for i in range(128)
 ) + b"return field0}\n"
@@ -46,11 +56,10 @@ if not os.path.samestat(before, after) or before.st_mtime_ns != after.st_mtime_n
     raise AssertionError("failed formatting replaced or modified the file")
 if source.read_bytes() != original:
     raise AssertionError("failed formatting changed the source bytes")
-entries = list(root.iterdir())
-if entries != [source]:
-    raise AssertionError(f"failed formatting left unexpected entries: {entries!r}, stderr={result.stderr!r}")
+verify_directory("failed")
 subprocess.run(command, check=True, timeout=30)
-if b"let field127 = 127" not in source.read_bytes() or list(root.iterdir()) != [source]:
+verify_directory("successful")
+if b"let field127 = 127" not in source.read_bytes():
     raise AssertionError("normal formatting did not publish the complete result")
 print("format-publication-ok")
 PY
