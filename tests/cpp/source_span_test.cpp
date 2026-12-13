@@ -1,3 +1,4 @@
+#include "cli/project_sources.hpp"
 #include "frontend/errors.hpp"
 #include "frontend/lexer.hpp"
 #include "frontend/parser.hpp"
@@ -7,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -158,6 +160,39 @@ void check_assignment_spans() {
   }
 }
 
+void check_project_source_lifetime() {
+  std::vector<SourceFile> files;
+  std::vector<Program> syntax;
+  for (int i = 0; i < 32; ++i) {
+    const auto name = "module" + std::to_string(i);
+    const auto path = "src/" + name + ".nb";
+    const auto text = "module " + name + "\nfn value() -> Int { return 3 }\n";
+    files.push_back({path, text, "example", name, {}});
+    syntax.push_back(Parser(Lexer(text, path).lex_all()).parse_program());
+  }
+  const auto *original = syntax.data();
+  ProjectSources graph(std::move(files), std::move(syntax));
+  static_assert(std::is_same_v<decltype(graph.files()), const std::vector<SourceFile> &>);
+  auto parsed = graph.take_programs();
+  require(parsed.data() == original && parsed.size() == 32, "project syntax was not transferred");
+  require(graph.take_programs().empty(), "project syntax was transferred twice");
+  require(graph.files().size() == parsed.size(), "source graph changed during transfer");
+  for (std::size_t i = 0; i < parsed.size(); ++i) {
+    const auto &file = graph.files()[i];
+    const auto &item = parsed[i].items.at(0);
+    const auto &fn = std::get<Function>(item.node);
+    require(parsed[i].module_name == file.module_name && fn.body &&
+              fn.body->span.source_path.str() == file.path,
+            "program and file order diverged");
+  }
+  try {
+    ProjectSources incomplete({graph.files().front()}, {});
+  } catch (const std::logic_error &) {
+    return;
+  }
+  throw std::runtime_error("a missing project parse was accepted");
+}
+
 void check_recursion_error() {
   const auto path = std::string(100, 'p') + "/depth.nb";
   const auto text = "fn main() -> Int { return " + std::string(600, '+') + "1 }";
@@ -178,6 +213,7 @@ int main() {
     check_type_and_block_spans();
     check_numbers();
     check_assignment_spans();
+    check_project_source_lifetime();
     check_recursion_error();
     std::cout << "source-span-storage-ok\n";
     return EXIT_SUCCESS;

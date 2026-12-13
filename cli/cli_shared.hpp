@@ -248,6 +248,9 @@ struct LoadedProjectInput {
   std::string project_name;
   std::string cache_key_source;
   std::vector<nebula::frontend::SourceFile> sources;
+  // Only complete CLI parses, in the same postorder as sources. Editor
+  // module headers are partial and must never reach the type checker.
+  std::vector<nebula::frontend::Program> programs;
   // Every exact file image hashed while deriving cache_key_source. Hosted builds
   // re-hash these files after acquiring their output transaction so a change
   // cannot be compiled under an earlier provenance key.
@@ -319,6 +322,9 @@ struct CliCommandResult {
 AnalysisProfile resolve_profile(BuildMode mode, AnalysisProfile requested);
 AnalysisTier resolve_analysis_tier(BuildMode mode, AnalysisTier requested);
 bool should_include_lint_in_build_stage(const CliOptions &opt);
+class ProjectSources;
+CompilePipelineResult run_compile_pipeline(ProjectSources &sources,
+                                           const CompilePipelineOptions &opt);
 CompilePipelineResult run_compile_pipeline(const std::string &src,
                                            const CompilePipelineOptions &opt);
 CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::SourceFile> &sources,
@@ -390,8 +396,7 @@ ArtifactLookupResult resolve_no_build_artifact(const fs::path &source_file, cons
 bool read_source(const fs::path &file, std::string &out,
                  std::vector<nebula::frontend::Diagnostic> &diags,
                  nebula::frontend::DiagnosticStage stage);
-int run_preflight_if_enabled(const fs::path &file,
-                             const std::vector<nebula::frontend::SourceFile> &sources,
+int run_preflight_if_enabled(const fs::path &file, ProjectSources &sources,
                              const std::string &cache_key_source, const CliOptions &opt);
 
 int cmd_check(const fs::path &file, const CliOptions &opt);

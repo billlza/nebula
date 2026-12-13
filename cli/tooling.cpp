@@ -5675,7 +5675,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
   };
   std::vector<ExplainSymbolMatch> symbol_matches;
   if (!symbol.empty()) {
-    const auto definitions = collect_symbol_definitions(loaded.compile_sources);
+    const auto definitions = collect_symbol_definitions(loaded.compile_sources.files());
     for (const auto& def : definitions) {
       if (def.name != symbol) continue;
       const std::string def_path = fs::absolute(def.span.source_path.str()).lexically_normal().string();
@@ -5694,8 +5694,8 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
   }
 
   std::vector<AsyncExplainEntry> async_entries =
-      result.async_explain ? result.async_explain->entries
-                           : collect_async_explain_entries(loaded.compile_sources);
+    result.async_explain ? result.async_explain->entries
+                         : collect_async_explain_entries(loaded.compile_sources.files());
   std::vector<AsyncExplainEntry> selected_async;
   for (const auto& entry : async_entries) {
     const std::string entry_path = fs::absolute(entry.path).lexically_normal().string();
@@ -5718,7 +5718,7 @@ int cmd_explain(const std::vector<std::string>& args, const CliOptions& opt) {
   }
 
   std::vector<TransportExplainEntry> transport_entries =
-      collect_transport_explain_entries(loaded.compile_sources);
+    collect_transport_explain_entries(loaded.compile_sources.files());
   std::vector<TransportExplainEntry> selected_transport;
   for (const auto& entry : transport_entries) {
     const std::string entry_path = fs::absolute(entry.path).lexically_normal().string();

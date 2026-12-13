@@ -2896,6 +2896,8 @@ bool load_project_input(const fs::path& input,
 
         visiting_modules.erase(file_key);
         visited_modules.insert(file_key);
+        if (!editor)
+          out.programs.push_back(std::move(program));
         out.sources.push_back(std::move(source));
         return true;
       };
@@ -3287,10 +3289,7 @@ LoadedCompileInput load_compile_input(const fs::path& input,
     return out;
   }
 
-  out.source_files.reserve(loaded.sources.size());
-  for (const auto& source : loaded.sources)
-    out.source_files.push_back(source.path);
-  out.compile_sources = std::move(loaded.sources);
+  out.compile_sources = ProjectSources(std::move(loaded.sources), std::move(loaded.programs));
   out.ok = true;
   out.root_manifest_path = std::move(loaded.root_manifest_path);
   out.lockfile_path = std::move(loaded.lockfile_path);

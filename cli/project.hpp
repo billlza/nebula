@@ -2,6 +2,7 @@
 
 #include "atomic_file.hpp"
 #include "cli_shared.hpp"
+#include "project_sources.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -97,8 +98,7 @@ struct LoadedCompileInput {
   fs::path entry_file;
   std::string project_name;
   std::string cache_key_source;
-  std::vector<nebula::frontend::SourceFile> compile_sources;
-  std::vector<fs::path> source_files;
+  ProjectSources compile_sources;
   std::vector<BuildInputFileIdentity> build_input_identities;
   std::vector<BuildInputDirectoryIdentity> build_input_directory_identities;
   std::vector<fs::path> host_cxx_sources;

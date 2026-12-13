@@ -511,7 +511,7 @@ static void emit_zero_test_summary(std::chrono::steady_clock::time_point started
   std::cerr << (centis % 100) << "s\n";
 }
 
-static bool analyze_loaded_input(const LoadedCompileInput &loaded, const fs::path &source,
+static bool analyze_loaded_input(LoadedCompileInput &loaded, const fs::path &source,
                                  const CliOptions &opt, CompilePipelineResult &analysis) {
   CompilePipelineOptions popt;
   const AnalysisProfile requested =
@@ -537,7 +537,7 @@ static bool analyze_loaded_input(const LoadedCompileInput &loaded, const fs::pat
 }
 
 [[maybe_unused]] static int cmd_test_project_target(const CliOptions &opt,
-                                                    const LoadedCompileInput &loaded) {
+                                                    LoadedCompileInput &loaded) {
   const auto started = std::chrono::steady_clock::now();
   CompilePipelineResult analysis;
   if (!analyze_loaded_input(loaded, loaded.entry_file, opt, analysis))
@@ -663,7 +663,7 @@ static bool write_bench_driver(const CliOptions &opt, const CompilePipelineResul
   return true;
 }
 
-static int cmd_bench_project_target(const CliOptions &opt, const LoadedCompileInput &loaded) {
+static int cmd_bench_project_target(const CliOptions &opt, LoadedCompileInput &loaded) {
   nebula::cli::BenchmarkReport report;
   CompilePipelineResult analysis;
   if (!analyze_loaded_input(loaded, loaded.entry_file, opt, analysis))
@@ -3140,8 +3140,24 @@ CompilePipelineResult run_compile_pipeline(const std::string &src,
     single_opt);
 }
 
+static CompilePipelineResult
+analyze_sources(const std::vector<nebula::frontend::SourceFile> &sources,
+                const CompilePipelineOptions &opt, std::vector<nebula::frontend::Program> programs);
+
 CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::SourceFile> &sources,
                                            const CompilePipelineOptions &opt) {
+  return analyze_sources(sources, opt, {});
+}
+
+CompilePipelineResult run_compile_pipeline(ProjectSources &sources,
+                                           const CompilePipelineOptions &opt) {
+  return analyze_sources(sources.files(), opt, sources.take_programs());
+}
+
+static CompilePipelineResult
+analyze_sources(const std::vector<nebula::frontend::SourceFile> &sources,
+                const CompilePipelineOptions &opt,
+                std::vector<nebula::frontend::Program> programs) {
   const std::string blind_key = compile_pipeline_cache_key(sources, opt);
   const std::string key = stage_key_from_blind(blind_key, opt.stage);
   auto it = g_pipeline_cache.find(key);
@@ -3408,35 +3424,7 @@ CompilePipelineResult run_compile_pipeline(const std::vector<nebula::frontend::S
   };
 
   try {
-    std::vector<nebula::frontend::Program> parsed_programs;
-    parsed_programs.reserve(sources.size());
-    for (const auto &source : sources) {
-      nebula::frontend::Lexer lex(source.text, source.path);
-      auto toks = lex.lex_all();
-      nebula::frontend::Parser parser(std::move(toks));
-      auto program = parser.parse_program();
-      if (!source.package_name.empty())
-        program.package_name = source.package_name;
-      if (!source.module_name.empty() && !program.module_name.has_value()) {
-        program.module_name = source.module_name;
-      }
-      parsed_programs.push_back(std::move(program));
-    }
-
-    std::vector<nebula::frontend::CompilationUnit> units;
-    units.reserve(parsed_programs.size());
-    for (std::size_t i = 0; i < parsed_programs.size(); ++i) {
-      nebula::frontend::CompilationUnit unit;
-      unit.program = &parsed_programs[i];
-      unit.package_name = sources[i].package_name;
-      unit.source_path = sources[i].path;
-      unit.resolved_imports = sources[i].resolved_imports;
-      units.push_back(std::move(unit));
-    }
-
-    nebula::frontend::TypecheckOptions tc_opt;
-    tc_opt.warnings_as_errors = opt.warnings_as_errors;
-    auto tc = nebula::frontend::typecheck(units, tc_opt);
+    auto tc = nebula::cli::typecheck_sources(sources, std::move(programs), opt.warnings_as_errors);
     append_diags(result.diags, tc.diags, opt.stage);
 
     summarize_diag_levels(result);
@@ -4280,8 +4268,7 @@ bool read_source(const fs::path &file, std::string &out,
   return true;
 }
 
-int run_preflight_if_enabled(const fs::path &file,
-                             const std::vector<nebula::frontend::SourceFile> &sources,
+int run_preflight_if_enabled(const fs::path &file, ProjectSources &sources,
                              const std::string &cache_key_source, const CliOptions &opt) {
   if (opt.preflight == PreflightMode::Off)
     return 0;

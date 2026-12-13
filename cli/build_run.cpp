@@ -1103,13 +1103,6 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
 
 int cmd_run(const fs::path &file, const CliOptions &opt) {
   CacheReportScope cache_scope(opt);
-  auto run_args = [&](const fs::path &artifact) {
-    std::vector<std::string> cmd;
-    cmd.reserve(1 + opt.run_args.size());
-    cmd.push_back(artifact.string());
-    cmd.insert(cmd.end(), opt.run_args.begin(), opt.run_args.end());
-    return cmd;
-  };
   if (opt.no_build && opt.reuse) {
     auto d = make_cli_diag(
       nebula::frontend::Severity::Error, "NBL-CLI-CONFLICT",
@@ -1130,9 +1123,19 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
   }
   const fs::path effective_file = loaded.entry_file.empty() ? file : loaded.entry_file;
   if (run_preflight_if_enabled(effective_file, loaded.compile_sources, loaded.cache_key_source,
-                               opt) != 0) {
+                               opt) != 0)
     return 1;
-  }
+
+  auto launch = [&](nebula::cli::VerifiedExecutableLease &lease, const fs::path &artifact) {
+    // A no-build or reused artifact can reach launch without consuming any syntax.
+    loaded.compile_sources = {};
+    std::vector<std::string> cmd;
+    cmd.reserve(1 + opt.run_args.size());
+    cmd.push_back(artifact.string());
+    cmd.insert(cmd.end(), opt.run_args.begin(), opt.run_args.end());
+    return execute_verified_executable(lease, cmd, artifact, opt,
+                                       nebula::frontend::DiagnosticStage::Build);
+  };
 
   if (opt.no_build) {
     auto lookup = resolve_no_build_artifact(effective_file, opt);
@@ -1144,8 +1147,7 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
       return emit_executable_lease_error(leased.error, *lookup.artifact, opt,
                                          nebula::frontend::DiagnosticStage::Build);
     }
-    return execute_verified_executable(*leased.lease, run_args(*lookup.artifact), *lookup.artifact,
-                                       opt, nebula::frontend::DiagnosticStage::Build);
+    return launch(*leased.lease, *lookup.artifact);
   }
 
   const fs::path out_bin = chosen_artifact_path(effective_file, opt);
@@ -1353,8 +1355,7 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
         "build inputs, toolchain, metadata, artifact digest, and private execution lease matched",
         "hosted compilation was skipped and the public pathname was not executed directly", {});
       emit_diagnostics({reused}, opt, std::cerr);
-      return execute_verified_executable(*leased.lease, run_args(out_bin), out_bin, opt,
-                                         nebula::frontend::DiagnosticStage::Build);
+      return launch(*leased.lease, out_bin);
     }
   }
 
@@ -1527,6 +1528,5 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
   std::cerr << "wrote artifact: " << quote_cli_log_value(out_bin.generic_string()) << "\n";
   std::cerr << "wrote metadata: " << quote_cli_log_value(artifact_metadata_path(out_bin).generic_string())
             << "\n";
-  return execute_verified_executable(*leased.lease, run_args(out_bin), out_bin, opt,
-                                     nebula::frontend::DiagnosticStage::Build);
+  return launch(*leased.lease, out_bin);
 }
