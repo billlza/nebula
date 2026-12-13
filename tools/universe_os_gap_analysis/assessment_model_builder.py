@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Iterable
+from collections.abc import Iterable
 
 from .models import (
     AssessmentModel,
@@ -69,16 +69,7 @@ def build_assessment_model(
 def canonical_reference_ids(model: AssessmentModel) -> frozenset[str]:
     """Return every object identifier the canonical model defines."""
 
-    ids: set[str] = {str(model.revision.repository_root_id)}
-    ids.update(str(entry.id) for entry in model.source_inventory)
-    ids.update(str(record.id) for record in model.evidence_records)
-    ids.update(str(conflict.id) for conflict in model.conflicts)
-    ids.update(str(domain.id) for domain in model.domains)
-    ids.update(str(gap.id) for gap in model.gaps)
-    ids.update(str(gate.id) for gate in model.hard_gates)
-    ids.update(str(conclusion.id) for conclusion in model.observed_conclusions)
-    ids.update(str(recommendation.id) for recommendation in model.recommendations)
-    return frozenset(ids)
+    return model.canonical_reference_ids()
 
 
 def _with_validation(

@@ -439,6 +439,7 @@ def build_curated_model(context: "PipelineContext") -> AssessmentModel:
         evaluations.verdicts, gap_ids, record_by_id, mappings
     )
     domains = tuple(verdict.domain for verdict in verdicts)
+    gaps = evaluations.bind_gap_dependencies(gaps, domains)
 
     hard_gates = _build_registry_hard_gates(
         context.adapter_bundle.gates,

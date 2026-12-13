@@ -25,8 +25,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.universe_os_gap_analysis.baseline import _anchor_evidence_id
-from tools.universe_os_gap_analysis.hard_gate_graph import build_hard_gate_graph
+from tools.universe_os_gap_analysis.baseline_evaluations import (
+    DomainVerdict,
+    EvaluationCollection,
+)
+from tools.universe_os_gap_analysis.hard_gate_graph import (
+    GRF_UNKNOWN_NODE,
+    build_hard_gate_graph,
+)
 from tools.universe_os_gap_analysis.identifiers import RepositoryPath
+from tools.universe_os_gap_analysis.json_renderer import build_reference_graph
 from tools.universe_os_gap_analysis.models import MaturityScore, TargetLevel
 from tools.universe_os_gap_analysis.pipeline import (
     EXIT_OK,
@@ -34,7 +42,13 @@ from tools.universe_os_gap_analysis.pipeline import (
     run_pipeline,
 )
 from tools.universe_os_gap_analysis.publication_ownership import OUTPUT_OWNER_MARKER
+from tools.universe_os_gap_analysis.table_renderer import (
+    check_table_parity,
+    render_tables,
+)
 from tools.universe_os_gap_analysis.validator import validate_assessment_model
+
+from .test_validator import build_valid_model
 
 _SUBSTRATE_LEVELS = frozenset(
     {
@@ -76,6 +90,66 @@ def _dry_run_model():
     if result.exit_code != EXIT_OK or result.model is None:
         raise AssertionError(f"curated dry run failed ({result.error_code}): {result.findings}")
     return result
+
+
+class GapDependencyBindingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        model = build_valid_model()
+        self.gap = model.gaps[0]
+        self.domains = model.domains
+        self.local = tuple(
+            replace(domain, dependency_gate_ids=("local-group",))
+            for domain in self.domains
+        )
+
+    def _evaluations(self, domains):
+        return EvaluationCollection(
+            verdicts=tuple(
+                DomainVerdict(
+                    domain=domain,
+                    observed_status=self.gap.current_status,
+                    supporting_evidence_ids=(),
+                    limitations=(),
+                    satisfied=False,
+                    score_cap=MaturityScore.ABSENT,
+                )
+                for domain in domains
+            ),
+            gaps=(self.gap,),
+            evaluator_gates=(),
+        )
+
+    def test_shared_local_key_translates_by_domain_without_adding_dependencies(self) -> None:
+        first, second = self.domains
+        mapped = (
+            replace(first, dependency_gate_ids=("gate-left", "gate-both")),
+            replace(second, dependency_gate_ids=("gate-right", "gate-both")),
+        )
+        left = replace(self.gap, domain_ids=(first.id,), dependencies=("local-group",))
+        right = replace(left, domain_ids=(second.id,))
+        both = replace(left, domain_ids=(first.id, second.id))
+        actual = self._evaluations(self.local).bind_gap_dependencies(
+            (left, right, both, self.gap), mapped
+        )
+        self.assertEqual(actual[0], replace(left, dependencies=("gate-left", "gate-both")))
+        self.assertEqual(actual[1], replace(right, dependencies=("gate-right", "gate-both")))
+        self.assertEqual(actual[2].dependencies, ("gate-both", "gate-left", "gate-right"))
+        self.assertEqual(actual[3], self.gap)
+        self.assertEqual(left.dependencies, ("local-group",))
+
+    def test_reject_unbound_partial_or_missing_gate_groups(self) -> None:
+        owner = self.local[0]
+        dep = replace(self.gap, domain_ids=(owner.id,), dependencies=("local-group",))
+        multiple = replace(owner, dependency_gate_ids=("local-group", "also-required"))
+        empty = replace(owner, dependency_gate_ids=())
+        for local, gap, bound in (
+            (owner, replace(dep, dependencies=("missing",)), self.domains),
+            (multiple, dep, self.domains),
+            (owner, dep, (empty,)),
+            (owner, dep, ()),
+        ):
+            with self.subTest(gap=gap.id, owners=len(bound)), self.assertRaises(ValueError):
+                self._evaluations((local,)).bind_gap_dependencies((gap,), bound)
 
 
 class CuratedBaselineValidityTests(unittest.TestCase):
@@ -131,6 +205,37 @@ class CuratedBaselineValidityTests(unittest.TestCase):
         self.assertEqual(
             set(graph.parallel_branches),
             {"backend-runtime", "boot-toolchain", "primitive-object"},
+        )
+
+    def test_published_gap_dependencies_follow_the_exact_domain_mapping(self) -> None:
+        gates = {gate.id for gate in self.model.hard_gates}
+        by_id = {domain.id: domain for domain in self.model.domains}
+        dependent = [gap for gap in self.model.gaps if gap.dependencies]
+        self.assertTrue(dependent)
+        for gap in dependent:
+            with self.subTest(gap=gap.id):
+                mapped = {
+                    ref
+                    for domain_id in gap.domain_ids
+                    for ref in by_id[domain_id].dependency_gate_ids
+                }
+                self.assertEqual(set(gap.dependencies), mapped)
+                self.assertLessEqual(mapped, gates)
+        edges = build_reference_graph(self.model)["edges"]
+        self.assertTrue(all(edge["resolved"] for edge in edges if edge["relation"] == "dependency"))
+        self.assertEqual(check_table_parity(self.model, render_tables(self.model)), ())
+
+    def test_unknown_gap_dependency_prevents_publication(self) -> None:
+        gap = replace(self.model.gaps[0], dependencies=("missing-prerequisite",))
+        changed = replace(self.model, gaps=(gap, *self.model.gaps[1:]))
+        result = validate_assessment_model(changed)
+        self.assertFalse(result.valid)
+        self.assertTrue(
+            any(
+                finding.code == GRF_UNKNOWN_NODE
+                and set(finding.object_refs) == {gap.id, "missing-prerequisite"}
+                for finding in result.findings
+            )
         )
 
     def test_every_domain_retains_an_explicit_registry_gate_binding(self) -> None:

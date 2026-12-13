@@ -280,6 +280,23 @@ class AssessmentModel:
         if not isinstance(self.validation, ValidationResult):
             raise TypeError("validation must be a ValidationResult")
 
+    def canonical_reference_ids(self) -> frozenset[str]:
+        """Object identifiers shared by model validation and report renderers."""
+
+        ids = {str(self.revision.repository_root_id)}
+        for items in (
+            self.source_inventory,
+            self.evidence_records,
+            self.conflicts,
+            self.domains,
+            self.gaps,
+            self.hard_gates,
+            self.observed_conclusions,
+            self.recommendations,
+        ):
+            ids.update(str(item.id) for item in items)
+        return frozenset(ids)
+
 
 _bind_public_types(
     CapabilityDomain,

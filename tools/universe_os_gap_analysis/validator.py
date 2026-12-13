@@ -413,8 +413,12 @@ class AssessmentValidator:
         sink: _FindingSink,
         domain_by_id: dict[str, CapabilityDomain],
     ) -> None:
+        canonical = model.canonical_reference_ids()
         for gap in model.gaps:
             gap_id = str(gap.id)
+            for dependency in gap.dependencies:
+                if dependency not in canonical:
+                    sink.error(GRF_UNKNOWN_NODE, ("12.3", "14.7"), (gap_id, dependency))
             if not isinstance(gap.primary_category, GapCategory):
                 sink.error(RPT_GAP_PRIMARY, ("12.1", "14.3"), (gap_id,))
             secondary = tuple(gap.secondary_categories)
@@ -466,7 +470,7 @@ class AssessmentValidator:
             sink.error(
                 "GRF-INVALID-GRAPH",
                 ("3.5", "12.7"),
-                _safe_object_refs((str(gate.id) for gate in model.hard_gates)),
+                _safe_object_refs(str(gate.id) for gate in model.hard_gates),
             )
             _ = error
 

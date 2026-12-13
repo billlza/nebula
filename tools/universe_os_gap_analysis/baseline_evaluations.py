@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Iterable
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 
 from .claim_guard import GuardedEvidence
-from .evidence import EvidenceBundle
-from .evidence_policy import STATUS_STRENGTH_RANK
 from .evaluators.abi_backend import evaluate_abi_backend
 from .evaluators.application_ecosystem_release import (
     evaluate_application_ecosystem_release,
@@ -23,6 +21,8 @@ from .evaluators.preview_security_obligations import (
 )
 from .evaluators.runtime_library_package import evaluate_runtime_library_package
 from .evaluators.userspace_services_shell import evaluate_userspace_services_shell
+from .evidence import EvidenceBundle
+from .evidence_policy import STATUS_STRENGTH_RANK
 from .identifiers import ReferenceId, stable_id
 from .language_evaluator import evaluate_language_type_system
 from .models import (
@@ -55,6 +55,41 @@ class EvaluationCollection:
     @property
     def domains(self) -> tuple[CapabilityDomain, ...]:
         return tuple(verdict.domain for verdict in self.verdicts)
+
+    def bind_gap_dependencies(
+        self, gaps: tuple[GapEntry, ...], domains: tuple[CapabilityDomain, ...]
+    ) -> tuple[GapEntry, ...]:
+        """Apply the same domain-specific registry bindings used by assessments.
+
+        A local gate may be shared by domains with different registry gates.
+        Translate only complete dependency groups declared by the owning
+        domains. An unrecognized reference cannot be dropped or inferred.
+        """
+
+        local = {item.id: set(item.dependency_gate_ids) for item in self.domains}
+        bound = {item.id: item.dependency_gate_ids for item in domains}
+        result: list[GapEntry] = []
+        for gap in gaps:
+            if not gap.dependencies:
+                result.append(gap)
+                continue
+            requested = set(gap.dependencies)
+            matched: set[ReferenceId] = set()
+            translated: set[ReferenceId] = set()
+            for domain_id in gap.domain_ids:
+                if domain_id not in local or domain_id not in bound:
+                    raise ValueError(f"unknown gap domain {domain_id} for {gap.id}")
+                group = local[domain_id]
+                if group.isdisjoint(requested):
+                    continue
+                if not group <= requested or not bound[domain_id]:
+                    raise ValueError(f"incomplete gap gate mapping for {gap.id}: {domain_id}")
+                matched.update(group)
+                translated.update(bound[domain_id])
+            if matched != requested:
+                raise ValueError(f"unbound gap dependency for {gap.id}")
+            result.append(replace(gap, dependencies=tuple(sorted(translated))))
+        return tuple(result)
 
 
 def _status_from_values(statuses: Iterable[EvidenceStatus]) -> EvidenceStatus:
