@@ -110,7 +110,7 @@
     },
     {
       "path": "cli/tooling.cpp",
-      "maximum_logical_lines": 6922
+      "maximum_logical_lines": 6777
     },
     {
       "path": "cli/verified_executable_lease.cpp",

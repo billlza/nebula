@@ -62,6 +62,11 @@ Nebula CLI is defined by three orthogonal axes:
   symbols, signature help, rename, code actions, and semantic tokens.
   Stdio and file replay use the same byte framing. Headers end with two CRLF pairs.
   `Content-Length` counts UTF-8 body bytes, including any CRLF whitespace in the JSON.
+  Source diagnostics stay attached to the open document. If a query needs tokens
+  that cannot be produced while a user is typing, that request returns
+  `RequestFailed` (`-32803`) with its original ID and the source error. The server
+  keeps the current text for the next incremental edit. Diagnostic-based actions
+  can still run without a complete token stream.
 
 Current 1.0 GA scope:
 - dependency resolution guaranteed for exact-version local-registry, `path`, `git`, and Linux

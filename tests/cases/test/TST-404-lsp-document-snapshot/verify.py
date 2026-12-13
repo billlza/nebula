@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
-from lsp_frames import frame, responses
+from lsp_frames import frame, message, responses
 
 LOCAL = """fn main() -> Int {
   let sample = 9
@@ -37,13 +37,6 @@ fn main() -> Int {
   return /*🪐🪐🪐🪐*/ helper(point.len())
 }
 """
-
-
-def message(method: str, number: int | None = None, **params: object) -> dict:
-    request = {"jsonrpc": "2.0", "method": method, "params": params}
-    if number is not None:
-        request["id"] = number
-    return request
 
 
 def opened(path: Path, text: str) -> dict:

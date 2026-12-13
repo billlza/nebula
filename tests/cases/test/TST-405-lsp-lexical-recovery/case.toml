@@ -1,0 +1,11 @@
+id = "TST-405-lsp-lexical-recovery"
+suite = "test"
+description = "Report a request error for an incomplete number and accept an incremental repair in the same process"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-405-lsp-lexical-recovery/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["lsp-session-recovery-ok"]

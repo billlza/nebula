@@ -4,6 +4,13 @@ import json
 import re
 
 
+def message(method: str, number: str | int | None = None, **params: object) -> dict:
+    value = {"jsonrpc": "2.0", "method": method, "params": params}
+    if number is not None:
+        value["id"] = number
+    return value
+
+
 def frame(message: dict) -> bytes:
     # CRLF between JSON tokens counts as two bytes, just as in a request file.
     body = (
