@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+# Keep the original dataclasses imports visible to static type checkers.
 import csv
 import io
 import json
 import re
+import typing as _typing
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
+import jsonschema as _jsonschema
+import jsonschema.exceptions as _schema_errors
 
-from .catalog import NON_ADDITIVE_MATURITY_STATEMENT
+from . import catalog as _catalog
+from . import manifest as _manifest
+from . import table_renderer as _table_renderer
 from .final_validation_artifacts import (
     check_manifest_digests as _check_manifest_digests,
 )
@@ -67,16 +71,22 @@ from .json_renderer import (
     ASSESSMENT_JSON_ARTIFACT_NAME,
     ASSESSMENT_SCHEMA_ARTIFACT_NAME,
 )
-from .manifest import MANIFEST_ARTIFACT_NAME, artifact_digest
+from .manifest import MANIFEST_ARTIFACT_NAME
 from .markdown_renderer import ARTIFACT_NAME as MARKDOWN_ARTIFACT_NAME
-from .table_renderer import (
-    CAPABILITY_MATRIX_COLUMNS,
-    CAPABILITY_MATRIX_CSV,
-    CAPABILITY_MATRIX_JSON,
-    GAP_REGISTER_COLUMNS,
-    GAP_REGISTER_CSV,
-    GAP_REGISTER_JSON,
-)
+from .table_renderer import CAPABILITY_MATRIX_JSON, GAP_REGISTER_JSON
+
+# Direct imports retain these names outside the curated __all__ list.
+Draft202012Validator = _jsonschema.Draft202012Validator
+SchemaError = _schema_errors.SchemaError
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
+Sequence = _typing.Sequence
+NON_ADDITIVE_MATURITY_STATEMENT = _catalog.NON_ADDITIVE_MATURITY_STATEMENT
+artifact_digest = _manifest.artifact_digest
+CAPABILITY_MATRIX_COLUMNS = _table_renderer.CAPABILITY_MATRIX_COLUMNS
+CAPABILITY_MATRIX_CSV = _table_renderer.CAPABILITY_MATRIX_CSV
+GAP_REGISTER_COLUMNS = _table_renderer.GAP_REGISTER_COLUMNS
+GAP_REGISTER_CSV = _table_renderer.GAP_REGISTER_CSV
 
 
 def validate_final_report(artifacts_dir: str | Path) -> FinalValidationResult:

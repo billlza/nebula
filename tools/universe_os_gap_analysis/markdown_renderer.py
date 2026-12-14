@@ -46,46 +46,19 @@ enum orders), so identical models always render byte-for-byte identical output.
 
 from __future__ import annotations
 
-from typing import Iterable
+import typing as _typing
 
+from . import markdown_formatting as _formatting
+from . import markdown_sections_core as _core
+from . import markdown_sections_delivery as _delivery
 from .catalog import (
     MATURITY_RUBRIC,
     NON_ADDITIVE_MATURITY_STATEMENT,
     TARGET_LEVEL_DEFINITIONS,
     UNIVERSE_OS_DEFINITION,
 )
-from .markdown_formatting import (
-    ARTIFACT_NAME,
-    NON_ADDITIVE_DISCLAIMER,
-    _cell,
-    _citations_for,
-    _cite,
-    _dependency_ordered_gates,
-    _gap_priority_key,
-    _inline,
-    _location_label,
-    _mermaid_label,
-    _reference_tokens,
-)
+from .markdown_formatting import ARTIFACT_NAME, NON_ADDITIVE_DISCLAIMER
 from .markdown_report import markdown_report, render_markdown
-from .markdown_sections_core import (
-    _assessment_revision,
-    _capability_matrix,
-    _current_baseline,
-    _executive_conclusion,
-    _maturity_rubric,
-    _source_inventory,
-    _target_model,
-)
-from .markdown_sections_delivery import (
-    _evidence_conflicts,
-    _gap_register,
-    _hard_gate_graph,
-    _non_claims,
-    _prioritized_roadmap,
-    _trust_assumptions,
-    _unvalidated_evidence,
-)
 from .model_builder import RenderedArtifact
 from .models import (
     AssessmentModel,
@@ -100,6 +73,32 @@ from .models import (
     SourceLocation,
     TargetLevel,
 )
+
+# Keep historical module attributes bound to their original providers.
+Iterable = _typing.Iterable
+_cell = _formatting._cell
+_citations_for = _formatting._citations_for
+_cite = _formatting._cite
+_dependency_ordered_gates = _formatting._dependency_ordered_gates
+_gap_priority_key = _formatting._gap_priority_key
+_inline = _formatting._inline
+_location_label = _formatting._location_label
+_mermaid_label = _formatting._mermaid_label
+_reference_tokens = _formatting._reference_tokens
+_assessment_revision = _core._assessment_revision
+_capability_matrix = _core._capability_matrix
+_current_baseline = _core._current_baseline
+_executive_conclusion = _core._executive_conclusion
+_maturity_rubric = _core._maturity_rubric
+_source_inventory = _core._source_inventory
+_target_model = _core._target_model
+_evidence_conflicts = _delivery._evidence_conflicts
+_gap_register = _delivery._gap_register
+_hard_gate_graph = _delivery._hard_gate_graph
+_non_claims = _delivery._non_claims
+_prioritized_roadmap = _delivery._prioritized_roadmap
+_trust_assumptions = _delivery._trust_assumptions
+_unvalidated_evidence = _delivery._unvalidated_evidence
 
 # Preserve the historical wildcard imports of this module.
 __all__ = [

@@ -8,13 +8,22 @@ import os
 import re
 import stat
 import tomllib
+import typing as _typing
+
+# Keep the original dataclasses imports visible to static type checkers.
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Mapping
 
+from . import gate_registry_schema as _gate_schema
+from . import inventory as _inventory
+from . import models as _models
 from .adapter_artifact_metadata import artifact_records
 from .adapter_case_registry import parse_case_manifest, parse_repository_gate_registry
-from .adapter_io import InventoriedSourceReader, index_inventory, resolve_repository_root
+from .adapter_io import (
+    InventoriedSourceReader,
+    index_inventory,
+    resolve_repository_root,
+)
 from .adapter_models import (
     AdapterBundle,
     CaseManifest,
@@ -26,13 +35,16 @@ from .adapter_release_metadata import release_records
 from .adapter_validation import fail, reject_duplicate_values
 from .adapter_workflows import parse_workflow
 from .current_evidence import CurrentEvidenceResolver, direct_source_categories
-from .gate_registry_schema import (
-    GATE_REGISTRY_VERSION,
-    GateDefinition,
-    SourceDocumentMapping,
-)
-from .inventory import InventoryError
-from .models import ExecutionState, SourceCategory, SourceInventoryEntry
+from .gate_registry_schema import GateDefinition, SourceDocumentMapping
+from .models import SourceCategory, SourceInventoryEntry
+
+# Direct imports retain these names outside the curated __all__ list.
+Any = _typing.Any
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
+GATE_REGISTRY_VERSION = _gate_schema.GATE_REGISTRY_VERSION
+InventoryError = _inventory.InventoryError
+ExecutionState = _models.ExecutionState
 
 
 class RepositoryEvidenceAdapter:

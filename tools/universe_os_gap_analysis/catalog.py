@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import typing as _typing
+
+# Keep the original dataclasses imports visible to static type checkers.
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable
 
 from .catalog_types import (
     CapabilityBoundary,
@@ -19,6 +21,9 @@ from .catalog_types import (
 from .dependency_graph import dependency_cycle as _dependency_cycle
 from .identifiers import StableId
 from .models import MaturityScore, TargetLevel
+
+# Keep historical module attributes bound to their original providers.
+Iterable = _typing.Iterable
 
 UNIVERSE_OS_DEFINITION = (
     "The complete Nebula-owned independent system platform: boot chain, "

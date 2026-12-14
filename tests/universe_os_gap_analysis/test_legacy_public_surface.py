@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import inspect
 import pickle
+import typing
 import unittest
 from types import FunctionType
 
@@ -82,6 +83,33 @@ class LegacyPublicSurfaceTests(unittest.TestCase):
                         getattr(facade, module_name),
                         importlib.import_module(module_name),
                     )
+
+    def test_typing_exports_keep_provider_and_wildcard_membership(self) -> None:
+        # These aliases are observable through direct imports and type inspection.
+        # A collections.abc class with the same name is a different object.
+        names_by_module = {
+            "adapters": ("Iterable", "Mapping"),
+            "catalog": ("Iterable",),
+            "evidence": ("Iterable", "Mapping"),
+            "final_validation": ("Iterable", "Mapping", "Sequence"),
+            "markdown_renderer": ("Iterable",),
+            "models": ("Iterable",),
+            "roadmap": ("Iterable", "Mapping"),
+            "evaluators.application_ecosystem_release": ("Iterable", "Mapping"),
+            "evaluators.boot": ("Iterable", "Mapping"),
+            "evaluators.kernel_hardware_driver": ("Iterable", "Mapping"),
+            "evaluators.memory_concurrency_safety": ("Iterable", "Mapping"),
+            "evaluators.preview_security_obligations": ("Iterable", "Mapping"),
+            "evaluators.runtime_library_package": ("Iterable", "Mapping"),
+        }
+        direct_only = {"adapters", "evidence", "final_validation", "roadmap"}
+        for suffix, names in names_by_module.items():
+            facade = importlib.import_module(f"{PACKAGE}.{suffix}")
+            exports = getattr(facade, "__all__", vars(facade))
+            for name in names:
+                with self.subTest(module=suffix, name=name):
+                    self.assertIs(getattr(facade, name), getattr(typing, name))
+                    self.assertEqual(name in exports, suffix not in direct_only)
 
     def test_facades_reexport_the_exact_implementation_objects(self) -> None:
         for facade_name, implementation_name, names in SURFACES:

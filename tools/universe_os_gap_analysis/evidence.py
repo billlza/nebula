@@ -7,17 +7,15 @@ imports and keeps :class:`EvidenceCollector` at its established import path.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+import typing as _typing
 
-from .adapters import (
-    AdapterBundle,
-    CaseManifest,
-    GateDefinition,
-    MetadataRecord,
-    SourceDocumentMapping,
-    WorkflowJobDefinition,
-)
+# Keep the original dataclasses imports visible to static type checkers.
+from dataclasses import dataclass, field
+
+from . import adapters as _adapters
+from . import identifiers as _identifiers
+from . import models as _models
+from .adapters import AdapterBundle
 from .evidence_core import (
     ClaimInput,
     EvidenceBundle,
@@ -28,24 +26,32 @@ from .evidence_core import (
 from .evidence_inputs import build_claim_inputs
 from .evidence_normalization import normalize_evidence
 from .execution import ExecutionEvidence
-from .identifiers import ReferenceId, RepositoryPath, StableId, reference, stable_id
-from .models import (
-    AssessmentRevision,
-    ConfidenceRating,
-    EvidenceConflict,
-    EvidenceKind,
-    EvidenceRecord,
-    EvidenceScope,
-    EvidenceStatus,
-    ExecutionState,
-    LocationKind,
-    RevisionOrigin,
-    SourceCategory,
-    SourceInventoryEntry,
-    SourceLocation,
-    TargetLevel,
-    VerificationState,
-)
+from .identifiers import ReferenceId, reference, stable_id
+from .models import AssessmentRevision, SourceInventoryEntry
+
+# Direct imports retain these names outside the curated __all__ list.
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
+CaseManifest = _adapters.CaseManifest
+GateDefinition = _adapters.GateDefinition
+MetadataRecord = _adapters.MetadataRecord
+SourceDocumentMapping = _adapters.SourceDocumentMapping
+WorkflowJobDefinition = _adapters.WorkflowJobDefinition
+RepositoryPath = _identifiers.RepositoryPath
+StableId = _identifiers.StableId
+ConfidenceRating = _models.ConfidenceRating
+EvidenceConflict = _models.EvidenceConflict
+EvidenceKind = _models.EvidenceKind
+EvidenceRecord = _models.EvidenceRecord
+EvidenceScope = _models.EvidenceScope
+EvidenceStatus = _models.EvidenceStatus
+ExecutionState = _models.ExecutionState
+LocationKind = _models.LocationKind
+RevisionOrigin = _models.RevisionOrigin
+SourceCategory = _models.SourceCategory
+SourceLocation = _models.SourceLocation
+TargetLevel = _models.TargetLevel
+VerificationState = _models.VerificationState
 
 
 class EvidenceCollector:

@@ -49,14 +49,14 @@ This module never mutates evidence, assigns maturity scores (Task 8), ranks gaps
 
 from __future__ import annotations
 
+import typing as _typing
 from dataclasses import dataclass
-from typing import Iterable, Mapping
 
+from .. import models as _models
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..evidence import EvidenceBundle
 from ..identifiers import ReferenceId, reference, stable_id
 from ..models import (
-    ClosedStrEnum,
     EvidenceRecord,
     EvidenceStatus,
     GapCategory,
@@ -64,18 +64,23 @@ from ..models import (
     Severity,
     TargetLevel,
 )
-from .preview_security_specs import (
-    OBLIGATION_SPECS,
-    ObligationSpec,
-    SecurityObligation,
-    SubjectKind,
-)
 from .application_ecosystem_release import (
     ApplicationEcosystemReleaseEvaluation,
     ApplicationResponsibilityDraft,
     MaturityDomainDraft,
     evaluate_application_ecosystem_release,
 )
+from .preview_security_specs import (
+    OBLIGATION_SPECS,
+    ObligationSpec,
+    SecurityObligation,
+    SubjectKind,
+)
+
+# Keep historical module attributes bound to their original providers.
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
+ClosedStrEnum = _models.ClosedStrEnum
 
 # --------------------------------------------------------------------------- #
 # Vocabularies                                                                #

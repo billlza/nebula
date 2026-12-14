@@ -10,16 +10,14 @@ declarative catalog, and fail-closed evidence evaluation.
 
 from __future__ import annotations
 
-# Historical compatibility imports intentionally remain module attributes.
+import typing as _typing
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable, Mapping
 
+from .. import evidence_policy as _policy
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import record_text as _record_text
-from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -32,30 +30,16 @@ from ..models import (
     Severity,
     TargetLevel,
 )
-from .runtime_library_package_catalog import (
-    _FREESTANDING_MARKERS,
-    _HOSTED_MARKERS,
-    _LAYER_ITEMS,
-    _PACKAGE_ITEMS,
-    _PARENT_T1,
-    _PARENT_T2,
-    _RUNTIME_ITEMS,
-    _STD_ITEM,
-    _VERIFICATION_MARKERS,
-    RUNTIME_LIBRARY_PACKAGE_CHECKLIST,
-    _package_item,
-    _runtime_item,
-)
+from . import runtime_library_package_catalog as _catalog
+from . import runtime_library_package_evaluation as _evaluation
+from . import runtime_library_package_types as _types
+from .runtime_library_package_catalog import RUNTIME_LIBRARY_PACKAGE_CHECKLIST
 from .runtime_library_package_evaluation import (
-    _CORE_SYSTEM_PREFIXES,
-    _PREVIEW_STATUSES,
     RuntimeLibraryPackageEvaluator,
-    _contains,
     classify_core_system_import,
     evaluate_runtime_library_package,
 )
 from .runtime_library_package_types import (
-    _LAYER_CAPABILITY_IDS,
     CapabilityKind,
     LibraryLayer,
     PackageFacet,
@@ -65,6 +49,27 @@ from .runtime_library_package_types import (
     RuntimeLibraryEvaluation,
     StdAssessmentDimension,
 )
+
+# Older callers also import these helpers directly from the evaluator.
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
+_record_text = _policy.record_text
+_strongest_status = _policy.strongest_status
+_FREESTANDING_MARKERS = _catalog._FREESTANDING_MARKERS
+_HOSTED_MARKERS = _catalog._HOSTED_MARKERS
+_LAYER_ITEMS = _catalog._LAYER_ITEMS
+_package_item = _catalog._package_item
+_PACKAGE_ITEMS = _catalog._PACKAGE_ITEMS
+_PARENT_T1 = _catalog._PARENT_T1
+_PARENT_T2 = _catalog._PARENT_T2
+_runtime_item = _catalog._runtime_item
+_RUNTIME_ITEMS = _catalog._RUNTIME_ITEMS
+_STD_ITEM = _catalog._STD_ITEM
+_VERIFICATION_MARKERS = _catalog._VERIFICATION_MARKERS
+_contains = _evaluation._contains
+_CORE_SYSTEM_PREFIXES = _evaluation._CORE_SYSTEM_PREFIXES
+_PREVIEW_STATUSES = _evaluation._PREVIEW_STATUSES
+_LAYER_CAPABILITY_IDS = _types._LAYER_CAPABILITY_IDS
 
 # Preserve the historical wildcard imports of this module.
 __all__ = [

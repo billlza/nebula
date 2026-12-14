@@ -10,20 +10,15 @@ this module preserves the established import and pickle surface.
 
 from __future__ import annotations
 
-# These imports intentionally retain historical public facade attributes.
+import typing as _typing
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable, Mapping
 
+from .. import evidence_policy as _policy
 from ..catalog import CapabilityBoundary
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import (
-    IMPLEMENTED_STATUSES as _IMPLEMENTED_STATUSES,
-    record_text as _record_text,
-    strongest_status as _strongest_status,
-)
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
     CapabilityDomain,
@@ -36,20 +31,12 @@ from ..models import (
     Severity,
     TargetLevel,
 )
+from . import memory_concurrency_matching as _matching
+from . import memory_concurrency_specs as _specs
 from .memory_concurrency_catalog import MEMORY_SAFETY_CHECKLIST
 from .memory_concurrency_evaluation import (
     MemoryConcurrencySafetyEvaluator,
     evaluate_memory_concurrency_safety,
-)
-from .memory_concurrency_matching import contains as _contains
-from .memory_concurrency_specs import (
-    _EXCLUSION_MARKERS,
-    _HOSTED_COOPERATIVE_MARKERS,
-    _NORMATIVE_MODEL_MARKERS,
-    _OWNERSHIP_ASSISTANCE_MARKERS,
-    _PARENT_T1,
-    _PARENT_T2,
-    _SCHEDULER_INDEPENDENT_MARKERS,
 )
 from .memory_concurrency_types import (
     CapabilityKind,
@@ -59,6 +46,21 @@ from .memory_concurrency_types import (
     MemorySafetyEvaluation,
     SafetyModelStrength,
 )
+
+# Older callers also import these helpers directly from the evaluator.
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
+_IMPLEMENTED_STATUSES = _policy.IMPLEMENTED_STATUSES
+_record_text = _policy.record_text
+_strongest_status = _policy.strongest_status
+_contains = _matching.contains
+_EXCLUSION_MARKERS = _specs._EXCLUSION_MARKERS
+_HOSTED_COOPERATIVE_MARKERS = _specs._HOSTED_COOPERATIVE_MARKERS
+_NORMATIVE_MODEL_MARKERS = _specs._NORMATIVE_MODEL_MARKERS
+_OWNERSHIP_ASSISTANCE_MARKERS = _specs._OWNERSHIP_ASSISTANCE_MARKERS
+_PARENT_T1 = _specs._PARENT_T1
+_PARENT_T2 = _specs._PARENT_T2
+_SCHEDULER_INDEPENDENT_MARKERS = _specs._SCHEDULER_INDEPENDENT_MARKERS
 
 
 __all__ = [

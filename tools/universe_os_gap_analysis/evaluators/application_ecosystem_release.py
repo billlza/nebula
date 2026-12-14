@@ -13,15 +13,14 @@ historical import surface consumed by tests and the preview-security evaluator.
 
 from __future__ import annotations
 
-# Compatibility re-exports intentionally keep the facade's historical symbols.
+import typing as _typing
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable, Mapping
 
+from .. import evidence_policy as _policy
 from ..claim_guard import GuardedEvidence, guard_evidence
 from ..current_evidence import is_admitted_implementation
 from ..evidence import EvidenceBundle
-from ..evidence_policy import record_text as _record_text
 from ..evidence_policy import strongest_status as _strongest_status
 from ..identifiers import ReferenceId, StableId, reference, stable_id
 from ..models import (
@@ -36,15 +35,7 @@ from ..models import (
     Severity,
     TargetLevel,
 )
-from .application_ecosystem_matching import (
-    _HOST_OWNED_MARKERS,
-    _NEBULA_OWNED_MARKERS,
-    _OPERATIONS_OWNED_MARKERS,
-    _PREVIEW_STATUSES,
-    _SCOPED_RELEASE_MARKERS,
-    _SCOPED_RELEASE_STATUSES,
-)
-from .application_ecosystem_matching import contains_markers as _contains
+from . import application_ecosystem_matching as _matching
 from .application_ecosystem_matching import has_preview_status as _has_preview_status
 from .application_ecosystem_matching import is_scoped_release as _is_scoped_release
 from .application_ecosystem_matching import match_records as _match_records
@@ -60,6 +51,18 @@ from .application_ecosystem_types import (
 )
 from .application_maturity_catalog import ECOSYSTEM_CHECKLIST, RELEASE_CHECKLIST
 from .application_responsibility_catalog import APPLICATION_RESPONSIBILITIES
+
+# Older callers also import these helpers directly from the evaluator.
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
+_contains = _matching.contains_markers
+_HOST_OWNED_MARKERS = _matching._HOST_OWNED_MARKERS
+_NEBULA_OWNED_MARKERS = _matching._NEBULA_OWNED_MARKERS
+_OPERATIONS_OWNED_MARKERS = _matching._OPERATIONS_OWNED_MARKERS
+_PREVIEW_STATUSES = _matching._PREVIEW_STATUSES
+_SCOPED_RELEASE_MARKERS = _matching._SCOPED_RELEASE_MARKERS
+_SCOPED_RELEASE_STATUSES = _matching._SCOPED_RELEASE_STATUSES
+_record_text = _policy.record_text
 
 # Preserve the historical wildcard imports of this module.
 __all__ = [

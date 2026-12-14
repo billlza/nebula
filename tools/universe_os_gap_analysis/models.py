@@ -6,11 +6,14 @@ retains the historical import, reflection, repr, and pickle surface.
 
 from __future__ import annotations
 
+import typing as _typing
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, IntEnum
-from typing import Any, Iterable, TypeVar
+from typing import Any, TypeVar
 
+from . import model_evidence as _evidence
+from . import model_normalization as _normalization
 from .identifiers import ReferenceId, RepositoryPath, StableId, reference
 from .model_assessment import (
     AssessmentModel,
@@ -46,19 +49,8 @@ from .model_evidence import (
     EvidenceScope,
     SourceInventoryEntry,
     SourceLocation,
-    _sorted_locations,
 )
-from .model_normalization import (
-    TEnum,
-    _enum_values,
-    _normalize_id,
-    _references,
-    _require_enum,
-    _require_text,
-    _score,
-    _sorted_models,
-    _strings,
-)
+from .model_normalization import TEnum
 from .model_revision import (
     AssessmentRevision,
     CommittedRevisionAxis,
@@ -68,6 +60,18 @@ from .model_revision import (
     TagBinding,
     TaggedReleaseAxis,
 )
+
+# Keep historical module attributes bound to their original providers.
+Iterable = _typing.Iterable
+_sorted_locations = _evidence._sorted_locations
+_enum_values = _normalization._enum_values
+_normalize_id = _normalization._normalize_id
+_references = _normalization._references
+_require_enum = _normalization._require_enum
+_require_text = _normalization._require_text
+_score = _normalization._score
+_sorted_models = _normalization._sorted_models
+_strings = _normalization._strings
 
 # Preserve the historical wildcard imports of this module.
 __all__ = [

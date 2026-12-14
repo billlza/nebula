@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import typing as _typing
+
+# Keep the original dataclasses imports visible to static type checkers.
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Iterable, Mapping
 
+from . import identifiers as _identifiers
+from . import models as _models
 from .gap_register import GapRegister
-from .identifiers import ReferenceId, StableId, reference
-from .models import GapEntry
+from .identifiers import ReferenceId
 from .roadmap_graph import ParallelRoadmap, build_parallel_roadmap
 from .roadmap_ranking import (
     PRIORITY_DIMENSIONS,
@@ -30,6 +33,13 @@ from .roadmap_types import (
     RoadmapLane,
     RoadmapWorkstream,
 )
+
+# Direct imports retain these names outside the curated __all__ list.
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
+reference = _identifiers.reference
+StableId = _identifiers.StableId
+GapEntry = _models.GapEntry
 
 
 @dataclass(frozen=True, slots=True)
