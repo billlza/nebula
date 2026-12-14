@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
-import math
 import os
 import platform
 import shutil
@@ -17,8 +16,10 @@ if __package__:
     from .app_cli_startup import CLI_PROJECT, measure_cli_startup
     from .benchmark_metrics import (
         InvalidMeasurement,
+        latency_ratios,
         normalize_memory_metrics,
         parse_bench_output,
+        parse_benchmark_json,
         percentile,
         run_package_benchmark,
         toolchain_record,
@@ -27,8 +28,10 @@ else:
     from app_cli_startup import CLI_PROJECT, measure_cli_startup
     from benchmark_metrics import (
         InvalidMeasurement,
+        latency_ratios,
         normalize_memory_metrics,
         parse_bench_output,
+        parse_benchmark_json,
         percentile,
         run_package_benchmark,
         toolchain_record,
@@ -694,23 +697,35 @@ def run_reference_payload(stack: str, selected: list[str]) -> dict[str, Any]:
 
 
 def load_json_payload(path: str) -> dict[str, Any]:
-    with Path(path).open("r", encoding="utf-8") as handle:
-        payload = json.load(handle)
-    if not isinstance(payload, dict):
-        raise SystemExit(f"JSON payload must be an object: {path}")
-    return payload
-
-
-def positive_metric(metrics: Any, key: str) -> float | None:
-    if not isinstance(metrics, dict):
-        return None
     try:
-        value = float(metrics[key])
-    except (KeyError, TypeError, ValueError):
-        return None
-    if not math.isfinite(value) or value <= 0.0:
-        return None
-    return value
+        return parse_benchmark_json(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, InvalidMeasurement) as exc:
+        raise SystemExit(f"cannot read benchmark report {path}: {exc}") from exc
+
+
+def _results_by_workload(payload: dict[str, Any], side: str) -> dict[str, dict[str, Any]]:
+    rows = payload.get("results")
+    if not isinstance(rows, list) or not rows:
+        raise SystemExit(f"{side}.results must be a nonempty array")
+    indexed: dict[str, dict[str, Any]] = {}
+    for i, row in enumerate(rows):
+        location = f"{side}.results[{i}]"
+        if not isinstance(row, dict):
+            raise SystemExit(f"{location} must be an object")
+        for key in ("workload", "status"):
+            value = row.get(key)
+            if not isinstance(value, str) or not value or value != value.strip():
+                raise SystemExit(f"invalid {location}.{key}")
+        workload = row["workload"]
+        if workload in indexed:
+            raise SystemExit(f"duplicate workload in {location}: {workload}")
+        code = row.get("returncode")
+        if row["status"] == "ok" and "returncode" in row and (type(code) is not int or code != 0):
+            raise SystemExit(f"{location}.returncode contradicts successful status")
+        if "stack" in row and row["stack"] != payload.get("stack"):
+            raise SystemExit(f"{location}.stack differs from report stack")
+        indexed[workload] = row
+    return indexed
 
 
 def compare_payload(stack: str, nebula_json: str, reference_json: str) -> dict[str, Any]:
@@ -721,52 +736,35 @@ def compare_payload(stack: str, nebula_json: str, reference_json: str) -> dict[s
     if reference.get("kind") != "app_platform_reference_results" or reference.get("stack") != stack:
         raise SystemExit(f"unexpected reference payload: kind={reference.get('kind')!r} stack={reference.get('stack')!r}")
 
-    reference_results = {item.get("workload"): item for item in reference.get("results", []) if isinstance(item, dict)}
+    nebula_results = _results_by_workload(nebula, "nebula")
+    reference_results = _results_by_workload(reference, "reference")
     results: list[dict[str, Any]] = []
-    for nebula_item in nebula.get("results", []):
-        if not isinstance(nebula_item, dict):
-            continue
-        workload = nebula_item.get("workload")
+    for workload, nebula_item in nebula_results.items():
         reference_item = reference_results.get(workload)
         if reference_item is None:
             results.append({
                 "workload": workload,
                 "status": "missing_reference",
-                "nebula_status": nebula_item.get("status", ""),
+                "nebula_status": nebula_item["status"],
                 "reference_status": "",
                 "nebula_metrics": nebula_item.get("metrics", {}),
                 "reference_metrics": {},
                 "ratios": {},
             })
             continue
-        nebula_status = str(nebula_item.get("status", ""))
-        reference_status = str(reference_item.get("status", ""))
+        nebula_status = nebula_item["status"]
+        reference_status = reference_item["status"]
         nebula_metrics = nebula_item.get("metrics", {})
         reference_metrics = reference_item.get("metrics", {})
         status = "ok" if nebula_status == "ok" and reference_status == "ok" else "not_comparable"
         ratios: dict[str, float] = {}
         comparison_error = ""
         if status == "ok":
-            metric_values = {
-                "nebula.mean_ms": positive_metric(nebula_metrics, "mean_ms"),
-                "reference.mean_ms": positive_metric(reference_metrics, "mean_ms"),
-                "nebula.p99_ms": positive_metric(nebula_metrics, "p99_ms"),
-                "reference.p99_ms": positive_metric(reference_metrics, "p99_ms"),
-                "nebula.throughput_ops_s": positive_metric(nebula_metrics, "throughput_ops_s"),
-                "reference.throughput_ops_s": positive_metric(reference_metrics, "throughput_ops_s"),
-            }
-            invalid_metrics = sorted(key for key, value in metric_values.items() if value is None)
-            if invalid_metrics:
+            try:
+                ratios = latency_ratios(nebula_metrics, reference_metrics)
+            except InvalidMeasurement as exc:
                 status = "invalid_metrics"
-                comparison_error = "missing, non-finite, or non-positive metric(s): " + ", ".join(invalid_metrics)
-            else:
-                ratios = {
-                    "nebula_to_reference_mean_ms": metric_values["nebula.mean_ms"] / metric_values["reference.mean_ms"],
-                    "nebula_to_reference_p99_ms": metric_values["nebula.p99_ms"] / metric_values["reference.p99_ms"],
-                    "nebula_to_reference_throughput_ops_s": (
-                        metric_values["nebula.throughput_ops_s"] / metric_values["reference.throughput_ops_s"]
-                    ),
-                }
+                comparison_error = str(exc)
         result = {
             "workload": workload,
             "status": status,

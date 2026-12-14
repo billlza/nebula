@@ -110,6 +110,12 @@ pure Nebula runtime behavior.
   all elapsed times in nanoseconds and reports the nearest sampled percentiles in milliseconds.
 - `run-nebula` writes the result payload even when a workload fails and returns a nonzero
   exit status if any workload failed.
+- `compare` requires nonempty result arrays with unique workload names. Duplicate JSON keys,
+  malformed rows and conflicting exit codes cause an input error before a report is written.
+  For matched successful workloads it checks the same counts, labels and timing metrics as
+  the runners. Invalid measurements or ratios produce `invalid_metrics` with no ratios.
+  Failed workloads and missing references remain visible in the report. Any such row makes
+  the comparison exit with status 1. Reference-only workloads are excluded from the comparison.
 - this wave now includes real Nebula workload execution for the current CLI, service, thin-host,
   and ops-memory lanes, while the broader cross-language matrix still remains a staged plan rather
   than a filled diff table

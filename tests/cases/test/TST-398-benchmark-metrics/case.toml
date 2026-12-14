@@ -87,6 +87,64 @@ for parser in (app_platform_bench.parse_bench_output, competitive_bench.parse_be
                 raise SystemExit("missing diagnostic")
         else:
             raise SystemExit(f"{parser.__module__} accepted invalid measurements: {data[:160]}")
+# The comparison command reads saved reports. Test the complete boundary, including
+# the exit status that callers use to decide whether any measurements are usable.
+root = Path("work/benchmark-comparison")
+root.mkdir(parents=True, exist_ok=True)
+row = dict(workload="ui_snapshot_render", status="ok", returncode=0, metrics=record)
+measured = dict(kind="app_platform_nebula_results", results=[row])
+reference = dict(kind="app_platform_reference_results", stack="cpp", results=[row])
+
+
+def compare(name, left, right, rc, status=None, diagnostic=""):
+    for side, payload in (("left", left), ("right", right)):
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        (root / side).write_text(text, encoding="utf-8")
+    report = root / (name + ".json")
+    result = subprocess.run(
+        [sys.executable, app_platform_bench.__file__, "compare", "--stack", "cpp",
+         "--nebula-json", str(root / "left"), "--reference-json", str(root / "right"),
+         "--json-out", str(report)],
+        capture_output=True, text=True, timeout=30, check=False, pass_fds=cooperative_posix_spawn_pass_fds(),
+    )
+    if result.returncode != rc or "Traceback" in result.stderr:
+        raise SystemExit(f"{name} returned {result.returncode}: {result.stderr[:200]}")
+    if status is None:
+        if report.exists() or diagnostic not in result.stderr:
+            raise SystemExit(f"{name} did not reject the report: {result.stderr[:200]}")
+        return
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    if payload != json.loads(result.stdout):
+        raise SystemExit(f"{name} printed a different report")
+    item, = payload["results"]
+    if item["status"] != status or diagnostic not in item.get("comparison_error", ""):
+        raise SystemExit(f"{name} produced an unexpected result: {item!r}")
+    if status == "ok":
+        if len(item["ratios"]) != 3 or set(item["ratios"].values()) != {1.0}:
+            raise SystemExit(f"{name} produced unexpected ratios: {item!r}")
+    elif item["ratios"]:
+        raise SystemExit(f"{name} produced ratios for a failed measurement")
+
+
+compare("valid", measured, reference, 0, "ok")
+compare("empty", dict(measured, results=[]), reference, 1, diagnostic="results")
+compare("partial", dict(measured, results=[None, row]), reference, 1, diagnostic="results[0]")
+compare("duplicate", measured, dict(reference, results=[dict(row, status="failed"), row]),
+        1, diagnostic="duplicate workload")
+duplicate = json.dumps(measured).replace('"samples":', '"samples": 0, "samples":')
+compare("duplicate-field", duplicate, reference, 1, diagnostic="duplicate benchmark field")
+compare("wrong-code", dict(measured, results=[dict(row, returncode=1)]), reference, 1, diagnostic="returncode")
+compare("wrong-stack", measured, dict(reference, results=[dict(row, stack="rust")]), 1, diagnostic="stack")
+compare("failed", measured, dict(reference, results=[dict(row, status="failed")]), 1, "not_comparable")
+compare("missing", measured, dict(reference, results=[dict(row, workload="other")]), 1, "missing_reference")
+for key, value in (("mean_ms", True), ("mean_ms", 10**500), ("samples", 999), ("p90_ms", 1)):
+    bad = dict(row, metrics=dict(record, **{key: value}))
+    compare(f"{key}-{type(value).__name__}", measured, dict(reference, results=[bad]),
+            1, "invalid_metrics", "reference")
+tiny = dict(row, metrics=dict(record, p50_ms=0, p90_ms=0, p99_ms=1e-312))
+compare("overflow", measured, dict(reference, results=[tiny]), 1, "invalid_metrics", "p99_ms")
+
+
 if not toolchain_record(sys.executable).get("version"):
     raise SystemExit("the Python version was not recorded")
 if "version_error" not in toolchain_record("work/missing-tool"):

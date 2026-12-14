@@ -310,7 +310,7 @@
     },
     {
       "path": "scripts/app_platform_bench.py",
-      "maximum_logical_lines": 787
+      "maximum_logical_lines": 785
     },
     {
       "path": "scripts/competitive_bench.py",

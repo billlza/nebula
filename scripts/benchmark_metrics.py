@@ -48,45 +48,71 @@ _MEMORY = ("p50_rss_mib", "p90_rss_mib", "p99_rss_mib", "mean_rss_mib", "max_rss
 _NUMBER = re.compile(r"[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
-def _fields(data: dict[str, Any], counts: tuple[str, ...], measurements: tuple[str, ...]) -> dict[str, Any]:
+def _fields(
+    data: dict[str, Any], counts: tuple[str, ...], measurements: tuple[str, ...], prefix: str = ""
+) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key in _TEXT:
         value = data.get(key)
         if not isinstance(value, str) or not value.strip():
-            raise InvalidMeasurement(f"missing or invalid benchmark label: {key}")
+            raise InvalidMeasurement(f"missing or invalid benchmark label: {prefix}{key}")
         result[key] = value
     for key in counts:
         value = data.get(key)
         if isinstance(value, str) and len(value) <= 10 and value.isascii() and value.isdecimal():
             value = int(value)
         if type(value) is not int or not 0 <= value <= 0xFFFFFFFF:
-            raise InvalidMeasurement(f"missing or invalid benchmark count: {key}")
+            raise InvalidMeasurement(f"missing or invalid benchmark count: {prefix}{key}")
         result[key] = value
     for key in measurements:
         value = data.get(key)
         if isinstance(value, bool) or not (
             isinstance(value, (float, int)) or isinstance(value, str) and _NUMBER.fullmatch(value)
         ):
-            raise InvalidMeasurement(f"missing or invalid benchmark metric: {key}")
+            raise InvalidMeasurement(f"missing or invalid benchmark metric: {prefix}{key}")
         try:
             number = float(value)
         except (OverflowError, ValueError) as exc:
-            raise InvalidMeasurement(f"invalid benchmark metric: {key}") from exc
+            raise InvalidMeasurement(f"invalid benchmark metric: {prefix}{key}") from exc
         if not math.isfinite(number) or number < 0:
-            raise InvalidMeasurement(f"negative or non-finite benchmark metric: {key}")
+            raise InvalidMeasurement(f"negative or non-finite benchmark metric: {prefix}{key}")
         result[key] = number
     return result
 
 
-def normalize_latency_metrics(data: dict[str, Any]) -> dict[str, Any]:
-    values = _fields(data, _COUNTS, _TIMINGS)
+def normalize_latency_metrics(data: dict[str, Any], *, prefix: str = "") -> dict[str, Any]:
+    values = _fields(data, _COUNTS, _TIMINGS, prefix)
     if not values["samples"] or values["samples"] != values["measure_iterations"]:
-        raise InvalidMeasurement("benchmark samples must equal the positive measurement count")
+        raise InvalidMeasurement(f"{prefix}samples must equal the positive measurement count")
     if not values["p50_ms"] <= values["p90_ms"] <= values["p99_ms"]:
-        raise InvalidMeasurement("benchmark percentiles are not ordered")
-    if not values["mean_ms"] or not values["throughput_ops_s"]:
-        raise InvalidMeasurement("benchmark mean and throughput must be positive")
+        raise InvalidMeasurement(f"unordered percentiles: {prefix}p50_ms, {prefix}p90_ms, {prefix}p99_ms")
+    for key in ("mean_ms", "throughput_ops_s"):
+        if not values[key]:
+            raise InvalidMeasurement(f"{prefix}{key} must be positive")
     return values
+
+
+def _comparison_metrics(data: object, side: str) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise InvalidMeasurement(f"{side}.metrics must be an object")
+    values = normalize_latency_metrics(data, prefix=f"{side}.")
+    # A zero percentile can be reported at coarse clock resolutions but cannot
+    # serve as a positive baseline for a relative latency comparison.
+    if not values["p99_ms"]:
+        raise InvalidMeasurement(f"{side}.p99_ms must be positive for comparison")
+    return values
+
+
+def latency_ratios(nebula: object, reference: object) -> dict[str, float]:
+    left = _comparison_metrics(nebula, "nebula")
+    right = _comparison_metrics(reference, "reference")
+    ratios: dict[str, float] = {}
+    for key in ("mean_ms", "p99_ms", "throughput_ops_s"):
+        ratio = left[key] / right[key]
+        if not math.isfinite(ratio) or ratio <= 0:
+            raise InvalidMeasurement(f"non-finite or non-positive ratio: {key}")
+        ratios[f"nebula_to_reference_{key}"] = ratio
+    return ratios
 
 
 def normalize_memory_metrics(data: dict[str, Any]) -> dict[str, Any]:
@@ -111,6 +137,28 @@ def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
+def _finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise InvalidMeasurement("non-finite number in benchmark JSON")
+    return value
+
+
+def parse_benchmark_json(text: str) -> dict[str, Any]:
+    """Read one object without silently overwriting duplicate fields at any depth."""
+    try:
+        data = json.loads(
+            text, object_pairs_hook=_unique_fields, parse_constant=_finite_float, parse_float=_finite_float
+        )
+    except InvalidMeasurement:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise InvalidMeasurement(f"invalid benchmark JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise InvalidMeasurement("benchmark JSON must be an object")
+    return data
+
+
 def parse_bench_output(text: str) -> dict[str, Any]:
     result = None
     for raw in text.splitlines():
@@ -124,10 +172,7 @@ def parse_bench_output(text: str) -> dict[str, Any]:
                 pairs.append((key, value))
             data = _unique_fields(pairs)
         elif line.startswith("{") and any(f'"{key}"' in line for key in _COUNTS + _TIMINGS):
-            try:
-                data = json.loads(line, object_pairs_hook=_unique_fields)
-            except json.JSONDecodeError as exc:
-                raise InvalidMeasurement(f"invalid benchmark JSON: {exc}") from exc
+            data = parse_benchmark_json(line)
         else:
             continue
         if result is not None:
