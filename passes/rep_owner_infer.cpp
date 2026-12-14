@@ -4,7 +4,10 @@
 #include "passes/return_storage.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <span>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -61,7 +64,7 @@ enum class UnknownReturnPathSource : std::uint8_t {
   IndirectUnresolved = 2,
 };
 
-static std::uint8_t unknown_source_bit(UnknownReturnPathSource s) {
+static constexpr std::uint8_t unknown_source_bit(UnknownReturnPathSource s) {
   return static_cast<std::uint8_t>(1u << static_cast<std::uint8_t>(s));
 }
 
@@ -108,44 +111,48 @@ static const FuncEscapeSummary* lookup_summary_for_call(const FuncCtx& ctx, cons
   return nullptr;
 }
 
-static std::string unknown_owner_reason(const std::uint8_t mask) {
-  if ((mask & unknown_source_bit(UnknownReturnPathSource::IndirectUnresolved)) != 0) {
-    return "cross-function-return-path-unknown-indirect-unresolved";
+struct ReasonName {
+  std::uint32_t bits;
+  std::string_view name;
+};
+
+// Machine-readable diagnostics use a fixed priority order. A group of
+// related flags contributes its name once, even if several flags are set.
+static std::string describe_reasons(std::uint32_t mask, std::span<const ReasonName> ordered,
+                                    std::string_view if_empty) {
+  std::size_t size = 0;
+  for (const auto& [bits, name] : ordered) {
+    if (mask & bits) size += name.size() + (size != 0);
   }
-  if ((mask & unknown_source_bit(UnknownReturnPathSource::ExternalOpaque)) != 0) {
-    return "cross-function-return-path-unknown-external-opaque";
+  if (size == 0) return std::string(if_empty);
+  std::string detail;
+  detail.reserve(size);
+  for (const auto& [bits, name] : ordered) {
+    if (!(mask & bits)) continue;
+    if (!detail.empty()) detail.push_back('|');
+    detail.append(name);
   }
-  if ((mask & unknown_source_bit(UnknownReturnPathSource::MissingSummary)) != 0) {
-    return "cross-function-return-path-unknown-no-summary";
-  }
-  return "cross-function-return-path-unknown-no-summary";
+  return detail;
 }
 
-static std::string unknown_owner_reason_detail(const std::uint8_t mask) {
-  std::vector<std::string_view> reasons;
-  reasons.reserve(3);
-  if ((mask & unknown_source_bit(UnknownReturnPathSource::IndirectUnresolved)) != 0) {
-    reasons.push_back("cross-function-return-path-unknown-indirect-unresolved");
+static constexpr std::array unknown_reasons{
+    ReasonName{unknown_source_bit(UnknownReturnPathSource::IndirectUnresolved),
+               "cross-function-return-path-unknown-indirect-unresolved"},
+    ReasonName{unknown_source_bit(UnknownReturnPathSource::ExternalOpaque),
+               "cross-function-return-path-unknown-external-opaque"},
+    ReasonName{unknown_source_bit(UnknownReturnPathSource::MissingSummary),
+               "cross-function-return-path-unknown-no-summary"},
+};
+
+static std::string unknown_owner_reason(std::uint8_t mask) {
+  for (const auto& [bits, name] : unknown_reasons) {
+    if (mask & bits) return std::string(name);
   }
-  if ((mask & unknown_source_bit(UnknownReturnPathSource::ExternalOpaque)) != 0) {
-    reasons.push_back("cross-function-return-path-unknown-external-opaque");
-  }
-  if ((mask & unknown_source_bit(UnknownReturnPathSource::MissingSummary)) != 0) {
-    reasons.push_back("cross-function-return-path-unknown-no-summary");
-  }
-  if (reasons.empty()) {
-    reasons.push_back("cross-function-return-path-unknown-no-summary");
-  }
-  std::string out;
-  std::size_t cap = 0;
-  for (const auto reason : reasons) cap += reason.size();
-  if (reasons.size() > 1) cap += reasons.size() - 1;
-  out.reserve(cap);
-  for (std::size_t i = 0; i < reasons.size(); ++i) {
-    if (i != 0) out.push_back('|');
-    out.append(reasons[i]);
-  }
-  return out;
+  return std::string(unknown_reasons.back().name);
+}
+
+static std::string unknown_owner_reason_detail(std::uint8_t mask) {
+  return describe_reasons(mask, unknown_reasons, unknown_reasons.back().name);
 }
 
 static std::string region_escape_message(const bool strict,
@@ -229,8 +236,19 @@ struct EscapeSeedInfo {
   std::uint8_t unknown_source_mask = 0;
 };
 
-static std::uint32_t reason_bit(EscapeReason r) {
+static constexpr std::uint32_t reason_bit(EscapeReason r) {
   return 1u << static_cast<std::uint8_t>(r);
+}
+
+static std::string trigger_family_detail(std::uint32_t mask) {
+  static constexpr std::array families{
+      ReasonName{reason_bit(EscapeReason::Return) | reason_bit(EscapeReason::ReturnCallPath) |
+                     reason_bit(EscapeReason::ReturnCallPathUnknown),
+                 "return"},
+      ReasonName{reason_bit(EscapeReason::Call) | reason_bit(EscapeReason::CallUnknown), "call"},
+      ReasonName{reason_bit(EscapeReason::Field), "field"},
+  };
+  return describe_reasons(mask, families, "return");
 }
 
 static void mark_seed(std::unordered_map<VarId, EscapeSeedInfo>& seeds, VarId v,
@@ -836,35 +854,6 @@ RepOwnerResult run_rep_owner_infer(const nebula::nir::Program& p, const EscapeAn
       if (info.reason_mask & reason_bit(EscapeReason::Field)) return "field";
       return "return";
     };
-    auto root_trigger_family_detail = [](const RootEscapeInfo& info) -> std::string {
-      std::vector<std::string_view> families;
-      families.reserve(3);
-      if ((info.reason_mask &
-           (reason_bit(EscapeReason::Return) | reason_bit(EscapeReason::ReturnCallPath) |
-            reason_bit(EscapeReason::ReturnCallPathUnknown))) != 0) {
-        families.push_back("return");
-      }
-      if ((info.reason_mask &
-           (reason_bit(EscapeReason::Call) | reason_bit(EscapeReason::CallUnknown))) != 0) {
-        families.push_back("call");
-      }
-      if ((info.reason_mask & reason_bit(EscapeReason::Field)) != 0) {
-        families.push_back("field");
-      }
-      if (families.empty()) {
-        families.push_back("return");
-      }
-      std::string out;
-      std::size_t cap = 0;
-      for (const auto family : families) cap += family.size();
-      if (families.size() > 1) cap += families.size() - 1;
-      out.reserve(cap);
-      for (std::size_t i = 0; i < families.size(); ++i) {
-        if (i != 0) out.push_back('|');
-        out.append(families[i]);
-      }
-      return out;
-    };
     auto unknown_return_path_subreason = [](const RootEscapeInfo& info) -> std::string {
       return unknown_owner_reason(info.unknown_return_path_source_mask);
     };
@@ -973,7 +962,7 @@ RepOwnerResult run_rep_owner_infer(const nebula::nir::Program& p, const EscapeAn
         d.machine_subreason = root_reason_subreason(reason_info);
         d.machine_detail = make_reason_detail(d.machine_reason, root_reason_detail(reason_info));
         d.machine_trigger_family = d.machine_reason;
-        d.machine_trigger_family_detail = root_trigger_family_detail(reason_info);
+        d.machine_trigger_family_detail = trigger_family_detail(reason_info.reason_mask);
         d.machine_trigger_subreason = d.machine_subreason;
         d.machine_owner = (promoted_owner == OwnerKind::Shared) ? "heap-shared" : "heap-unique";
         d.machine_owner_reason = owner_reason;

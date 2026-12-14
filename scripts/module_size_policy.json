@@ -302,7 +302,7 @@
     },
     {
       "path": "passes/rep_owner_infer.cpp",
-      "maximum_logical_lines": 907
+      "maximum_logical_lines": 890
     },
     {
       "path": "runtime/nebula_runtime.hpp",
