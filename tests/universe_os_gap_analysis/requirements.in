@@ -1,3 +1,3 @@
 # Isolated, exact test dependencies for the gap-analysis package.
-hypothesis==6.173.2
+hypothesis==6.173.3
 jsonschema==4.26.0
