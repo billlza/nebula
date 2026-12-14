@@ -131,6 +131,99 @@ add_custom_target(consumer ALL COMMAND "${CMAKE_COMMAND}" -E echo "configured" V
         subprocess.run(["cmake", "--build", build], check=True, timeout=30)
         self.assertEqual(header.read_bytes(), staged.read_bytes())
 
+    def header_project(self) -> tuple[Path, Path]:
+        build = self.root / "existing build"
+        headers = self.root / "headers"
+        headers.mkdir()
+        (headers / "keep.hpp").write_bytes(b"retained\n")
+        (self.root / "CMakeLists.txt").write_text(
+            """cmake_minimum_required(VERSION 3.20)
+project(HeaderMembership NONE)
+include(cmake/StableBuildInput.cmake)
+set(NEBULA_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
+set(root "${CMAKE_CURRENT_SOURCE_DIR}/headers")
+file(GLOB_RECURSE sources CONFIGURE_DEPENDS RELATIVE "${root}" "${root}/*.hpp")
+foreach(header IN LISTS sources)
+  nebula_copy_build_input("${root}/${header}" "${NEBULA_GENERATED_INCLUDE_DIR}/${header}")
+endforeach()
+""",
+            encoding="utf-8",
+        )
+        return headers, build
+
+    def configure_headers(self, build: Path) -> None:
+        subprocess.run(
+            ["cmake", "-S", self.root, "-B", build], check=True, timeout=30
+        )
+
+    def test_moves_retire_only_previously_staged_headers(self) -> None:
+        headers, build = self.header_project()
+        include = build / "generated/include"
+        (headers / "codegen").mkdir(parents=True)
+        (headers / "nir").mkdir()
+        old = headers / "codegen/uses.hpp"
+        new = headers / "nir/uses.hpp"
+        old.write_bytes(b"original\n")
+        self.configure_headers(build)
+        keep = include / "keep.hpp"
+        staged = include / "codegen/uses.hpp"
+        self.assertEqual(staged.read_bytes(), b"original\n")
+        original = keep.stat()
+        other = include / "codegen/extra.hpp"
+        other.write_bytes(b"unmanaged header\n")
+        old.rename(new)
+        new.write_bytes(b"moved\n")
+        subprocess.run(
+            ["cmake", "--build", build, "--target", "nebula-sync-headers"],
+            check=True,
+            timeout=60,
+        )
+        self.assertFalse(staged.exists())
+        self.assertEqual(other.read_bytes(), b"unmanaged header\n")
+        self.assertEqual((include / "nir/uses.hpp").read_bytes(), b"moved\n")
+        self.assertEqual(keep.stat().st_ino, original.st_ino)
+        self.assertEqual(keep.stat().st_ctime_ns, original.st_ctime_ns)
+        new.unlink()
+        self.configure_headers(build)
+        self.assertFalse((include / "nir/uses.hpp").exists())
+        self.assertEqual(other.read_bytes(), b"unmanaged header\n")
+        self.assertEqual(keep.read_bytes(), b"retained\n")
+
+    def test_conflicting_retirement_keeps_previous_files_and_index(self) -> None:
+        headers, build = self.header_project()
+        include = build / "generated/include"
+        index = build / "CMakeFiles/nebula-headers.txt"
+        for name in ("first.hpp", "last.hpp"):
+            (headers / name).write_bytes(b"staged\n")
+        self.configure_headers(build)
+        previous = index.read_bytes()
+        for name in ("first.hpp", "last.hpp"):
+            (headers / name).unlink()
+        conflict = include / "last.hpp"
+        conflict.unlink()
+        conflict.mkdir()
+        sentinel = conflict / "data"
+        sentinel.write_bytes(b"preserve\n")
+
+        result = subprocess.run(
+            ["cmake", "-S", self.root, "-B", build],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Expected a file at retired build input", result.stderr)
+        self.assertEqual(sentinel.read_bytes(), b"preserve\n")
+        self.assertEqual((include / "first.hpp").read_bytes(), b"staged\n")
+        self.assertEqual(index.read_bytes(), previous)
+
+        sentinel.unlink()
+        conflict.rmdir()
+        self.configure_headers(build)
+        self.assertFalse((include / "first.hpp").exists())
+        self.assertEqual((include / "keep.hpp").read_bytes(), b"retained\n")
+
     def test_compiled_consumer_observes_equal_timestamp_edits(self) -> None:
         build = self.root / "consumer build"
         header = self.root / "answer.hpp"
@@ -145,6 +238,9 @@ add_custom_target(consumer ALL COMMAND "${CMAKE_COMMAND}" -E echo "configured" V
         (self.root / "CMakeLists.txt").write_text(
             """cmake_minimum_required(VERSION 3.20)
 project(StagedConsumer CXX)
+if(NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
 include(cmake/StableBuildInput.cmake)
 nebula_copy_build_input("${CMAKE_CURRENT_SOURCE_DIR}/answer.hpp" "${CMAKE_CURRENT_BINARY_DIR}/include/answer.hpp")
 add_executable(view main.cpp)
@@ -156,7 +252,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/executable-$<CONFIG>.txt" CONT
             encoding="utf-8",
         )
         subprocess.run(
-            ["cmake", "-S", self.root, "-B", build, "-DCMAKE_BUILD_TYPE=Release"],
+            ["cmake", "-S", self.root, "-B", build],
             check=True,
             timeout=60,
         )
