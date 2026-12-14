@@ -8,6 +8,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace {
 
@@ -59,6 +61,70 @@ void parser_contract() {
   const std::string with_nul("target: one\0two", 15U);
   const auto nul = nebula::cli::detail::parse_make_dependency_rule(with_nul, "target", 16U, 4096U);
   expect(!nul.ok(), "NUL-containing dependency rule was accepted");
+}
+
+void compiled_paths_contract() {
+  nebula::test::PrivateFixtureDirectory fixture("dependency-order");
+  const fs::path root = require_canonical(fixture.path());
+  const auto scratch = root / "scratch";
+  std::error_code error;
+  nebula::test::create_fixture_directories({scratch, root / "peer"}, error);
+  expect(!error, "could not create dependency ordering fixture");
+
+  const std::vector<fs::path> expected = {
+    root / "peer.h", root / "peer" / "leaf.h", root / "peer0.h"};
+  std::size_t encoded_bytes = 0U;
+  for (const auto &path : expected) {
+    write_file(path, path.filename().string());
+    encoded_bytes += path.generic_string().size();
+  }
+
+  const auto collect = [&](std::string_view names,
+                           const nebula::cli::HostedNativeDependencyLimits &limits) {
+    const auto first = scratch / "first.d";
+    const auto second = scratch / "second.d";
+    write_file(first, "first: " + std::string(names) + "\n");
+    write_file(second, "second: peer.h\n");
+    auto result = nebula::cli::collect_compiled_hosted_native_dependencies(
+      {{first, "first", std::nullopt}, {second, "second", std::nullopt}}, root, scratch, limits);
+    expect(fs::is_empty(scratch), "dependency collector left depfiles behind");
+    return result;
+  };
+
+  // A bytewise sort puts '.' before '/', even though the path component
+  // 'peer' is a prefix of 'peer.h'. The second rule repeats one dependency.
+  constexpr std::string_view rule = "peer0.h peer/leaf.h peer.h";
+  nebula::cli::HostedNativeDependencyLimits limits;
+  limits.max_dependencies = 4U;
+  limits.max_encoded_path_bytes = encoded_bytes + expected.front().generic_string().size();
+  const auto exact = collect(rule, limits);
+  expect(exact.ok(), "exact dependency limits failed: " + exact.detail);
+  expect(exact.snapshot->files.size() == expected.size(), "duplicate dependency was retained");
+  for (std::size_t i = 0; i < expected.size(); ++i)
+    expect(exact.snapshot->files[i].canonical_path == expected[i], "generic dependency order changed");
+
+  --limits.max_dependencies;
+  const auto too_many = collect(rule, limits);
+  expect(!too_many.ok() && too_many.exit_code == 125, "duplicate did not count toward path limit");
+  ++limits.max_dependencies;
+  --limits.max_encoded_path_bytes;
+  const auto too_long = collect(rule, limits);
+  expect(!too_long.ok() && too_long.exit_code == 125, "duplicate did not count toward byte limit");
+
+  const auto reordered = collect("peer/./leaf.h peer/../peer.h peer0.h", {});
+  expect(reordered.ok() && *reordered.snapshot == *exact.snapshot,
+         "equivalent paths changed the dependency snapshot: " + reordered.detail);
+
+#if !defined(_WIN32)
+  nebula::test::create_fixture_directories({root / "aliases", root / "peer" / "child"}, error);
+  expect(!error, "could not create dependency link fixture");
+  fs::create_directory_symlink("../peer/child", root / "aliases" / "relative");
+  fs::create_directory_symlink(root / "aliases", root / "absolute");
+  fs::create_symlink("peer0.h", root / "file-link");
+  const auto linked = collect("absolute/relative/../leaf.h file-link peer.h", {});
+  expect(linked.ok() && *linked.snapshot == *exact.snapshot,
+         "linked parent or unresolved suffix changed the dependency snapshot: " + linked.detail);
+#endif
 }
 
 void discovery_contract(const fs::path &self) {
@@ -205,6 +271,7 @@ void discovery_contract(const fs::path &self) {
 int main(int argc, char **argv) {
   try {
     parser_contract();
+    compiled_paths_contract();
     expect(argc > 0 && argv != nullptr && argv[0] != nullptr && argv[0][0] != '\0',
            "test executable path is unavailable");
     discovery_contract(require_canonical(argv[0]));

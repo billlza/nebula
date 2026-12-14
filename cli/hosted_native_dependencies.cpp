@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <deque>
 #include <fstream>
 #include <limits>
 #include <span>
@@ -48,13 +47,43 @@ void update_text(Sha256Digest &digest, std::string_view text) {
   digest.update(std::span<const std::uint8_t>(bytes, text.size()));
 }
 
+// Preserve the generic byte order used by the snapshot digest. POSIX paths
+// have already been normalized. Windows still requires separator conversion.
+decltype(auto) canonical_path_bytes(const fs::path &path) {
+  if constexpr (fs::path::preferred_separator == '/')
+    return path.native();
+  else
+    return path.generic_string();
+}
+
+struct DependencyPaths {
+  std::vector<fs::path> paths;
+  std::size_t encoded_bytes = 0U;
+
+  // Charge every occurrence before sorting and deduplication.
+  [[nodiscard]] bool add(fs::path path, const HostedNativeDependencyLimits &limits) {
+    const std::size_t size = canonical_path_bytes(path).size();
+    if (paths.size() >= limits.max_dependencies || encoded_bytes > limits.max_encoded_path_bytes ||
+        size > limits.max_encoded_path_bytes - encoded_bytes)
+      return false;
+    encoded_bytes += size;
+    paths.push_back(std::move(path));
+    return true;
+  }
+
+  void order() {
+    std::ranges::sort(paths, {}, canonical_path_bytes);
+    paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+  }
+};
+
 std::string snapshot_identity(const std::vector<HostedNativeDependencyFile> &files) {
   Sha256Digest digest;
   constexpr std::string_view domain = "nebula-hosted-native-dependencies-v1";
   update_text(digest, domain);
   update_u64_be(digest, static_cast<std::uint64_t>(files.size()));
   for (const HostedNativeDependencyFile &file : files) {
-    update_text(digest, file.canonical_path.generic_string());
+    update_text(digest, canonical_path_bytes(file.canonical_path));
     update_u64_be(digest, static_cast<std::uint64_t>(file.content.size));
     update_text(digest, file.content.sha256);
   }
@@ -215,13 +244,12 @@ std::optional<fs::path> canonical_regular_dependency(const fs::path &spelling,
   if (!validate_directory(resolved, root_state))
     return std::nullopt;
 
-  std::deque<fs::path> pending;
-  for (const fs::path &component : candidate.relative_path())
-    pending.push_back(component);
+  fs::path pending = candidate.relative_path();
+  auto current = pending.begin();
   std::size_t followed_links = 0U;
-  while (!pending.empty()) {
-    const fs::path component = std::move(pending.front());
-    pending.pop_front();
+  while (current != pending.end()) {
+    const fs::path component = *current;
+    ++current;
     if (component.empty() || component == ".")
       continue;
     if (component == "..") {
@@ -231,9 +259,9 @@ std::optional<fs::path> canonical_regular_dependency(const fs::path &spelling,
       continue;
     }
 
-    const fs::path next = resolved / component;
+    resolved /= component;
     struct stat state{};
-    if (::lstat(next.c_str(), &state) != 0) {
+    if (::lstat(resolved.c_str(), &state) != 0) {
       detail = "could not inspect compiler-discovered dependency " + spelling.string() + ": " +
                std::string(std::strerror(errno));
       return std::nullopt;
@@ -241,7 +269,7 @@ std::optional<fs::path> canonical_regular_dependency(const fs::path &spelling,
     if (S_ISLNK(state.st_mode)) {
       if (!trusted_owner(state)) {
         detail = "compiler dependency path contains a symbolic link owned by another user: " +
-                 next.string();
+                 resolved.string();
         return std::nullopt;
       }
       if (++followed_links > 64U) {
@@ -249,18 +277,20 @@ std::optional<fs::path> canonical_regular_dependency(const fs::path &spelling,
         return std::nullopt;
       }
       std::error_code link_error;
-      const fs::path target = fs::read_symlink(next, link_error);
+      const fs::path target = fs::read_symlink(resolved, link_error);
       if (link_error || target.empty()) {
         detail = link_error
                    ? "could not read compiler dependency symbolic link: " + link_error.message()
                    : "compiler dependency symbolic link has an empty target";
         return std::nullopt;
       }
-      std::deque<fs::path> expanded;
-      for (const fs::path &target_component : target.relative_path())
-        expanded.push_back(target_component);
-      expanded.insert(expanded.end(), pending.begin(), pending.end());
+      // Rebuild only the unvisited suffix. Keep dot and parent components
+      // until their turn so links are traversed in filesystem order.
+      fs::path expanded = target.relative_path();
+      for (; current != pending.end(); ++current)
+        expanded /= *current;
       pending = std::move(expanded);
+      current = pending.begin();
       if (target.is_absolute()) {
         resolved = target.root_path();
         struct stat target_root_state{};
@@ -271,30 +301,32 @@ std::optional<fs::path> canonical_regular_dependency(const fs::path &spelling,
         }
         if (!validate_directory(resolved, target_root_state))
           return std::nullopt;
+      } else {
+        // A relative target starts at the link's containing directory.
+        resolved = resolved.parent_path();
       }
       continue;
     }
 
-    if (!pending.empty()) {
-      if (!validate_directory(next, state))
+    if (current != pending.end()) {
+      if (!validate_directory(resolved, state))
         return std::nullopt;
-      resolved = next;
       continue;
     }
     if (!S_ISREG(state.st_mode)) {
-      detail = "compiler-discovered dependency is not a regular file: " + next.string();
+      detail = "compiler-discovered dependency is not a regular file: " + resolved.string();
       return std::nullopt;
     }
     if (!trusted_owner(state)) {
-      detail = "compiler-discovered dependency is owned by another user: " + next.string();
+      detail = "compiler-discovered dependency is owned by another user: " + resolved.string();
       return std::nullopt;
     }
     if ((state.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
       detail =
-        "compiler-discovered dependency is writable by another trust domain: " + next.string();
+        "compiler-discovered dependency is writable by another trust domain: " + resolved.string();
       return std::nullopt;
     }
-    return next.lexically_normal();
+    return resolved.lexically_normal();
   }
   detail = "compiler-discovered dependency resolves to a directory instead of a regular file";
   return std::nullopt;
@@ -319,7 +351,7 @@ std::optional<fs::path> canonical_regular_dependency(const fs::path &spelling,
 }
 
 struct DependencyPathPass {
-  std::vector<fs::path> paths;
+  DependencyPaths dependencies;
   std::uintmax_t depfile_bytes = 0U;
   int exit_code = 0;
   std::string detail;
@@ -333,7 +365,6 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
                                              const HostedNativeDependencyLimits &limits,
                                              HostedToolBatchDeadline &deadline) {
   DependencyPathPass result;
-  std::size_t encoded_path_bytes = 0U;
   std::string toolchain_detail;
   if (!toolchain.revalidate(toolchain_detail)) {
     result.exit_code = 125;
@@ -473,7 +504,7 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
     }
     for (const std::string &dependency : parsed.dependencies) {
       std::string canonical_detail;
-      const std::optional<fs::path> canonical = canonical_regular_dependency(
+      std::optional<fs::path> canonical = canonical_regular_dependency(
         fs::path(dependency), toolchain.working_directory(), canonical_detail);
       if (!canonical.has_value()) {
         result.exit_code = 125;
@@ -482,37 +513,28 @@ DependencyPathPass discover_dependency_paths(const ResolvedHostedToolchain &tool
       }
       if (excluded_source.has_value() && *canonical == *excluded_source)
         continue;
-      const std::string encoded = canonical->generic_string();
-      if (result.paths.size() >= limits.max_dependencies ||
-          encoded_path_bytes > limits.max_encoded_path_bytes ||
-          encoded.size() > limits.max_encoded_path_bytes - encoded_path_bytes) {
+      if (!result.dependencies.add(std::move(*canonical), limits)) {
         result.exit_code = 125;
         result.detail = "compiler dependency closure exceeds the bounded path count or size";
         return finish(std::move(result));
       }
-      encoded_path_bytes += encoded.size();
-      result.paths.push_back(*canonical);
     }
   }
 
-  std::sort(result.paths.begin(), result.paths.end(),
-            [](const fs::path &left, const fs::path &right) {
-              return left.generic_string() < right.generic_string();
-            });
-  result.paths.erase(std::unique(result.paths.begin(), result.paths.end()), result.paths.end());
+  result.dependencies.order();
   return finish(std::move(result));
 }
 
-HostedNativeDependencyDiscoveryResult snapshot_paths(const std::vector<fs::path> &paths,
+HostedNativeDependencyDiscoveryResult snapshot_paths(std::vector<fs::path> paths,
                                                      const HostedNativeDependencyLimits &limits) {
   std::vector<HostedNativeDependencyFile> files;
   files.reserve(paths.size());
   std::uintmax_t total_file_bytes = 0U;
-  for (const fs::path &path : paths) {
+  for (fs::path &path : paths) {
     const std::uintmax_t remaining = total_file_bytes <= limits.max_total_file_bytes
                                        ? limits.max_total_file_bytes - total_file_bytes
                                        : 0U;
-    const FileDigestResult digest = sha256_file(path, std::min(limits.max_file_bytes, remaining));
+    FileDigestResult digest = sha256_file(path, std::min(limits.max_file_bytes, remaining));
     if (!digest.ok()) {
       return failure(125, "could not hash compiler-discovered dependency " + path.string() + ": " +
                             digest.detail);
@@ -521,15 +543,12 @@ HostedNativeDependencyDiscoveryResult snapshot_paths(const std::vector<fs::path>
       return failure(125, "compiler dependency closure exceeds the bounded total content size");
     }
     total_file_bytes += digest.value->size;
-    files.push_back(HostedNativeDependencyFile{path, *digest.value});
+    files.push_back(HostedNativeDependencyFile{std::move(path), std::move(*digest.value)});
   }
   HostedNativeDependencySnapshot snapshot;
   snapshot.identity_sha256 = snapshot_identity(files);
   snapshot.files = std::move(files);
-  HostedNativeDependencyDiscoveryResult result;
-  result.snapshot = std::move(snapshot);
-  result.exit_code = 0;
-  return result;
+  return {.snapshot = std::move(snapshot), .exit_code = 0, .detail = {}};
 }
 
 HostedNativeDependencyDiscoveryResult discover_dependency_snapshot_pass(
@@ -557,11 +576,11 @@ HostedNativeDependencyDiscoveryResult discover_dependency_snapshot_pass(
     }
   }
 
-  const DependencyPathPass paths = discover_dependency_paths(toolchain, units, *canonical_scratch,
-                                                             pass, limits, deadline);
-  if (!paths.ok())
-    return failure(paths.exit_code, paths.detail);
-  HostedNativeDependencyDiscoveryResult snapshot = snapshot_paths(paths.paths, limits);
+  DependencyPathPass result =
+    discover_dependency_paths(toolchain, units, *canonical_scratch, pass, limits, deadline);
+  if (!result.ok())
+    return failure(result.exit_code, std::move(result.detail));
+  auto snapshot = snapshot_paths(std::move(result.dependencies.paths), limits);
   if (snapshot.ok() && !deadline.remaining_milliseconds().has_value()) {
     return failure(124, "host compiler dependency hashing exhausted its aggregate budget");
   }
@@ -802,7 +821,7 @@ HostedNativeDependencyDiscoveryResult collect_compiled_hosted_native_dependencie
                           (cleanup_detail.empty() ? std::string{} : "; " + cleanup_detail));
   }
 
-  std::vector<fs::path> dependency_paths;
+  DependencyPaths dependencies;
   std::vector<std::optional<fs::path>> excluded_dependencies;
   excluded_dependencies.reserve(validated_depfiles.size());
   for (const HostedNativeDependencyDepfile &depfile : validated_depfiles) {
@@ -821,7 +840,6 @@ HostedNativeDependencyDiscoveryResult collect_compiled_hosted_native_dependencie
     }
     excluded_dependencies.push_back(std::move(excluded));
   }
-  std::size_t encoded_path_bytes = 0U;
   std::uintmax_t total_depfile_bytes = 0U;
   for (std::size_t index = 0U; index < validated_depfiles.size(); ++index) {
     const DepfileReadResult read =
@@ -848,7 +866,7 @@ HostedNativeDependencyDiscoveryResult collect_compiled_hosted_native_dependencie
     }
     for (const std::string &dependency : parsed.dependencies) {
       std::string canonical_detail;
-      const std::optional<fs::path> canonical = canonical_regular_dependency(
+      std::optional<fs::path> canonical = canonical_regular_dependency(
         fs::path(dependency), canonical_working_directory, canonical_detail);
       if (!canonical.has_value()) {
         const std::string cleanup_detail = cleanup_depfiles(validated_depfiles);
@@ -858,29 +876,19 @@ HostedNativeDependencyDiscoveryResult collect_compiled_hosted_native_dependencie
       }
       if (excluded_dependencies[index].has_value() && *canonical == *excluded_dependencies[index])
         continue;
-      const std::string encoded = canonical->generic_string();
-      if (dependency_paths.size() >= limits.max_dependencies ||
-          encoded_path_bytes > limits.max_encoded_path_bytes ||
-          encoded.size() > limits.max_encoded_path_bytes - encoded_path_bytes) {
+      if (!dependencies.add(std::move(*canonical), limits)) {
         const std::string cleanup_detail = cleanup_depfiles(validated_depfiles);
         return failure(125, "compiled dependency closure exceeds the bounded path count or size" +
                               (cleanup_detail.empty() ? std::string{} : "; " + cleanup_detail));
       }
-      encoded_path_bytes += encoded.size();
-      dependency_paths.push_back(*canonical);
     }
   }
 
   const std::string cleanup_detail = cleanup_depfiles(validated_depfiles);
   if (!cleanup_detail.empty())
     return failure(125, cleanup_detail);
-  std::sort(dependency_paths.begin(), dependency_paths.end(),
-            [](const fs::path &left, const fs::path &right) {
-              return left.generic_string() < right.generic_string();
-            });
-  dependency_paths.erase(std::unique(dependency_paths.begin(), dependency_paths.end()),
-                         dependency_paths.end());
-  return snapshot_paths(dependency_paths, limits);
+  dependencies.order();
+  return snapshot_paths(std::move(dependencies.paths), limits);
 }
 
 } // namespace nebula::cli

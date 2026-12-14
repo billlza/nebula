@@ -82,7 +82,7 @@
     },
     {
       "path": "cli/hosted_native_dependencies.cpp",
-      "maximum_logical_lines": 827
+      "maximum_logical_lines": 825
     },
     {
       "path": "cli/hosted_object_workspace.cpp",
