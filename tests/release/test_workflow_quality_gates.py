@@ -51,6 +51,32 @@ class WorkflowQualityGateTests(unittest.TestCase):
         self.assertIn("needs: [meta, universe-os-gap-analysis]", job_body(self.release, "build-assets"))
         self.assertIn("needs: universe-os-gap-analysis", job_body(self.contract, "contract-tests"))
 
+    def test_gap_dependencies_are_hash_checked_for_both_python_ranges(self) -> None:
+        locked = (
+            "pip install --require-hashes -r "
+            "tests/universe_os_gap_analysis/requirements.txt"
+        )
+        for workflow in (self.release, self.contract):
+            body = job_body(workflow, "universe-os-gap-analysis")
+            self.assertIn(f"python3 -m {locked}", body)
+
+        backend = job_body(self.contract, "linux-backend-ga-hardening")
+        minimum = backend.index('python-version: "3.11"')
+        verify = backend.index("bash scripts/test_minimum_python.sh")
+        self.assertLess(minimum, verify)
+        self.assertLess(verify, backend.index("with: *ci-python"))
+
+        script = (REPO_ROOT / "scripts" / "test_minimum_python.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("set -euo pipefail", script)
+        registry = script.index("python3 -W error -m unittest discover -s tests/registry")
+        self.assertLess(registry, script.index('python3 -m venv "$venv"'))
+        self.assertIn(f'"$venv/bin/python" -m {locked}', script)
+        self.assertIn('"$venv/bin/python" -m pip check', script)
+        self.assertIn('"$venv/bin/python" -W error -m unittest', script)
+        self.assertIn("test_final_validation.CommittedArtifactSetTests", script)
+
     def test_module_size_policy_is_a_hard_dependency_of_contract_and_release_jobs(self) -> None:
         for workflow in (self.release, self.contract):
             body = job_body(workflow, "universe-os-gap-analysis")
