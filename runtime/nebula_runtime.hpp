@@ -2437,25 +2437,24 @@ inline bool parse_json_hex_quad(JsonCursor& cursor, std::uint16_t& value) {
   return true;
 }
 
-inline bool decode_json_string_content(std::string_view encoded, std::string& out) {
-  auto hex_digit = [](char ch) -> int {
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return 10 + ch - 'a';
-    if (ch >= 'A' && ch <= 'F') return 10 + ch - 'A';
-    return -1;
-  };
-  auto parse_code_unit = [&](std::size_t& index, std::uint16_t& value) -> bool {
-    if (index + 4 > encoded.size()) return false;
-    value = 0;
-    for (int i = 0; i < 4; ++i) {
-      const int digit = hex_digit(encoded[index + static_cast<std::size_t>(i)]);
-      if (digit < 0) return false;
-      value = static_cast<std::uint16_t>((value << 4) | static_cast<std::uint16_t>(digit));
-    }
-    index += 4;
+// Start after the Unicode escape prefix. The scanner and the decoder must
+// consume the same code units, including both halves of a surrogate pair.
+inline bool parse_json_unicode_escape(JsonCursor& cursor, std::uint32_t& code_point) {
+  std::uint16_t first = 0;
+  if (!parse_json_hex_quad(cursor, first)) return false;
+  if (first < 0xD800 || first > 0xDFFF) {
+    code_point = first;
     return true;
-  };
+  }
+  if (first > 0xDBFF || !cursor.remaining().starts_with("\\u")) return false;
+  cursor.set_pos(cursor.pos() + 2);
+  std::uint16_t second = 0;
+  if (!parse_json_hex_quad(cursor, second) || second < 0xDC00 || second > 0xDFFF) return false;
+  code_point = 0x10000u + ((first - 0xD800u) << 10u) + (second - 0xDC00u);
+  return true;
+}
 
+inline bool decode_json_string_content(std::string_view encoded, std::string& out) {
   out.clear();
   out.reserve(encoded.size());
   for (std::size_t index = 0; index < encoded.size(); ++index) {
@@ -2478,27 +2477,11 @@ inline bool decode_json_string_content(std::string_view encoded, std::string& ou
     case 'r': out.push_back('\r'); break;
     case 't': out.push_back('\t'); break;
     case 'u': {
-      std::size_t hex_index = index + 1;
-      std::uint16_t code_unit = 0;
-      if (!parse_code_unit(hex_index, code_unit)) return false;
-      index = hex_index - 1;
-      if (code_unit >= 0xD800 && code_unit <= 0xDBFF) {
-        if (index + 2 >= encoded.size() || encoded[index + 1] != '\\' || encoded[index + 2] != 'u') {
-          return false;
-        }
-        std::size_t low_index = index + 3;
-        std::uint16_t low_surrogate = 0;
-        if (!parse_code_unit(low_index, low_surrogate)) return false;
-        if (low_surrogate < 0xDC00 || low_surrogate > 0xDFFF) return false;
-        index = low_index - 1;
-        const std::uint32_t code_point =
-            0x10000u +
-            ((static_cast<std::uint32_t>(code_unit - 0xD800u) << 10u) |
-             static_cast<std::uint32_t>(low_surrogate - 0xDC00u));
-        if (!append_utf8(out, code_point)) return false;
-      } else {
-        if (!append_utf8(out, code_unit)) return false;
-      }
+      JsonCursor cursor(encoded);
+      cursor.set_pos(index + 1);
+      std::uint32_t code_point = 0;
+      if (!parse_json_unicode_escape(cursor, code_point) || !append_utf8(out, code_point)) return false;
+      index = cursor.pos() - 1;
       break;
     }
     default: return false;
@@ -2538,19 +2521,8 @@ inline bool scan_json_string_literal(JsonCursor& cursor,
       case 'r':
       case 't': break;
       case 'u': {
-        std::uint16_t code_unit = 0;
-        if (!parse_json_hex_quad(cursor, code_unit)) return false;
-        if (code_unit >= 0xD800 && code_unit <= 0xDBFF) {
-          if (cursor.eof() || cursor.peek() != '\\') return false;
-          cursor.set_pos(cursor.pos() + 1);
-          if (cursor.eof() || cursor.peek() != 'u') return false;
-          cursor.set_pos(cursor.pos() + 1);
-          std::uint16_t low_surrogate = 0;
-          if (!parse_json_hex_quad(cursor, low_surrogate)) return false;
-          if (low_surrogate < 0xDC00 || low_surrogate > 0xDFFF) return false;
-        } else if (code_unit >= 0xDC00 && code_unit <= 0xDFFF) {
-          return false;
-        }
+        std::uint32_t code_point = 0;
+        if (!parse_json_unicode_escape(cursor, code_point)) return false;
         break;
       }
       default: return false;
@@ -2793,13 +2765,18 @@ inline bool parse_json_document(std::string_view text,
   return cursor.eof();
 }
 
+inline bool json_decoded_key_equals(std::string_view escaped, std::string_view key) {
+  std::string decoded;
+  return decode_json_string_content(escaped, decoded) && decoded == key;
+}
+
 inline bool json_object_field_key_equals(std::string_view text,
                                          const JsonObjectField& field,
                                          std::string_view key) {
-  const auto raw_key = text.substr(field.key_start, field.key_end - field.key_start);
-  if (!field.key_needs_decode) return raw_key == key;
-  std::string decoded_key;
-  return decode_json_string_content(raw_key, decoded_key) && decoded_key == key;
+  const auto size = field.key_end - field.key_start;
+  if (field.key_needs_decode) [[unlikely]]
+    return json_decoded_key_equals(text.substr(field.key_start, size), key);
+  return size == key.size() && text.substr(field.key_start, size) == key;
 }
 
 inline std::optional<JsonValueView> json_scan_field_tail(std::string_view text,

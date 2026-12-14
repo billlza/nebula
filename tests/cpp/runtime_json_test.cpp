@@ -172,6 +172,30 @@ bool check_invalid_construction() {
   }
 }
 
+bool check_unicode_escapes() {
+  const std::string expected = std::string("A\0", 2) + "é界🪐";
+  constexpr std::string_view escaped = R"(\u0041\u0000\u00e9\u754C\uD83E\uDe90)";
+  std::string decoded;
+  if (!decode_json_string_content(escaped, decoded) || decoded != expected) return false;
+  const auto doc = json_parse(
+      R"({"\u0041\u0000\u00e9\u754C\uD83E\uDe90":"\ud83e\ude90","x":1})");
+  if (!doc.ok) return false;
+  const auto& object = std::get<0>(doc.data).value;
+  if (!equals(json_get_string(object, expected), std::string("🪐")) ||
+      !equals(json_get_int(object, "x"), std::int64_t{1}) ||
+      json_get_string(object, "A").ok) return false;
+
+  for (const std::string_view invalid : {
+           R"(\u)", R"(\u123)", R"(\u12g0)", R"(\udc00)", R"(\udfff)",
+           R"(\ud800)", R"(\udbff\u0000)", R"(\udbff\uD800)", R"(\ud800\n)",
+           R"(\uD800 \uDC00)", R"(\uD800\u00)", R"(\uD800\uDEAg)"}) {
+    if (decode_json_string_content(invalid, decoded)) return false;
+    const auto quoted = "\"" + std::string(invalid) + "\"";
+    if (json_parse(quoted).ok || json_parse("{" + quoted + ":0}").ok) return false;
+  }
+  return true;
+}
+
 bool check_embedded_object_index() {
   constexpr std::string_view envelope =
       R"({"payload":{"\u0061":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":[1,2],)"
@@ -281,6 +305,10 @@ int main() {
       std::cerr << "JSON field index mismatch at object width " << width << '\n';
       return 1;
     }
+  }
+  if (!check_unicode_escapes()) {
+    std::cerr << "JSON Unicode escapes differ between field names, values and direct decoding\n";
+    return 1;
   }
   if (!check_embedded_object_index()) {
     std::cerr << "JSON lookup lost an embedded field or crossed the object boundary\n";

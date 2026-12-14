@@ -57,6 +57,8 @@ fn print_wire_samples() -> Void {
   print(encode_event_payload_text_unchecked_with_context(kind, raw, true, correlation, revision))
   print(encode_snapshot_text_with_revision(kind, payload, revision))
   print(encode_snapshot_payload_text_unchecked_with_revision(kind, raw, revision))
+  print(encode_snapshot_text_with_revision(kind, payload, -revision - 1))
+  print(encode_snapshot_text_with_revision(kind, payload, 0))
 }
 
 fn run_smoke() -> Result<Bool, String> {
@@ -175,6 +177,8 @@ expected = [
     event + ' [1, 2] ,"terminal":true' + meta + "}",
     snapshot + payload + f',"state_revision":{revision}}}',
     snapshot + f' [1, 2] ,"state_revision":{revision}}}',
+    snapshot + payload + f',"state_revision":{-(2**63)}}}',
+    snapshot + payload + ',"state_revision":0}',
 ]
 if run.stdout.splitlines() != expected + ["thin-host-bridge-payload-fast-path-ok"]:
     raise SystemExit(f"unexpected thin-host wire output: {run.stdout!r}")
