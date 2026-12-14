@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import unittest
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    bundle_from_records as _bundle,
+)
 from tools.universe_os_gap_analysis import (
     CLM_UNRECORDED_ASSUMPTION_CODE,
     AssumptionCategory,
-    AssumptionKind,
     TrustAssumptionAuditError,
     TrustAssumptionAuditor,
     audit_trust_assumptions,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -53,14 +54,6 @@ def _record(
         trust_assumptions=trust_assumptions,
         verification_state=VerificationState.NOT_RUN,
     )
-
-
-def _bundle(records: list[EvidenceRecord]) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] += (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
 
 
 class ExclusionDetectionTests(unittest.TestCase):

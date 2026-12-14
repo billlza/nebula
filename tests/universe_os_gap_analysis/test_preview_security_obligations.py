@@ -18,6 +18,10 @@ from __future__ import annotations
 
 import unittest
 
+from tests.universe_os_gap_analysis.evidence_fixtures import EMPTY_SCOPE
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    make_evidence_bundle as _bundle,
+)
 from tools.universe_os_gap_analysis.evaluators.application_ecosystem_release import (
     evaluate_application_ecosystem_release,
 )
@@ -28,7 +32,6 @@ from tools.universe_os_gap_analysis.evaluators.preview_security_obligations impo
     SubjectKind,
     evaluate_preview_security_obligations,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -67,7 +70,7 @@ def _record(
     origin: RevisionOrigin = RevisionOrigin.COMMITTED_REVISION,
     source_path: str = "docs/official_package_tiering.md",
     limitations: tuple[str, ...] = (),
-    scope: EvidenceScope = EvidenceScope(),
+    scope: EvidenceScope = EMPTY_SCOPE,
     verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
@@ -86,14 +89,6 @@ def _record(
         trust_assumptions=(),
         verification_state=verification_state,
     )
-
-
-def _bundle(*records: EvidenceRecord) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] = by_claim_key[record.claim_key] + (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
 
 
 # A bundle with no preview security evidence: security-sensitive subjects exist

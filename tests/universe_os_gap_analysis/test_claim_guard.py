@@ -4,17 +4,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    bundle_from_records as _bundle,
+)
 from tests.universe_os_gap_analysis.test_adapters import _write_adapter_fixture
 from tests.universe_os_gap_analysis.test_inventory import _revision
 from tools.universe_os_gap_analysis import (
-    ClaimGuard,
-    ClaimTense,
     EXTERNAL_HOST_COMPILER_NOTE,
-    GuardedEvidence,
     MANDATORY_NON_CLAIM_TOPICS,
     PREREQUISITE_GATE_SCOPE_STATEMENT,
     PRIMITIVE_OBJECT_SCOPE_NOTE,
     PRIMITIVE_OBJECT_WORDING,
+    ClaimGuard,
+    ClaimTense,
+    GuardedEvidence,
     adapt_repository_evidence,
     collect_evidence,
     guard_evidence,
@@ -23,7 +26,6 @@ from tools.universe_os_gap_analysis.claim_guard import (
     PRIMITIVE_OBJECT_FORBIDDEN_TERMS,
     GuardedClaim,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.inventory import discover_source_inventory
 from tools.universe_os_gap_analysis.models import (
@@ -77,14 +79,6 @@ def _record(
         trust_assumptions=(),
         verification_state=verification_state,
     )
-
-
-def _bundle(records: list[EvidenceRecord]) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] += (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
 
 
 class PresentTenseGatingTests(unittest.TestCase):

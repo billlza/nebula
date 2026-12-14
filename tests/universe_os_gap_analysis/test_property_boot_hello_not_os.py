@@ -26,8 +26,12 @@ The test is deliberately non-tautological in two ways:
 
 from __future__ import annotations
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    bundle_from_records as _bundle,
+)
 from tools.universe_os_gap_analysis.evaluators.application_ecosystem_release import (
     evaluate_application_ecosystem_release,
 )
@@ -38,7 +42,6 @@ from tools.universe_os_gap_analysis.evaluators.kernel_hardware_driver import (
 from tools.universe_os_gap_analysis.evaluators.userspace_services_shell import (
     evaluate_userspace_services_shell,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -128,14 +131,6 @@ def _record(draw: st.DrawFn) -> EvidenceRecord:
         trust_assumptions=(),
         verification_state=verification,
     )
-
-
-def _bundle(records: list[EvidenceRecord]) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] += (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
 
 
 def _qemu_serial_hello_record() -> EvidenceRecord:

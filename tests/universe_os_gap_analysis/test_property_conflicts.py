@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    bundle_from_records as _bundle,
+)
 from tools.universe_os_gap_analysis.evidence import (
-    EvidenceBundle,
     detect_evidence_conflicts,
 )
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
@@ -73,14 +76,6 @@ def _record(*, claim_key: str, status: EvidenceStatus, index: int) -> EvidenceRe
         trust_assumptions=(),
         verification_state=VerificationState.NOT_RUN,
     )
-
-
-def _bundle(records: list[EvidenceRecord]) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] += (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
 
 
 @st.composite

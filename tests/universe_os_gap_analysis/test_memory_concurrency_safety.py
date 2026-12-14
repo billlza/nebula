@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import unittest
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    make_evidence_bundle as _bundle,
+)
 from tools.universe_os_gap_analysis.claim_guard import guard_evidence
 from tools.universe_os_gap_analysis.evaluators.memory_concurrency_safety import (
     MEMORY_SAFETY_CHECKLIST,
@@ -17,7 +20,6 @@ from tools.universe_os_gap_analysis.evaluators.memory_concurrency_safety import 
     SafetyModelStrength,
     evaluate_memory_concurrency_safety,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -78,14 +80,6 @@ def _record(
         trust_assumptions=trust_assumptions,
         verification_state=verification_state,
     )
-
-
-def _bundle(*records: EvidenceRecord) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] = by_claim_key[record.claim_key] + (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
 
 
 class SafetyModelClassificationTests(unittest.TestCase):

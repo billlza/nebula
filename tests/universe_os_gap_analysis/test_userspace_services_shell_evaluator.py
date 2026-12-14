@@ -11,6 +11,24 @@ from __future__ import annotations
 
 import unittest
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    make_evidence_bundle as _bundle,
+)
+from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
+    DISTRIBUTION_CAPABILITY_ID as _DIST,
+)
+from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
+    FILESYSTEM_CAPABILITY_ID as _FS,
+)
+from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
+    ISOLATION_CAPABILITY_ID as _ISOLATION,
+)
+from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
+    SERVICE_MANAGER_CAPABILITY_ID as _SVC,
+)
+from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
+    make_evidence_record as _record,
+)
 from tools.universe_os_gap_analysis.evaluators.userspace_services_shell import (
     USERSPACE_CHECKLIST,
     ProcessBoundaryStrength,
@@ -27,14 +45,6 @@ from tools.universe_os_gap_analysis.models import (
     Ownership,
     RevisionOrigin,
     TargetLevel,
-)
-from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
-    DISTRIBUTION_CAPABILITY_ID as _DIST,
-    FILESYSTEM_CAPABILITY_ID as _FS,
-    ISOLATION_CAPABILITY_ID as _ISOLATION,
-    SERVICE_MANAGER_CAPABILITY_ID as _SVC,
-    make_evidence_bundle as _bundle,
-    make_evidence_record as _record,
 )
 
 
@@ -221,7 +231,7 @@ class GateIndependenceTests(unittest.TestCase):
         )
         result = evaluate_userspace_services_shell(bundle)
         ids = result.gate_ids()
-        self.assertEqual(len(set(str(v) for v in ids.values())), 4)
+        self.assertEqual(len({str(v) for v in ids.values()}), 4)
         # Each domain references exactly its own gate group's gate.
         for draft in result.domain_drafts:
             expected = reference(gate_id(draft.gate_group))

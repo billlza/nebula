@@ -19,14 +19,18 @@ the set of well-formed Ecosystem_Gaps that were emitted.
 
 from __future__ import annotations
 
-from hypothesis import assume, given, settings, strategies as st
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
 
+from tests.universe_os_gap_analysis.evidence_fixtures import EMPTY_SCOPE
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    bundle_from_records as _bundle,
+)
 from tools.universe_os_gap_analysis.evaluators.preview_security_obligations import (
     OBLIGATION_SPECS,
     SecurityObligation,
     evaluate_preview_security_obligations,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -107,7 +111,7 @@ def _record(
     evidence_kind: EvidenceKind = EvidenceKind.SOURCE,
     origin: RevisionOrigin = RevisionOrigin.COMMITTED_REVISION,
     source_path: str = "docs/official_package_tiering.md",
-    scope: EvidenceScope = EvidenceScope(),
+    scope: EvidenceScope = EMPTY_SCOPE,
     verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
@@ -128,13 +132,6 @@ def _record(
         trust_assumptions=(),
         verification_state=verification_state,
     )
-
-
-def _bundle(records: tuple[EvidenceRecord, ...]) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key[record.claim_key] = by_claim_key.get(record.claim_key, ()) + (record,)
-    return EvidenceBundle(records=records, by_claim_key=by_claim_key)
 
 
 def _assert_partition_and_gaps(result) -> None:

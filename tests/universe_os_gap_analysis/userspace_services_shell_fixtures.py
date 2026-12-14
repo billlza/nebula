@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -15,7 +14,6 @@ from tools.universe_os_gap_analysis.models import (
     TargetLevel,
     VerificationState,
 )
-
 
 ISOLATION_CAPABILITY_ID = "capability-userspace-process-isolation"
 FILESYSTEM_CAPABILITY_ID = "capability-userspace-filesystem-storage"
@@ -62,11 +60,3 @@ def make_evidence_record(
         trust_assumptions=trust_assumptions,
         verification_state=verification_state,
     )
-
-
-def make_evidence_bundle(*records: EvidenceRecord) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] = by_claim_key[record.claim_key] + (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)

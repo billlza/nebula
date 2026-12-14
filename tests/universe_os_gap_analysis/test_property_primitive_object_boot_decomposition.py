@@ -25,8 +25,12 @@ recomputed here and then compared against what the real components produce.
 
 from __future__ import annotations
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    bundle_from_records as _bundle,
+)
 from tools.universe_os_gap_analysis.claim_guard import (
     PRIMITIVE_OBJECT_FORBIDDEN_TERMS,
     PRIMITIVE_OBJECT_WORDING,
@@ -35,11 +39,9 @@ from tools.universe_os_gap_analysis.claim_guard import (
 from tools.universe_os_gap_analysis.evaluators.abi_backend import evaluate_abi_backend
 from tools.universe_os_gap_analysis.evaluators.boot import (
     BOOT_CHAIN_SPECS,
-    JOIN_GATE_KEY,
     BootStageKind,
     evaluate_boot,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -199,14 +201,6 @@ def _record(draw: st.DrawFn, *, primitive: bool | None = None) -> EvidenceRecord
     )
 
 
-def _bundle(records: list[EvidenceRecord]) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] += (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
-
-
 def _predecessors() -> dict[str, set[str]]:
     """Transitive predecessor sets over the real boot candidate chain edges."""
 
@@ -220,7 +214,7 @@ def _predecessors() -> dict[str, set[str]]:
     changed = True
     while changed:
         changed = False
-        for key, deps in closure.items():
+        for deps in closure.values():
             for dep in tuple(deps):
                 for upstream in closure.get(dep, set()):
                     if upstream not in deps:

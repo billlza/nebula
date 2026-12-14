@@ -6,10 +6,12 @@ import hashlib
 import pickle
 import unittest
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    make_evidence_bundle,
+)
 from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
     FILESYSTEM_CAPABILITY_ID,
     ISOLATION_CAPABILITY_ID,
-    make_evidence_bundle,
     make_evidence_record,
 )
 from tools.universe_os_gap_analysis.evaluators import (
@@ -20,15 +22,29 @@ from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_catalog 
 )
 from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_evaluation import (
     UserspaceServicesShellEvaluator as InternalEvaluator,
+)
+from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_evaluation import (
     evaluate_userspace_services_shell as internal_evaluate,
 )
 from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_types import (
     CapabilityKind as InternalCapabilityKind,
+)
+from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_types import (
     ProcessBoundaryStrength as InternalBoundaryStrength,
+)
+from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_types import (
     UserspaceChecklistItem as InternalChecklistItem,
+)
+from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_types import (
     UserspaceDomainDraft as InternalDomainDraft,
+)
+from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_types import (
     UserspaceEvaluation as InternalEvaluation,
+)
+from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_types import (
     UserspaceGateGroup as InternalGateGroup,
+)
+from tools.universe_os_gap_analysis.evaluators.userspace_services_shell_types import (
     gate_id as internal_gate_id,
 )
 from tools.universe_os_gap_analysis.models import (
@@ -39,7 +55,6 @@ from tools.universe_os_gap_analysis.models import (
     VerificationState,
 )
 from tools.universe_os_gap_analysis.serialization import stable_json_dumps
-
 
 _PUBLIC_MODULE = (
     "tools.universe_os_gap_analysis.evaluators.userspace_services_shell"

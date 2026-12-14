@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import unittest
 
-from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
+from tests.universe_os_gap_analysis.evidence_fixtures import (
     make_evidence_bundle as _bundle,
+)
+from tests.universe_os_gap_analysis.userspace_services_shell_fixtures import (
     make_evidence_record as _record,
 )
 from tools.universe_os_gap_analysis.claim_guard import guard_evidence

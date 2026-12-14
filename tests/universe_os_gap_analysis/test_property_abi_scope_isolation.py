@@ -10,13 +10,17 @@ being tautologies.
 
 from __future__ import annotations
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from tests.universe_os_gap_analysis.evidence_fixtures import EMPTY_SCOPE
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    bundle_from_records as _bundle,
+)
 from tools.universe_os_gap_analysis.evaluators.abi_backend import (
     AbiScope,
     evaluate_abi_backend,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -110,7 +114,7 @@ def _make_record(
     kind: EvidenceKind,
     origin: RevisionOrigin,
     unique: str,
-    scope: EvidenceScope = EvidenceScope(),
+    scope: EvidenceScope = EMPTY_SCOPE,
     verification_state: VerificationState = VerificationState.NOT_RUN,
 ) -> EvidenceRecord:
     return EvidenceRecord(
@@ -129,14 +133,6 @@ def _make_record(
         trust_assumptions=(),
         verification_state=verification_state,
     )
-
-
-def _bundle(records: list[EvidenceRecord]) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key.setdefault(record.claim_key, ())
-        by_claim_key[record.claim_key] += (record,)
-    return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
 
 
 # --------------------------------------------------------------------------- #

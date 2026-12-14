@@ -17,14 +17,17 @@ constrains it.
 
 from __future__ import annotations
 
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from tests.universe_os_gap_analysis.evidence_fixtures import (
+    bundle_from_records as _bundle,
+)
 from tools.universe_os_gap_analysis.evaluators.runtime_library_package import (
     LibraryLayer,
     classify_core_system_import,
     evaluate_runtime_library_package,
 )
-from tools.universe_os_gap_analysis.evidence import EvidenceBundle
 from tools.universe_os_gap_analysis.identifiers import reference, stable_id
 from tools.universe_os_gap_analysis.models import (
     ConfidenceRating,
@@ -109,13 +112,6 @@ def _record(
         trust_assumptions=(),
         verification_state=VerificationState.NOT_RUN,
     )
-
-
-def _bundle(records: tuple[EvidenceRecord, ...]) -> EvidenceBundle:
-    by_claim_key: dict[str, tuple[EvidenceRecord, ...]] = {}
-    for record in records:
-        by_claim_key[record.claim_key] = by_claim_key.get(record.claim_key, ()) + (record,)
-    return EvidenceBundle(records=records, by_claim_key=by_claim_key)
 
 
 @st.composite
