@@ -2,7 +2,7 @@
 
 #include "codegen/constant_returns.hpp"
 #include "codegen/cpp_literals.hpp"
-#include "codegen/local_uses.hpp"
+#include "nir/local_uses.hpp"
 #include "nir/runtime_ops.hpp"
 
 #include <cstdint>
@@ -14,7 +14,7 @@ namespace nebula::codegen::detail {
 // Keep effectful operands in source order. Only immutable locals and stable
 // value parameters can be read after the other operands.
 template <typename Emit>
-std::string emit_bytes_concat_chain(const nir::Expr& expr, const LocalUses& uses,
+std::string emit_bytes_concat_chain(const nir::Expr& expr, const nir::LocalUses& uses,
                                     const FunctionSymbolMap& symbols, std::uint64_t& counter,
                                     Emit emit) {
   using nir::Expr;

@@ -1,0 +1,31 @@
+id = "RUN-117-owner-values"
+suite = "run"
+description = "Preserve values across unique transfers, reassignment, match arms and stored callbacks"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/owner_values.nb"
+args = ["--dump-ownership", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = [
+    " original -> rep=Heap owner=Shared",
+    " shared_alias -> rep=Heap owner=Shared",
+    " initial_value -> rep=Stack owner=None",
+    " saved -> rep=Stack owner=None",
+    " response -> rep=Heap owner=Shared",
+    " target -> rep=Heap owner=Unique",
+    " value -> rep=Stack owner=None",
+    " received -> rep=Stack owner=None",
+    " selected_value -> rep=Stack owner=None",
+    " returned -> rep=Stack owner=None",
+    " direct -> rep=Heap owner=Unique",
+    " matched -> rep=Stack owner=None",
+]
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/owner_values.nb"
+expect_rc = 0
+expect_stdout_contains = ["owner-values-ok"]

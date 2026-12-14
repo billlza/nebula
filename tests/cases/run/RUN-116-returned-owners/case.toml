@@ -1,0 +1,28 @@
+id = "RUN-116-returned-owners"
+suite = "run"
+description = "Preserve heap owners across calls, local forwarding, recursion and nested field writes"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/returned_owners.nb"
+args = ["--dump-ownership", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = [
+    " first -> rep=Heap owner=Shared",
+    " second -> rep=Heap owner=Unique",
+    " third -> rep=Heap owner=Unique",
+    " fourth -> rep=Heap owner=Unique",
+    " local -> rep=Heap owner=Unique",
+    " shared_direct -> rep=Heap owner=Shared",
+    " unique_local -> rep=Heap owner=Unique",
+    " via_alias -> rep=Heap owner=Shared",
+    " recursive_value -> rep=Heap owner=Shared",
+]
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/returned_owners.nb"
+expect_rc = 0
+expect_stdout_contains = ["returned-owners-ok"]

@@ -1,6 +1,7 @@
 #include "passes/rep_owner_infer.hpp"
 
 #include "nir/visit.hpp"
+#include "passes/return_storage.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -41,7 +42,8 @@ struct FuncCtx {
   // Temp meta for analysis
   std::unordered_map<VarId, VarMeta> meta;
   std::unordered_map<VarId, std::unordered_set<VarId>> deps; // let-var -> vars referenced in RHS
-  std::unordered_map<VarId, VarId> alias_of;                 // dest -> src for `let dest = src`
+  std::unordered_map<VarId, VarId> alias_of; // latest alias edges for escape analysis
+  std::vector<std::pair<VarId, VarId>> region_bindings; // declaration order
   struct ReturnPathEvent {
     bool unknown = false;
     std::uint8_t unknown_source_mask = 0;
@@ -315,17 +317,7 @@ static const Expr* strip_prefix_chain(const Expr& e, std::vector<PrefixKind>& ch
 }
 
 static StorageDecision decision_from_prefix_chain(const std::vector<PrefixKind>& chain) {
-  // Outermost prefix wins (v0.1 pragmatic). Nested combos are not specified; we treat them as
-  // successive directives and pick the first.
-  for (PrefixKind k : chain) {
-    switch (k) {
-    case PrefixKind::Shared: return StorageDecision{RepKind::Heap, OwnerKind::Shared, ""};
-    case PrefixKind::Unique: return StorageDecision{RepKind::Heap, OwnerKind::Unique, ""};
-    case PrefixKind::Heap: return StorageDecision{RepKind::Heap, OwnerKind::Unique, ""};
-    case PrefixKind::Promote: return StorageDecision{RepKind::Heap, OwnerKind::Unique, ""};
-    }
-  }
-  return StorageDecision{RepKind::Stack, OwnerKind::None, ""};
+  return chain.empty() ? StorageDecision{} : detail::constructor_storage(chain.front());
 }
 
 static bool is_explicit_heap_override(const std::vector<PrefixKind>& chain) {
@@ -393,7 +385,10 @@ static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& 
           // Alias tracking: v0.1 only tracks simple variable aliasing via `let b = a`.
           if (!explicit_override && base && std::holds_alternative<Expr::VarRef>(base->node)) {
             const auto& vr = std::get<Expr::VarRef>(base->node);
-            if (vr.var != 0) ctx.alias_of[st.var] = vr.var;
+            if (vr.var != 0) {
+              ctx.alias_of[st.var] = vr.var;
+              if (in_region) ctx.region_bindings.emplace_back(st.var, vr.var);
+            }
           }
 
           // Initial decision
@@ -1033,27 +1028,18 @@ RepOwnerResult run_rep_owner_infer(const nebula::nir::Program& p, const EscapeAn
       }
     }
 
-    // Propagate final decisions along simple alias edges (`let b = a`).
-    // This keeps `--dump-ownership` and downstream analyses consistent after promotions.
-    if (!ctx.alias_of.empty()) {
-      std::vector<std::pair<VarId, VarId>> aliases;
-      aliases.reserve(ctx.alias_of.size());
-      for (const auto& [dst, src] : ctx.alias_of) aliases.push_back({dst, src});
-      std::sort(aliases.begin(), aliases.end(),
-                [](const auto& a, const auto& b) { return a.first < b.first; });
-      for (const auto& [dst, src] : aliases) {
-        auto it_src = ctx.out.vars.find(src);
-        auto it_dst = ctx.out.vars.find(dst);
-        if (it_src != ctx.out.vars.end() && it_dst != ctx.out.vars.end()) {
-          it_dst->second = it_src->second;
-        }
-      }
+    // Apply region promotions in declaration order. Assignments update the
+    // escape graph but cannot retroactively change an initializer or its aliases.
+    for (const auto& [dst, src] : ctx.region_bindings) {
+      if (const auto* source = ctx.out.local(src)) ctx.out.vars.at(dst) = *source;
     }
 
-    res.by_function.insert({nebula::nir::function_identity(fn), std::move(ctx.out)});
+    ctx.out.returned = detail::local_return_storage(fn, &ctx.out);
+    res.by_function.emplace(std::move(ctx.function_name), std::move(ctx.out));
     res.diags.insert(res.diags.end(), ctx.diags.begin(), ctx.diags.end());
   }
 
+  detail::propagate_return_storage(p, res);
   return res;
 }
 

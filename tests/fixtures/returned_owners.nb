@@ -1,0 +1,155 @@
+struct Packet {
+  label: String
+  code: Int
+}
+
+struct Envelope {
+  content: Packet
+}
+
+enum Delivery {
+  Empty(Void)
+  Ready(Packet)
+}
+
+fn forward_shared() -> Packet {
+  return shared_packet()
+}
+
+fn forward_unique() -> Packet {
+  let local = unique_packet()
+  return local
+}
+
+fn forward_alias() -> Packet {
+  let get_packet = shared_packet
+  return get_packet()
+}
+
+fn shared_packet() -> Packet {
+  return shared Packet("shared", 17)
+}
+
+fn unique_packet() -> Packet {
+  return unique Packet("unique", 23)
+}
+
+fn heap_packet() -> Envelope {
+  return heap Envelope(Packet("heap", 41))
+}
+
+fn promoted_packet() -> Envelope {
+  return promote Envelope(Packet("promote", 43))
+}
+
+fn through_cycle(n: Int) -> Packet {
+  if n == 0 { return shared_packet() }
+  return through_cycle(n - 1)
+}
+
+fn empty_delivery() -> Delivery {
+  return unique Empty
+}
+
+fn boxed_delivery() -> Delivery {
+  return shared Ready(Packet("ready", 47))
+}
+
+fn check_direct() -> Int {
+  let first = shared_packet()
+  let second = unique_packet()
+  if first.label != "shared" || first.code != 17 { return 1 }
+  if second.label != "unique" || second.code != 23 { return 2 }
+  return 0
+}
+
+fn check_nested() -> Void {
+  let third = heap_packet()
+  let fourth = promoted_packet()
+  expect_eq(third.content.code, 41)
+  expect_eq(fourth.content.code, 43)
+  third.content.code = 42
+  expect_eq(third.content.code, 42)
+}
+
+fn check_forwarded() -> Void {
+  let shared_direct = forward_shared()
+  let unique_local = forward_unique()
+  let via_alias = forward_alias()
+  let recursive_value = through_cycle(3)
+  expect_eq(shared_direct.code, 17)
+  expect_eq(unique_local.code, 23)
+  expect_eq(via_alias.code, 17)
+  expect_eq(recursive_value.code, 17)
+}
+
+fn check_delivery() -> Int {
+  match empty_delivery() {
+    Empty => {}
+    Ready(item) => { return 3 }
+  }
+  match boxed_delivery() {
+    Empty => { return 4 }
+    Ready(item) => { return item.code }
+  }
+}
+
+fn check_match_expression() -> Void {
+  let message = boxed_delivery()
+  let ready = match message {
+    Ready(item) => item.code,
+    Empty => 0,
+  }
+  expect_eq(ready, 47)
+  let empty = empty_delivery()
+  let initial = match empty {
+    Empty => 48,
+    Ready(item) => item.code,
+  }
+  expect_eq(initial, 48)
+}
+
+fn read_code(p: Packet) -> Int {
+  return p.code
+}
+
+fn choose(flag: Bool) -> Packet {
+  if flag { return shared_packet() }
+  return Packet("fallback", 53)
+}
+
+fn check_values() -> Void {
+  let p = shared_packet()
+  expect_eq(read_code(p), 17)
+  expect_eq(p.code, 17)
+  let box = Envelope(unique_packet())
+  expect_eq(box.content.code, 23)
+  let direct = choose(true)
+  let plain = choose(false)
+  expect_eq(direct.code, 17)
+  expect_eq(plain.code, 53)
+}
+
+fn check_aliases() -> Void {
+  let source = unique_packet()
+  let borrowed = source
+  expect_eq(borrowed.code, 23)
+  expect_eq(source.code, 23)
+  let last = source
+  expect_eq(last.code, 23)
+  let replace = unique_packet()
+  replace = unique_packet()
+  expect_eq(replace.code, 23)
+}
+
+fn main() -> Int {
+  expect_eq(check_direct(), 0)
+  check_nested()
+  check_values()
+  check_match_expression()
+  check_aliases()
+  check_forwarded()
+  expect_eq(check_delivery(), 47)
+  print("returned-owners-ok")
+  return 0
+}

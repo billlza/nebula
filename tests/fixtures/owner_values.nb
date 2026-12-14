@@ -1,0 +1,150 @@
+module main
+import std::result
+
+struct Packet {
+  code: Int
+}
+
+struct Envelope {
+  content: Packet
+}
+
+fn owned(n: Int) -> Packet {
+  return unique Packet(n)
+}
+
+fn shared_value(n: Int) -> Packet {
+  return shared Packet(n)
+}
+
+fn plain(n: Int) -> Packet {
+  return Packet(n)
+}
+
+fn lookup(n: Int) -> Result<Packet, String> {
+  if n < 0 { return shared Err("missing") }
+  return shared Ok(owned(n))
+}
+
+fn code_for(n: Int) -> Result<Int, String> {
+  let p = lookup(n)?
+  return Ok(p.code)
+}
+
+fn check_result(n: Int) -> Int {
+  let response = lookup(n)
+  let status = match response {
+    Ok(p) => p.code,
+    Err(reason) => 27,
+  }
+  match code_for(n) {
+    Ok(code) => {
+      expect_eq(code, status)
+      return code
+    }
+    Err(reason) => {
+      if reason != "missing" { return 0 }
+      return status
+    }
+  }
+}
+
+fn apply(create: Fn(Int) -> Packet, n: Int) -> Int {
+  let received = create(n)
+  return received.code
+}
+
+fn select_callback() -> Fn(Int) -> Packet {
+  return shared_value
+}
+
+fn choose_value(flag: Bool) -> Packet {
+  let make_plain = plain
+  if flag { return owned(25) }
+  return make_plain(26)
+}
+
+fn check_moves() -> Void {
+  let source = owned(10)
+  let first = source
+  let second = source
+  expect_eq(second.code, 10)
+  expect_eq(first.code, 10)
+  let keep = owned(11)
+  let other = keep
+  keep = owned(12)
+  expect_eq(keep.code, 12)
+  expect_eq(other.code, 11)
+}
+
+fn check_assignments() -> Void {
+  let holder = Envelope(Packet(0))
+  holder.content = shared_value(13)
+  expect_eq(holder.content.code, 13)
+  let target = owned(14)
+  target = Packet(15)
+  expect_eq(target.code, 15)
+  let value = Packet(16)
+  value = owned(17)
+  expect_eq(value.code, 17)
+  let source = owned(18)
+  target = source
+  expect_eq(target.code, 18)
+  expect_eq(source.code, 18)
+}
+
+fn check_rebinding() -> Void {
+  let original = shared Packet(29)
+  let shared_alias = original
+  original.code = 30
+  expect_eq(shared_alias.code, 30)
+  let replacement = unique Packet(31)
+  original = replacement
+  expect_eq(original.code, 31)
+  expect_eq(shared_alias.code, 30)
+  let initial_value = plain(32)
+  let saved = initial_value
+  initial_value.code = 33
+  let new_owner = shared Packet(34)
+  initial_value = new_owner
+  expect_eq(initial_value.code, 34)
+  expect_eq(saved.code, 32)
+}
+
+fn check_callbacks() -> Void {
+  expect_eq(apply(owned, 19), 19)
+  let selected = select_callback()
+  let selected_value = selected(20)
+  expect_eq(selected_value.code, 20)
+  let both = shared_value
+  let returned = both(21)
+  expect_eq(returned.code, 21)
+  expect_eq(apply(both, 22), 22)
+  let mutable_fn = owned
+  expect_eq(mutable_fn(23).code, 23)
+  mutable_fn = plain
+  expect_eq(mutable_fn(24).code, 24)
+}
+
+fn check_branches(flag: Bool, expected: Int) -> Void {
+  let direct = choose_value(flag)
+  expect_eq(direct.code, expected)
+  let matched = match flag {
+    true => owned(25),
+    false => shared_value(26),
+  }
+  expect_eq(matched.code, expected)
+}
+
+fn main() -> Int {
+  check_moves()
+  check_assignments()
+  check_callbacks()
+  check_rebinding()
+  check_branches(true, 25)
+  check_branches(false, 26)
+  expect_eq(check_result(-1), 27)
+  expect_eq(check_result(28), 28)
+  print("owner-values-ok")
+  return 0
+}

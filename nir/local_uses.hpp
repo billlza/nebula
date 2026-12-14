@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <variant>
 
-namespace nebula::codegen::detail {
+namespace nebula::nir {
 
 enum class ReadKind { Value, ByReference, ParseText, Field, Callee };
 
@@ -189,4 +189,4 @@ private:
   }
 };
 
-} // namespace nebula::codegen::detail
+} // namespace nebula::nir

@@ -25,6 +25,15 @@ struct StorageDecision {
 
 struct FuncRepOwner {
   std::unordered_map<nebula::nir::VarId, StorageDecision> vars;
+  StorageDecision returned;
+  // Only immutable function aliases used exclusively as callees may retain
+  // the concrete result type. Stored Fn values have a by-value signature.
+  std::unordered_map<nebula::nir::VarId, StorageDecision> direct_results;
+
+  const StorageDecision* local(nebula::nir::VarId id) const {
+    const auto found = vars.find(id);
+    return found == vars.end() ? nullptr : &found->second;
+  }
 };
 
 struct RepOwnerOptions {
@@ -35,6 +44,12 @@ struct RepOwnerOptions {
 struct RepOwnerResult {
   std::unordered_map<std::string, FuncRepOwner> by_function;
   std::vector<nebula::frontend::Diagnostic> diags;
+  bool has_heap_returns = false;
+
+  const FuncRepOwner* find(const std::string& name) const {
+    const auto found = by_function.find(name);
+    return found == by_function.end() ? nullptr : &found->second;
+  }
 };
 
 RepOwnerResult run_rep_owner_infer(const nebula::nir::Program& p,

@@ -4,12 +4,13 @@
 #include "codegen/constant_returns.hpp"
 #include "codegen/cpp_literals.hpp"
 #include "codegen/hosted_externs.hpp"
-#include "codegen/local_uses.hpp"
 #include "codegen/symbol_names.hpp"
 
 #include "frontend/types.hpp"
+#include "nir/local_uses.hpp"
 #include "nir/runtime_ops.hpp"
 #include "nir/visit.hpp"
+#include "passes/return_storage.hpp"
 #include "runtime/http_route.hpp"
 
 #include <algorithm>
@@ -384,15 +385,6 @@ static bool has_annotation(const std::vector<std::string>& ann, const std::strin
   return std::find(ann.begin(), ann.end(), x) != ann.end();
 }
 
-static const StorageDecision* lookup_decision(const RepOwnerResult& rep_owner, const std::string& fn,
-                                              VarId var) {
-  auto itf = rep_owner.by_function.find(fn);
-  if (itf == rep_owner.by_function.end()) return nullptr;
-  auto itv = itf->second.vars.find(var);
-  if (itv == itf->second.vars.end()) return nullptr;
-  return &itv->second;
-}
-
 using detail::FunctionSymbolMap;
 
 static std::string c_abi_export_name_for(const Function& fn) {
@@ -476,17 +468,24 @@ static std::string op_to_cpp(nebula::nir::BinOp op) {
 struct EmitCtx {
   EmitCtx(const RepOwnerResult& ownership, const EmitOptions& options,
           const FunctionSymbolMap& symbols, const Function& fn, const BoxedPayloads& boxed,
-          std::string identity)
+          const std::string& identity)
       : rep_owner(ownership), opt(options), function_symbols(symbols), current_function(fn),
-        boxed_payloads(boxed), fn_name(std::move(identity)), uses(fn) {}
+        boxed_payloads(boxed), storage(ownership.find(identity)),
+        returned(storage ? storage->returned : nebula::passes::detail::local_return_storage(fn, nullptr)),
+        uses(fn) {}
+
+  const StorageDecision* local(VarId id) const {
+    return storage ? storage->local(id) : nullptr;
+  }
 
   const RepOwnerResult& rep_owner;
   const EmitOptions& opt;
   const FunctionSymbolMap& function_symbols;
   const Function& current_function;
   const BoxedPayloads& boxed_payloads;
-  const std::string fn_name;
-  const detail::LocalUses uses;
+  const nebula::passes::FuncRepOwner* storage;
+  const StorageDecision returned;
+  const nebula::nir::LocalUses uses;
   std::vector<std::string> region_stack;
   std::unordered_map<VarId, std::string> parse_result_exprs;
   std::vector<std::vector<VarId>> stringify_scope_stack;
@@ -510,9 +509,36 @@ static bool is_synthetic_try_name(std::string_view name) {
 }
 
 static bool member_access_uses_arrow(const EmitCtx& ctx, VarId base_var) {
-  const StorageDecision* dec = lookup_decision(ctx.rep_owner, ctx.fn_name, base_var);
+  const StorageDecision* dec = ctx.local(base_var);
   if (!dec) return false;
   return dec->rep != RepKind::Stack;
+}
+
+static StorageDecision expression_storage(const EmitCtx& ctx, const Expr& e) {
+  if (!nebula::passes::detail::can_have_owner(e.ty)) return {};
+  if (const auto* var = std::get_if<Expr::VarRef>(&e.node)) {
+    if (const auto* local = ctx.local(var->var)) return *local;
+  } else if (const auto* prefix = std::get_if<Expr::Prefix>(&e.node)) {
+    return nebula::passes::detail::constructor_storage(prefix->kind);
+  } else if (const auto* call = std::get_if<Expr::Call>(&e.node); call && ctx.rep_owner.has_heap_returns) {
+    if (const auto* result = nebula::passes::detail::call_storage(ctx.rep_owner, ctx.storage, *call))
+      return *result;
+  } else if (!ctx.region_stack.empty() && std::holds_alternative<Expr::Construct>(e.node)) {
+    return {RepKind::Region, OwnerKind::None, ctx.region_stack.back()};
+  }
+  return {};
+}
+
+// Project an owner at the use. A match binds the handle before the
+// projection so a temporary owner outlives all variant and payload reads.
+static std::string project_object(RepKind rep, std::string binding) {
+  if (rep == RepKind::Stack) return binding;
+  return "nebula::rt::access_object(" + binding + ")";
+}
+
+static std::string emit_value_operand(const EmitCtx& ctx, const Expr& e) {
+  if (!nebula::passes::detail::can_have_owner(e.ty)) return emit_expr(ctx, e);
+  return project_object(expression_storage(ctx, e).rep, emit_expr(ctx, e));
 }
 
 static std::vector<std::string> split_field_path(std::string_view path) {
@@ -666,108 +692,16 @@ static std::string emit_match_enum_payload(const EmitCtx& ctx, const std::string
          ", [&](auto&& __nebula_enum) -> decltype(auto) { return (" + payload + "); })";
 }
 
-static std::string cpp_storage_type(const Ty& base, RepKind rep, OwnerKind owner,
-                                    const std::string& region) {
-  (void)region;
-  if (base.kind == Ty::Kind::Void) return "void";
-  const std::string t = cpp_type(base);
-  if (rep == RepKind::Stack) return t;
-  if (rep == RepKind::Region) return t + "*";
-  // Heap
-  if (owner == OwnerKind::Shared) return "std::shared_ptr<" + t + ">";
-  if (owner == OwnerKind::Unique) return "std::unique_ptr<" + t + ">";
-  // Heap without owner should not happen; be conservative.
-  return "std::shared_ptr<" + t + ">";
-}
-
-static StorageDecision join_decision(StorageDecision a, const StorageDecision& b) {
-  // Conservative join:
-  // - Heap×Shared dominates
-  // - Heap×Unique dominates Stack/Region
-  // - Stack dominates Region (Region should not escape anyway)
-  if (b.rep == RepKind::Heap && b.owner == OwnerKind::Shared) return b;
-  if (a.rep == RepKind::Heap && a.owner == OwnerKind::Shared) return a;
-  if (b.rep == RepKind::Heap) return b;
-  if (a.rep == RepKind::Heap) return a;
-  if (b.rep == RepKind::Stack) return b;
-  if (a.rep == RepKind::Stack) return a;
-  return a;
-}
-
-static StorageDecision decision_for_return_expr(const EmitCtx& ctx, const Expr& e) {
-  // Default: Stack
-  StorageDecision d{RepKind::Stack, OwnerKind::None, ""};
-
-  // Strip a single prefix if present (v0.1 forbids chains).
-  const Expr* cur = &e;
-  if (std::holds_alternative<Expr::Prefix>(cur->node)) {
-    const auto& p = std::get<Expr::Prefix>(cur->node);
-    if (std::holds_alternative<Expr::Construct>(p.inner->node)) {
-      switch (p.kind) {
-      case PrefixKind::Shared: return StorageDecision{RepKind::Heap, OwnerKind::Shared, ""};
-      case PrefixKind::Unique: return StorageDecision{RepKind::Heap, OwnerKind::Unique, ""};
-      case PrefixKind::Heap: return StorageDecision{RepKind::Heap, OwnerKind::Unique, ""};
-      case PrefixKind::Promote: return StorageDecision{RepKind::Heap, OwnerKind::Unique, ""};
-      }
-    }
-    cur = p.inner.get();
-  }
-
-  if (cur && std::holds_alternative<Expr::VarRef>(cur->node)) {
-    const auto& v = std::get<Expr::VarRef>(cur->node);
-    if (const StorageDecision* vd = lookup_decision(ctx.rep_owner, ctx.fn_name, v.var)) {
-      return *vd;
-    }
-    return d;
-  }
-
-  if (cur && std::holds_alternative<Expr::Construct>(cur->node)) {
-    // Direct return of constructor in region would escape; default policy promotes to heap unique.
-    if (!ctx.region_stack.empty()) {
-      return StorageDecision{RepKind::Heap, OwnerKind::Unique, ""};
-    }
-    return d;
-  }
-
-  return d;
-}
-
-static void scan_return_decisions(const Stmt& s, EmitCtx& ctx, StorageDecision& out_dec) {
-  std::visit(
-      [&](auto&& st) {
-        using S = std::decay_t<decltype(st)>;
-        if constexpr (std::is_same_v<S, Stmt::Return>) {
-          out_dec = join_decision(out_dec, decision_for_return_expr(ctx, *st.value));
-        } else if constexpr (std::is_same_v<S, Stmt::Region>) {
-          ctx.region_stack.push_back(st.name);
-          for (const auto& ss : st.body.stmts) scan_return_decisions(ss, ctx, out_dec);
-          ctx.region_stack.pop_back();
-        } else if constexpr (std::is_same_v<S, Stmt::Unsafe>) {
-          for (const auto& ss : st.body.stmts) scan_return_decisions(ss, ctx, out_dec);
-        } else if constexpr (std::is_same_v<S, Stmt::If>) {
-          for (const auto& ss : st.then_body.stmts) scan_return_decisions(ss, ctx, out_dec);
-          if (st.else_body.has_value()) {
-            for (const auto& ss : st.else_body->stmts) scan_return_decisions(ss, ctx, out_dec);
-          }
-        } else if constexpr (std::is_same_v<S, Stmt::For>) {
-          for (const auto& ss : st.body.stmts) scan_return_decisions(ss, ctx, out_dec);
-        } else if constexpr (std::is_same_v<S, Stmt::While>) {
-          for (const auto& ss : st.body.stmts) scan_return_decisions(ss, ctx, out_dec);
-        } else {
-          // other statements: nothing
-        }
-      },
-      s.node);
-}
-
-static std::string function_return_cpp_type(EmitCtx& ctx) {
+static std::string function_return_cpp_type(const EmitCtx& ctx) {
   const auto& fn = ctx.current_function;
   if (fn.is_async) return future_cpp_type(fn.ret);
-  if (fn.ret.kind == Ty::Kind::Void) return "void";
-  StorageDecision dec{RepKind::Stack, OwnerKind::None, ""};
-  if (!fn.body.has_value()) return cpp_type(fn.ret);
-  for (const auto& s : fn.body->stmts) scan_return_decisions(s, ctx, dec);
-  return cpp_storage_type(fn.ret, dec.rep, dec.owner, dec.region);
+  const auto value = cpp_type(fn.ret);
+  switch (ctx.returned.owner) {
+  case OwnerKind::None: return value;
+  case OwnerKind::Unique: return "std::unique_ptr<" + value + ">";
+  case OwnerKind::Shared: return "std::shared_ptr<" + value + ">";
+  }
+  throw std::logic_error("invalid return ownership");
 }
 
 static std::string emit_construct_call(const EmitCtx& ctx, const std::string& type_name,
@@ -896,17 +830,20 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           return emit_temp_member_access(ctx, *n.base, n.field);
         } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant>) {
           if (std::holds_alternative<Expr::VarRef>(n.subject->node)) {
-            return emit_match_enum_is_variant(emit_expr(ctx, *n.subject), n.subject->ty, n.variant_name);
+            return emit_match_enum_is_variant(emit_value_operand(ctx, *n.subject), n.subject->ty, n.variant_name);
           }
+          const auto subject = project_object(expression_storage(ctx, *n.subject).rep, "__nebula_subject");
           return "([&]() { const auto& __nebula_subject = " + emit_expr(ctx, *n.subject) + "; return " +
-                 emit_match_enum_is_variant("__nebula_subject", n.subject->ty, n.variant_name) +
+                 emit_match_enum_is_variant(subject, n.subject->ty, n.variant_name) +
                  "; })()";
         } else if constexpr (std::is_same_v<N, Expr::EnumPayload>) {
           if (std::holds_alternative<Expr::VarRef>(n.subject->node)) {
-            return emit_match_enum_payload(ctx, emit_expr(ctx, *n.subject), n.subject->ty, n.variant_name);
+            return emit_match_enum_payload(ctx, emit_value_operand(ctx, *n.subject), n.subject->ty, n.variant_name);
           }
-          return "([&]() -> decltype(auto) { const auto& __nebula_subject = " + emit_expr(ctx, *n.subject) +
-                 "; return (" + emit_match_enum_payload(ctx, "__nebula_subject", n.subject->ty, n.variant_name) +
+          // An expression-local subject dies with the lambda. Return its payload by value.
+          const auto subject = project_object(expression_storage(ctx, *n.subject).rep, "__nebula_subject");
+          return "([&]() { const auto& __nebula_subject = " + emit_expr(ctx, *n.subject) +
+                 "; return (" + emit_match_enum_payload(ctx, subject, n.subject->ty, n.variant_name) +
                  "); })()";
         } else if constexpr (std::is_same_v<N, Expr::Binary>) {
           if ((n.op == nebula::nir::BinOp::Eq || n.op == nebula::nir::BinOp::Ne)) {
@@ -1023,7 +960,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           for (std::size_t i = 0; i < n.args.size(); ++i) {
             if (i) call += ", ";
             call += runtime && runtime->borrows_string_literals
-                ? borrowed_operand(ctx, *n.args[i]) : emit_expr(ctx, *n.args[i]);
+                ? borrowed_operand(ctx, *n.args[i]) : emit_value_operand(ctx, *n.args[i]);
           }
           call += ")";
           return call;
@@ -1068,11 +1005,13 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
         } else if constexpr (std::is_same_v<N, Expr::Await>) {
           return "(co_await " + emit_expr(ctx, *n.inner) + ")";
         } else if constexpr (std::is_same_v<N, Expr::Match>) {
-          const std::string subject_name =
-              "__nebula_match_" + std::to_string(ctx.temp_counter++);
+          const auto binding = "__nebula_match_" + std::to_string(ctx.temp_counter++);
+          const auto rep = expression_storage(ctx, *n.subject).rep;
+          const auto subject_name = project_object(rep, binding);
           std::ostringstream os;
           os << "([&]() -> " << cpp_type(e.ty) << " { ";
-          os << "auto " << subject_name << " = " << emit_expr(ctx, *n.subject) << "; ";
+          os << (rep == RepKind::Stack ? "auto " : "const auto& ") << binding << " = "
+             << emit_expr(ctx, *n.subject) << "; ";
           for (std::size_t i = 0; i < n.arms.size(); ++i) {
             const auto& arm = *n.arms[i];
             const bool unconditional =
@@ -1094,7 +1033,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
                   }
                 }
               }
-              os << "return " << emit_expr(ctx, *arm.value) << "; ";
+              os << "return " << emit_value_operand(ctx, *arm.value) << "; ";
             };
 
             if (unconditional) {
@@ -1126,7 +1065,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
                        << emit_value_field_chain(payload_name, field.field_name) << "; ";
                   }
                 }
-                os << "return " << emit_expr(ctx, *arm.value) << "; ";
+                os << "return " << emit_value_operand(ctx, *arm.value) << "; ";
                 os << "} ";
                 continue;
               }
@@ -1218,7 +1157,7 @@ static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e) {
   if (movable != nullptr) {
     return "std::move(" + emit_expr(ctx, e) + ")";
   }
-  return emit_expr(ctx, e);
+  return emit_value_operand(ctx, e);
 }
 
 static bool should_bind_let_by_const_ref(const EmitCtx& ctx, const Stmt::Let& st) {
@@ -1242,7 +1181,7 @@ static std::optional<std::string> emit_json_array_builder_self_push(const EmitCt
   if (!std::holds_alternative<Expr::VarRef>(call.args[0]->node)) return std::nullopt;
   const auto& builder_ref = std::get<Expr::VarRef>(call.args[0]->node);
   if (builder_ref.var != st.var) return std::nullopt;
-  if (detail::reads_var(*call.args[1], st.var)) return std::nullopt;
+  if (nebula::nir::reads_var(*call.args[1], st.var)) return std::nullopt;
   return "nebula::rt::json_array_push(std::move(" + st.name + "), " +
          emit_expr(ctx, *call.args[1]) + ")";
 }
@@ -1266,8 +1205,30 @@ static std::optional<std::string> emit_response_fields(const EmitCtx& ctx, const
   return "nebula::rt::http_response_fields(" + status + ", " + emit_expr(ctx, *call.args.back()) + ")";
 }
 
+// Locals keep their declared representation across assignments. Reusing a
+// unique owner must snapshot the object, never borrow a movable handle.
+// A return of a local is already eligible for implicit move in C++23.
+static std::string emit_owned_operand(const EmitCtx& ctx, const Expr& e, OwnerKind target,
+                                      bool returning = false) {
+  if (target == OwnerKind::None) return emit_value_operand(ctx, e);
+  const bool shared = target == OwnerKind::Shared;
+  if (const auto* construct = std::get_if<Expr::Construct>(&e.node)) {
+    return emit_heap_make(shared ? PrefixKind::Shared : PrefixKind::Unique, ctx, e.ty, *construct);
+  }
+  const auto source = expression_storage(ctx, e);
+  if (source.owner == OwnerKind::Shared && shared) return emit_expr(ctx, e);
+  if (source.owner == OwnerKind::Unique) {
+    const auto* ref = std::get_if<Expr::VarRef>(&e.node);
+    if (!ref || returning) return emit_expr(ctx, e);
+    if (ctx.uses.can_move(ref->var, ctx.current_block, ctx.current_stmt))
+      return "std::move(" + emit_expr(ctx, e) + ")";
+  }
+  const std::string maker = shared ? "std::make_shared" : "std::make_unique";
+  return maker + "<" + cpp_type(e.ty) + ">(" + emit_value_operand(ctx, e) + ")";
+}
+
 static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
-  const StorageDecision* dec = lookup_decision(ctx.rep_owner, ctx.fn_name, st.var);
+  const StorageDecision* dec = ctx.local(st.var);
   const RepKind rep = dec ? dec->rep : RepKind::Stack;
   const OwnerKind owner = dec ? dec->owner : OwnerKind::None;
   const std::string region = (dec ? dec->region : "");
@@ -1358,48 +1319,36 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
   if (st.ty.kind == Ty::Kind::Callable && ctx.uses.called_only(st.var)) {
     if (const auto* ref = std::get_if<Expr::VarRef>(&st.value->node); ref && ref->var == 0) {
       const auto target = nebula::nir::varref_target_identity(*ref);
-      const auto name = emitted_cpp_name_for_identity(ctx.function_symbols, target, ref->name);
-      out.line("auto " + st.name + " = " + name + ";");
-      return;
+      const auto* callee = ctx.rep_owner.has_heap_returns ? ctx.rep_owner.find(target) : nullptr;
+      if (!callee || callee->returned.rep != RepKind::Heap ||
+          (ctx.storage && ctx.storage->direct_results.contains(st.var))) {
+        const auto name = emitted_cpp_name_for_identity(ctx.function_symbols, target, ref->name);
+        out.line("auto " + st.name + " = " + name + ";");
+        return;
+      }
     }
   }
 
-  // Non-construct RHS
-  if (should_bind_let_by_const_ref(ctx, st)) {
+  if (owner == OwnerKind::Unique) {
+    out.line("auto " + st.name + " = " + emit_owned_operand(ctx, *st.value, owner) + ";");
+  } else if (should_bind_let_by_const_ref(ctx, st)) {
     out.line("const auto& " + st.name + " = " + emit_expr(ctx, *st.value) + ";");
-    return;
+  } else {
+    out.line("auto " + st.name + " = " + emit_expr(ctx, *st.value) + ";");
   }
-  out.line("auto " + st.name + " = " + emit_expr(ctx, *st.value) + ";");
-}
-
-static bool return_is_direct_region_construct_escape(const EmitCtx& ctx, const Expr& e) {
-  if (ctx.region_stack.empty()) return false;
-  // If return expression is a bare construct (no explicit heap override), it would escape the region.
-  const Expr* cur = &e;
-  if (std::holds_alternative<Expr::Prefix>(cur->node)) {
-    // explicit => not a silent escape
-    return false;
-  }
-  return std::holds_alternative<Expr::Construct>(cur->node);
 }
 
 static void emit_return(Cpp& out, EmitCtx& ctx, const Stmt::Return& st) {
   if (ctx.current_function.is_async) {
-    out.line("co_return " + emit_expr(ctx, *st.value) + ";");
+    out.line("co_return " + emit_value_operand(ctx, *st.value) + ";");
     return;
   }
-  if (return_is_direct_region_construct_escape(ctx, *st.value)) {
-    if (ctx.opt.strict_region) {
-      emit_panic_policy(out, ctx.opt, "\"region escape in strict mode\"");
-      return;
-    }
-    // Default policy: auto-promote to heap unique on direct return.
-    const auto& c = std::get<Expr::Construct>(st.value->node);
-    out.line("return " + emit_heap_make(PrefixKind::Unique, ctx, st.value->ty, c) + ";");
+  if (ctx.opt.strict_region && !ctx.region_stack.empty() &&
+      std::holds_alternative<Expr::Construct>(st.value->node)) {
+    emit_panic_policy(out, ctx.opt, "\"region escape in strict mode\"");
     return;
   }
-
-  out.line("return " + emit_expr(ctx, *st.value) + ";");
+  out.line("return " + emit_owned_operand(ctx, *st.value, ctx.returned.owner, true) + ";");
 }
 
 static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
@@ -1416,10 +1365,22 @@ static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
             out.line(st.name + " = " + *moved_builder + ";");
             return;
           }
-          out.line(st.name + " = " + emit_expr(ctx, *st.value) + ";");
+          const auto* dest = ctx.local(st.var);
+          if (dest && dest->rep == RepKind::Region) {
+            const auto source = expression_storage(ctx, *st.value);
+            if (source.rep == RepKind::Region && source.region == dest->region) {
+              out.line(st.name + " = " + emit_expr(ctx, *st.value) + ";");
+            } else {
+              out.line(st.name + " = NEBULA_ALLOC(" + dest->region + ", " + cpp_type(st.ty) +
+                       ", " + emit_value_operand(ctx, *st.value) + ");");
+            }
+            return;
+          }
+          const auto owner = dest ? dest->owner : OwnerKind::None;
+          out.line(st.name + " = " + emit_owned_operand(ctx, *st.value, owner) + ";");
         } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
           out.line(emit_member_access(ctx, st.base_var, st.base_name, st.field) + " = " +
-                   emit_expr(ctx, *st.value) + ";");
+                   emit_value_operand(ctx, *st.value) + ";");
         } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
           out.line(emit_expr(ctx, *st.expr) + ";");
         } else if constexpr (std::is_same_v<S, Stmt::Return>) {
@@ -1835,9 +1796,9 @@ static std::vector<const Function*> topo_sort_functions(
 // Direct calls can borrow immutable inputs. A stored function pointer has
 // the source Fn signature regardless of whether this target mutates them.
 static void emit_callback_entry(Cpp& out, const Function& fn, const detail::FunctionSymbol& symbol,
-                                bool borrowed) {
+                                bool borrowed, OwnerKind owner = OwnerKind::None) {
   if (!symbol.needs_value_entry) return;
-  if (!borrowed) {
+  if (!borrowed && owner == OwnerKind::None) {
     out.line("inline constexpr auto " + symbol.value_name() + " = &" + symbol.name + ";");
     return;
   }
@@ -1851,8 +1812,10 @@ static void emit_callback_entry(Cpp& out, const Function& fn, const detail::Func
     params += cpp_decl(p.ty, p.name, p.is_ref);
     args += p.is_ref ? p.name : forward_owned_value(p.ty, p.name);
   }
-  out.line("inline auto " + symbol.value_name() + "(" + params + ") { return ::" +
-           symbol.name + "(" + args + "); }");
+  auto call = "::" + symbol.name + "(" + args + ")";
+  if (owner == OwnerKind::Unique) call = "std::move(*" + call + ")";
+  if (owner == OwnerKind::Shared) call = "*" + call;
+  out.line("inline auto " + symbol.value_name() + "(" + params + ") { return " + call + "; }");
 }
 
 // Write declarations ahead of the definitions without retaining per-function
@@ -1866,7 +1829,7 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
     if (!fn.is_extern) out.line(tmpl);
   }
 
-  auto identity = nebula::nir::function_identity(fn);
+  const auto identity = nebula::nir::function_identity(fn);
   const auto& symbol = function_symbols.at(identity);
   const auto& name = symbol.name;
   if (fn.is_extern) {
@@ -1881,7 +1844,7 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
     return;
   }
 
-  EmitCtx ctx(rep_owner, opt, function_symbols, fn, boxed, std::move(identity));
+  EmitCtx ctx(rep_owner, opt, function_symbols, fn, boxed, identity);
   const std::string ret_cpp = function_return_cpp_type(ctx);
   if (symbol.constant) {
     // Direct reads may share a constant, but the function itself must still
@@ -1912,7 +1875,7 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
   }
   sig += ") -> " + ret_cpp;
   declarations.line(sig + ";");
-  emit_callback_entry(declarations, fn, symbol, borrowed);
+  emit_callback_entry(declarations, fn, symbol, borrowed, ctx.returned.owner);
   out.line(sig + " {");
   out.indent++;
 
@@ -2122,9 +2085,13 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   function_symbols.reserve(ordered.size());
   for (const auto* fn : ordered) {
     auto id = nebula::nir::function_identity(*fn);
-    const bool adapter = !fn->is_async && callbacks.contains(id) &&
-                         std::ranges::any_of(fn->params, can_borrow_value) &&
-                         (!fn->is_extern || detail::extern_uses_hosted_const_ref_contract(*fn));
+    bool adapter = false;
+    if (!fn->is_async && callbacks.contains(id)) {
+      const auto* storage = rep_owner.find(id);
+      adapter = (storage && storage->returned.rep == RepKind::Heap) ||
+                (std::ranges::any_of(fn->params, can_borrow_value) &&
+                 (!fn->is_extern || detail::extern_uses_hosted_const_ref_contract(*fn)));
+    }
     function_symbols.emplace(
         std::move(id), detail::FunctionSymbol{emitted_cpp_function_name(*fn),
                                              detail::constant_return(*fn), adapter});
