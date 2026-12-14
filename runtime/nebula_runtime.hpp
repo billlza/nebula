@@ -608,25 +608,6 @@ struct HttpClientResponse {
         headers(std::move(headers_value)) {}
 };
 
-enum class JsonValueKind : std::uint8_t {
-  Unknown,
-  String,
-  Int,
-  Bool,
-  Null,
-  Object,
-  Array,
-};
-
-struct JsonValueView {
-  JsonValueKind kind = JsonValueKind::Unknown;
-  std::size_t raw_start = 0;
-  std::size_t raw_end = 0;
-  bool string_needs_decode = false;
-  std::int64_t int_value = 0;
-  bool bool_value = false;
-};
-
 struct JsonObjectField {
   std::size_t key_start = 0;
   std::size_t key_end = 0;
@@ -712,7 +693,13 @@ struct JsonValue {
 };
 
 struct JsonArrayBuilder {
-  std::vector<JsonValue> items;
+  // Array construction needs only the wire bytes and the top-level token.
+  // Nested indexes are rebuilt from those bytes when an element is read.
+  struct Item {
+    std::string text;
+    JsonValueView parsed;
+  };
+  std::vector<Item> items;
 };
 
 // The Windows CRT uses macros for the three stream names in std::process.
@@ -2896,12 +2883,6 @@ struct JsonIndexedSlice {
   JsonValueView view;
 };
 
-inline JsonValueView json_relative_view(JsonValueView view, std::size_t start) {
-  view.raw_end -= start;
-  view.raw_start = 0;
-  return view;
-}
-
 inline std::optional<JsonIndexedSlice> json_lookup_field_indexed(const JsonValue& value,
                                                                  std::string_view key) {
   const auto view = json_lookup_field_view(value, key);
@@ -2932,23 +2913,6 @@ inline void count_json_bytes(std::size_t& size, std::size_t extra) {
   if (extra > std::numeric_limits<std::size_t>::max() - size)
     throw std::length_error("JSON output is too large");
   size += extra;
-}
-
-inline JsonValueView json_shifted_view(JsonValueView value, std::size_t offset) {
-  value.raw_start += offset;
-  value.raw_end += offset;
-  return value;
-}
-
-inline JsonValueView json_embedded_view(const JsonValue& value, std::size_t start, std::size_t end) {
-  // Retain the token boundaries inside parsed text with leading or trailing whitespace.
-  if (value.parsed.kind != JsonValueKind::Unknown) {
-    return json_shifted_view(value.parsed, start);
-  }
-  JsonValueView view = value.parsed;
-  view.raw_start = start;
-  view.raw_end = end;
-  return view;
 }
 
 inline JsonValue make_structured_json_value(JsonStructuredValue value) {
@@ -3018,7 +2982,7 @@ inline std::string json_encode_fields(std::initializer_list<JsonFieldInput> fiel
     out += value.text;
     if (index != nullptr) {
       index->push_back(JsonObjectField{key_start, key_end, decode,
-                                       json_embedded_view(value, value_start, out.size())});
+                                       json_embedded_view(value.parsed, value_start, out.size())});
     }
   }
   out.push_back('}');
@@ -3246,26 +3210,33 @@ inline JsonArrayBuilder json_array_builder() {
   return JsonArrayBuilder{};
 }
 
-inline JsonArrayBuilder json_array_push(JsonArrayBuilder builder, JsonValue value) {
-  builder.items.push_back(std::move(value));
+inline JsonArrayBuilder json_array_push(JsonArrayBuilder builder, const JsonValue& value) {
+  builder.items.push_back({value.text, value.parsed});
+  return builder;
+}
+
+inline JsonArrayBuilder json_array_push(JsonArrayBuilder builder, JsonValue&& value) {
+  builder.items.push_back({std::move(value.text), value.parsed});
   return builder;
 }
 
 template <typename Range>
 inline JsonValue json_encode_array(const Range& values) {
+  // Fixed arities borrow JsonValues. A builder owns its compact items.
+  using Element = std::unwrap_reference_t<typename Range::value_type>;
   std::size_t size = 2;
   if (values.size() > 1) count_json_bytes(size, values.size() - 1);
-  for (const JsonValue& value : values) count_json_bytes(size, value.text.size());
+  for (const Element& value : values) count_json_bytes(size, value.text.size());
   std::string out;
   out.reserve(size);
   JsonArrayIndex index;
   index.items.reserve(values.size());
   out.push_back('[');
-  for (const JsonValue& value : values) {
+  for (const Element& value : values) {
     if (!index.items.empty()) out.push_back(',');
     const std::size_t start = out.size();
     out += value.text;
-    index.items.push_back(json_embedded_view(value, start, out.size()));
+    index.items.push_back(json_embedded_view(value.parsed, start, out.size()));
   }
   out.push_back(']');
   return finish_json_array(std::move(out), std::move(index));

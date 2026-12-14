@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -171,6 +172,53 @@ bool check_invalid_construction() {
   }
 }
 
+bool check_array_snapshots() {
+  auto builder = json_array_builder();
+  std::weak_ptr<const JsonStructuredValue> input;
+  {
+    JsonStructuredValue text;
+    text.kind = JsonValueKind::String;
+    text.string_value = std::string("a\0b\nc", 5);
+    const auto value = make_structured_json_value(std::move(text));
+    input = value.structured;
+    if (input.expired()) return false;
+    builder = json_array_push(std::move(builder), value);
+    if (!equals(json_as_string(value), std::string("a\0b\nc", 5))) return false;
+  }
+  if (!input.expired()) {
+    std::cerr << "JSON array builder retained the source object graph\n";
+    return false;
+  }
+
+  const auto padded = json_parse(" \r -9223372036854775808 \t");
+  if (!padded.ok) return false;
+  builder = json_array_push(std::move(builder), result_ok_ref(padded));
+  const auto before = json_array_build(builder);
+  const auto branch = json_array_push(builder, json_bool_value(false));
+  auto nested = json_array1(json_object1("k", json_string_value(std::string(65536, 'x'))));
+  builder = json_array_push(std::move(builder), nested);
+  nested = json_null_value();
+  const auto after = json_array_build(std::move(builder));
+  if (before.text != "[\"a\\u0000b\\nc\", \r -9223372036854775808 \t]" ||
+      !equals(json_array_len(before), std::int64_t{2}) ||
+      !equals(json_array_len(after), std::int64_t{3}) ||
+      json_array_get(before, -1).ok || json_array_get(before, 2).ok)
+    return false;
+  const auto first = json_array_get(after, 0);
+  const auto minimum = json_lookup_array_item_indexed(after, 1);
+  const auto last = json_array_get(json_array_build(branch), 2);
+  if (!first.ok || !equals(json_as_string(result_ok_ref(first)), std::string("a\0b\nc", 5)) ||
+      !minimum || minimum->raw != "-9223372036854775808" ||
+      minimum->view.kind != JsonValueKind::Int ||
+      minimum->view.int_value != std::numeric_limits<std::int64_t>::min() ||
+      !last.ok || !equals(json_as_bool(result_ok_ref(last)), false))
+    return false;
+  const auto array = json_array_get(after, 2);
+  if (!array.ok) return false;
+  const auto object = json_array_get(result_ok_ref(array), 0);
+  return object.ok && equals(json_get_string(result_ok_ref(object), "k"), std::string(65536, 'x'));
+}
+
 bool check_builder_boundary() {
   const auto padded = json_parse(" \r\"eight\\n\"\t ");
   if (!padded.ok) return false;
@@ -210,6 +258,10 @@ int main() {
       std::cerr << "JSON field index mismatch at object width " << width << '\n';
       return 1;
     }
+  }
+  if (!check_array_snapshots()) {
+    std::cerr << "JSON array snapshot or element index changed\n";
+    return 1;
   }
   if (!check_builder_boundary()) {
     std::cerr << "JSON lookup lost a nested value at the inline field boundary\n";

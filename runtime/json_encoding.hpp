@@ -11,6 +11,48 @@
 
 namespace nebula::rt {
 
+enum class JsonValueKind : std::uint8_t {
+  Unknown,
+  String,
+  Int,
+  Bool,
+  Null,
+  Object,
+  Array,
+};
+
+struct JsonValueView {
+  std::size_t raw_start = 0;
+  std::size_t raw_end = 0;
+  std::int64_t int_value = 0;
+  JsonValueKind kind = JsonValueKind::Unknown;
+  bool string_needs_decode = false;
+  bool bool_value = false;
+};
+
+inline JsonValueView json_relative_view(JsonValueView view, std::size_t start) {
+  view.raw_end -= start;
+  view.raw_start = 0;
+  return view;
+}
+
+inline JsonValueView json_shifted_view(JsonValueView value, std::size_t offset) {
+  value.raw_start += offset;
+  value.raw_end += offset;
+  return value;
+}
+
+inline JsonValueView json_embedded_view(const JsonValueView& parsed, std::size_t start, std::size_t end) {
+  // Retain the token boundaries inside parsed text with leading or trailing whitespace.
+  if (parsed.kind != JsonValueKind::Unknown) {
+    return json_shifted_view(parsed, start);
+  }
+  JsonValueView view = parsed;
+  view.raw_start = start;
+  view.raw_end = end;
+  return view;
+}
+
 // Skip a complete word only if all eight bytes are ordinary JSON string data.
 // Subtraction sets a high bit for a byte below the threshold. A borrow can
 // flag an extra lane only if a previous byte already requires escaping.

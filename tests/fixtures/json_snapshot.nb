@@ -28,6 +28,26 @@ fn check_snapshots() -> Result<Bool, String> {
     if stored != 100 { return Err("stringify changed during loop") }
     i = i + 1
   }
+  let builder = array_builder()
+  let token = parse(" \t -73 \n")?
+  builder = array_push(builder, token)
+  let prefix = array_build(builder)
+  let left = array_push(builder, string_value("left\nbranch"))
+  let right = array_push(builder, object1("child", array1(bool_value(true))))
+  token = int_value(80)
+  builder = array_push(builder, token)
+  let left_value = array_get(array_build(left), 1)?
+  let right_value = array_get(array_build(right), 1)?
+  let nested = get_value(right_value, "child")?
+  let flag = as_bool(array_get(nested, 0)?)?
+  let original = as_int(array_get(prefix, 0)?)?
+  let updated = as_int(array_get(array_build(builder), 1)?)?
+  if array_len(prefix)? != 1 || original != -73 || updated != 80 {
+    return Err("array builder changed an earlier snapshot")
+  }
+  if as_string(left_value)? != "left\nbranch" || !flag {
+    return Err("array builder mixed independent branches")
+  }
   return Ok(i == 3)
 }
 
