@@ -224,6 +224,68 @@ fn verify_patch_contract() -> Void {
   expect_int(typed_patch_code(model, model), 0)
 }
 
+fn verify_preview_layout(tree: FastPreviewTree) -> Void {
+  let typed = typed_layout(typed_view_model_from_fast(tree))
+  let fast = fast_preview_layout(tree)
+  expect_int(fast.width, 480)
+  expect_int(fast.width, typed.width)
+  expect_int(fast.height, typed.height)
+  expect_int(fast.command_count, typed.command_count)
+  expect_int(fast.command_count, 5)
+  expect_int(fast.text_rect.width, typed.text_rect.width)
+  expect_int(fast.input_rect.y, 44 + tree.spacing)
+  expect_int(fast.input_rect.y, typed.primary_rect.y)
+  expect_int(fast.input_rect.width, typed.primary_rect.width)
+  expect_int(fast.button_rect.y, 76 + tree.spacing + tree.spacing)
+  expect_int(fast.button_rect.y, typed.secondary_rect.y)
+  expect_int(fast.button_rect.width, typed.secondary_rect.width)
+  expect_text(fast.input_action, tree.input_action)
+  expect_text(fast.button_action, tree.button_action)
+  expect_int(fast.input_action_code, 1)
+  expect_int(fast.button_action_code, 2)
+}
+
+fn verify_preview_actions(tree: FastPreviewTree) -> Void {
+  match fast_action_index(tree) {
+    Ok(index) => {
+      expect_text(index.first_input_action, tree.input_action)
+      expect_text(index.first_button_action, tree.button_action)
+      expect_int(index.input_count, 1)
+      expect_int(index.button_count, 1)
+      expect_ok(fast_dispatch_action_index(index, tree.button_action))
+      expect_ok(fast_dispatch_action_code(index, 2))
+      expect_err(fast_dispatch_action_code(index, 3), "action not found")
+      expect_err(fast_dispatch_action_index(index, ""), "action id must be non-empty")
+      expect_err(fast_dispatch_action_index(index, "missing"), "action not found: missing")
+    }
+    Err(msg) => {
+      print(msg)
+      fail()
+    }
+  }
+}
+
+fn verify_preview_contract() -> Void {
+  let tree = FastPreviewTree("Preview", "Status 🪐", "a long input value across layout calls",
+                             "preview.filter.long.action", "Filter", "Apply changes to all previews",
+                             "preview.apply.long.action", 23)
+  verify_preview_layout(tree)
+  verify_preview_actions(tree)
+  let edit = tree
+  edit.input_value = "updated input value retained after comparison"
+  let plan = fast_patch_plan(tree, edit)
+  expect_text(plan.value, edit.input_value)
+  expect_int(fast_patch_code(tree, edit), 111)
+  edit.button_text = "Another button"
+  expect_int(fast_patch_code(tree, edit), 200)
+  expect_text(fast_patch(tree, edit).value, "")
+  edit.input_action = ""
+  match fast_action_index(edit) {
+    Ok(_) => { fail() }
+    Err(msg) => { expect_text(msg, "typed UI action slot requires non-empty action id") }
+  }
+}
+
 fn verify_slot_negative_contracts() -> Void {
   expect_slot_err(typed_action_slot("", 1, "button", "Apply"), "typed UI action slot requires non-empty action id")
   expect_slot_err(typed_action_slot("playback.apply_quality", 0, "button", "Apply"), "typed UI action slot requires positive action code")
@@ -269,6 +331,7 @@ fn main() -> Int {
   verify_action_index()
   verify_hit_test()
   verify_patch_contract()
+  verify_preview_contract()
   verify_slot_negative_contracts()
   verify_index_negative_contracts()
   verify_model_negative_contracts()

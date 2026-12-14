@@ -1013,8 +1013,12 @@ fn typed_view_model(title: String,
   return Ok(TypedUiViewModel(title, text, editable_value, spacing, primary_action, secondary_action))
 }
 
+fn preview_has_action_ids(first: String, second: String) -> Bool {
+  return first != "" && second != ""
+}
+
 fn typed_action_index(model: TypedUiViewModel) -> Result<TypedActionIndex, String> {
-  if model.primary_action.action_id == "" || model.secondary_action.action_id == "" {
+  if !preview_has_action_ids(model.primary_action.action_id, model.secondary_action.action_id) {
     return Err("typed UI action slot requires non-empty action id")
   }
   if model.primary_action.action_code <= 0 || model.secondary_action.action_code <= 0 {
@@ -1023,46 +1027,59 @@ fn typed_action_index(model: TypedUiViewModel) -> Result<TypedActionIndex, Strin
   if model.primary_action.action_code == model.secondary_action.action_code {
     return Err("typed UI action codes must be distinct")
   }
-  return Ok(TypedActionIndex(model.primary_action.action_id,
-                             model.secondary_action.action_id,
-                             model.primary_action.action_code,
-                             model.secondary_action.action_code,
-                             2))
+  return Ok(TypedActionIndex(model.primary_action.action_id, model.secondary_action.action_id,
+                             model.primary_action.action_code, model.secondary_action.action_code, 2))
 }
 
-fn typed_dispatch_action_id(index: TypedActionIndex, action_id: String) -> Result<Bool, String> {
+fn dispatch_preview_id(first: String, second: String, action_id: String) -> Result<Bool, String> {
   if action_id == "" {
     return Err("action id must be non-empty")
   }
-  if action_id == index.primary_action || action_id == index.secondary_action {
+  if action_id == first || action_id == second {
     return Ok(true)
   }
   return Err(text_concat("action not found: ", action_id))
 }
 
-fn typed_dispatch_action_code(index: TypedActionIndex, action_code: Int) -> Result<Bool, String> {
-  if action_code == index.primary_action_code || action_code == index.secondary_action_code {
+fn dispatch_preview_code(first: Int, second: Int, action_code: Int) -> Result<Bool, String> {
+  if action_code == first || action_code == second {
     return Ok(true)
   }
   return Err("action not found")
 }
 
-fn typed_layout(model: TypedUiViewModel) -> TypedUiLayout {
+fn typed_dispatch_action_id(index: TypedActionIndex, action_id: String) -> Result<Bool, String> {
+  return dispatch_preview_id(index.primary_action, index.secondary_action, action_id)
+}
+
+fn typed_dispatch_action_code(index: TypedActionIndex, action_code: Int) -> Result<Bool, String> {
+  return dispatch_preview_code(index.primary_action_code, index.secondary_action_code, action_code)
+}
+
+struct PreviewGeometry {
+  width: Int
+  height: Int
+  text_rect: FastRect
+  input_rect: FastRect
+  button_rect: FastRect
+  command_count: Int
+}
+
+fn preview_geometry(text: String, input_value: String, button_text: String, spacing: Int) -> PreviewGeometry {
   let text_y = 24
-  let primary_y = text_y + 20 + model.spacing
-  let secondary_y = primary_y + 32 + model.spacing
+  let primary_y = text_y + 20 + spacing
+  let secondary_y = primary_y + 32 + spacing
   let height = max_int(120, secondary_y + 32 + 24)
-  let text_rect = fast_rect(24, text_y, text_measure_width(model.text), 20)
-  let primary_rect = fast_rect(24, primary_y, max_int(160, text_measure_width(model.editable_value) + 32), 32)
-  let secondary_rect = fast_rect(24, secondary_y, max_int(96, text_measure_width(model.secondary_action.accessibility_label) + 32), 32)
-  return TypedUiLayout(480,
-                       height,
-                       text_rect,
-                       primary_rect,
-                       secondary_rect,
-                       model.primary_action,
-                       model.secondary_action,
-                       5)
+  let text_rect = fast_rect(24, text_y, text_measure_width(text), 20)
+  let primary_rect = fast_rect(24, primary_y, max_int(160, text_measure_width(input_value) + 32), 32)
+  let secondary_rect = fast_rect(24, secondary_y, max_int(96, text_measure_width(button_text) + 32), 32)
+  return PreviewGeometry(480, height, text_rect, primary_rect, secondary_rect, 5)
+}
+
+fn typed_layout(model: TypedUiViewModel) -> TypedUiLayout {
+  let geometry = preview_geometry(model.text, model.editable_value, model.secondary_action.accessibility_label, model.spacing)
+  return TypedUiLayout(geometry.width, geometry.height, geometry.text_rect, geometry.input_rect, geometry.button_rect,
+                       model.primary_action, model.secondary_action, geometry.command_count)
 }
 
 fn typed_hit_test_action_id(layout_value: TypedUiLayout, x: Int, y: Int) -> Result<String, String> {
@@ -1085,32 +1102,37 @@ fn typed_hit_test_action_code(layout_value: TypedUiLayout, x: Int, y: Int) -> Re
   return Err("no UI action at point")
 }
 
-fn typed_patch_kind_code(old_model: TypedUiViewModel, new_model: TypedUiViewModel) -> Int {
-  if old_model.title != new_model.title ||
-     old_model.text != new_model.text ||
-     old_model.spacing != new_model.spacing ||
-     old_model.primary_action.action_id != new_model.primary_action.action_id ||
-     old_model.primary_action.action_code != new_model.primary_action.action_code ||
-     old_model.primary_action.role != new_model.primary_action.role ||
-     old_model.primary_action.accessibility_label != new_model.primary_action.accessibility_label ||
-     old_model.secondary_action.action_id != new_model.secondary_action.action_id ||
-     old_model.secondary_action.action_code != new_model.secondary_action.action_code ||
-     old_model.secondary_action.role != new_model.secondary_action.role ||
-     old_model.secondary_action.accessibility_label != new_model.secondary_action.accessibility_label {
+fn typed_action_changed(before: TypedActionSlot, after: TypedActionSlot) -> Bool {
+  return before.action_code != after.action_code || before.action_id != after.action_id ||
+         before.role != after.role || before.accessibility_label != after.accessibility_label
+}
+
+fn preview_patch_kind(replace_root: Bool, before: String, after: String) -> Int {
+  if replace_root {
     return 2
   }
-  if old_model.editable_value != new_model.editable_value {
+  if before != after {
     return 1
   }
   return 0
 }
 
-fn typed_patch_plan(old_model: TypedUiViewModel, new_model: TypedUiViewModel) -> FastPatchPlan {
-  let kind = typed_patch_kind_code(old_model, new_model)
+fn typed_patch_kind_code(old_model: TypedUiViewModel, new_model: TypedUiViewModel) -> Int {
+  let replace = old_model.spacing != new_model.spacing || old_model.title != new_model.title || old_model.text != new_model.text ||
+                typed_action_changed(old_model.primary_action, new_model.primary_action) ||
+                typed_action_changed(old_model.secondary_action, new_model.secondary_action)
+  return preview_patch_kind(replace, old_model.editable_value, new_model.editable_value)
+}
+
+fn preview_patch_plan(kind: Int, value: String) -> FastPatchPlan {
   if kind == 1 {
-    return FastPatchPlan(1, 1, 1, new_model.editable_value)
+    return FastPatchPlan(1, 1, 1, value)
   }
   return FastPatchPlan(kind, 0, 0, "")
+}
+
+fn typed_patch_plan(old_model: TypedUiViewModel, new_model: TypedUiViewModel) -> FastPatchPlan {
+  return preview_patch_plan(typed_patch_kind_code(old_model, new_model), new_model.editable_value)
 }
 
 fn patch_code_from_kind(kind_code: Int) -> Int {
@@ -1175,32 +1197,19 @@ fn typed_view_model_from_fast(tree: FastPreviewTree) -> TypedUiViewModel {
 }
 
 fn fast_action_index(tree: FastPreviewTree) -> Result<FastActionIndex, String> {
-  let index = typed_action_index(typed_view_model_from_fast(tree))?
-  return Ok(FastActionIndex(index.secondary_action,
-                            index.primary_action,
-                            index.secondary_action,
-                            index.primary_action,
-                            index.secondary_action_code,
-                            index.primary_action_code,
-                            1,
-                            1))
+  if !preview_has_action_ids(tree.input_action, tree.button_action) {
+    return Err("typed UI action slot requires non-empty action id")
+  }
+  return Ok(FastActionIndex(tree.button_action, tree.input_action,
+                            tree.button_action, tree.input_action, 2, 1, 1, 1))
 }
 
 fn fast_dispatch_action_index(index: FastActionIndex, action: String) -> Result<Bool, String> {
-  if action == "" {
-    return Err("action id must be non-empty")
-  }
-  if action == index.input_action || action == index.button_action {
-    return Ok(true)
-  }
-  return Err(text_concat("action not found: ", action))
+  return dispatch_preview_id(index.input_action, index.button_action, action)
 }
 
 fn fast_dispatch_action_code(index: FastActionIndex, action_code: Int) -> Result<Bool, String> {
-  if action_code == index.input_action_code || action_code == index.button_action_code {
-    return Ok(true)
-  }
-  return Err("action not found")
+  return dispatch_preview_code(index.input_action_code, index.button_action_code, action_code)
 }
 
 fn fast_rect(x: Int, y: Int, width: Int, height: Int) -> FastRect {
@@ -1208,17 +1217,9 @@ fn fast_rect(x: Int, y: Int, width: Int, height: Int) -> FastRect {
 }
 
 fn fast_preview_layout(tree: FastPreviewTree) -> FastPreviewLayout {
-  let layout_value = typed_layout(typed_view_model_from_fast(tree))
-  return FastPreviewLayout(layout_value.width,
-                           layout_value.height,
-                           layout_value.text_rect,
-                           layout_value.primary_rect,
-                           layout_value.secondary_rect,
-                           layout_value.primary_action.action_id,
-                           layout_value.secondary_action.action_id,
-                           layout_value.primary_action.action_code,
-                           layout_value.secondary_action.action_code,
-                           layout_value.command_count)
+  let geometry = preview_geometry(tree.text, tree.input_value, tree.button_text, tree.spacing)
+  return FastPreviewLayout(geometry.width, geometry.height, geometry.text_rect, geometry.input_rect, geometry.button_rect,
+                           tree.input_action, tree.button_action, 1, 2, geometry.command_count)
 }
 
 fn fast_point_inside(rect: FastRect, x: Int, y: Int) -> Bool {
@@ -1253,21 +1254,31 @@ fn fast_null_gpu_submit(layout_value: FastPreviewLayout) -> Int {
   return layout_value.command_count
 }
 
+// The fast tree fixes the two roles and action codes. Compare all its
+// structural fields before considering a value-only change.
+fn fast_patch_kind_code(old_tree: FastPreviewTree, new_tree: FastPreviewTree) -> Int {
+  let replace = old_tree.spacing != new_tree.spacing || old_tree.title != new_tree.title || old_tree.text != new_tree.text ||
+                old_tree.input_action != new_tree.input_action ||
+                old_tree.input_accessibility_label != new_tree.input_accessibility_label ||
+                old_tree.button_action != new_tree.button_action || old_tree.button_text != new_tree.button_text
+  return preview_patch_kind(replace, old_tree.input_value, new_tree.input_value)
+}
+
 fn fast_patch(old_tree: FastPreviewTree, new_tree: FastPreviewTree) -> FastPatch {
-  let plan = fast_patch_plan(old_tree, new_tree)
-  if plan.kind_code == 1 {
-    return FastPatch("props", "0.0.1", "value", plan.value)
+  let kind = fast_patch_kind_code(old_tree, new_tree)
+  if kind == 1 {
+    return FastPatch("props", "0.0.1", "value", new_tree.input_value)
   }
-  if plan.kind_code == 2 {
+  if kind == 2 {
     return FastPatch("replace-root", "0", "", "")
   }
   return FastPatch("noop", "", "", "")
 }
 
 fn fast_patch_plan(old_tree: FastPreviewTree, new_tree: FastPreviewTree) -> FastPatchPlan {
-  return typed_patch_plan(typed_view_model_from_fast(old_tree), typed_view_model_from_fast(new_tree))
+  return preview_patch_plan(fast_patch_kind_code(old_tree, new_tree), new_tree.input_value)
 }
 
 fn fast_patch_code(old_tree: FastPreviewTree, new_tree: FastPreviewTree) -> Int {
-  return typed_patch_code(typed_view_model_from_fast(old_tree), typed_view_model_from_fast(new_tree))
+  return patch_code_from_kind(fast_patch_kind_code(old_tree, new_tree))
 }
