@@ -6,16 +6,11 @@ kind = "shell"
 run = """
 set -eu
 mkdir -p work/hosted-registry-failure-cleanup
-set +e
 python3 "$NEBULA_REPO_ROOT/tests/lib/hosted_registry_scenario.py" \
-  cleanup-failure "$NEBULA_BINARY" work/hosted-registry-failure-cleanup \
-  >work/hosted-registry-failure-cleanup/scenario.log 2>&1
-rc=$?
-set -e
-test "$rc" -eq 1
-grep -F "intentional failure after registry readiness" \
-  work/hosted-registry-failure-cleanup/scenario.log
-grep -F "registry-service-cleanup-ok" \
-  work/hosted-registry-failure-cleanup/scenario.log
+  cleanup-failure "$NEBULA_BINARY" work/hosted-registry-failure-cleanup 2>&1
 """
-expect_rc = 0
+expect_rc = 1
+expect_stdout_regex = [
+  '^HostedRegistryScenarioError: intentional failure after registry readiness\r?$',
+  '^registry-service-cleanup-ok\r?$',
+]
