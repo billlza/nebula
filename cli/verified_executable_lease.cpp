@@ -1,12 +1,12 @@
-#include "verified_executable_lease.hpp"
-#include "emergency_diagnostic.hpp"
-#include "path_security.hpp"
+#include "cli/verified_executable_lease.hpp"
+#include "cli/emergency_diagnostic.hpp"
+#include "cli/path_security.hpp"
 #if defined(NEBULA_VERIFIED_EXECUTABLE_LEASE_TESTING)
-#include "verified_executable_lease_test_hooks.hpp"
+#include "cli/verified_executable_lease_test_hooks.hpp"
 #endif
 #if defined(_WIN32)
-#include "windows_object_identity.hpp"
-#include "windows_private_security.hpp"
+#include "cli/windows_object_identity.hpp"
+#include "cli/windows_private_security.hpp"
 #endif
 
 #include <array>

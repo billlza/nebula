@@ -1,7 +1,7 @@
-#include "local_registry_transaction.hpp"
+#include "cli/local_registry_transaction.hpp"
 
-#include "local_registry_filesystem_internal.hpp"
-#include "local_registry_lock.hpp"
+#include "cli/local_registry_filesystem_internal.hpp"
+#include "cli/local_registry_lock.hpp"
 
 #include <atomic>
 #include <chrono>

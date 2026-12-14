@@ -134,6 +134,9 @@ nebula_configure_header(
   "${CMAKE_CURRENT_SOURCE_DIR}/boot/protocol_abi_identity.hpp.in"
   "${NEBULA_GENERATED_INCLUDE_DIR}/boot/protocol_abi_identity.hpp"
 )
+# Translation units must include staged headers from the include root (e.g.
+# "cli/log_value.hpp"). Quoted sibling names find the source copy first and
+# bypass dependency tracking when a source edit preserves its timestamp.
 file(GLOB_RECURSE NEBULA_HEADER_FILES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/boot/*.hpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/cli/*.hpp"
@@ -214,13 +217,17 @@ endif()
 add_library(nebula-boot-contract STATIC
   boot/protocol_abi_contract.cpp
 )
-target_include_directories(nebula-boot-contract PUBLIC
-  ${NEBULA_GENERATED_INCLUDE_DIR}
+# Keep both validators' header search scoped to boot. Adding the source root
+# for configure-time checks could let VERSION shadow <version> on macOS.
+target_include_directories(nebula-boot-contract
+  PUBLIC ${NEBULA_GENERATED_INCLUDE_DIR}
+  PRIVATE "${NEBULA_GENERATED_INCLUDE_DIR}/boot"
 )
 
 add_executable(nebula-protocol-abi-validator
   boot/protocol_abi_contract_validator_main.cpp
 )
+target_include_directories(nebula-protocol-abi-validator PRIVATE "${NEBULA_GENERATED_INCLUDE_DIR}/boot")
 target_link_libraries(nebula-protocol-abi-validator PRIVATE nebula-boot-contract)
 add_dependencies(nebula nebula-protocol-abi-validator)
 

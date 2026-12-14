@@ -1,7 +1,7 @@
-#include "project_git_dependencies_internal.hpp"
+#include "cli/project_git_dependencies_internal.hpp"
 
-#include "host_process.hpp"
-#include "tool_lookup.hpp"
+#include "cli/host_process.hpp"
+#include "cli/tool_lookup.hpp"
 
 #include <cctype>
 #include <cstddef>

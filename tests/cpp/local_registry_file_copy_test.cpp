@@ -1,5 +1,5 @@
-#include "../../cli/artifact_digest.hpp"
-#include "../../cli/local_registry_filesystem_internal.hpp"
+#include "cli/artifact_digest.hpp"
+#include "cli/local_registry_filesystem_internal.hpp"
 
 #include <algorithm>
 #include <array>

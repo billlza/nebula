@@ -1,7 +1,7 @@
-#include "hosted_object_workspace.hpp"
+#include "cli/hosted_object_workspace.hpp"
 #if defined(_WIN32)
-#include "windows_object_identity.hpp"
-#include "windows_private_security.hpp"
+#include "cli/windows_object_identity.hpp"
+#include "cli/windows_private_security.hpp"
 #endif
 
 #include <atomic>

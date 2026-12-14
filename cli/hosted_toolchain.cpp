@@ -1,12 +1,12 @@
-#include "hosted_toolchain.hpp"
+#include "cli/hosted_toolchain.hpp"
 
-#include "artifact_digest.hpp"
-#include "host_process.hpp"
-#include "hosted_object_workspace.hpp"
-#include "path_security.hpp"
-#include "staged_file.hpp"
-#include "termination_signal.hpp"
-#include "tool_lookup.hpp"
+#include "cli/artifact_digest.hpp"
+#include "cli/host_process.hpp"
+#include "cli/hosted_object_workspace.hpp"
+#include "cli/path_security.hpp"
+#include "cli/staged_file.hpp"
+#include "cli/termination_signal.hpp"
+#include "cli/tool_lookup.hpp"
 
 #include <algorithm>
 #include <array>

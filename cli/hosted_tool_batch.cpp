@@ -1,6 +1,6 @@
-#include "hosted_tool_batch.hpp"
+#include "cli/hosted_tool_batch.hpp"
 
-#include "host_process.hpp"
+#include "cli/host_process.hpp"
 
 #include <algorithm>
 #include <atomic>

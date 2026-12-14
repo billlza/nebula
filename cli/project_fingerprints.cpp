@@ -1,7 +1,7 @@
-#include "project_fingerprints_internal.hpp"
-#include "artifact_digest.hpp"
-#include "project_path_identity_internal.hpp"
-#include "project_package_sources_internal.hpp"
+#include "cli/project_fingerprints_internal.hpp"
+#include "cli/artifact_digest.hpp"
+#include "cli/project_path_identity_internal.hpp"
+#include "cli/project_package_sources_internal.hpp"
 
 #include <algorithm>
 #include <array>

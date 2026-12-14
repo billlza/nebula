@@ -1,4 +1,4 @@
-#include "cli_shared.hpp"
+#include "cli/cli_shared.hpp"
 
 #include "boot/protocol_abi_contract.hpp"
 

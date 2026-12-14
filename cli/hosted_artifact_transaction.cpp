@@ -1,15 +1,15 @@
-#include "hosted_artifact_transaction.hpp"
-#include "path_security.hpp"
-#include "staged_file.hpp"
+#include "cli/hosted_artifact_transaction.hpp"
+#include "cli/path_security.hpp"
+#include "cli/staged_file.hpp"
 #if defined(_WIN32)
-#include "windows_object_identity.hpp"
-#include "windows_private_security.hpp"
+#include "cli/windows_object_identity.hpp"
+#include "cli/windows_private_security.hpp"
 #endif
 
-#include "artifact_digest.hpp"
+#include "cli/artifact_digest.hpp"
 
 #if defined(NEBULA_HOSTED_ARTIFACT_TRANSACTION_TESTING)
-#include "hosted_artifact_transaction_test_hooks.hpp"
+#include "cli/hosted_artifact_transaction_test_hooks.hpp"
 #endif
 
 #include <algorithm>

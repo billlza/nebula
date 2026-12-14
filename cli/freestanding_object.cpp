@@ -1,12 +1,12 @@
-#include "freestanding_object.hpp"
-#include "emergency_diagnostic.hpp"
+#include "cli/freestanding_object.hpp"
+#include "cli/emergency_diagnostic.hpp"
 
-#include "artifact_metadata.hpp"
+#include "cli/artifact_metadata.hpp"
 #include "boot/protocol_abi_contract.hpp"
-#include "log_value.hpp"
+#include "cli/log_value.hpp"
 
 #if defined(NEBULA_FREESTANDING_TRANSACTION_TESTING)
-#include "freestanding_transaction_test_hooks.hpp"
+#include "cli/freestanding_transaction_test_hooks.hpp"
 #endif
 
 #include <utility>
@@ -114,9 +114,9 @@ build_freestanding_object(const FreestandingObjectRequest &request,
 
 #else
 
-#include "artifact_digest.hpp"
-#include "elf_object.hpp"
-#include "termination_signal.hpp"
+#include "cli/artifact_digest.hpp"
+#include "cli/elf_object.hpp"
+#include "cli/termination_signal.hpp"
 
 #include <algorithm>
 #include <cerrno>

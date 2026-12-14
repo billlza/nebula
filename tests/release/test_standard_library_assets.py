@@ -228,11 +228,27 @@ endforeach()
         build = self.root / "consumer build"
         header = self.root / "answer.hpp"
         staged = build / "include/answer.hpp"
-        header.write_bytes(b"#define ANSWER 1\n")
-        before = header.stat()
+        # Keep a real translation unit beside its source header. A quoted
+        # sibling include bypasses the staged copy even after it is refreshed.
+        cli = self.root / "cli"
+        cli.mkdir()
+        cli_source = SYNC.parents[1] / "cli"
+        shutil.copyfile(cli_source / "log_value.cpp", cli / "log_value.cpp")
+        log_header = cli / "log_value.hpp"
+        declarations = (cli_source / log_header.name).read_bytes()
+
+        def write_headers(value: int) -> None:
+            header.write_bytes(f"#define ANSWER {value}\n".encode())
+            log_header.write_bytes(
+                declarations + f"\nint log_header_value() {{ return {value}; }}\n".encode()
+            )
+
+        write_headers(1)
+        timestamps = {path: path.stat() for path in (header, log_header)}
         (self.root / "main.cpp").write_text(
             "#include <answer.hpp>\n#include <cstdio>\n"
-            'int main() { return std::printf("answer=%d\\n", ANSWER) < 0; }\n',
+            "int log_header_value();\n"
+            'int main() { return std::printf("answer=%d log=%d\\n", ANSWER, log_header_value()) < 0; }\n',
             encoding="utf-8",
         )
         (self.root / "CMakeLists.txt").write_text(
@@ -243,7 +259,9 @@ if(NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 include(cmake/StableBuildInput.cmake)
 nebula_copy_build_input("${CMAKE_CURRENT_SOURCE_DIR}/answer.hpp" "${CMAKE_CURRENT_BINARY_DIR}/include/answer.hpp")
-add_executable(view main.cpp)
+nebula_copy_build_input("${CMAKE_CURRENT_SOURCE_DIR}/cli/log_value.hpp" "${CMAKE_CURRENT_BINARY_DIR}/include/cli/log_value.hpp")
+add_executable(view main.cpp cli/log_value.cpp)
+target_compile_features(view PRIVATE cxx_std_17)
 set_target_properties(view PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/linked products")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/seconds.txt" "${NEBULA_MAKE_SECONDS}")
 target_include_directories(view PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")
@@ -267,16 +285,19 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/executable-$<CONFIG>.txt" CONT
             result = subprocess.run(
                 [executable], check=True, capture_output=True, text=True, timeout=10
             )
-            self.assertEqual(result.stdout.strip(), f"answer={expected}")
             self.assertEqual(staged.read_bytes(), header.read_bytes())
+            self.assertEqual(
+                (build / "include/cli/log_value.hpp").read_bytes(), log_header.read_bytes()
+            )
+            self.assertEqual(result.stdout.strip(), f"answer={expected} log={expected}")
             return Path(executable)
 
         product = run(1)
         seconds = (build / "seconds.txt").read_text(encoding="utf-8") == "ON"
-        for value in (2, 3):
-            # Reproduce a link finishing one or more ticks after compilation.
-            # Make must relink even if a new object lands in the old link tick.
-            if seconds:
+        for value in (2, 3, 4):
+            # Leave the original object timestamps intact for the first edit.
+            # Then reproduce a link finishing one or more ticks later on Make.
+            if seconds and value > 2:
                 objects = list((build / "CMakeFiles/view.dir").rglob("*.o"))
                 self.assertTrue(objects)
                 for obj in objects:
@@ -286,8 +307,11 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/executable-$<CONFIG>.txt" CONT
                     )
                 os.utime(product, None)
             linked_at = product.stat().st_mtime_ns
-            header.write_bytes(f"#define ANSWER {value}\n".encode())
-            os.utime(header, ns=(before.st_atime_ns, before.st_mtime_ns))
+            write_headers(value)
+            for path, before in timestamps.items():
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                self.assertEqual(before.st_mtime_ns, path.stat().st_mtime_ns)
+                self.assertEqual(before.st_size, path.stat().st_size)
             run(value)
             if seconds:
                 self.assertGreater(
@@ -295,11 +319,11 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/executable-$<CONFIG>.txt" CONT
                     linked_at // 1_000_000_000,
                 )
         staged.write_bytes(b"#define ANSWER 8\n")
-        run(3)
+        run(4)
         staged.unlink()
-        run(3)
+        run(4)
         unchanged = staged.stat()
-        run(3)
+        run(4)
         self.assertEqual(unchanged.st_ino, staged.stat().st_ino)
         self.assertEqual(unchanged.st_mtime_ns, staged.stat().st_mtime_ns)
         self.assertEqual(unchanged.st_ctime_ns, staged.stat().st_ctime_ns)

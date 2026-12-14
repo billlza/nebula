@@ -1,6 +1,6 @@
-#include "freestanding_object.hpp"
+#include "cli/freestanding_object.hpp"
 
-#include "host_process.hpp"
+#include "cli/host_process.hpp"
 
 #include <iostream>
 #include <limits>

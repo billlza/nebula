@@ -1,4 +1,4 @@
-#include "windows_private_security.hpp"
+#include "cli/windows_private_security.hpp"
 
 #if !defined(_WIN32)
 #error "windows_private_security.cpp must only be compiled for Windows targets"

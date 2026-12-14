@@ -1,5 +1,5 @@
-#include "../../cli/local_registry_lock.hpp"
-#include "../../cli/local_registry_transaction.hpp"
+#include "cli/local_registry_lock.hpp"
+#include "cli/local_registry_transaction.hpp"
 
 #include <chrono>
 #include <filesystem>

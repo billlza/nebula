@@ -1,6 +1,6 @@
-#include "atomic_file.hpp"
+#include "cli/atomic_file.hpp"
 
-#include "artifact_digest.hpp"
+#include "cli/artifact_digest.hpp"
 
 #include <algorithm>
 #include <cerrno>

@@ -1,4 +1,4 @@
-#include "tool_lookup.hpp"
+#include "cli/tool_lookup.hpp"
 
 #include <cstdlib>
 #include <sstream>

@@ -1,7 +1,7 @@
-#include "hosted_native_dependencies.hpp"
+#include "cli/hosted_native_dependencies.hpp"
 
-#include "hosted_tool_batch.hpp"
-#include "path_security.hpp"
+#include "cli/hosted_tool_batch.hpp"
+#include "cli/path_security.hpp"
 
 #include <algorithm>
 #include <array>

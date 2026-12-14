@@ -1,4 +1,4 @@
-#include "staged_file.hpp"
+#include "cli/staged_file.hpp"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX

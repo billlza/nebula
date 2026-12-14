@@ -17,6 +17,8 @@ add_executable(fixture-protocol-validator
   "${NEBULA_PROTOCOL_VALIDATOR_MAIN_SOURCE}"
   "${NEBULA_PROTOCOL_CONTRACT_SOURCE}"
 )
+get_filename_component(contract_dir "${NEBULA_PROTOCOL_CONTRACT_SOURCE}" DIRECTORY)
+target_include_directories(fixture-protocol-validator PRIVATE "${contract_dir}")
 set_target_properties(fixture-protocol-validator PROPERTIES
   CXX_STANDARD 20
   CXX_STANDARD_REQUIRED ON

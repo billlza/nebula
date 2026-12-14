@@ -5,7 +5,7 @@
 #define _WIN32_WINNT 0x0602
 #endif
 
-#include "windows_object_identity.hpp"
+#include "cli/windows_object_identity.hpp"
 
 #if !defined(_WIN32)
 #error "windows_object_identity.cpp must only be compiled for Windows targets"

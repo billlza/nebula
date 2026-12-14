@@ -1,13 +1,13 @@
-#include "cli_shared.hpp"
-#include "artifact_digest.hpp"
-#include "artifact_metadata.hpp"
-#include "hosted_artifact_transaction.hpp"
-#include "hosted_object_workspace.hpp"
-#include "log_value.hpp"
-#include "project.hpp"
-#include "staged_file.hpp"
-#include "termination_signal.hpp"
-#include "verified_executable_lease.hpp"
+#include "cli/cli_shared.hpp"
+#include "cli/artifact_digest.hpp"
+#include "cli/artifact_metadata.hpp"
+#include "cli/hosted_artifact_transaction.hpp"
+#include "cli/hosted_object_workspace.hpp"
+#include "cli/log_value.hpp"
+#include "cli/project.hpp"
+#include "cli/staged_file.hpp"
+#include "cli/termination_signal.hpp"
+#include "cli/verified_executable_lease.hpp"
 
 #include <cctype>
 #include <cerrno>
@@ -23,7 +23,7 @@
 
 #include "codegen/backend.hpp"
 #include "codegen/freestanding_cpp_emitter.hpp"
-#include "freestanding_object.hpp"
+#include "cli/freestanding_object.hpp"
 
 namespace {
 struct CacheReportScope {

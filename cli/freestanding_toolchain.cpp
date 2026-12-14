@@ -1,13 +1,13 @@
-#include "freestanding_toolchain.hpp"
+#include "cli/freestanding_toolchain.hpp"
 
-#include "artifact_digest.hpp"
-#include "host_process.hpp"
-#include "log_value.hpp"
-#include "path_security.hpp"
-#include "termination_signal.hpp"
+#include "cli/artifact_digest.hpp"
+#include "cli/host_process.hpp"
+#include "cli/log_value.hpp"
+#include "cli/path_security.hpp"
+#include "cli/termination_signal.hpp"
 
 #if defined(NEBULA_FREESTANDING_TOOLCHAIN_TESTING)
-#include "freestanding_toolchain_test_hooks.hpp"
+#include "cli/freestanding_toolchain_test_hooks.hpp"
 #endif
 
 #include <algorithm>

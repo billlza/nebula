@@ -1,8 +1,8 @@
-#include "termination_signal.hpp"
-#include "emergency_diagnostic.hpp"
+#include "cli/termination_signal.hpp"
+#include "cli/emergency_diagnostic.hpp"
 
 #if defined(NEBULA_FREESTANDING_TOOLCHAIN_TESTING)
-#include "freestanding_toolchain_test_hooks.hpp"
+#include "cli/freestanding_toolchain_test_hooks.hpp"
 #endif
 
 #include <cerrno>

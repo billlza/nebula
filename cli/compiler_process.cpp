@@ -1,5 +1,5 @@
-#include "compiler_process.hpp"
-#include "emergency_diagnostic.hpp"
+#include "cli/compiler_process.hpp"
+#include "cli/emergency_diagnostic.hpp"
 
 #if !defined(_WIN32)
 
@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
-#include "darwin_process_group.hpp"
+#include "cli/darwin_process_group.hpp"
 #endif
 
 namespace fs = std::filesystem;

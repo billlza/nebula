@@ -1,7 +1,7 @@
-#include "local_registry_filesystem_internal.hpp"
+#include "cli/local_registry_filesystem_internal.hpp"
 
 #if defined(_WIN32)
-#include "windows_private_security.hpp"
+#include "cli/windows_private_security.hpp"
 #endif
 
 #include <cerrno>

@@ -2,13 +2,13 @@
 #define _GNU_SOURCE 1
 #endif
 
-#include "host_process.hpp"
-#include "emergency_diagnostic.hpp"
+#include "cli/host_process.hpp"
+#include "cli/emergency_diagnostic.hpp"
 #include "cli/host_process_capabilities.hpp"
-#include "termination_signal.hpp"
+#include "cli/termination_signal.hpp"
 
 #if defined(NEBULA_HOST_PROCESS_TESTING)
-#include "host_process_test_hooks.hpp"
+#include "cli/host_process_test_hooks.hpp"
 #endif
 
 #include <algorithm>
@@ -36,7 +36,7 @@
 #endif
 #include <windows.h>
 #else
-#include "compiler_process.hpp"
+#include "cli/compiler_process.hpp"
 
 #include <fcntl.h>
 #include <poll.h>

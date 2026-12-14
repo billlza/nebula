@@ -1,8 +1,8 @@
-#include "pipeline_disk_cache.hpp"
+#include "cli/pipeline_disk_cache.hpp"
 
-#include "artifact_digest.hpp"
-#include "atomic_file.hpp"
-#include "cli_shared.hpp"
+#include "cli/artifact_digest.hpp"
+#include "cli/atomic_file.hpp"
+#include "cli/cli_shared.hpp"
 
 #include <algorithm>
 #include <array>

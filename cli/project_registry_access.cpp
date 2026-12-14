@@ -1,6 +1,6 @@
-#include "project_registry_access_internal.hpp"
+#include "cli/project_registry_access_internal.hpp"
 
-#include "project_path_identity_internal.hpp"
+#include "cli/project_path_identity_internal.hpp"
 
 #include <cstdlib>
 #include <set>

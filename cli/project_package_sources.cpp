@@ -1,7 +1,7 @@
-#include "project_package_sources_internal.hpp"
+#include "cli/project_package_sources_internal.hpp"
 
-#include "local_registry_types.hpp"
-#include "project_path_identity_internal.hpp"
+#include "cli/local_registry_types.hpp"
+#include "cli/project_path_identity_internal.hpp"
 
 #include <map>
 #include <set>

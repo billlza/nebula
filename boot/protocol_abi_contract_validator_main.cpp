@@ -1,4 +1,4 @@
-#include "protocol_abi_contract.hpp"
+#include <protocol_abi_contract.hpp>
 
 #include <filesystem>
 #include <fstream>

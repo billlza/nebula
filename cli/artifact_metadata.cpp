@@ -1,4 +1,4 @@
-#include "artifact_metadata.hpp"
+#include "cli/artifact_metadata.hpp"
 
 #include "cli/artifact_digest.hpp"
 #include "cli/atomic_file.hpp"

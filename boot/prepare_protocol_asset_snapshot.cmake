@@ -21,6 +21,8 @@ function(_nebula_protocol_validate_canonical_contract validator_source manifest 
     endif()
   endif()
   set(validator_build_dir "${binary_root}/CMakeFiles/nebula-protocol-abi-configure-validator")
+  # Configure-time validation runs before the build-tree headers exist.
+  get_filename_component(validator_dir "${validator_source}" DIRECTORY)
   try_run(
     validator_run_result
     validator_compile_result
@@ -28,6 +30,7 @@ function(_nebula_protocol_validate_canonical_contract validator_source manifest 
     "${validator_source}"
     CMAKE_FLAGS
       "-DCMAKE_CXX_STANDARD=20"
+      "-DINCLUDE_DIRECTORIES:STRING=${validator_dir}"
       "-DCMAKE_CXX_STANDARD_REQUIRED=ON"
       "-DCMAKE_CXX_EXTENSIONS=OFF"
       "-DCMAKE_CXX_FLAGS:STRING=${validator_cxx_flags}"
