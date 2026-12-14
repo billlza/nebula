@@ -1,0 +1,100 @@
+module main
+import std::result
+
+struct Packet {
+  code: Int
+  text: String
+}
+
+enum Delivery {
+  Ready(Packet)
+  Empty(Void)
+}
+
+fn lookup(n: Int) -> Result<Packet, String> {
+  if n < 0 { return Err("missing") }
+  return Ok(Packet(n, "looked up"))
+}
+
+fn from_call(n: Int) -> Packet {
+  return unique Packet(n, "called")
+}
+
+fn choose(n: Int) -> Result<Packet, String> {
+  let packet = match n == 11 {
+    true => from_call(n),
+    false => lookup(n)?,
+  }
+  return Ok(packet)
+}
+
+fn choose_shared(n: Int) -> Result<Packet, String> {
+  let packet = match n == 13 {
+    true => shared Packet(n, "shared"),
+    false => lookup(n)?,
+  }
+  return Ok(packet)
+}
+
+fn no_delivery() -> Delivery {
+  return unique Empty
+}
+
+fn choose_delivery(n: Int) -> Result<Delivery, String> {
+  let delivery = match n == 15 {
+    true => no_delivery(),
+    false => Ready(lookup(n)?),
+  }
+  return Ok(delivery)
+}
+
+fn verify_packet(result: Result<Packet, String>, n: Int, text: String) -> Int {
+  match result {
+    Ok(packet) => {
+      expect_eq(packet.code, n)
+      if packet.text == text { return 0 }
+      return 1
+    }
+    Err(reason) => {
+      if n < 0 && reason == "missing" { return 0 }
+      return 2
+    }
+  }
+}
+
+fn verify_delivery(n: Int) -> Int {
+  match choose_delivery(n) {
+    Ok(delivery) => {
+      match delivery {
+        Empty => { return 15 }
+        Ready(item) => { return item.code }
+      }
+    }
+    Err(reason) => {
+      if reason == "missing" { return -1 }
+      return -2
+    }
+  }
+}
+
+fn check_calls() -> Void {
+  expect_eq(verify_packet(choose(11), 11, "called"), 0)
+  expect_eq(verify_packet(choose(12), 12, "looked up"), 0)
+  expect_eq(verify_packet(choose(-1), -1, ""), 0)
+}
+
+fn check_direct() -> Void {
+  expect_eq(verify_packet(choose_shared(13), 13, "shared"), 0)
+  expect_eq(verify_packet(choose_shared(14), 14, "looked up"), 0)
+  expect_eq(verify_packet(choose_shared(-1), -1, ""), 0)
+}
+
+fn main() -> Int {
+  check_calls()
+  check_direct()
+  expect_eq(verify_delivery(15), 15)
+  expect_eq(verify_delivery(16), 16)
+  expect_eq(verify_delivery(-1), -1)
+  print("match-result-values-ok")
+  return 0
+}

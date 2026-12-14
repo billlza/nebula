@@ -114,7 +114,7 @@
     },
     {
       "path": "codegen/cpp_backend.cpp",
-      "maximum_logical_lines": 2170
+      "maximum_logical_lines": 2164
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
@@ -302,7 +302,7 @@
     },
     {
       "path": "passes/rep_owner_infer.cpp",
-      "maximum_logical_lines": 919
+      "maximum_logical_lines": 907
     },
     {
       "path": "runtime/nebula_runtime.hpp",

@@ -153,7 +153,9 @@ private:
       std::visit(
           [&](const auto& node) {
             using S = std::decay_t<decltype(node)>;
-            if constexpr (std::is_same_v<S, Stmt::Let>) {
+            if constexpr (std::is_same_v<S, Stmt::Declare>) {
+              uses_[node.var].declared_in = &block;
+            } else if constexpr (std::is_same_v<S, Stmt::Let>) {
               uses_[node.var].declared_in = &block;
               visit_local_reads(*node.value, read);
             } else if constexpr (std::is_same_v<S, Stmt::Return>) {
@@ -180,8 +182,7 @@ private:
             } else if constexpr (std::is_same_v<S, Stmt::Region> || std::is_same_v<S, Stmt::Unsafe>) {
               collect(node.body);
             } else {
-              static_assert(std::is_same_v<S, Stmt::Declare> || std::is_same_v<S, Stmt::Break> ||
-                            std::is_same_v<S, Stmt::Continue>);
+              static_assert(std::is_same_v<S, Stmt::Break> || std::is_same_v<S, Stmt::Continue>);
             }
           },
           stmt.node);

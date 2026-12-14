@@ -330,8 +330,7 @@ static bool is_explicit_heap_override(const std::vector<PrefixKind>& chain) {
   return false;
 }
 
-static StorageDecision infer_expr_storage(const Expr& e, const FuncCtx& ctx,
-                                         const std::unordered_map<VarId, StorageDecision>& known) {
+static StorageDecision infer_expr_storage(const Expr& e, const FuncCtx& ctx) {
   // Directives
   if (std::holds_alternative<Expr::Prefix>(e.node)) {
     std::vector<PrefixKind> chain;
@@ -341,8 +340,7 @@ static StorageDecision infer_expr_storage(const Expr& e, const FuncCtx& ctx,
 
   if (std::holds_alternative<Expr::VarRef>(e.node)) {
     const auto& v = std::get<Expr::VarRef>(e.node);
-    auto it = known.find(v.var);
-    if (it != known.end()) return it->second;
+    if (const auto* local = ctx.out.local(v.var)) return *local;
     return StorageDecision{RepKind::Stack, OwnerKind::None, ""};
   }
 
@@ -357,16 +355,17 @@ static StorageDecision infer_expr_storage(const Expr& e, const FuncCtx& ctx,
   return StorageDecision{RepKind::Stack, OwnerKind::None, ""};
 }
 
-static void gather_meta_and_initial_decisions_in_block(FuncCtx& ctx, const Block& b,
-                                                       std::unordered_map<VarId, StorageDecision>& known);
+static void gather_meta_and_initial_decisions_in_block(FuncCtx& ctx, const Block& b);
 
-static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& s,
-                                                      std::unordered_map<VarId, StorageDecision>& known) {
+static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& s) {
   std::visit(
       [&](auto&& st) {
         using S = std::decay_t<decltype(st)>;
         if constexpr (std::is_same_v<S, Stmt::Declare>) {
+          // A lowered match joins values. Its storage is independent of
+          // the representation chosen by its first successful arm.
           ctx.meta[st.var].span = s.span;
+          ctx.out.vars.try_emplace(st.var);
         } else if constexpr (std::is_same_v<S, Stmt::Let>) {
           // Dependencies of RHS
           std::unordered_set<VarId> refs;
@@ -398,10 +397,9 @@ static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& 
           } else if (is_construct && in_region) {
             d = StorageDecision{RepKind::Region, OwnerKind::None, ctx.region_stack.back()};
           } else {
-            d = infer_expr_storage(*st.value, ctx, known);
+            d = infer_expr_storage(*st.value, ctx);
           }
-          known[st.var] = d;
-          ctx.out.vars[st.var] = d;
+          ctx.out.vars[st.var] = std::move(d);
         } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
           std::unordered_set<VarId> refs;
           collect_var_refs(*st.value, refs);
@@ -421,10 +419,8 @@ static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& 
             ctx.alias_of.erase(st.var);
           }
 
-          if (st.var != 0 && known.find(st.var) == known.end()) {
-            const StorageDecision d = infer_expr_storage(*st.value, ctx, known);
-            known[st.var] = d;
-            ctx.out.vars[st.var] = d;
+          if (st.var != 0 && !ctx.out.vars.contains(st.var)) {
+            ctx.out.vars.emplace(st.var, infer_expr_storage(*st.value, ctx));
           }
         } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
           // Field assignment can carry call dependencies through RHS.
@@ -436,23 +432,22 @@ static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& 
         } else if constexpr (std::is_same_v<S, Stmt::Return>) {
           // nothing here; escape handled in second pass
         } else if constexpr (std::is_same_v<S, Stmt::If>) {
-          gather_meta_and_initial_decisions_in_block(ctx, st.then_body, known);
+          gather_meta_and_initial_decisions_in_block(ctx, st.then_body);
           if (st.else_body.has_value()) {
-            gather_meta_and_initial_decisions_in_block(ctx, *st.else_body, known);
+            gather_meta_and_initial_decisions_in_block(ctx, *st.else_body);
           }
         } else if constexpr (std::is_same_v<S, Stmt::Region>) {
           ctx.region_stack.push_back(st.name);
-          gather_meta_and_initial_decisions_in_block(ctx, st.body, known);
+          gather_meta_and_initial_decisions_in_block(ctx, st.body);
           ctx.region_stack.pop_back();
         } else if constexpr (std::is_same_v<S, Stmt::Unsafe>) {
-          gather_meta_and_initial_decisions_in_block(ctx, st.body, known);
+          gather_meta_and_initial_decisions_in_block(ctx, st.body);
         } else if constexpr (std::is_same_v<S, Stmt::For>) {
           // Loop variable is a binding, but not a heap/region decision.
-          known[st.var] = StorageDecision{RepKind::Stack, OwnerKind::None, ""};
           ctx.out.vars[st.var] = StorageDecision{RepKind::Stack, OwnerKind::None, ""};
-          gather_meta_and_initial_decisions_in_block(ctx, st.body, known);
+          gather_meta_and_initial_decisions_in_block(ctx, st.body);
         } else if constexpr (std::is_same_v<S, Stmt::While>) {
-          gather_meta_and_initial_decisions_in_block(ctx, st.body, known);
+          gather_meta_and_initial_decisions_in_block(ctx, st.body);
         } else if constexpr (std::is_same_v<S, Stmt::Break> ||
                              std::is_same_v<S, Stmt::Continue>) {
           // no-op
@@ -461,10 +456,9 @@ static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& 
       s.node);
 }
 
-static void gather_meta_and_initial_decisions_in_block(
-    FuncCtx& ctx, const Block& b, std::unordered_map<VarId, StorageDecision>& known) {
+static void gather_meta_and_initial_decisions_in_block(FuncCtx& ctx, const Block& b) {
   for (const auto& s : b.stmts) {
-    gather_meta_and_initial_decisions_in_stmt(ctx, s, known);
+    gather_meta_and_initial_decisions_in_stmt(ctx, s);
   }
 }
 
@@ -714,21 +708,17 @@ RepOwnerResult run_rep_owner_infer(const nebula::nir::Program& p, const EscapeAn
     ctx.opt = opt;
     ctx.function_name = nebula::nir::function_identity(fn);
 
-    std::unordered_map<VarId, StorageDecision> known;
-    known.reserve(64);
-
-    // Seed known vars for params (stack by default; ref does not change storage kind here).
+    // Variable ids are unique within a function. All bindings, including
+    // delayed match results, share the same declaration table.
     for (const auto& p : fn.params) {
-      StorageDecision d{RepKind::Stack, OwnerKind::None, ""};
-      known[p.var] = d;
-      ctx.out.vars[p.var] = d;
+      ctx.out.vars.try_emplace(p.var);
       ctx.meta[p.var].span = p.span;
     }
 
     // First pass: gather deps/meta and initial decisions.
     ctx.region_stack.clear();
     if (fn.body.has_value()) {
-      gather_meta_and_initial_decisions_in_block(ctx, *fn.body, known);
+      gather_meta_and_initial_decisions_in_block(ctx, *fn.body);
     }
 
     // Second pass: detect region escapes (return/call escapes inside region), compute closure,

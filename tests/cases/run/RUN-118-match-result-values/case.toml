@@ -1,0 +1,17 @@
+id = "RUN-118-match-result-values"
+suite = "run"
+description = "Initialize struct and enum results only on the selected path of a match containing ?"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/match_result_values.nb"
+args = ["--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/match_result_values.nb"
+expect_rc = 0
+expect_stdout_contains = ["match-result-values-ok"]

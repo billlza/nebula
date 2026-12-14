@@ -3,6 +3,7 @@
 #include "codegen/cpp_bytes.hpp"
 #include "codegen/constant_returns.hpp"
 #include "codegen/cpp_literals.hpp"
+#include "codegen/cpp_storage.hpp"
 #include "codegen/hosted_externs.hpp"
 #include "codegen/symbol_names.hpp"
 
@@ -469,22 +470,14 @@ struct EmitCtx {
   EmitCtx(const RepOwnerResult& ownership, const EmitOptions& options,
           const FunctionSymbolMap& symbols, const Function& fn, const BoxedPayloads& boxed,
           const std::string& identity)
-      : rep_owner(ownership), opt(options), function_symbols(symbols), current_function(fn),
-        boxed_payloads(boxed), storage(ownership.find(identity)),
-        returned(storage ? storage->returned : nebula::passes::detail::local_return_storage(fn, nullptr)),
-        uses(fn) {}
+      : opt(options), function_symbols(symbols), current_function(fn), boxed_payloads(boxed),
+        storage(ownership, fn, identity), uses(fn) {}
 
-  const StorageDecision* local(VarId id) const {
-    return storage ? storage->local(id) : nullptr;
-  }
-
-  const RepOwnerResult& rep_owner;
   const EmitOptions& opt;
   const FunctionSymbolMap& function_symbols;
   const Function& current_function;
   const BoxedPayloads& boxed_payloads;
-  const nebula::passes::FuncRepOwner* storage;
-  const StorageDecision returned;
+  detail::FunctionStorage storage;
   const nebula::nir::LocalUses uses;
   std::vector<std::string> region_stack;
   std::unordered_map<VarId, std::string> parse_result_exprs;
@@ -508,25 +501,8 @@ static bool is_synthetic_try_name(std::string_view name) {
   return name.starts_with("__nebula_try_");
 }
 
-static bool member_access_uses_arrow(const EmitCtx& ctx, VarId base_var) {
-  const StorageDecision* dec = ctx.local(base_var);
-  if (!dec) return false;
-  return dec->rep != RepKind::Stack;
-}
-
 static StorageDecision expression_storage(const EmitCtx& ctx, const Expr& e) {
-  if (!nebula::passes::detail::can_have_owner(e.ty)) return {};
-  if (const auto* var = std::get_if<Expr::VarRef>(&e.node)) {
-    if (const auto* local = ctx.local(var->var)) return *local;
-  } else if (const auto* prefix = std::get_if<Expr::Prefix>(&e.node)) {
-    return nebula::passes::detail::constructor_storage(prefix->kind);
-  } else if (const auto* call = std::get_if<Expr::Call>(&e.node); call && ctx.rep_owner.has_heap_returns) {
-    if (const auto* result = nebula::passes::detail::call_storage(ctx.rep_owner, ctx.storage, *call))
-      return *result;
-  } else if (!ctx.region_stack.empty() && std::holds_alternative<Expr::Construct>(e.node)) {
-    return {RepKind::Region, OwnerKind::None, ctx.region_stack.back()};
-  }
-  return {};
+  return ctx.storage.expression(e, ctx.region_stack);
 }
 
 // Project an owner at the use. A match binds the handle before the
@@ -558,9 +534,13 @@ static std::string emit_member_access(const EmitCtx& ctx, VarId base_var,
                                       const std::string& base_name,
                                       const std::string& field) {
   const auto path = split_field_path(field);
-  if (path.empty()) return base_name;
-  std::string out = base_name + (member_access_uses_arrow(ctx, base_var) ? "->" : ".") + path.front();
-  for (std::size_t i = 1; i < path.size(); ++i) out += "." + path[i];
+  std::string out = ctx.storage.read(base_var, base_name);
+  bool indirect = ctx.storage.pointer(base_var);
+  for (const auto& field_name : path) {
+    out += indirect ? "->" : ".";
+    out += field_name;
+    indirect = false;
+  }
   return out;
 }
 
@@ -696,7 +676,7 @@ static std::string function_return_cpp_type(const EmitCtx& ctx) {
   const auto& fn = ctx.current_function;
   if (fn.is_async) return future_cpp_type(fn.ret);
   const auto value = cpp_type(fn.ret);
-  switch (ctx.returned.owner) {
+  switch (ctx.storage.returned.owner) {
   case OwnerKind::None: return value;
   case OwnerKind::Unique: return "std::unique_ptr<" + value + ">";
   case OwnerKind::Shared: return "std::shared_ptr<" + value + ">";
@@ -823,7 +803,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             const auto it = ctx.function_symbols.find(target);
             return it != ctx.function_symbols.end() ? it->second.value_name() : n.name;
           }
-          return n.name;
+          return ctx.storage.read(n.var, n.name);
         } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
           return emit_member_access(ctx, n.base_var, n.base_name, n.field);
         } else if constexpr (std::is_same_v<N, Expr::TempFieldRef>) {
@@ -1140,7 +1120,7 @@ static const Expr::VarRef* expr_last_use_movable_local_ref(const EmitCtx& ctx, c
   if (var == nullptr || var->var == 0) return nullptr;
   if (!is_string_or_aggregate(expr.ty)) return nullptr;
   if (!ctx.uses.can_move(var->var, ctx.current_block, ctx.current_stmt)) return nullptr;
-  if (member_access_uses_arrow(ctx, var->var)) return nullptr;
+  if (ctx.storage.pointer(var->var)) return nullptr;
   return var;
 }
 
@@ -1228,7 +1208,7 @@ static std::string emit_owned_operand(const EmitCtx& ctx, const Expr& e, OwnerKi
 }
 
 static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
-  const StorageDecision* dec = ctx.local(st.var);
+  const StorageDecision* dec = ctx.storage.local(st.var);
   const RepKind rep = dec ? dec->rep : RepKind::Stack;
   const OwnerKind owner = dec ? dec->owner : OwnerKind::None;
   const std::string region = (dec ? dec->region : "");
@@ -1319,9 +1299,7 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
   if (st.ty.kind == Ty::Kind::Callable && ctx.uses.called_only(st.var)) {
     if (const auto* ref = std::get_if<Expr::VarRef>(&st.value->node); ref && ref->var == 0) {
       const auto target = nebula::nir::varref_target_identity(*ref);
-      const auto* callee = ctx.rep_owner.has_heap_returns ? ctx.rep_owner.find(target) : nullptr;
-      if (!callee || callee->returned.rep != RepKind::Heap ||
-          (ctx.storage && ctx.storage->direct_results.contains(st.var))) {
+      if (ctx.storage.can_call_directly(st.var, target)) {
         const auto name = emitted_cpp_name_for_identity(ctx.function_symbols, target, ref->name);
         out.line("auto " + st.name + " = " + name + ";");
         return;
@@ -1329,7 +1307,11 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
     }
   }
 
-  if (owner == OwnerKind::Unique) {
+  if (const auto* ref = std::get_if<Expr::VarRef>(&st.value->node);
+      ref && ctx.storage.deferred(ref->var) &&
+      ctx.uses.can_move(ref->var, ctx.current_block, ctx.current_stmt)) {
+    out.line("auto " + st.name + " = std::move(" + ref->name + ").value();");
+  } else if (owner == OwnerKind::Unique) {
     out.line("auto " + st.name + " = " + emit_owned_operand(ctx, *st.value, owner) + ";");
   } else if (should_bind_let_by_const_ref(ctx, st)) {
     out.line("const auto& " + st.name + " = " + emit_expr(ctx, *st.value) + ";");
@@ -1348,7 +1330,7 @@ static void emit_return(Cpp& out, EmitCtx& ctx, const Stmt::Return& st) {
     emit_panic_policy(out, ctx.opt, "\"region escape in strict mode\"");
     return;
   }
-  out.line("return " + emit_owned_operand(ctx, *st.value, ctx.returned.owner, true) + ";");
+  out.line("return " + emit_owned_operand(ctx, *st.value, ctx.storage.returned.owner, true) + ";");
 }
 
 static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
@@ -1356,16 +1338,25 @@ static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
       [&](auto&& st) {
         using S = std::decay_t<decltype(st)>;
         if constexpr (std::is_same_v<S, Stmt::Declare>) {
-          out.line(cpp_decl(st.ty, st.name) + ";");
+          if (nebula::passes::detail::can_have_owner(st.ty)) {
+            ctx.storage.defer(st.var);
+            out.line("std::optional<" + cpp_type(st.ty) + "> " + st.name + ";");
+          } else {
+            out.line(cpp_decl(st.ty, st.name) + ";");
+          }
         } else if constexpr (std::is_same_v<S, Stmt::Let>) {
           emit_let(out, ctx, st);
         } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
           ctx.parse_result_exprs.erase(st.var);
+          if (ctx.storage.deferred(st.var)) {
+            out.line(st.name + ".emplace(" + emit_value_operand(ctx, *st.value) + ");");
+            return;
+          }
           if (auto moved_builder = emit_json_array_builder_self_push(ctx, st); moved_builder.has_value()) {
             out.line(st.name + " = " + *moved_builder + ";");
             return;
           }
-          const auto* dest = ctx.local(st.var);
+          const auto* dest = ctx.storage.local(st.var);
           if (dest && dest->rep == RepKind::Region) {
             const auto source = expression_storage(ctx, *st.value);
             if (source.rep == RepKind::Region && source.region == dest->region) {
@@ -1875,7 +1866,7 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
   }
   sig += ") -> " + ret_cpp;
   declarations.line(sig + ";");
-  emit_callback_entry(declarations, fn, symbol, borrowed, ctx.returned.owner);
+  emit_callback_entry(declarations, fn, symbol, borrowed, ctx.storage.returned.owner);
   out.line(sig + " {");
   out.indent++;
 
@@ -1970,7 +1961,7 @@ static void emit_type_forward_decl(Cpp& out, const std::vector<std::string>& typ
 }
 
 std::span<const std::string_view> hosted_cpp_translation_unit_includes() {
-  static constexpr std::array<std::string_view, 12U> includes = {
+  static constexpr std::array<std::string_view, 13U> includes = {
     "#include \"runtime/nebula_runtime.hpp\"",
     "#include <algorithm>",
     "#include <chrono>",
@@ -1979,6 +1970,7 @@ std::span<const std::string_view> hosted_cpp_translation_unit_includes() {
     "#include <cstdlib>",
     "#include <iostream>",
     "#include <memory>",
+    "#include <optional>",
     "#include <string>",
     "#include <utility>",
     "#include <variant>",
