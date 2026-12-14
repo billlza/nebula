@@ -82,39 +82,39 @@ def normalize_evidence(
     """Deduplicate candidates, then cross-link every same-claim sibling."""
 
     canonical: dict[StableId, ClaimInput] = {}
-    keys_by_id: dict[StableId, str] = {}
     ids_by_key: dict[str, list[StableId]] = {}
     for candidate in inputs:
         record_id = _record_id(candidate)
         if record_id in canonical:
             continue
         canonical[record_id] = candidate
-        keys_by_id[record_id] = candidate.claim_key
         ids_by_key.setdefault(candidate.claim_key, []).append(record_id)
 
+    # Most keys have no siblings. For larger groups, convert each stable ID
+    # once before building the ordered links between records.
+    siblings = {
+        key: tuple(map(reference, ids))
+        for key, ids in ids_by_key.items()
+        if len(ids) > 1
+    }
     records = [
         _build_record(
             record_id,
             candidate,
             revision_ref,
             tuple(
-                reference(other)
-                for other in ids_by_key[candidate.claim_key]
+                other
+                for other in siblings.get(candidate.claim_key, ())
                 if other != record_id
             ),
         )
         for record_id, candidate in canonical.items()
     ]
     records.sort(key=lambda item: str(item.id))
-    grouped: dict[str, list[EvidenceRecord]] = {
-        claim_key: [] for claim_key in ids_by_key
-    }
+    grouped: dict[str, list[EvidenceRecord]] = {key: [] for key in ids_by_key}
     for record in records:
-        grouped[keys_by_id[record.id]].append(record)
-    by_claim_key = {
-        claim_key: tuple(grouped[claim_key])
-        for claim_key in sorted(ids_by_key)
-    }
+        grouped[record.claim_key].append(record)
+    by_claim_key = {key: tuple(grouped[key]) for key in sorted(grouped)}
     return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
 
 

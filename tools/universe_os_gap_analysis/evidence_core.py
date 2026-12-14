@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Protocol, TypeVar
+from typing import Never, Protocol, TypeVar
 
 from .evidence_policy import IMPLEMENTED_STATUSES, record_text
 from .identifiers import RepositoryPath, reference, stable_id
@@ -110,6 +110,31 @@ class _MarkedItem(Protocol):
 _Item = TypeVar("_Item", bound=_MarkedItem)
 
 
+class _ClaimIndex(dict[str, tuple[EvidenceRecord, ...]]):
+    """Read-only groups that retain recursive dataclasses.asdict conversion."""
+
+    __slots__ = ("_initialized",)
+
+    def __init__(
+        self,
+        groups: Mapping[str, tuple[EvidenceRecord, ...]]
+        | Iterable[tuple[str, tuple[EvidenceRecord, ...]]],
+    ) -> None:
+        if hasattr(self, "_initialized"):
+            raise TypeError("evidence groups are read-only")
+        super().__init__(groups)
+        self._initialized = True
+
+    def _readonly(self, *args: object, **kwargs: object) -> Never:
+        raise TypeError("evidence groups are read-only")
+
+    __setitem__ = __delitem__ = __ior__ = _readonly
+    clear = pop = popitem = setdefault = update = _readonly
+
+    def __reduce__(self) -> tuple[type[dict], tuple[dict[str, tuple[EvidenceRecord, ...]]]]:
+        return dict, (dict(self),)
+
+
 @dataclass(frozen=True, slots=True)
 class EvidenceBundle:
     """Deduplicated evidence records grouped by stable claim key."""
@@ -118,14 +143,54 @@ class EvidenceBundle:
     by_claim_key: Mapping[str, tuple[EvidenceRecord, ...]]
 
     def __post_init__(self) -> None:
-        records = tuple(self.records)
-        if not all(isinstance(item, EvidenceRecord) for item in records):
-            raise TypeError("records must contain EvidenceRecord values")
-        record_ids = tuple(str(item.id) for item in records)
-        if len(record_ids) != len(set(record_ids)):
+        self._set_records(self.records, self.by_claim_key)
+
+    def _set_records(
+        self,
+        records: tuple[EvidenceRecord, ...],
+        index: Mapping[str, tuple[EvidenceRecord, ...]],
+    ) -> None:
+        records = tuple(records)
+        if not isinstance(index, Mapping):
+            raise TypeError("by_claim_key must be a mapping")
+        remaining = {
+            record.id: record for record in records if isinstance(record, EvidenceRecord)
+        }
+        if len(remaining) != len(records):
+            if not all(isinstance(item, EvidenceRecord) for item in records):
+                raise TypeError("records must contain EvidenceRecord values")
             raise ValueError("records must not contain duplicate evidence IDs")
+
+        # Checklist matching reads records, while conflict detection reads the
+        # index. Both views must contain the same evidence exactly once.
+        groups = dict(index)
+        for key, entries in groups.items():
+            if type(entries) is not tuple:
+                entries = groups[key] = tuple(entries)
+            if not entries:
+                raise ValueError("by_claim_key must not contain empty groups")
+            for record in entries:
+                if not isinstance(record, EvidenceRecord):
+                    raise TypeError("by_claim_key must contain EvidenceRecord values")
+                expected = remaining.pop(record.id, None)
+                if record.claim_key != key or (record is not expected and record != expected):
+                    raise ValueError("by_claim_key must group each record under its claim key")
+        if remaining:
+            raise ValueError("by_claim_key must include every record")
         object.__setattr__(self, "records", records)
-        object.__setattr__(self, "by_claim_key", dict(self.by_claim_key))
+        object.__setattr__(self, "by_claim_key", _ClaimIndex(groups))
+
+    # Keep the original two-field slot order. Unpickling skips __post_init__.
+    def __getstate__(
+        self,
+    ) -> tuple[tuple[EvidenceRecord, ...], dict[str, tuple[EvidenceRecord, ...]]]:
+        return self.records, dict(self.by_claim_key)
+
+    def __setstate__(
+        self,
+        state: tuple[tuple[EvidenceRecord, ...], Mapping[str, tuple[EvidenceRecord, ...]]],
+    ) -> None:
+        self._set_records(*state)
 
     @property
     def claim_keys(self) -> tuple[str, ...]:
@@ -171,16 +236,18 @@ class EvidenceConflictDetector:
         if not isinstance(bundle, EvidenceBundle):
             raise TypeError("bundle must be an EvidenceBundle")
         conflicts: list[EvidenceConflict] = []
-        for claim_key in sorted(bundle.by_claim_key):
-            records = bundle.records_for(claim_key)
-            assertive = tuple(
-                record
-                for record in records
-                if _claim_polarity(record.status) is not None
-            )
-            polarities = {_claim_polarity(record.status) for record in assertive}
+        for claim_key, records in bundle.by_claim_key.items():
+            if len(records) < 2:
+                continue
+            assertive: list[EvidenceRecord] = []
+            polarities: set[str] = set()
+            for record in records:
+                polarity = _claim_polarity(record.status)
+                if polarity is not None:
+                    assertive.append(record)
+                    polarities.add(polarity)
             if len(polarities) >= 2:
-                conflicts.append(self._build_conflict(claim_key, assertive))
+                conflicts.append(self._build_conflict(claim_key, tuple(assertive)))
         return tuple(sorted(conflicts, key=lambda conflict: str(conflict.id)))
 
     @staticmethod

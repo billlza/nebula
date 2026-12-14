@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import replace
+import copy
+import operator
+import pickle
 import unittest
+from dataclasses import asdict, replace
 
 from tools.universe_os_gap_analysis import (
     EvidenceBundle,
@@ -22,7 +25,6 @@ from tools.universe_os_gap_analysis.models import (
     VerificationState,
 )
 from tools.universe_os_gap_analysis.serialization import stable_json_dumps
-
 
 _REVISION_REF = reference("revision-conflict-test")
 
@@ -61,6 +63,85 @@ def _bundle(records: list[EvidenceRecord]) -> EvidenceBundle:
         by_claim_key.setdefault(record.claim_key, ())
         by_claim_key[record.claim_key] += (record,)
     return EvidenceBundle(records=tuple(records), by_claim_key=by_claim_key)
+
+
+class EvidenceIndexTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.key = "cap:backend"
+        self.implemented = _record(
+            claim_key=self.key,
+            status=EvidenceStatus.EXPERIMENTAL,
+            source_path="spec/compiler_pipeline.md",
+        )
+        self.unsupported = _record(
+            claim_key=self.key,
+            status=EvidenceStatus.UNSUPPORTED,
+            source_path="docs/universeos/kernel_boundary.md",
+        )
+        self.records = (self.implemented, self.unsupported)
+
+    def test_rejects_incomplete_misplaced_and_substituted_evidence(self) -> None:
+        stale = replace(self.unsupported, status=EvidenceStatus.EXPERIMENTAL)
+        extra = replace(self.unsupported, id=stable_id("evidence", "outside"))
+        indexes = (
+            {},
+            {self.key: (self.implemented,)},
+            {"other": self.records},
+            {self.key: self.records, "other": ()},
+            {self.key: (self.implemented, stale)},
+            {self.key: (self.implemented, self.implemented)},
+            {self.key: (*self.records, extra)},
+        )
+        for index in indexes:
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, "by_claim_key"):
+                EvidenceBundle(records=self.records, by_claim_key=index)
+
+    def test_dataclass_export_preserves_record_and_index_shapes(self) -> None:
+        bundle = _bundle(list(self.records))
+        expected = tuple(asdict(record) for record in self.records)
+        self.assertEqual(
+            asdict(bundle),
+            {"records": expected, "by_claim_key": {self.key: expected}},
+        )
+        self.assertEqual(copy.deepcopy(bundle.by_claim_key), {self.key: self.records})
+
+    def test_index_rejects_mutating_dictionary_operations(self) -> None:
+        for method, arguments in (
+            ("__init__", ({self.key: ()},)),
+            ("__setitem__", (self.key, ())),
+            ("__delitem__", (self.key,)),
+            ("__ior__", ({self.key: ()},)),
+            ("clear", ()),
+            ("pop", (self.key,)),
+            ("popitem", ()),
+            ("setdefault", ("extra", ())),
+            ("update", ({self.key: ()},)),
+        ):
+            bundle = _bundle(list(self.records))
+            with self.subTest(method=method), self.assertRaises(TypeError):
+                getattr(bundle.by_claim_key, method)(*arguments)
+            self.assertEqual(bundle.records_for(self.key), self.records)
+
+    def test_conflict_survives_source_mutation_and_copies(self) -> None:
+        index = {self.key: self.records[::-1]}
+        bundle = EvidenceBundle(records=self.records, by_claim_key=index)
+        index.clear()
+        for candidate in (
+            bundle,
+            copy.deepcopy(bundle),
+            pickle.loads(pickle.dumps(bundle, protocol=4)),
+            pickle.loads(pickle.dumps(bundle, protocol=5)),
+        ):
+            with self.subTest(candidate=candidate):
+                with self.assertRaises(TypeError):
+                    operator.setitem(candidate.by_claim_key, self.key, (self.implemented,))
+                self.assertEqual(candidate.records_for(self.key), self.records[::-1])
+                self.assertEqual(candidate.records, self.records)
+                self.assertEqual(candidate.records_for("absent"), ())
+                (conflict,) = detect_evidence_conflicts(candidate)
+                self.assertEqual(set(conflict.locations), {r.location for r in self.records})
+                self.assertTrue(conflict.blocking)
+                self.assertEqual(stable_json_dumps(candidate), stable_json_dumps(bundle))
 
 
 class EvidenceConflictDetectionTests(unittest.TestCase):
