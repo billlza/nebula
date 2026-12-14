@@ -1,16 +1,44 @@
 #pragma once
 
+#include "codegen/constant_returns.hpp"
 #include "frontend/external_contract.hpp"
 #include "nir/ir.hpp"
+#include "nir/runtime_ops.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_set>
 
 namespace nebula::codegen::detail {
+
+inline constexpr std::string_view string_length_name = "__nebula_rt_string_len";
+
+// Keep the owning wrapper for callbacks and previously emitted programs.
+// Only a direct call to the exact synchronous runtime declaration can borrow.
+inline bool is_string_length_extern(const nir::Function& fn) {
+  using Kind = frontend::Ty::Kind;
+  return fn.is_extern && !fn.is_async && !fn.body && fn.type_params.empty() &&
+         fn.name == string_length_name && fn.qualified_name.local_name == fn.name &&
+         fn.params.size() == 1 && !fn.params.front().is_ref &&
+         fn.params.front().ty.kind == Kind::String && fn.ret.kind == Kind::Int;
+}
+
+inline std::optional<nir::RuntimeStdCall> hosted_runtime_call(const FunctionSymbolMap& symbols,
+                                                            const nir::Expr::Call& call) {
+  if (call.kind == nir::CallKind::Direct && call.resolved_callee &&
+      call.resolved_callee->local_name == string_length_name && call.args.size() == 1 &&
+      call.args.front()->ty.kind == frontend::Ty::Kind::String &&
+      (call.args_ref.empty() || (call.args_ref.size() == 1 && !call.args_ref.front()))) {
+    const auto it = symbols.find(nir::call_target_identity(call));
+    if (it != symbols.end() && it->second.is_string_length)
+      return nir::RuntimeStdCall{"nebula::rt::string_byte_count", true};
+  }
+  return nir::runtime_std_call(call);
+}
 
 // A noescape annotation alone says nothing about which C++ ABI a package
 // exports. Require the exact registered declaration and a read-only contract

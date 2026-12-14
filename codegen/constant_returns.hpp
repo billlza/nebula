@@ -94,6 +94,7 @@ struct FunctionSymbol {
   std::string name;
   std::optional<ConstantReturn> constant;
   bool needs_value_entry = false;
+  bool is_string_length = false;
 
   std::string value_name() const { return needs_value_entry ? "__nebula_callback_" + name : name; }
   std::string accessor() const { return name + "_constant"; }

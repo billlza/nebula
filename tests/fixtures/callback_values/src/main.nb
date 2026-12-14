@@ -1,5 +1,6 @@
 module main
 
+extern fn __nebula_rt_string_len(value: String) -> Int
 extern fn native_selector(id: Int) -> Fn(Int) -> Int
 extern fn native_apply(cb: Fn(String) -> String, text: String) -> String
 extern fn native_identity(text: String) -> String
@@ -121,6 +122,19 @@ fn check_match(text: String) -> Int {
   return 0
 }
 
+fn through_callback(measure: Fn(String) -> Int, text: String) -> Int {
+  return measure(text)
+}
+
+fn check_length_calls(text: String) -> Void {
+  let measure = __nebula_rt_string_len
+  expect_eq(__nebula_rt_string_len(text), 35)
+  expect_eq(through_callback(measure, text), 35)
+  expect_eq(__nebula_rt_string_len(""), 0)
+  expect_eq(__nebula_rt_string_len("a🪐界"), 8)
+  expect_eq(__nebula_rt_string_len(identity(text)), 35)
+}
+
 fn check_native(text: String) -> Int {
   let selected = native_selector(1)
   expect_eq(selected(41), 42)
@@ -138,6 +152,7 @@ fn main() -> Int {
   expect_eq(check_string(), 0)
   check_arguments(text)
   expect_eq(check_match(text), 0)
+  check_length_calls(text)
   expect_eq(check_native(text), 0)
   print("callback-values-ok")
   return 0

@@ -886,7 +886,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             return "__nebula_panic_policy(" + emit_expr(ctx, *n.args[0]) + ")";
           }
           std::string call;
-          const auto runtime = nebula::nir::runtime_std_call(n);
+          const auto runtime = detail::hosted_runtime_call(ctx.function_symbols, n);
           if (n.kind == nebula::nir::CallKind::Indirect) {
             call = n.callee;
           } else if (const auto* symbol = detail::constant_callee(ctx.function_symbols, n)) {
@@ -2044,8 +2044,8 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
                  (!fn->is_extern || detail::extern_uses_hosted_const_ref_contract(*fn)));
     }
     function_symbols.emplace(
-        std::move(id), detail::FunctionSymbol{emitted_cpp_function_name(*fn),
-                                             detail::constant_return(*fn), adapter});
+        std::move(id), detail::FunctionSymbol{emitted_cpp_function_name(*fn), detail::constant_return(*fn),
+                                             adapter, detail::is_string_length_extern(*fn)});
   }
   {
     Cpp definitions;

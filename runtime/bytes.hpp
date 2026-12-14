@@ -138,8 +138,12 @@ inline bool bytes_equal_string(const Bytes& b, std::string_view text) {
   return b.data == text;
 }
 
+inline std::int64_t string_byte_count(std::string_view text) noexcept {
+  return static_cast<std::int64_t>(text.size());
+}
+
 inline std::int64_t bytes_len(const Bytes& b) {
-  return static_cast<std::int64_t>(b.data.size());
+  return string_byte_count(b.data);
 }
 
 inline bool bytes_is_empty(const Bytes& b) {

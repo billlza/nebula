@@ -11,8 +11,12 @@ from pathlib import Path
 Path("work/literals.nb").write_bytes(b"""module main
 import std::bytes
 
+extern fn __nebula_rt_string_len(value: String) -> Int
+
 fn main() -> Int {
+  expect_eq(__nebula_rt_string_len("a\x007"), 3)
   let raw = from_string("a\x007")
+  expect_eq(__nebula_rt_string_len(to_string(raw)), 3)
   if len(raw) != 3 { print("byte count changed") return 1 }
   if to_string(raw) != "a\x007" { return 2 }
   if to_string(raw) == "a" { return 3 }

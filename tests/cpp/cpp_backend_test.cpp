@@ -142,6 +142,67 @@ bool check_harness_linkage() {
   return library.find("\nauto " + helper + "() -> void {") != std::string::npos;
 }
 
+bool check_string_length_calls() {
+  Program program;
+  program.items.resize(2);
+  auto& external = std::get<Function>(program.items.front().node);
+  external.name = "__nebula_rt_string_len";
+  external.qualified_name = {"sample", "main", external.name};
+  external.is_extern = true;
+  external.params = {{{}, 1, false, "value", Ty::String()}};
+  external.ret = Ty::Int();
+
+  auto& caller = std::get<Function>(program.items.back().node);
+  caller.name = "measure";
+  caller.qualified_name = {"sample", "main", caller.name};
+  caller.ret = Ty::Int();
+  auto input = std::make_unique<Expr>();
+  input->ty = Ty::String();
+  input->node = Expr::StringLit{std::string("a\0b", 3)};
+  auto expression = std::make_unique<Expr>();
+  expression->ty = Ty::Int();
+  auto& call = expression->node.emplace<Expr::Call>();
+  call.callee = external.name;
+  call.resolved_callee = external.qualified_name;
+  call.args.push_back(std::move(input));
+  caller.body.emplace().stmts.emplace_back().node = Stmt::Return{std::move(expression)};
+
+  const auto code = [&] { return nebula::codegen::emit_cpp23(program, {}); };
+  const auto lowered = [](const std::string& cpp) {
+    return cpp.find("nebula::rt::string_byte_count(") != std::string::npos;
+  };
+  const auto direct = code();
+  if (!lowered(direct) ||
+      direct.find("nebula::rt::string_byte_count(std::string_view(") == std::string::npos ||
+      direct.find("__nebula_rt_string_len(std::string value);") == std::string::npos) return false;
+
+  call.kind = CallKind::Indirect;
+  if (lowered(code())) return false;
+  call.kind = CallKind::Direct;
+  call.args_ref = {true};
+  if (lowered(code())) return false;
+  call.args_ref = {false};
+  if (!lowered(code())) return false;
+  call.resolved_callee->module_name = "other";
+  if (lowered(code())) return false;
+  call.resolved_callee = external.qualified_name;
+  external.is_async = true;
+  if (lowered(code())) return false;
+  external.is_async = false;
+  external.ret = Ty::Bool();
+  if (lowered(code())) return false;
+  external.ret = Ty::Int();
+  external.params.front().is_ref = true;
+  if (lowered(code())) return false;
+  external.params.front().is_ref = false;
+  external.is_extern = false;
+  external.body.emplace().stmts.emplace_back().node = Stmt::Return{std::make_unique<Expr>()};
+  auto& value = *std::get<Stmt::Return>(external.body->stmts.back().node).value;
+  value.ty = Ty::Int();
+  value.node = Expr::IntLit{37};
+  return !lowered(code());
+}
+
 bool check_response_fields() {
   Program program;
   auto& fn = std::get<Function>(program.items.emplace_back().node);
@@ -300,6 +361,10 @@ int main() {
   }
   if (!check_harness_linkage()) {
     std::cerr << "unexpected linkage or missing harness call\n";
+    return EXIT_FAILURE;
+  }
+  if (!check_string_length_calls()) {
+    std::cerr << "string length call changed the owning ABI or missed the direct read\n";
     return EXIT_FAILURE;
   }
   if (!check_response_fields()) {
