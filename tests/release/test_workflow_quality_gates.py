@@ -32,6 +32,14 @@ class WorkflowQualityGateTests(unittest.TestCase):
             REPO_ROOT / ".github" / "workflows" / "contract-tests.yml"
         ).read_text(encoding="utf-8")
 
+    def test_contract_runs_cancel_superseded_checks_per_ref(self) -> None:
+        self.assertIn(
+            "\nconcurrency:\n"
+            "  group: ${{ github.workflow }}-${{ github.ref }}\n"
+            "  cancel-in-progress: true\n",
+            self.contract,
+        )
+
     def test_gap_analysis_is_a_hard_dependency_of_contract_and_release_jobs(self) -> None:
         for workflow in (self.release, self.contract):
             body = job_body(workflow, "universe-os-gap-analysis")
