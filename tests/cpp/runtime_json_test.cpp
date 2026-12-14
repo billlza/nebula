@@ -172,6 +172,29 @@ bool check_invalid_construction() {
   }
 }
 
+bool check_embedded_object_index() {
+  constexpr std::string_view envelope =
+      R"({"payload":{"\u0061":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":[1,2],)"
+      R"( "n\u0061me":"line\nend","a":99,"flag":false},"outside":true})";
+  JsonCursor cursor(envelope);
+  cursor.set_pos(envelope.find('{', 1));
+  JsonObjectIndex index;
+  if (!parse_json_object(cursor, &index) || index.complete ||
+      index.count != kJsonInlineObjectFieldLimit) return false;
+  const auto first = json_lookup_object_field(envelope, index, "a");
+  const auto name = json_lookup_object_field(envelope, index, "name");
+  const auto flag = json_lookup_object_field(envelope, index, "flag");
+  if (!first || first->kind != JsonValueKind::Int || first->int_value != 1 ||
+      !name || name->kind != JsonValueKind::String || !name->string_needs_decode ||
+      envelope.substr(name->raw_start, name->raw_end - name->raw_start) != R"("line\nend")" ||
+      !flag || flag->kind != JsonValueKind::Bool || flag->bool_value ||
+      json_lookup_object_field(envelope, index, "outside")) return false;
+
+  const JsonValue raw{R"( {"label":"raw"} )"};
+  return equals(json_get_string(raw, "label"), std::string("raw")) &&
+         !json_get_string(raw, "absent").ok;
+}
+
 bool check_array_snapshots() {
   auto builder = json_array_builder();
   std::weak_ptr<const JsonStructuredValue> input;
@@ -258,6 +281,10 @@ int main() {
       std::cerr << "JSON field index mismatch at object width " << width << '\n';
       return 1;
     }
+  }
+  if (!check_embedded_object_index()) {
+    std::cerr << "JSON lookup lost an embedded field or crossed the object boundary\n";
+    return 1;
   }
   if (!check_array_snapshots()) {
     std::cerr << "JSON array snapshot or element index changed\n";

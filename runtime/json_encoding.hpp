@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -8,6 +9,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace nebula::rt {
 
@@ -28,6 +31,46 @@ struct JsonValueView {
   JsonValueKind kind = JsonValueKind::Unknown;
   bool string_needs_decode = false;
   bool bool_value = false;
+};
+
+struct JsonObjectField {
+  std::size_t key_start = 0;
+  std::size_t key_end = 0;
+  bool key_needs_decode = false;
+  JsonValueView value;
+};
+
+inline constexpr std::size_t kJsonInlineObjectFieldLimit = 8;
+
+struct JsonObjectIndex {
+  std::array<JsonObjectField, kJsonInlineObjectFieldLimit> fields{};
+  std::uint8_t count = 0;
+  bool complete = true;
+
+  void reset() {
+    count = 0;
+    complete = true;
+  }
+
+  void mark_incomplete() {
+    // Keep the indexed prefix. Lookups resume after its last value.
+    complete = false;
+  }
+
+  bool push_back(JsonObjectField field) {
+    if (!complete) return false;
+    if (count >= fields.size()) {
+      mark_incomplete();
+      return false;
+    }
+    fields[count] = std::move(field);
+    count = static_cast<std::uint8_t>(count + 1);
+    return true;
+  }
+};
+
+struct JsonArrayIndex {
+  std::vector<JsonValueView> items;
 };
 
 inline JsonValueView json_relative_view(JsonValueView view, std::size_t start) {

@@ -608,46 +608,6 @@ struct HttpClientResponse {
         headers(std::move(headers_value)) {}
 };
 
-struct JsonObjectField {
-  std::size_t key_start = 0;
-  std::size_t key_end = 0;
-  bool key_needs_decode = false;
-  JsonValueView value;
-};
-
-inline constexpr std::size_t kJsonInlineObjectFieldLimit = 8;
-
-struct JsonObjectIndex {
-  std::array<JsonObjectField, kJsonInlineObjectFieldLimit> fields{};
-  std::uint8_t count = 0;
-  bool complete = true;
-
-  void reset() {
-    count = 0;
-    complete = true;
-  }
-
-  void mark_incomplete() {
-    // Keep the indexed prefix. Lookups resume after its last value.
-    complete = false;
-  }
-
-  bool push_back(JsonObjectField field) {
-    if (!complete) return false;
-    if (count >= fields.size()) {
-      mark_incomplete();
-      return false;
-    }
-    fields[count] = std::move(field);
-    count = static_cast<std::uint8_t>(count + 1);
-    return true;
-  }
-};
-
-struct JsonArrayIndex {
-  std::vector<JsonValueView> items;
-};
-
 struct JsonStructuredValue;
 
 struct JsonStructuredField {
@@ -2833,20 +2793,19 @@ inline bool parse_json_document(std::string_view text,
   return cursor.eof();
 }
 
-inline bool json_object_field_key_equals(const JsonValue& value,
+inline bool json_object_field_key_equals(std::string_view text,
                                          const JsonObjectField& field,
                                          std::string_view key) {
-  const std::string_view raw_key =
-      std::string_view(value.text).substr(field.key_start, field.key_end - field.key_start);
+  const auto raw_key = text.substr(field.key_start, field.key_end - field.key_start);
   if (!field.key_needs_decode) return raw_key == key;
   std::string decoded_key;
   return decode_json_string_content(raw_key, decoded_key) && decoded_key == key;
 }
 
-inline std::optional<JsonValueView> json_scan_field_tail(const JsonValue& value,
-                                                          std::string_view key) {
-  JsonCursor cursor(value.text);
-  const auto& index = value.object_fields;
+inline std::optional<JsonValueView> json_scan_field_tail(std::string_view text,
+                                                         const JsonObjectIndex& index,
+                                                         std::string_view key) {
+  JsonCursor cursor(text);
   if (index.count != 0) {
     cursor.set_pos(index.fields[index.count - 1].value.raw_end);
     if (!cursor.consume(',')) return std::nullopt;
@@ -2856,19 +2815,30 @@ inline std::optional<JsonValueView> json_scan_field_tail(const JsonValue& value,
   do {
     JsonObjectField field;
     if (!parse_json_field(cursor, field)) return std::nullopt;
-    if (json_object_field_key_equals(value, field, key)) return field.value;
+    if (json_object_field_key_equals(text, field, key)) return field.value;
   } while (cursor.consume(','));
   return std::nullopt;
 }
 
+// Offsets in the index and the returned token refer to the same text. This
+// also works for objects parsed in place inside a larger document.
+inline std::optional<JsonValueView> json_lookup_object_field(std::string_view text,
+                                                             const JsonObjectIndex& index,
+                                                             std::string_view key) {
+  for (std::size_t i = 0; i < index.count; ++i) {
+    const auto& field = index.fields[i];
+    if (json_object_field_key_equals(text, field, key)) return field.value;
+  }
+  if (index.complete) return std::nullopt;
+  return json_scan_field_tail(text, index, key);
+}
+
 inline std::optional<JsonValueView> json_lookup_field_view(const JsonValue& value,
                                                            std::string_view key) {
-  for (std::size_t i = 0; i < value.object_fields.count; ++i) {
-    const auto& field = value.object_fields.fields[i];
-    if (json_object_field_key_equals(value, field, key)) return field.value;
-  }
-  if (value.has_object_fields) return std::nullopt;
-  return json_scan_field_tail(value, key);
+  // A value constructed from raw text may have no index at all.
+  if (!value.has_object_fields && value.object_fields.count == 0)
+    return json_scan_field_tail(value.text, value.object_fields, key);
+  return json_lookup_object_field(value.text, value.object_fields, key);
 }
 
 inline std::optional<std::string_view> json_lookup_field_text(const JsonValue& value,

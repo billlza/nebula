@@ -65,6 +65,7 @@ fn run_smoke() -> Result<Bool, String> {
   verify_envelope(envelope)?
   let payload = command_payload_or_empty(command)?
   verify_payload(payload)?
+  verify_wide_payload()?
   return verify_missing_payload()
 }
 
@@ -90,6 +91,49 @@ fn verify_payload(payload: Json) -> Result<Bool, String> {
   let position_ms = get_int(payload, "position_ms")?
   if media_id != "media:sample" || position_ms != 42000 {
     return Err("thin-host bridge command payload mismatch")
+  }
+  return Ok(true)
+}
+
+fn wide_command_text() -> String {
+  let payload = object9("label", string_value("wide"),
+                        "two", int_value(2), "three", int_value(3),
+                        "four", int_value(4), "five", int_value(5),
+                        "six", int_value(6), "nested", object1("delta", int_value(7)),
+                        "enabled", bool_value(true), "delta", int_value(-9))
+  return encode_command_payload_text_unchecked_with_context("apply", stringify(payload), "wide", 8)
+}
+
+fn verify_wide_payload() -> Result<Bool, String> {
+  let text = wide_command_text()
+  let first = command_payload_string(text, "label")?
+  let flag = command_payload_bool(text, "enabled")?
+  let delta = command_payload_int(text, "delta")?
+  if first != "wide" || !flag || delta != -9 {
+    return Err("wide payload field mismatch")
+  }
+  verify_wide_object(command_payload_or_empty(text)?, first, flag, delta)?
+  return verify_invalid_lookups(text)
+}
+
+fn verify_wide_object(decoded: Json, first: String, flag: Bool, delta: Int) -> Result<Bool, String> {
+  let from_object = get_string(decoded, "label")?
+  let enabled = get_bool(decoded, "enabled")?
+  let amount = get_int(decoded, "delta")?
+  if from_object != first || enabled != flag || amount != delta {
+    return Err("wide payload disagrees with decoded object")
+  }
+  return Ok(true)
+}
+
+fn verify_invalid_lookups(text: String) -> Result<Bool, String> {
+  match command_payload_bool(text, "delta") {
+    Ok(_) => { return Err("wide payload accepted a type mismatch") }
+    Err(_) => {}
+  }
+  match command_payload_int(text, "absent") {
+    Ok(_) => { return Err("wide payload returned a missing field") }
+    Err(_) => {}
   }
   return Ok(true)
 }
