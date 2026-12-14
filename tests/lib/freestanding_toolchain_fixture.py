@@ -143,6 +143,17 @@ def _copy_executable(source: Path, destination: Path) -> None:
     validate_trusted_compiler(destination)
 
 
+def _darwin_toolchain_root(selected: str) -> Path:
+    if not selected or "\0" in selected or len(selected.splitlines()) != 1:
+        raise _fail("invalid macOS developer directory selection")
+    developer = Path(selected)
+    if not developer.is_absolute():
+        raise _fail("macOS developer directory must be absolute")
+    if developer.name == "CommandLineTools":
+        return developer / "usr"
+    return developer / "Toolchains" / "XcodeDefault.xctoolchain" / "usr"
+
+
 def _discover_compiler() -> Path:
     if sys.platform == "darwin":
         environment = {
@@ -151,15 +162,16 @@ def _discover_compiler() -> Path:
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "TZ": "UTC",
         }
-        discovered = bounded_command_output(
-            ["/usr/bin/xcrun", "--find", "clang++"],
-            "Xcode clang++ discovery",
+        # A cold xcrun lookup can spawn xcodebuild. Query only the selected
+        # directory so discovery works within the same limit as the probes.
+        selected = bounded_command_output(
+            ["/usr/bin/xcode-select", "--print-path"],
+            "macOS developer directory discovery",
             environment,
             forbid_descendants=True,
         )
-        if not discovered:
-            raise _fail("Xcode clang++ discovery produced an empty path")
-        return validate_trusted_compiler(Path(discovered))
+        _, compiler = resolve_toolchain_compiler(_darwin_toolchain_root(selected))
+        return compiler
 
     discovered = shutil.which("clang++")
     if discovered is None:

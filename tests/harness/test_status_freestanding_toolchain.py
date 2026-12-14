@@ -81,6 +81,37 @@ class FreestandingToolchainFixtureTests(unittest.TestCase):
             self.assertIsNone(root)
         discover.assert_not_called()
 
+    def test_darwin_selection_distinguishes_xcode_and_standalone_tools(self) -> None:
+        developer = Path("/Applications/Xcode Beta.app/Contents/Developer")
+        self.assertEqual(
+            developer / "Toolchains" / "XcodeDefault.xctoolchain" / "usr",
+            fixture._darwin_toolchain_root(str(developer)),
+        )
+        standalone = Path("/Library/Developer/CommandLineTools")
+        self.assertEqual(
+            standalone / "usr",
+            fixture._darwin_toolchain_root(f"{standalone}/"),
+        )
+
+    def test_darwin_selection_requires_one_absolute_directory(self) -> None:
+        for selected in ("", "relative/Developer", "/a\n/b", "/a\r/b", "/a\0b"):
+            with self.subTest(selected=selected), self.assertRaises(
+                fixture.FreestandingToolchainFixtureError
+            ):
+                fixture._darwin_toolchain_root(selected)
+
+    def test_missing_xcode_toolchain_does_not_select_developer_bin(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nebula-developer-") as temp_dir:
+            developer = Path(temp_dir) / "Contents" / "Developer"
+            (developer / "usr" / "bin").mkdir(parents=True)
+            _write_fake_compiler(developer / "usr" / "bin" / "clang++")
+            root = fixture._darwin_toolchain_root(str(developer))
+            with self.assertRaisesRegex(
+                policy.FreestandingToolchainFixtureError,
+                "could not canonicalize freestanding toolchain root",
+            ):
+                policy.resolve_toolchain_compiler(root)
+
     def test_automatic_fixture_is_private_probed_and_removed(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nebula-toolchain-source-") as temp_dir:
             source = Path(temp_dir) / "clang++"

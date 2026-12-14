@@ -272,10 +272,13 @@ tests/
   concurrency, log escaping, hostile compiler-output types, rollback, failure cleanup, and the
   explicit Windows host-unsupported contract)
   - on POSIX, the harness snapshots the selected Nebula test binary and prepares one owner-private
-    Clang root only when a selected case carries the `freestanding-toolchain` tag; macOS copies the
-    trusted Xcode compiler rather than mutating Homebrew, Linux copies the resolved trusted
-    `clang++`, and an explicit `NEBULA_FREESTANDING_TOOLCHAIN_ROOT` is never overwritten or
-    recursively cleaned; validation creates and removes only bounded private probe/lease files
+    Clang root only when a selected case carries the `freestanding-toolchain` tag. On macOS,
+    `xcode-select --print-path` selects the default Xcode toolchain or the standalone Command
+    Line Tools directory. Discovery runs without child processes and does not depend on an
+    `xcrun` cache entry. Linux uses the resolved `clang++`. Both paths validate the compiler
+    before copying it. An explicit `NEBULA_FREESTANDING_TOOLCHAIN_ROOT` takes precedence and
+    is never overwritten or recursively cleaned. Validation creates and removes only bounded
+    private probe and lease files
   - the current `x86_64-none-clang-cxx20-v4` probe intentionally needs no Clang resource tree
     because it uses `-nostdinc`, `-nostdinc++`, and compile-only output; a command-schema expansion
     must add an explicit validated resource closure instead of an implicit fallback
