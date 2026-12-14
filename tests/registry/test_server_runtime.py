@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import select
 import socket
 import sys
@@ -10,6 +11,7 @@ import time
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
+from unittest import mock
 
 REGISTRY_DIR = Path(__file__).resolve().parents[2] / "tooling" / "registry"
 sys.path.insert(0, str(REGISTRY_DIR))
@@ -93,6 +95,24 @@ def write_package(root: Path, identity: PackageIdentity) -> None:
 
 
 class RegistryStartupTests(unittest.TestCase):
+    def test_loopback_startup_does_not_require_reverse_dns(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        with mock.patch.object(
+            socket, "gethostbyaddr", side_effect=AssertionError("unexpected reverse lookup")
+        ):
+            server = self.enterContext(running_registry(Path(directory) / "registry"))
+
+        host, port = server.socket.getsockname()[:2]
+        self.assertEqual((server.server_name, server.server_port), (host, port))
+        self.assertEqual(host, "127.0.0.1")
+        self.assertGreater(port, 0)
+        response = raw_round_trip(
+            port, b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+        headers, body = response.split(b"\r\n\r\n", 1)
+        self.assertIn(b" 200 ", headers.split(b"\r\n", 1)[0])
+        self.assertEqual(json.loads(body), {"status": "ok"})
+
     def test_failed_port_publication_closes_bound_socket(self) -> None:
         listeners: list[socket.socket] = []
 

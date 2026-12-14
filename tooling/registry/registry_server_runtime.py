@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import socket
+import socketserver
 import tempfile
 import threading
 import time
@@ -238,6 +239,12 @@ class RegistryServer(ThreadingHTTPServer):
         self.request_timeout_seconds = request_timeout_seconds
         self._request_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
         super().__init__(server_address, handler_cls)
+
+    def server_bind(self) -> None:
+        # HTTPServer resolves even numeric loopback addresses in reverse before
+        # listening. The registry needs only the address and port assigned by bind.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def server_activate(self) -> None:
         # Keep port publication inside TCPServer's bind/activate transaction.
