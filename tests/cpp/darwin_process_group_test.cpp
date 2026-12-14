@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <future>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -129,12 +130,12 @@ bool check_real_group() {
   // The failed audit must not consume either status or stop the live member.
   if (!leader.exited() || observe_group(group, group, detail) != GroupState::LiveMembers)
     return false;
-  std::jthread release([&member] {
+  auto release = std::async(std::launch::async, [&member] {
     std::this_thread::sleep_for(35ms);
     member.finish();
   });
   const bool confirmed = confirm_group_exit(group, true, Clock::now() + 2s, 2ms, detail);
-  release.join();
+  release.get();
   return confirmed && detail.empty() && leader.exited() && member.exited();
 }
 
@@ -148,12 +149,12 @@ bool check_pending_exit() {
       detail.find("deadline") == std::string::npos ||
       observe_group(group, group, detail) != GroupState::LiveLeader)
     return false;
-  std::jthread release([&leader] {
+  auto release = std::async(std::launch::async, [&leader] {
     std::this_thread::sleep_for(35ms);
     leader.finish();
   });
   const bool confirmed = confirm_group_exit(group, false, Clock::now() + 2s, 2ms, detail);
-  release.join();
+  release.get();
   return confirmed && detail.empty() && leader.exited();
 }
 } // namespace
