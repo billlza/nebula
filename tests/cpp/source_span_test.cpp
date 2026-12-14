@@ -29,6 +29,19 @@ std::vector<Token> detached_tokens(const std::string &path) {
   return Lexer(text, path).lex_all();
 }
 
+void check_qualified_names() {
+  require(QualifiedName{"", "", "entry"}.display_name() == "entry", "unqualified name changed");
+  require(QualifiedName{"pkg", "", "entry"}.display_name() == "pkg::entry", "package separator");
+  require(QualifiedName{"", "mod", "entry"}.display_name() == "mod::entry", "module separator");
+  require(QualifiedName{"pkg", "mod", ""}.display_name() == "pkg::mod::", "empty local name");
+  const std::string package(120, 'p');
+  const std::string module(144, 'm');
+  const std::string local("name\0suffix", 11);
+  const QualifiedName name{package, module, local};
+  require(name.display_name() == package + "::" + module + "::" + local,
+          "qualified name lost a component or an embedded byte");
+}
+
 void check_shared_storage() {
   const auto path = std::string(180, 'x') + "/module with spaces/input.nb";
   auto tokens = detached_tokens(path);
@@ -209,6 +222,7 @@ void check_recursion_error() {
 
 int main() {
   try {
+    check_qualified_names();
     check_shared_storage();
     check_type_and_block_spans();
     check_numbers();

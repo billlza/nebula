@@ -19,9 +19,15 @@ struct QualifiedName {
 
   std::string display_name() const {
     if (package_name.empty() && module_name.empty()) return local_name;
-    if (package_name.empty()) return module_name + "::" + local_name;
-    if (module_name.empty()) return package_name + "::" + local_name;
-    return package_name + "::" + module_name + "::" + local_name;
+    const auto prefix_size = [](const std::string& part) {
+      return part.empty() ? 0 : part.size() + 2;
+    };
+    std::string result;
+    result.reserve(prefix_size(package_name) + prefix_size(module_name) + local_name.size());
+    if (!package_name.empty()) result.append(package_name).append("::");
+    if (!module_name.empty()) result.append(module_name).append("::");
+    result.append(local_name);
+    return result;
   }
 };
 

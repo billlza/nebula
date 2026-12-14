@@ -18,10 +18,12 @@
 #include <array>
 #include <cctype>
 #include <cstdint>
+#include <optional>
 #include <sstream>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -51,9 +53,11 @@ struct Cpp {
   std::string text;
   int indent = 0;
 
-  void line(std::string_view s) {
+  template <class... Parts>
+  void line(std::string_view s, const Parts&... rest) {
     text.append(static_cast<std::size_t>(indent) * 2, ' ');
     text.append(s);
+    (text.append(rest), ...);
     text.push_back('\n');
   }
 
@@ -684,37 +688,6 @@ static std::string function_return_cpp_type(const EmitCtx& ctx) {
   throw std::logic_error("invalid return ownership");
 }
 
-static std::string emit_construct_call(const EmitCtx& ctx, const std::string& type_name,
-                                       const std::vector<nebula::nir::ExprPtr>& args) {
-  std::ostringstream os;
-  os << type_name << "(";
-  for (std::size_t i = 0; i < args.size(); ++i) {
-    if (i) os << ", ";
-    os << emit_construct_arg_expr(ctx, *args[i]);
-  }
-  os << ")";
-  return os.str();
-}
-
-static std::string emit_heap_make(PrefixKind k, const EmitCtx& ctx, const std::string& type_name,
-                                  const std::vector<nebula::nir::ExprPtr>& args) {
-  const char* maker = nullptr;
-  switch (k) {
-  case PrefixKind::Shared: maker = "std::make_shared"; break;
-  case PrefixKind::Unique: maker = "std::make_unique"; break;
-  case PrefixKind::Heap: maker = "std::make_unique"; break;
-  case PrefixKind::Promote: maker = "std::make_unique"; break;
-  }
-  std::ostringstream os;
-  os << maker << "<" << type_name << ">(";
-  for (std::size_t i = 0; i < args.size(); ++i) {
-    if (i) os << ", ";
-    os << emit_construct_arg_expr(ctx, *args[i]);
-  }
-  os << ")";
-  return os.str();
-}
-
 // A variant payload argument, wrapped in std::make_shared when the variant is
 // recursive (boxed). Construction happens in a function body where the payload
 // type is complete, so make_shared is valid here.
@@ -729,58 +702,46 @@ static std::string emit_variant_payload_arg(const EmitCtx& ctx, const Ty& constr
   return arg;
 }
 
-static std::string emit_construct_call(const EmitCtx& ctx,
-                                       const Ty& constructed_ty,
-                                       const Expr::Construct& construct) {
-  const std::string type_name = cpp_type(constructed_ty);
-  if (!construct.variant_name.has_value()) {
-    return emit_construct_call(ctx, type_name, construct.args);
+static std::string_view heap_factory(PrefixKind kind) {
+  switch (kind) {
+  case PrefixKind::Shared: return "std::make_shared";
+  case PrefixKind::Unique:
+  case PrefixKind::Heap:
+  case PrefixKind::Promote: return "std::make_unique";
   }
-  std::ostringstream os;
-  os << type_name << "(typename " << type_name << "::" << *construct.variant_name;
-  if (construct.args.empty()) {
-    os << "{}";
-  } else {
-    os << "{";
-    for (std::size_t i = 0; i < construct.args.size(); ++i) {
-      if (i) os << ", ";
-      os << emit_variant_payload_arg(ctx, constructed_ty, construct, i);
-    }
-    os << "}";
-  }
-  os << ")";
-  return os.str();
+  throw std::logic_error("invalid construction prefix");
 }
 
-static std::string emit_heap_make(PrefixKind k,
-                                  const EmitCtx& ctx,
-                                  const Ty& constructed_ty,
-                                  const Expr::Construct& construct) {
-  const std::string type_name = cpp_type(constructed_ty);
-  if (!construct.variant_name.has_value()) {
-    return emit_heap_make(k, ctx, type_name, construct.args);
+static std::string emit_construct_call(const EmitCtx& ctx, const Ty& constructed_ty,
+                                       const Expr::Construct& construct,
+                                       std::optional<PrefixKind> heap = std::nullopt) {
+  const auto maker = heap ? heap_factory(*heap) : std::string_view{};
+  auto type = cpp_type(constructed_ty);
+  const auto& variant = construct.variant_name;
+  std::string call;
+  if (variant) {
+    // The enclosing type appears both in the constructor and its nested variant.
+    constexpr std::string_view syntax = "(typename ::{})";
+    const auto factory_size = heap ? maker.size() + 2 : 0;
+    call.reserve(factory_size + type.size() * 2 + variant->size() + syntax.size());
   }
-  const char* maker = nullptr;
-  switch (k) {
-  case PrefixKind::Shared: maker = "std::make_shared"; break;
-  case PrefixKind::Unique: maker = "std::make_unique"; break;
-  case PrefixKind::Heap: maker = "std::make_unique"; break;
-  case PrefixKind::Promote: maker = "std::make_unique"; break;
-  }
-  std::ostringstream os;
-  os << maker << "<" << type_name << ">(typename " << type_name << "::" << *construct.variant_name;
-  if (construct.args.empty()) {
-    os << "{}";
+  if (heap) {
+    call.append(maker).append("<").append(type).append(">");
+  } else if (variant) {
+    call.append(type);
   } else {
-    os << "{";
-    for (std::size_t i = 0; i < construct.args.size(); ++i) {
-      if (i) os << ", ";
-      os << emit_variant_payload_arg(ctx, constructed_ty, construct, i);
-    }
-    os << "}";
+    call = std::move(type);
   }
-  os << ")";
-  return os.str();
+  call.push_back('(');
+  if (variant) call.append("typename ").append(type).append("::").append(*variant).append("{");
+  for (std::size_t i = 0; i < construct.args.size(); ++i) {
+    if (i) call.append(", ");
+    call += variant ? emit_variant_payload_arg(ctx, constructed_ty, construct, i)
+                    : emit_construct_arg_expr(ctx, *construct.args[i]);
+  }
+  if (variant) call.push_back('}');
+  call.push_back(')');
+  return call;
 }
 
 static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
@@ -979,7 +940,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           // Prefix is meaningful mainly over constructors.
           if (std::holds_alternative<Expr::Construct>(n.inner->node)) {
             const auto& c = std::get<Expr::Construct>(n.inner->node);
-            return emit_heap_make(n.kind, ctx, e.ty, c);
+            return emit_construct_call(ctx, e.ty, c, n.kind);
           }
           return emit_expr(ctx, *n.inner);
         } else if constexpr (std::is_same_v<N, Expr::Await>) {
@@ -1193,7 +1154,7 @@ static std::string emit_owned_operand(const EmitCtx& ctx, const Expr& e, OwnerKi
   if (target == OwnerKind::None) return emit_value_operand(ctx, e);
   const bool shared = target == OwnerKind::Shared;
   if (const auto* construct = std::get_if<Expr::Construct>(&e.node)) {
-    return emit_heap_make(shared ? PrefixKind::Shared : PrefixKind::Unique, ctx, e.ty, *construct);
+    return emit_construct_call(ctx, e.ty, *construct, shared ? PrefixKind::Shared : PrefixKind::Unique);
   }
   const auto source = expression_storage(ctx, e);
   if (source.owner == OwnerKind::Shared && shared) return emit_expr(ctx, e);
@@ -1281,17 +1242,15 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
       return;
     }
     if (rep == RepKind::Heap && owner == OwnerKind::Shared) {
-      out.line("auto " + st.name + " = " + emit_heap_make(PrefixKind::Shared, ctx, st.value->ty, c) +
-               ";");
+      out.line("auto ", st.name, " = ", emit_construct_call(ctx, st.value->ty, c, PrefixKind::Shared), ";");
       return;
     }
     if (rep == RepKind::Heap && owner == OwnerKind::Unique) {
-      out.line("auto " + st.name + " = " + emit_heap_make(PrefixKind::Unique, ctx, st.value->ty, c) +
-               ";");
+      out.line("auto ", st.name, " = ", emit_construct_call(ctx, st.value->ty, c, PrefixKind::Unique), ";");
       return;
     }
     // Stack
-    out.line("auto " + st.name + " = " + emit_construct_call(ctx, st.value->ty, c) + ";");
+    out.line("auto ", st.name, " = ", emit_construct_call(ctx, st.value->ty, c), ";");
     return;
   }
 
@@ -1301,7 +1260,7 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
       const auto target = nebula::nir::varref_target_identity(*ref);
       if (ctx.storage.can_call_directly(st.var, target)) {
         const auto name = emitted_cpp_name_for_identity(ctx.function_symbols, target, ref->name);
-        out.line("auto " + st.name + " = " + name + ";");
+        out.line("auto ", st.name, " = ", name, ";");
         return;
       }
     }
@@ -1310,19 +1269,19 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
   if (const auto* ref = std::get_if<Expr::VarRef>(&st.value->node);
       ref && ctx.storage.deferred(ref->var) &&
       ctx.uses.can_move(ref->var, ctx.current_block, ctx.current_stmt)) {
-    out.line("auto " + st.name + " = std::move(" + ref->name + ").value();");
+    out.line("auto ", st.name, " = std::move(", ref->name, ").value();");
   } else if (owner == OwnerKind::Unique) {
-    out.line("auto " + st.name + " = " + emit_owned_operand(ctx, *st.value, owner) + ";");
+    out.line("auto ", st.name, " = ", emit_owned_operand(ctx, *st.value, owner), ";");
   } else if (should_bind_let_by_const_ref(ctx, st)) {
-    out.line("const auto& " + st.name + " = " + emit_expr(ctx, *st.value) + ";");
+    out.line("const auto& ", st.name, " = ", emit_expr(ctx, *st.value), ";");
   } else {
-    out.line("auto " + st.name + " = " + emit_expr(ctx, *st.value) + ";");
+    out.line("auto ", st.name, " = ", emit_expr(ctx, *st.value), ";");
   }
 }
 
 static void emit_return(Cpp& out, EmitCtx& ctx, const Stmt::Return& st) {
   if (ctx.current_function.is_async) {
-    out.line("co_return " + emit_value_operand(ctx, *st.value) + ";");
+    out.line("co_return ", emit_value_operand(ctx, *st.value), ";");
     return;
   }
   if (ctx.opt.strict_region && !ctx.region_stack.empty() &&
@@ -1330,7 +1289,7 @@ static void emit_return(Cpp& out, EmitCtx& ctx, const Stmt::Return& st) {
     emit_panic_policy(out, ctx.opt, "\"region escape in strict mode\"");
     return;
   }
-  out.line("return " + emit_owned_operand(ctx, *st.value, ctx.storage.returned.owner, true) + ";");
+  out.line("return ", emit_owned_operand(ctx, *st.value, ctx.storage.returned.owner, true), ";");
 }
 
 static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
@@ -1340,40 +1299,40 @@ static void emit_stmt(Cpp& out, EmitCtx& ctx, const Stmt& s) {
         if constexpr (std::is_same_v<S, Stmt::Declare>) {
           if (nebula::passes::detail::can_have_owner(st.ty)) {
             ctx.storage.defer(st.var);
-            out.line("std::optional<" + cpp_type(st.ty) + "> " + st.name + ";");
+            out.line("std::optional<", cpp_type(st.ty), "> ", st.name, ";");
           } else {
-            out.line(cpp_decl(st.ty, st.name) + ";");
+            out.line(cpp_decl(st.ty, st.name), ";");
           }
         } else if constexpr (std::is_same_v<S, Stmt::Let>) {
           emit_let(out, ctx, st);
         } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
           ctx.parse_result_exprs.erase(st.var);
           if (ctx.storage.deferred(st.var)) {
-            out.line(st.name + ".emplace(" + emit_value_operand(ctx, *st.value) + ");");
+            out.line(st.name, ".emplace(", emit_value_operand(ctx, *st.value), ");");
             return;
           }
           if (auto moved_builder = emit_json_array_builder_self_push(ctx, st); moved_builder.has_value()) {
-            out.line(st.name + " = " + *moved_builder + ";");
+            out.line(st.name, " = ", *moved_builder, ";");
             return;
           }
           const auto* dest = ctx.storage.local(st.var);
           if (dest && dest->rep == RepKind::Region) {
             const auto source = expression_storage(ctx, *st.value);
             if (source.rep == RepKind::Region && source.region == dest->region) {
-              out.line(st.name + " = " + emit_expr(ctx, *st.value) + ";");
+              out.line(st.name, " = ", emit_expr(ctx, *st.value), ";");
             } else {
-              out.line(st.name + " = NEBULA_ALLOC(" + dest->region + ", " + cpp_type(st.ty) +
-                       ", " + emit_value_operand(ctx, *st.value) + ");");
+              out.line(st.name, " = NEBULA_ALLOC(", dest->region, ", ", cpp_type(st.ty),
+                       ", ", emit_value_operand(ctx, *st.value), ");");
             }
             return;
           }
           const auto owner = dest ? dest->owner : OwnerKind::None;
-          out.line(st.name + " = " + emit_owned_operand(ctx, *st.value, owner) + ";");
+          out.line(st.name, " = ", emit_owned_operand(ctx, *st.value, owner), ";");
         } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-          out.line(emit_member_access(ctx, st.base_var, st.base_name, st.field) + " = " +
-                   emit_value_operand(ctx, *st.value) + ";");
+          out.line(emit_member_access(ctx, st.base_var, st.base_name, st.field), " = ",
+                   emit_value_operand(ctx, *st.value), ";");
         } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
-          out.line(emit_expr(ctx, *st.expr) + ";");
+          out.line(emit_expr(ctx, *st.expr), ";");
         } else if constexpr (std::is_same_v<S, Stmt::Return>) {
           emit_return(out, ctx, st);
         } else if constexpr (std::is_same_v<S, Stmt::Region>) {
@@ -1475,7 +1434,7 @@ static void emit_struct_def(Cpp& out, const StructDef& s) {
   out.line("struct " + cpp_name + " {");
   out.indent++;
   for (const auto& f : s.fields) {
-    out.line(cpp_decl(f.ty, f.name) + ";");
+    out.line(cpp_decl(f.ty, f.name), ";");
   }
   if (!s.fields.empty()) {
     // A by-value constructor adds a transfer for each owned argument. With
@@ -1531,7 +1490,7 @@ static void emit_enum_def(Cpp& out, const EnumDef& e, const BoxedPayloads& boxed
       out.line("std::shared_ptr<" + cpp_type(variant.payload) + "> value;");
     } else {
       // Brace initialization avoids copying through a by-value constructor.
-      out.line(cpp_decl(variant.payload, "value") + ";");
+      out.line(cpp_decl(variant.payload, "value"), ";");
     }
     out.indent--;
     out.line("};");
@@ -1830,7 +1789,7 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
       if (i) decl += ", ";
       decl += cpp_param_decl(fn.params[i], readonly && can_borrow_value(fn.params[i]));
     }
-    declarations.line(cpp_decl(fn.ret, decl + ")") + ";");
+    declarations.line(cpp_decl(fn.ret, decl + ")"), ";");
     emit_callback_entry(declarations, fn, symbol, readonly);
     return;
   }
@@ -1843,8 +1802,8 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
     const auto storage = symbol.constant->json
         ? "nebula::rt::Result<" + ret_cpp + ", std::string>" : ret_cpp;
     const auto accessor = "inline auto " + symbol.accessor() + "() -> const " + storage + "&";
-    declarations.line(accessor + ";");
-    out.line(accessor + " {");
+    declarations.line(accessor, ";");
+    out.line(accessor, " {");
     out.indent++;
     auto value = emit_expr(ctx, *symbol.constant->expression);
     if (symbol.constant->json) value = "nebula::rt::ok_result(" + value + ")";
@@ -1865,9 +1824,9 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
     sig += cpp_param_decl(p, borrow);
   }
   sig += ") -> " + ret_cpp;
-  declarations.line(sig + ";");
+  declarations.line(sig, ";");
   emit_callback_entry(declarations, fn, symbol, borrowed, ctx.storage.returned.owner);
-  out.line(sig + " {");
+  out.line(sig, " {");
   out.indent++;
 
   if (symbol.constant) {
