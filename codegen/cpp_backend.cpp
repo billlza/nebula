@@ -475,9 +475,10 @@ static std::string op_to_cpp(nebula::nir::BinOp op) {
 
 struct EmitCtx {
   EmitCtx(const RepOwnerResult& ownership, const EmitOptions& options,
-          const FunctionSymbolMap& symbols, const Function& fn, const BoxedPayloads& boxed)
+          const FunctionSymbolMap& symbols, const Function& fn, const BoxedPayloads& boxed,
+          std::string identity)
       : rep_owner(ownership), opt(options), function_symbols(symbols), current_function(fn),
-        boxed_payloads(boxed), fn_name(nebula::nir::function_identity(fn)), uses(fn) {}
+        boxed_payloads(boxed), fn_name(std::move(identity)), uses(fn) {}
 
   const RepOwnerResult& rep_owner;
   const EmitOptions& opt;
@@ -1760,75 +1761,73 @@ static std::vector<const nebula::nir::Item*> topo_sort_type_items(const Program&
 
 static std::vector<const Function*> topo_sort_functions(
     const Program& p, std::unordered_set<std::string>& callbacks) {
-  // v0.1 best-effort: attempt to order functions so callees appear before callers.
-  std::unordered_map<std::string, const Function*> fns;
-  for (const auto& it : p.items) {
-    if (const auto* fn = std::get_if<Function>(&it.node)) {
-      fns.emplace(nebula::nir::function_identity(*fn), fn);
-    }
+  struct Node {
+    const Function* fn;
+    std::unordered_set<std::string> callees;
+    std::size_t callers = 0;
+  };
+  using Graph = std::unordered_map<std::string, Node>;
+  Graph graph;
+  graph.reserve(p.items.size());
+  for (const auto& item : p.items) {
+    const auto* fn = std::get_if<Function>(&item.node);
+    if (fn) graph.emplace(nebula::nir::function_identity(*fn), Node{fn, {}});
   }
 
-  std::unordered_map<std::string, std::unordered_set<std::string>> edges;
-  std::unordered_map<std::string, std::size_t> indeg;
-  for (const auto& [name, fn] : fns) {
+  for (auto& [name, current] : graph) {
+    if (!current.fn->body) continue;
     std::unordered_set<std::string> calls;
-    if (fn->body) {
-      nebula::nir::walk_block_exprs(*fn->body, [&](const Expr&, const auto& node) {
-        using N = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<N, Expr::Call>) {
-          if (node.kind == nebula::nir::CallKind::Direct) {
-            calls.insert(nebula::nir::call_target_identity(node));
-          }
-        } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
-          if (node.var == 0) callbacks.insert(nebula::nir::varref_target_identity(node));
+    nebula::nir::walk_block_exprs(*current.fn->body, [&](const Expr&, const auto& node) {
+      using N = std::decay_t<decltype(node)>;
+      if constexpr (std::is_same_v<N, Expr::Call>) {
+        if (node.kind == nebula::nir::CallKind::Direct) {
+          calls.insert(nebula::nir::call_target_identity(node));
         }
-      });
-    }
-    for (const auto& callee : calls) {
-      if (callee == name || !fns.contains(callee)) continue;
-      edges[name].insert(callee);
-    }
-    indeg[name] = 0;
-  }
-  for (const auto& [u, vs] : edges) {
-    for (const auto& v : vs) {
-      indeg[v] += 1;
+      } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
+        if (node.var == 0) callbacks.insert(nebula::nir::varref_target_identity(node));
+      }
+    });
+    // Each caller contributes at most one edge to a target. Transfer the
+    // deduplicated names in their existing order, including for test drivers.
+    while (!calls.empty()) {
+      auto edge = calls.extract(calls.begin());
+      auto target = graph.find(edge.value());
+      if (target == graph.end() || target->first == name) continue;
+      current.callees.insert(std::move(edge));
+      ++target->second.callers;
     }
   }
 
-  // Kahn
-  std::vector<std::string> q;
-  for (const auto& [name, d] : indeg) {
-    if (d == 0) q.push_back(name);
+  // The graph is complete. Queue stable entries without copying identities.
+  std::vector<Graph::value_type*> ready;
+  for (auto& entry : graph) {
+    if (entry.second.callers == 0) ready.push_back(&entry);
   }
-  std::sort(q.begin(), q.end());
+  std::ranges::sort(ready, {}, &Graph::value_type::first);
 
   std::vector<const Function*> ordered;
-  ordered.reserve(fns.size());
-
-  while (!q.empty()) {
-    std::string u = q.back();
-    q.pop_back();
-    ordered.push_back(fns.at(u));
-    const auto successors = edges.find(u);
-    if (successors == edges.end()) continue;
-    for (const auto& v : successors->second) {
-      if (--indeg[v] == 0) q.push_back(v);
+  ordered.reserve(graph.size());
+  while (!ready.empty()) {
+    const auto& current = ready.back()->second;
+    ready.pop_back();
+    ordered.push_back(current.fn);
+    for (const auto& callee : current.callees) {
+      auto target = graph.find(callee);
+      if (--target->second.callers == 0) ready.push_back(&*target);
     }
   }
 
-  // If cycle exists, append remaining in source order.
-  if (ordered.size() != fns.size()) {
-    std::unordered_set<std::string> seen;
-    for (const auto* fn : ordered) seen.insert(nebula::nir::function_identity(*fn));
-    for (const auto& it : p.items) {
-      if (!std::holds_alternative<Function>(it.node)) continue;
-      const auto& fn = std::get<Function>(it.node);
-      if (!seen.count(nebula::nir::function_identity(fn))) ordered.push_back(&fn);
+  // Cycles and any nodes downstream of them still have incoming edges.
+  if (ordered.size() != graph.size()) {
+    for (const auto& item : p.items) {
+      if (const auto* fn = std::get_if<Function>(&item.node);
+          fn && graph.at(nebula::nir::function_identity(*fn)).callers != 0) {
+        ordered.push_back(fn);
+      }
     }
   }
 
-  // Emit callees first: current order is sinks-first due to q.pop_back sorting; reverse it.
+  // Reverse the caller-first traversal to emit callees first.
   std::reverse(ordered.begin(), ordered.end());
   return ordered;
 }
@@ -1867,7 +1866,8 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
     if (!fn.is_extern) out.line(tmpl);
   }
 
-  const auto& symbol = function_symbols.at(nebula::nir::function_identity(fn));
+  auto identity = nebula::nir::function_identity(fn);
+  const auto& symbol = function_symbols.at(identity);
   const auto& name = symbol.name;
   if (fn.is_extern) {
     const bool readonly = detail::extern_uses_hosted_const_ref_contract(fn);
@@ -1881,7 +1881,7 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
     return;
   }
 
-  EmitCtx ctx(rep_owner, opt, function_symbols, fn, boxed);
+  EmitCtx ctx(rep_owner, opt, function_symbols, fn, boxed, std::move(identity));
   const std::string ret_cpp = function_return_cpp_type(ctx);
   if (symbol.constant) {
     // Direct reads may share a constant, but the function itself must still

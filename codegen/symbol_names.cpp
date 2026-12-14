@@ -1,8 +1,10 @@
 #include "codegen/symbol_names.hpp"
 
+#include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
-#include <sstream>
+#include <stdexcept>
 
 namespace nebula::codegen {
 
@@ -12,9 +14,13 @@ std::string stable_symbol_hash(std::string_view text) {
     hash ^= static_cast<std::uint64_t>(ch);
     hash *= 1099511628211ULL;
   }
-  std::ostringstream out;
-  out << std::hex << hash;
-  return out.str();
+  // A 64-bit hash needs at most 16 hex digits. Stream formatting can
+  // insert locale-specific separators into a C++ identifier.
+  std::array<char, 16> digits;
+  const auto [end, error] = std::to_chars(digits.data(), digits.data() + digits.size(), hash, 16);
+  if (error != std::errc{})
+    throw std::runtime_error("cannot format C++ symbol hash");
+  return std::string(digits.data(), end);
 }
 
 std::string sanitize_cpp_identifier_piece(std::string_view text) {

@@ -3,7 +3,9 @@
 
 #include <barrier>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
+#include <locale>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -13,6 +15,63 @@
 
 namespace {
 using namespace nebula::nir;
+
+bool check_symbol_spelling() {
+  struct Grouped final : std::numpunct<char> {
+    char do_thousands_sep() const override { return ','; }
+    std::string do_grouping() const override { return "\3"; }
+  };
+  Function fn;
+  fn.name = "helper";
+  fn.qualified_name = {"sample", "main", fn.name};
+  // Exercise an embedding application's locale before starting any workers.
+  const auto previous = std::locale::global(std::locale(std::locale::classic(), new Grouped));
+  const auto name = nebula::codegen::emitted_cpp_function_name(fn);
+  const auto short_hash = nebula::codegen::stable_symbol_hash("pkg::module::sample_12300");
+  std::locale::global(previous);
+  return name == "__nebula_fn_973f97894b2e3df8_helper" && short_hash == "3bc2d46a15edd2";
+}
+
+bool check_function_order() {
+  Program program;
+  const auto add = [&](const char* name, std::initializer_list<const char*> callees) {
+    auto& fn = std::get<Function>(program.items.emplace_back().node);
+    fn.name = name;
+    fn.qualified_name = {"sample", "main", name};
+    fn.annotations = {"test"};
+    auto& body = fn.body.emplace();
+    for (const auto* target : callees) {
+      auto expr = std::make_unique<Expr>();
+      expr->ty = Ty::Void();
+      auto& call = expr->node.emplace<Expr::Call>();
+      call.callee = target;
+      call.resolved_callee = nebula::frontend::QualifiedName{"sample", "main", target};
+      body.stmts.emplace_back().node = Stmt::ExprStmt{std::move(expr)};
+    }
+  };
+  add("top", {"left", "right", "left"});
+  add("left", {"leaf"});
+  add("right", {"leaf"});
+  add("leaf", {});
+  add("loop_a", {"loop_b"});
+  add("loop_b", {"loop_a", "held"});
+  add("held", {});
+
+  nebula::codegen::EmitOptions options;
+  options.main_mode = nebula::codegen::MainMode::RunTests;
+  const auto cpp = nebula::codegen::emit_cpp23(program, {}, options);
+  const auto position = [&](const std::string& name) { return cpp.find("[test] " + name + "\\n"); };
+  for (const auto& item : program.items) {
+    const auto& name = std::get<Function>(item.node).name;
+    const auto pos = position(name);
+    if (pos == std::string::npos || pos != cpp.rfind("[test] " + name + "\\n")) return false;
+  }
+  // Shared callees precede both callers. Cyclic components and their
+  // descendants retain the previous reverse source order in the driver.
+  return position("leaf") < position("left") && position("leaf") < position("right") &&
+         position("left") < position("top") && position("right") < position("top") &&
+         position("held") < position("loop_b") && position("loop_b") < position("loop_a");
+}
 
 Program list_types(bool recursive) {
   // The same names have different layouts in separate translation units.
@@ -231,6 +290,14 @@ bool check_crypto_parameter_abi() {
 } // namespace
 
 int main() {
+  if (!check_function_order()) {
+    std::cerr << "unexpected function order or repeated test entry\n";
+    return EXIT_FAILURE;
+  }
+  if (!check_symbol_spelling()) {
+    std::cerr << "locale-dependent symbol spelling\n";
+    return EXIT_FAILURE;
+  }
   if (!check_harness_linkage()) {
     std::cerr << "unexpected linkage or missing harness call\n";
     return EXIT_FAILURE;
