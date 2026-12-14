@@ -55,7 +55,6 @@ enum class BuildArtifactKind : std::uint8_t {
   SharedLib,
   FreestandingObject,
 };
-enum class NativeSourceLanguage : std::uint8_t { C, Cxx, Asm };
 
 using nebula::frontend::effective_no_std;
 using nebula::frontend::effective_strict_region;

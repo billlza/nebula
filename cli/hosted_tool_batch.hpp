@@ -1,9 +1,11 @@
 #pragma once
 
+#include "build_types.hpp"
 #include "hosted_toolchain.hpp"
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
@@ -43,7 +45,16 @@ struct HostedToolBatchExecution {
   }
 };
 
+struct HostedCompileCommand {
+  NativeSourceLanguage language;
+  std::vector<std::string> arguments;
+};
+
 namespace detail {
+
+// An empty permutation means the commands already have the desired order.
+[[nodiscard]] std::vector<std::size_t> parallel_compile_order(
+  const std::vector<HostedCompileCommand> &commands);
 
 [[nodiscard]] std::optional<std::size_t> hosted_compile_jobs(const char *configured,
                                                               unsigned hardware_threads);
@@ -100,7 +111,7 @@ complete_hosted_tool_batch(const ResolvedHostedToolchain &toolchain,
 // workers before the caller can inspect depfiles, link or remove the workspace.
 [[nodiscard]] int execute_hosted_compile_batch(
   const ResolvedHostedToolchain &toolchain, const HostedToolBatchDeadline &deadline,
-  const std::vector<std::vector<std::string>> &commands, std::ostream &diagnostics);
+  const std::vector<HostedCompileCommand> &commands, std::ostream &diagnostics);
 
 void emit_hosted_tool_batch_execution(std::ostream &stream,
                                       const HostedToolBatchExecution &execution);

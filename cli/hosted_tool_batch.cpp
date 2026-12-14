@@ -14,6 +14,26 @@
 namespace nebula::cli {
 namespace detail {
 
+std::vector<std::size_t> parallel_compile_order(
+  const std::vector<HostedCompileCommand> &commands) {
+  // Start C++ translation units early. Otherwise a header-heavy bridge at
+  // the end of a long C source list can outlive all the other workers.
+  const auto is_cxx = [](const HostedCompileCommand &unit) {
+    return unit.language == NativeSourceLanguage::Cxx;
+  };
+  if (std::is_partitioned(commands.begin(), commands.end(), is_cxx))
+    return {};
+  std::vector<std::size_t> order;
+  order.reserve(commands.size());
+  for (const bool cxx : {true, false}) {
+    for (std::size_t i = 0; i < commands.size(); ++i) {
+      if (is_cxx(commands[i]) == cxx)
+        order.push_back(i);
+    }
+  }
+  return order;
+}
+
 std::optional<std::size_t> hosted_compile_jobs(const char *configured, unsigned hardware_threads) {
   if (configured == nullptr)
     return std::clamp(hardware_threads, 1U, 4U);
@@ -123,7 +143,7 @@ HostedToolBatchExecution execute_hosted_tool_batch_child(
 
 int execute_hosted_compile_batch(const ResolvedHostedToolchain &toolchain,
                                  const HostedToolBatchDeadline &deadline,
-                                 const std::vector<std::vector<std::string>> &commands,
+                                 const std::vector<HostedCompileCommand> &commands,
                                  std::ostream &diagnostics) {
   const auto configured = detail::hosted_compile_jobs(std::getenv("NEBULA_BUILD_JOBS"),
                                                        std::thread::hardware_concurrency());
@@ -137,7 +157,8 @@ int execute_hosted_compile_batch(const ResolvedHostedToolchain &toolchain,
   if (count == 1) {
     for (const auto &command : commands) {
       const auto result =
-        execute_hosted_tool_batch_child(toolchain, deadline, compiler, command, "compilation unit");
+        execute_hosted_tool_batch_child(toolchain, deadline, compiler, command.arguments,
+                                        "compilation unit");
       emit_hosted_tool_batch_execution(diagnostics, result);
       if (!result.ok())
         return result.exit_code;
@@ -151,18 +172,22 @@ int execute_hosted_compile_batch(const ResolvedHostedToolchain &toolchain,
     std::optional<HostedToolBatchExecution> execution;
     std::exception_ptr exception;
   };
+  // Only dispatch is reordered. Results and diagnostics stay in source
+  // order, as do the object and depfile lists retained by the caller.
+  const auto order = detail::parallel_compile_order(commands);
   std::vector<Slot> results(commands.size());
   std::atomic_size_t next{0};
   std::atomic_bool stop{false};
   const auto run = [&]() noexcept {
     while (!stop.load(std::memory_order_relaxed)) {
-      const auto index = next.fetch_add(1, std::memory_order_relaxed);
-      if (index >= commands.size())
+      const auto position = next.fetch_add(1, std::memory_order_relaxed);
+      if (position >= commands.size())
         break;
+      const auto index = order.empty() ? position : order[position];
       auto &slot = results[index];
       try {
         slot.execution = execute_hosted_tool_batch_child(
-          toolchain, deadline, compiler, commands[index], "compilation unit", &stop);
+          toolchain, deadline, compiler, commands[index].arguments, "compilation unit", &stop);
         if (!slot.execution->ok())
           stop.store(true, std::memory_order_relaxed);
       } catch (...) {

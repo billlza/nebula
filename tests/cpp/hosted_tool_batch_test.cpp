@@ -3,6 +3,7 @@
 #include <iostream>
 #include <sstream>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -26,6 +27,17 @@ int main() {
   for (const char *bad : {"", "0", "-1", "9", "2x", " 2", "999999999999999999"}) {
     expect(!hosted_compile_jobs(bad, 2), "invalid job limit was accepted", failures);
   }
+  using enum NativeSourceLanguage;
+  using nebula::cli::HostedCompileCommand;
+  using nebula::cli::detail::parallel_compile_order;
+  const std::vector<HostedCompileCommand> ordered{{Cxx, {}}, {Cxx, {}}, {C, {}}, {Asm, {}}};
+  expect(parallel_compile_order({}).empty() && parallel_compile_order(ordered).empty(),
+         "an already grouped batch must keep its original indices", failures);
+  const std::vector<HostedCompileCommand> mixed{
+    {Cxx, {}}, {C, {}}, {Asm, {}}, {Cxx, {}}, {C, {}}, {Cxx, {}}};
+  expect(parallel_compile_order(mixed) == std::vector<std::size_t>{0, 3, 5, 1, 2, 4},
+         "C++ work must start early without changing relative order in either group", failures);
+
   const auto full_budget =
     nebula::cli::detail::remaining_hosted_tool_batch_timeout(300'000U, 0U);
   expect(full_budget == 300'000U, "fresh batch retains its complete budget", failures);

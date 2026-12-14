@@ -1,0 +1,17 @@
+id = "BLD-029-mixed-native-scheduling"
+suite = "build"
+description = "Schedule native C++ early while preserving serial and link order"
+
+[preconditions]
+platforms = ["linux", "macos"]
+reason = "the observed host compiler uses a POSIX shell"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+umask 077
+python3 -W error "$NEBULA_TESTS_ROOT/cases/build/BLD-029-mixed-native-scheduling/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["mixed native compilation ok"]

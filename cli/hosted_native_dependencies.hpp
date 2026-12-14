@@ -1,6 +1,7 @@
 #pragma once
 
 #include "artifact_digest.hpp"
+#include "build_types.hpp"
 #include "hosted_toolchain.hpp"
 
 #include <cstddef>
@@ -33,6 +34,7 @@ struct HostedNativeDependencyUnit {
   // and do not have a stable public path. Their transitive dependencies remain
   // in the snapshot while the source path itself is omitted.
   bool exclude_source_from_snapshot = false;
+  NativeSourceLanguage language = NativeSourceLanguage::Cxx;
 };
 
 struct HostedNativeDependencyFile {

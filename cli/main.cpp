@@ -3703,12 +3703,11 @@ plan_hosted_compile_units(const CliOptions &opt,
                           const std::vector<fs::path> &extra_sources,
                           const NativeBuildInputs &native_inputs, BuildArtifactKind artifact_kind) {
   const std::vector<std::string> flags = compile_flags_for(opt, flavor);
-  const auto append_common_arguments = [&](std::vector<std::string> &arguments) {
-    arguments.insert(arguments.end(), flags.begin(), flags.end());
-    arguments.push_back("-I" + opt.include_root.string());
-  };
-  const auto append_language_arguments = [&](std::vector<std::string> &arguments,
-                                             NativeSourceLanguage language) {
+  const auto make_unit = [&](const fs::path &source, NativeSourceLanguage language) {
+    nebula::cli::HostedNativeDependencyUnit unit;
+    unit.source = source;
+    unit.language = language;
+    auto &arguments = unit.compiler_arguments;
     if (language == NativeSourceLanguage::C) {
       arguments.push_back("-x");
       arguments.push_back("c");
@@ -3722,6 +3721,9 @@ plan_hosted_compile_units(const CliOptions &opt,
     } else {
       arguments.push_back(toolchain.cxx_standard_flag());
     }
+    arguments.insert(arguments.end(), flags.begin(), flags.end());
+    arguments.push_back("-I" + opt.include_root.string());
+    return unit;
   };
   const auto append_position_independent_code = [&](std::vector<std::string> &arguments) {
 #if !defined(_WIN32)
@@ -3735,26 +3737,17 @@ plan_hosted_compile_units(const CliOptions &opt,
 
   std::vector<nebula::cli::HostedNativeDependencyUnit> units;
   units.reserve(1U + extra_sources.size() + native_inputs.sources.size());
-  nebula::cli::HostedNativeDependencyUnit generated_unit;
-  generated_unit.source = generated_source;
-  append_language_arguments(generated_unit.compiler_arguments, NativeSourceLanguage::Cxx);
-  append_common_arguments(generated_unit.compiler_arguments);
+  auto generated_unit = make_unit(generated_source, NativeSourceLanguage::Cxx);
   append_position_independent_code(generated_unit.compiler_arguments);
   generated_unit.exclude_source_from_snapshot = true;
   units.push_back(std::move(generated_unit));
   for (const fs::path &source : extra_sources) {
-    nebula::cli::HostedNativeDependencyUnit unit;
-    unit.source = source;
-    append_language_arguments(unit.compiler_arguments, NativeSourceLanguage::Cxx);
-    append_common_arguments(unit.compiler_arguments);
+    auto unit = make_unit(source, NativeSourceLanguage::Cxx);
     append_position_independent_code(unit.compiler_arguments);
     units.push_back(std::move(unit));
   }
   for (const NativeSourceInput &input : native_inputs.sources) {
-    nebula::cli::HostedNativeDependencyUnit unit;
-    unit.source = input.path;
-    append_language_arguments(unit.compiler_arguments, input.language);
-    append_common_arguments(unit.compiler_arguments);
+    auto unit = make_unit(input.path, input.language);
     for (const fs::path &include_dir : input.include_dirs)
       unit.compiler_arguments.push_back("-I" + include_dir.string());
     for (const std::string &define : input.defines)
@@ -3854,7 +3847,7 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     return finish_object_pipeline(completion.exit_code);
   };
 
-  std::vector<std::vector<std::string>> commands;
+  std::vector<nebula::cli::HostedCompileCommand> commands;
   commands.reserve(sources.size());
   std::vector<fs::path> objects;
   objects.reserve(sources.size());
@@ -3868,7 +3861,8 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
     // for duplicate basenames, and does not grow a valid source past NAME_MAX.
     const auto unit = std::to_string(i);
     const fs::path obj = obj_dir / (unit + ".o");
-    auto &compile_cmd = commands.emplace_back(std::move(sources[i].compiler_arguments));
+    commands.push_back({sources[i].language, std::move(sources[i].compiler_arguments)});
+    auto &compile_cmd = commands.back().arguments;
     compile_cmd.insert(compile_cmd.begin(), toolchain.compiler_argv0());
     if (compiled_native_dependencies != nullptr) {
       const fs::path depfile = obj_dir / (unit + ".d");
