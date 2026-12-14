@@ -11,6 +11,7 @@
 #include "tool_lookup.hpp"
 
 #include "json.hpp"
+#include "frontend/decimal.hpp"
 #include "frontend/errors.hpp"
 #include "frontend/format.hpp"
 #include "frontend/lexer.hpp"
@@ -155,10 +156,8 @@ bool hosted_registry_enabled(const HostedRegistryPreviewOptions& options) {
 }
 
 bool parse_positive_number_string(const std::string& value) {
-  if (value.empty()) return false;
-  char* end = nullptr;
-  const double parsed = std::strtod(value.c_str(), &end);
-  return end != value.c_str() && end != nullptr && *end == '\0' && parsed > 0.0;
+  double parsed = 0.0;
+  return nebula::frontend::parse_decimal(value, parsed) == std::errc{} && parsed > 0.0;
 }
 
 bool parse_hosted_registry_options(const std::vector<std::string>& args,
@@ -195,7 +194,7 @@ bool parse_hosted_registry_options(const std::vector<std::string>& args,
       }
       out.timeout_seconds = args[++i];
       if (!parse_positive_number_string(out.timeout_seconds)) {
-        error = "--registry-timeout-seconds must be > 0";
+        error = "--registry-timeout-seconds must be > 0 and finite";
         return false;
       }
       continue;

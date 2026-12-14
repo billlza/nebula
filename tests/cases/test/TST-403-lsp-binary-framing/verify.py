@@ -38,16 +38,28 @@ def check(driver: list[str], packet: bytes) -> None:
         print(f"lsp-binary-{source}-ok")
 
 
-def main() -> None:
+def check_initialization(params: dict) -> None:
     packet = b"".join(
         frame(obj)
         for obj in (
-            {"jsonrpc": "2.0", "id": "init-α🪐", "method": "initialize", "params": {}},
+            {
+                "jsonrpc": "2.0",
+                "id": "init-α🪐",
+                "method": "initialize",
+                "params": params,
+            },
             {"jsonrpc": "2.0", "id": 2, "method": "shutdown"},
             {"jsonrpc": "2.0", "method": "exit"},
         )
     )
     check([os.environ["NEBULA_BINARY"]], packet)
+
+
+def main() -> None:
+    check_initialization({})
+    check_initialization(
+        {"initializationOptions": {"smallest": 5e-324, "largest": sys.float_info.max}}
+    )
 
 
 if __name__ == "__main__":

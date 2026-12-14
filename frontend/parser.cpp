@@ -1,13 +1,11 @@
 #include "frontend/parser.hpp"
 
 #include "frontend/binary_operator.hpp"
+#include "frontend/decimal.hpp"
 #include "frontend/errors.hpp"
 
-#include <cerrno>
 #include <charconv>
-#include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <utility>
 
 namespace nebula::frontend {
@@ -83,15 +81,12 @@ std::int64_t parse_int_literal(const Token& t) {
 }
 
 double parse_float_literal(const Token& t) {
-  // The lexer has removed digit separators. Some supported libc++ targets
-  // lack floating-point from_chars. ERANGE alone also covers valid subnormals.
-  char* end = nullptr;
-  errno = 0;
-  const double value = std::strtod(t.lexeme.c_str(), &end);
-  if (!std::isfinite(value) || (value == 0.0 && errno == ERANGE)) {
+  double value = 0.0;
+  const auto error = parse_decimal(t.lexeme, value);
+  if (error == std::errc::result_out_of_range) {
     throw ParseError("floating-point literal out of range", t.span);
   }
-  if (end == t.lexeme.c_str() || end != t.lexeme.c_str() + t.lexeme.size()) {
+  if (error != std::errc{}) {
     throw ParseError("invalid floating-point literal", t.span);
   }
   return value;

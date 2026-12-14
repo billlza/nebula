@@ -1,0 +1,41 @@
+id = "TST-417-registry-timeout-numbers"
+suite = "test"
+description = "Reject invalid registry timeouts before a local fetch can write the project lock"
+
+[[steps]]
+kind = "nebula"
+command = "new"
+args = ["work/numeric"]
+expect_rc = 0
+must_exist = ["work/numeric/nebula.toml"]
+must_not_exist = ["work/numeric/nebula.lock"]
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+unset NEBULA_REGISTRY_URL NEBULA_REGISTRY_TOKEN NEBULA_REGISTRY_TIMEOUT_SECONDS
+for value in inf NaN 1e400 1e-400 0 -1 0x1p0 0,25 2seconds; do
+  status=0
+  "$NEBULA_BINARY" fetch work/numeric --registry-timeout-seconds "$value" >work/timeout.log 2>&1 || status=$?
+  if test "$status" -ne 2; then
+    echo "unexpected status $status for timeout $value" >&2
+    cat work/timeout.log >&2
+    exit 1
+  fi
+  grep -F -- '--registry-timeout-seconds must be > 0 and finite' work/timeout.log
+  test ! -e work/numeric/nebula.lock
+done
+'''
+expect_rc = 0
+must_not_exist = ["work/numeric/nebula.lock"]
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+unset NEBULA_REGISTRY_URL NEBULA_REGISTRY_TOKEN NEBULA_REGISTRY_TIMEOUT_SECONDS
+"$NEBULA_BINARY" fetch work/numeric --registry-timeout-seconds +1.25e-1
+'''
+expect_rc = 0
+must_exist = ["work/numeric/nebula.lock"]

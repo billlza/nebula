@@ -265,6 +265,11 @@ target_link_libraries(nebula-source-span-tests PRIVATE nebula-syntax)
 nebula_enable_project_warnings(nebula-source-span-tests)
 add_test(NAME nebula-source-span-tests COMMAND nebula-source-span-tests)
 
+add_executable(nebula-number-io-tests tests/cpp/number_io_test.cpp)
+target_link_libraries(nebula-number-io-tests PRIVATE nebula-syntax nebula-cli-support)
+nebula_enable_project_warnings(nebula-number-io-tests)
+add_test(NAME nebula-number-io-tests COMMAND nebula-number-io-tests)
+
 add_executable(nebula-lsp-symbol-tests tests/cpp/lsp_symbols_test.cpp)
 target_include_directories(nebula-lsp-symbol-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
 nebula_enable_project_warnings(nebula-lsp-symbol-tests)

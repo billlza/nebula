@@ -1,11 +1,10 @@
 #include "cli/benchmark_report.hpp"
+#include "frontend/decimal.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <charconv>
 #include <cmath>
-#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -109,12 +108,11 @@ bool validate_fields(const Fields &fields, std::string &detail) {
   std::array<double, 6> metrics{};
   for (std::size_t i = 0; i < metrics.size(); ++i) {
     const std::size_t column = counts.size() + i;
-    const std::string token(fields[column]);
-    char *end = nullptr;
-    errno = 0;
-    const double value = std::strtod(token.c_str(), &end);
-    if (token.find_first_not_of("0123456789eE+-.") != std::string::npos ||
-        end != token.data() + token.size() || errno == ERANGE || !std::isfinite(value) || value < 0) {
+    double value = 0.0;
+    // Measurements must be zero or in the normal range. Unlike source
+    // literals, underflowed timing values are not usable benchmark data.
+    if (frontend::parse_decimal(std::string(fields[column]), value) != std::errc{} ||
+        std::fpclassify(value) == FP_SUBNORMAL || value < 0) {
       detail = "invalid benchmark measurement: " + std::string(columns[column]);
       return false;
     }

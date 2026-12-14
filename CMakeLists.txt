@@ -71,7 +71,6 @@ endforeach()
 
 set(NEBULA_CLI_SOURCES
   cli/main.cpp
-  cli/json.cpp
   cli/parse.cpp
   cli/build_run.cpp
   cli/freestanding_object_system.cpp
@@ -188,6 +187,8 @@ add_library(nebula-cli-support STATIC
   cli/hosted_tool_batch.cpp
   cli/hosted_toolchain.cpp
   cli/freestanding_toolchain.cpp
+  cli/json.cpp
+  cli/json_render.cpp
   cli/log_value.cpp
   cli/path_security.cpp
   cli/pipeline_disk_cache.cpp

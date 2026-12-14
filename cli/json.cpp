@@ -1,9 +1,9 @@
 #include "json.hpp"
+#include "frontend/decimal.hpp"
 
 #include <cctype>
-#include <cstdlib>
-#include <limits>
-#include <sstream>
+#include <charconv>
+#include <utility>
 
 namespace nebula::cli::json {
 
@@ -35,34 +35,6 @@ std::uint16_t hex_digit_value(char ch) {
   if (ch >= '0' && ch <= '9') return static_cast<std::uint16_t>(ch - '0');
   if (ch >= 'a' && ch <= 'f') return static_cast<std::uint16_t>(10 + ch - 'a');
   return static_cast<std::uint16_t>(10 + ch - 'A');
-}
-
-std::string escape_string(std::string_view text) {
-  std::string out;
-  out.reserve(text.size() + 8);
-  for (char ch : text) {
-    switch (ch) {
-    case '\\': out += "\\\\"; break;
-    case '"': out += "\\\""; break;
-    case '\b': out += "\\b"; break;
-    case '\f': out += "\\f"; break;
-    case '\n': out += "\\n"; break;
-    case '\r': out += "\\r"; break;
-    case '\t': out += "\\t"; break;
-    default:
-      if (static_cast<unsigned char>(ch) < 0x20) {
-        constexpr char digits[] = "0123456789abcdef";
-        const unsigned char value = static_cast<unsigned char>(ch);
-        out += "\\u00";
-        out.push_back(digits[(value >> 4) & 0x0F]);
-        out.push_back(digits[value & 0x0F]);
-      } else {
-        out.push_back(ch);
-      }
-      break;
-    }
-  }
-  return out;
 }
 
 class Parser {
@@ -279,14 +251,18 @@ class Parser {
       while (pos_ < text_.size() && std::isdigit(static_cast<unsigned char>(text_[pos_]))) pos_ += 1;
     }
 
-    const std::string raw(text_.substr(start, pos_ - start));
-    try {
-      if (is_double) return Value(std::stod(raw));
-      return Value(static_cast<std::int64_t>(std::stoll(raw)));
-    } catch (...) {
-      fail("numeric conversion failed");
-      return std::nullopt;
+    const auto raw = text_.substr(start, pos_ - start);
+    if (is_double) {
+      double value = 0.0;
+      if (frontend::parse_decimal(std::string(raw), value) == std::errc{}) return Value(value);
+    } else {
+      std::int64_t value = 0;
+      const auto* last = raw.data() + raw.size();
+      const auto [end, error] = std::from_chars(raw.data(), last, value);
+      if (end == last && error == std::errc{}) return Value(value);
     }
+    fail("numeric conversion failed");
+    return std::nullopt;
   }
 
   std::optional<Value> parse_array() {
@@ -351,39 +327,6 @@ class Parser {
   }
 };
 
-void render_into(std::ostringstream& out, const Value& value) {
-  if (const auto* ptr = std::get_if<std::nullptr_t>(&value.storage)) {
-    (void)ptr;
-    out << "null";
-  } else if (const auto* ptr = std::get_if<bool>(&value.storage)) {
-    out << (*ptr ? "true" : "false");
-  } else if (const auto* ptr = std::get_if<std::int64_t>(&value.storage)) {
-    out << *ptr;
-  } else if (const auto* ptr = std::get_if<double>(&value.storage)) {
-    out << *ptr;
-  } else if (const auto* ptr = std::get_if<std::string>(&value.storage)) {
-    out << '"' << escape_string(*ptr) << '"';
-  } else if (const auto* ptr = std::get_if<Value::Array>(&value.storage)) {
-    out << "[";
-    for (std::size_t i = 0; i < ptr->size(); ++i) {
-      if (i) out << ",";
-      render_into(out, (*ptr)[i]);
-    }
-    out << "]";
-  } else {
-    const auto& obj = std::get<Value::Object>(value.storage);
-    out << "{";
-    bool first = true;
-    for (const auto& [key, child] : obj) {
-      if (!first) out << ",";
-      first = false;
-      out << '"' << escape_string(key) << "\":";
-      render_into(out, child);
-    }
-    out << "}";
-  }
-}
-
 } // namespace
 
 bool Value::is_null() const { return std::holds_alternative<std::nullptr_t>(storage); }
@@ -405,12 +348,6 @@ std::optional<Value> parse(std::string_view text, ParseError* error) {
   if (error != nullptr) *error = ParseError{};
   Parser parser(text, error);
   return parser.parse_root();
-}
-
-std::string render_compact(const Value& value) {
-  std::ostringstream out;
-  render_into(out, value);
-  return out.str();
 }
 
 const Value* object_get(const Value& value, std::string_view key) {

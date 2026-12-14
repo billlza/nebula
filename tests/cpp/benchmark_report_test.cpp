@@ -51,6 +51,11 @@ int main() {
   changed("mean_ms=0.04", "mean_ms=0.04ms");
   changed("mean_ms=0.04", "mean_ms=0");
   changed("stddev_ms=0", "stddev_ms=-1");
+  changed("stddev_ms=0", "stddev_ms=5e-324");
+  changed("stddev_ms=0", "stddev_ms=1e-400");
+  changed("mean_ms=0.04", "mean_ms=+-0.04");
+  changed("mean_ms=0.04", "mean_ms=0,04");
+  changed("mean_ms=0.04", "mean_ms=0x1p-3");
   changed("throughput_ops_s=25000", "throughput_ops_s=inf");
   require(report.add("second.nb", record, detail) && detail.empty(), "valid second row");
   require(report.csv().starts_with(original), "appending a row changed the original CSV");
