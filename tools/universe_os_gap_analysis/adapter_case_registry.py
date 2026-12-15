@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import re
-import tomllib
-from typing import Mapping
+from collections.abc import Mapping
 
-from .adapter_io import InventoriedSourceReader
+from .adapter_io import InventoriedSourceReader, parse_toml_manifest
 from .adapter_models import CaseManifest
 from .adapter_validation import fail, required_string
 from .gate_registry import GateRegistryError, ParsedGateRegistry, parse_gate_registry
@@ -33,12 +32,7 @@ def parse_case_manifest(
     """Parse one inventoried case definition without executing it."""
 
     path = str(entry.path)
-    try:
-        document = tomllib.loads(reader.text(entry))
-    except tomllib.TOMLDecodeError as error:
-        raise InventoryError(
-            "INV-CASE-PARSE", str(error), operation="parse-case-manifest", path=path
-        ) from error
+    document = parse_toml_manifest(reader.text(entry), path)
     if not isinstance(document, dict):
         fail(
             "INV-CASE-SCHEMA",

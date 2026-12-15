@@ -118,6 +118,108 @@ class SourceClassificationTests(unittest.TestCase):
                 self.assertIs(classify_source_path(path), expected)
 
 
+class TomlAnchorTests(unittest.TestCase):
+    def test_case_script_and_nested_ids_are_not_manifest_declarations(self) -> None:
+        path = "tests/cases/test/TST-001-sample/case.toml"
+        payload = b"""
+"id" = "TST-002-other" # top-level ID differs from the directory
+[[steps]]
+run = '''
+[package]
+name = "fixture"
+id = "TST-003-embedded"
+ok = false
+'''
+expect_rc = 0
+[[steps]]
+id = "TST-004-step"
+run = "echo done"
+"""
+        self.assertEqual(
+            SourceInventoryDiscoverer._anchors(path, SourceCategory.TEST, payload),
+            (
+                "CaseId:TST-001-sample",
+                "CaseId:TST-002-other",
+                f"File:{path}",
+                "ManifestKey:id",
+                "ManifestKey:steps",
+                "ManifestKey:steps.expect_rc",
+                "ManifestKey:steps.id",
+                "ManifestKey:steps.run",
+            ),
+        )
+
+    def test_table_arrays_and_inline_tables_share_paths_without_indices(self) -> None:
+        payload = b"""
+[dependencies]
+lib = { path = "../lib", flags = ["name = 1", "[nested]"] }
+[[targets]]
+options = [{ debug = true }, { debug = false, mode = "fast" }]
+[[targets]]
+name = "host"
+"""
+        self.assertEqual(
+            SourceInventoryDiscoverer._anchors(
+                "nebula.toml", SourceCategory.BUILD_CONFIGURATION, payload
+            ),
+            (
+                "File:nebula.toml",
+                "ManifestKey:dependencies",
+                "ManifestKey:dependencies.lib",
+                "ManifestKey:dependencies.lib.flags",
+                "ManifestKey:dependencies.lib.path",
+                "ManifestKey:targets",
+                "ManifestKey:targets.name",
+                "ManifestKey:targets.options",
+                "ManifestKey:targets.options.debug",
+                "ManifestKey:targets.options.mode",
+            ),
+        )
+
+    def test_quoted_dots_and_dotted_paths_remain_distinct(self) -> None:
+        anchors = SourceInventoryDiscoverer._anchors(
+            "demo.toml",
+            SourceCategory.EXAMPLE,
+            b'"a.b" = 1\na.b = 2\na."key with space" = 3\n',
+        )
+        self.assertEqual(
+            anchors,
+            (
+                "File:demo.toml",
+                'ManifestKey:"a.b"',
+                "ManifestKey:a",
+                'ManifestKey:a."key with space"',
+                "ManifestKey:a.b",
+            ),
+        )
+
+    def test_invalid_manifest_stops_inventory_with_source_context(self) -> None:
+        for path, code, operation in (
+            (
+                "official/example/nebula.toml",
+                "INV-MANIFEST-PARSE",
+                "parse-toml-manifest",
+            ),
+            (
+                "tests/cases/test/TST-001-sample/case.toml",
+                "INV-CASE-PARSE",
+                "parse-case-manifest",
+            ),
+        ):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                _write_fixture(root)
+                (root / path).write_text(
+                    'id = "first"\nid = "second"\n', encoding="utf-8"
+                )
+                with self.assertRaises(InventoryError) as captured:
+                    discover_source_inventory(root, _revision(clean=False))
+                self.assertEqual(captured.exception.path, path)
+                self.assertEqual(captured.exception.code, code)
+                self.assertEqual(captured.exception.operation, operation)
+                self.assertIsInstance(captured.exception.__cause__, ValueError)
+
+
 class InventoryFixtureTests(unittest.TestCase):
     def test_fixture_discovers_all_required_categories_and_stable_anchor_types(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

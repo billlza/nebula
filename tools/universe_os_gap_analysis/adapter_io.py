@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import tomllib
 from pathlib import Path, PurePosixPath
 
 from .adapter_validation import fail
@@ -204,6 +205,21 @@ class InventoriedSourceReader:
             ) from error
 
 
+def parse_toml_manifest(text: str, path: str) -> dict[str, object]:
+    """Read the same TOML structure for inventory anchors and case validation."""
+
+    try:
+        return tomllib.loads(text)
+    except (ValueError, RecursionError) as error:
+        is_case = PurePosixPath(path).name == "case.toml"
+        raise InventoryError(
+            "INV-CASE-PARSE" if is_case else "INV-MANIFEST-PARSE",
+            str(error),
+            operation="parse-case-manifest" if is_case else "parse-toml-manifest",
+            path=path,
+        ) from error
+
+
 def stat_identity(value: os.stat_result) -> tuple[int, ...]:
     return (
         value.st_dev,
@@ -218,6 +234,7 @@ def stat_identity(value: os.stat_result) -> tuple[int, ...]:
 __all__ = [
     "InventoriedSourceReader",
     "index_inventory",
+    "parse_toml_manifest",
     "resolve_repository_root",
     "stat_identity",
 ]

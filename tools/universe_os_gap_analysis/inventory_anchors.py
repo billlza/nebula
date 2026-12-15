@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import PurePosixPath
 
+from .adapter_io import parse_toml_manifest
 from .attestation_metadata import attestation_fields
 from .inventory_classification import SOURCE_SUFFIXES, TEXT_SUFFIXES
 from .inventory_types import InventoryError
@@ -14,7 +16,6 @@ from .serialization import load_json_document
 _CASE_ID = re.compile(
     r"(?:^|/)((?:ABI|BEN|BLD|CHK|RUN|SAF|TST)-\d+(?:-[A-Za-z0-9-]+)?)(?:/|$)"
 )
-_CASE_ID_FIELD = re.compile(r'^\s*id\s*=\s*["\']([^"\']+)["\']\s*$')
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
 _SETEXT = re.compile(r"^\s*(?:=+|-+)\s*$")
 _DECLARATION = re.compile(
@@ -34,8 +35,7 @@ _CMAKE_SYMBOL = re.compile(
     r"^\s*(?:add_executable|add_library|function|macro)\s*\(\s*([^\s)]+)",
     re.IGNORECASE,
 )
-_MANIFEST_SECTION = re.compile(r"^\s*\[\[?([^\]]+)\]\]?\s*(?:#.*)?$")
-_MANIFEST_KEY = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*[:=]")
+_TOML_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 _YAML_KEY = re.compile(r"^(\s*)([A-Za-z0-9_.-]+):(?:\s|$)")
 _IDENTITY_METADATA_KEYS = frozenset(
     {
@@ -83,8 +83,13 @@ def extract_stable_anchors(
             _markdown_anchors(text) if suffix in {".md", ".markdown"} else ()
         )
         anchors.update(_symbol_anchors(text, relative))
-        anchors.update(_manifest_anchors(text, relative))
-        anchors.update(_case_anchors(text, relative))
+        anchors.update(
+            f"CaseId:{match.group(1)}" for match in _CASE_ID.finditer(relative)
+        )
+        if suffix == ".toml":
+            anchors.update(_toml_anchors(text, path))
+        elif suffix in {".yml", ".yaml"}:
+            anchors.update(_yaml_anchors(text))
         if category in {SourceCategory.CI_WORKFLOW, SourceCategory.RELEASE_WORKFLOW}:
             anchors.update(_workflow_job_anchors(text))
     if category is SourceCategory.ARTIFACT:
@@ -127,28 +132,37 @@ def _symbol_anchors(text: str, relative: str) -> tuple[str, ...]:
     return tuple(sorted(symbols))
 
 
-def _manifest_anchors(text: str, relative: str) -> tuple[str, ...]:
-    suffix = PurePosixPath(relative).suffix.lower()
-    if suffix not in {".toml", ".yml", ".yaml"}:
-        return ()
-    keys: set[str] = set()
-    if suffix == ".toml":
-        section = ""
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            section_match = _MANIFEST_SECTION.match(line)
-            if section_match:
-                section = section_match.group(1).strip()
-                keys.add(f"ManifestKey:{section}")
-                continue
-            key_match = _MANIFEST_KEY.match(line)
-            if key_match:
-                key = key_match.group(1)
-                keys.add(f"ManifestKey:{section + '.' if section else ''}{key}")
-        return tuple(sorted(keys))
+def _toml_anchors(text: str, path: PurePosixPath) -> set[str]:
+    document = parse_toml_manifest(text, str(path))
+    anchors: set[str] = set()
+    case_id = document.get("id")
+    if path.name == "case.toml" and isinstance(case_id, str) and case_id:
+        anchors.add(f"CaseId:{case_id}")
 
+    # Array elements share a path. Only table keys can introduce a new segment.
+    pending: list[tuple[str, object]] = [("", document)]
+    while pending:
+        prefix, value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(
+                (prefix, item) for item in value if isinstance(item, (dict, list))
+            )
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                segment = (
+                    key
+                    if _TOML_BARE_KEY.fullmatch(key)
+                    else json.dumps(key, ensure_ascii=False)
+                )
+                qualified = f"{prefix}.{segment}" if prefix else segment
+                anchors.add(f"ManifestKey:{qualified}")
+                if isinstance(item, (dict, list)):
+                    pending.append((qualified, item))
+    return anchors
+
+
+def _yaml_anchors(text: str) -> tuple[str, ...]:
+    keys: set[str] = set()
     parents: list[tuple[int, str]] = []
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -164,16 +178,6 @@ def _manifest_anchors(text: str, relative: str) -> tuple[str, ...]:
         keys.add(f"ManifestKey:{qualified}")
         parents.append((indent, key))
     return tuple(sorted(keys))
-
-
-def _case_anchors(text: str, relative: str) -> tuple[str, ...]:
-    identifiers = {match.group(1) for match in _CASE_ID.finditer(relative)}
-    if PurePosixPath(relative).name == "case.toml":
-        for line in text.splitlines():
-            match = _CASE_ID_FIELD.match(line)
-            if match:
-                identifiers.add(match.group(1))
-    return tuple(f"CaseId:{item}" for item in sorted(identifiers))
 
 
 def _workflow_job_anchors(text: str) -> tuple[str, ...]:
