@@ -12,9 +12,9 @@ from __future__ import annotations
 
 # These imports intentionally preserve the module's established public names.
 # Consumers should prefer the ABI-specific exports listed at the bottom.
+import typing as _typing
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable, Mapping
 
 from ..claim_guard import (
     PRIMITIVE_OBJECT_FORBIDDEN_TERMS,
@@ -43,7 +43,6 @@ from ..models import (
 from .abi_backend_catalog import ABI_BACKEND_CHECKLIST
 from .abi_backend_matching import assess_primitive_object as _assess_primitive_object
 from .abi_backend_matching import assess_t1_independence as _assess_t1_independence
-from .abi_backend_matching import matching_records as _matching_records
 from .abi_backend_matching import record_satisfies as _record_satisfies
 from .abi_backend_results import (
     AbiBackendDomainDraft,
@@ -56,6 +55,10 @@ from .abi_backend_types import (
     AbiBackendChecklistItem,
     AbiScope,
 )
+
+# These aliases are part of the historical typing and wildcard exports.
+Iterable = _typing.Iterable
+Mapping = _typing.Mapping
 
 
 class AbiBackendEvaluator:
@@ -80,8 +83,7 @@ class AbiBackendEvaluator:
 
         drafts: list[AbiBackendDomainDraft] = []
         gaps: list[GapEntry] = []
-        for item in ABI_BACKEND_CHECKLIST:
-            matched = _matching_records(records, item)
+        for item, matched in bundle.match_checklist(ABI_BACKEND_CHECKLIST):
             draft, gap = self._assess_item(item, matched, present_permitted)
             drafts.append(draft)
             if gap is not None:
@@ -257,6 +259,9 @@ def evaluate_abi_backend(
 
 __all__ = [
     "ABI_BACKEND_CHECKLIST",
+    "PRIMITIVE_OBJECT_FORBIDDEN_TERMS",
+    "PRIMITIVE_OBJECT_SCOPE_NOTE",
+    "PRIMITIVE_OBJECT_WORDING",
     "AbiBackendCapabilityKind",
     "AbiBackendChecklistItem",
     "AbiBackendDomainDraft",
@@ -275,9 +280,6 @@ __all__ = [
     "GuardedEvidence",
     "Iterable",
     "Mapping",
-    "PRIMITIVE_OBJECT_FORBIDDEN_TERMS",
-    "PRIMITIVE_OBJECT_SCOPE_NOTE",
-    "PRIMITIVE_OBJECT_WORDING",
     "PrimitiveObjectFinding",
     "ReferenceId",
     "Severity",

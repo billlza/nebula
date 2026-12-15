@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import compress
 from typing import Never, Protocol, TypeVar
 
 from .evidence_policy import IMPLEMENTED_STATUSES, record_text
@@ -110,6 +111,39 @@ class _MarkedItem(Protocol):
 _Item = TypeVar("_Item", bound=_MarkedItem)
 
 
+# Bound the number of byte masks and normalized strings held concurrently.
+_CHECKLIST_BATCH = 64
+_RECORD_BLOCK = 64
+_Entries = list[tuple[int, str]]
+
+
+def _normalized_blocks(records: tuple[EvidenceRecord, ...]) -> Iterator[_Entries]:
+    for start in range(0, len(records), _RECORD_BLOCK):
+        yield [
+            (index, record_text(records[index]))
+            for index in range(start, min(start + _RECORD_BLOCK, len(records)))
+        ]
+
+
+def _match_batch(
+    records: tuple[EvidenceRecord, ...], items: tuple[_Item, ...], blocks: Iterable[_Entries]
+) -> Iterator[tuple[_Item, tuple[EvidenceRecord, ...]]]:
+    # Keep one byte per record instead of a reference for every hit.
+    groups = [(item.markers, bytearray(len(records))) for item in items]
+    for entries in blocks:
+        for markers, mask in groups:
+            if not markers:
+                continue
+            for index, text in entries:
+                for marker in markers:
+                    if marker in text:
+                        mask[index] = 1
+                        break
+    for item, (_, mask) in zip(items, groups, strict=True):
+        # Avoid walking all records a second time for empty groups.
+        yield item, tuple(compress(records, mask)) if 1 in mask else ()
+
+
 class _ClaimIndex(dict[str, tuple[EvidenceRecord, ...]]):
     """Read-only groups that retain recursive dataclasses.asdict conversion."""
 
@@ -201,19 +235,18 @@ class EvidenceBundle:
     ) -> Iterator[tuple[_Item, tuple[EvidenceRecord, ...]]]:
         """Group records by literal marker, preserving item and evidence order."""
 
-        # Scope normalization to this pass. Overlapping markers on the same
-        # item must not contribute a second copy of a matching record.
-        entries = tuple((record, record_text(record)) for record in self.records)
+        if isinstance(items, tuple):
+            for start in range(0, len(items), _CHECKLIST_BATCH):
+                batch = items[start : start + _CHECKLIST_BATCH]
+                blocks = _normalized_blocks(self.records)
+                yield from _match_batch(self.records, batch, blocks)
+            return
+
+        # Reading ahead can consume mutable or single-pass inputs too early.
+        # Reuse the normalized text across items, only for this iteration.
+        cached = tuple(_normalized_blocks(self.records))
         for item in items:
-            matches: list[EvidenceRecord] = []
-            markers = item.markers
-            if markers:
-                for record, text in entries:
-                    for marker in markers:
-                        if marker in text:
-                            matches.append(record)
-                            break
-            yield item, tuple(matches)
+            yield from _match_batch(self.records, (item,), cached)
 
     def records_for(self, claim_key: str) -> tuple[EvidenceRecord, ...]:
         return self.by_claim_key.get(claim_key, ())

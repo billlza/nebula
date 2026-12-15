@@ -26,7 +26,6 @@ from .memory_concurrency_matching import (
 from .memory_concurrency_matching import current_or_specified as _current_or_specified
 from .memory_concurrency_matching import exclusion_limitations as _exclusion_limitations
 from .memory_concurrency_matching import is_satisfied as _is_satisfied
-from .memory_concurrency_matching import matching_records as _matching_records
 from .memory_concurrency_matching import safety_model_strength as _safety_model_strength
 from .memory_concurrency_specs import (
     CONCURRENCY_CAPABILITY_ID,
@@ -72,8 +71,7 @@ class MemoryConcurrencySafetyEvaluator:
 
         drafts: list[MemorySafetyDomainDraft] = []
         gaps: list[GapEntry] = []
-        for item in MEMORY_SAFETY_CHECKLIST:
-            matched = _matching_records(records, item)
+        for item, matched in bundle.match_checklist(MEMORY_SAFETY_CHECKLIST):
             draft, gap = self._assess_item(
                 item,
                 matched,

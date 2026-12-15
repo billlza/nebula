@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from collections.abc import Iterator
 from dataclasses import replace
 
 from tools.universe_os_gap_analysis.claim_guard import guard_evidence
@@ -12,6 +13,7 @@ from tools.universe_os_gap_analysis.evaluator import (
     EvidenceLayer,
 )
 from tools.universe_os_gap_analysis.evaluators.boot_specs import BOOT_CHAIN_SPECS
+from tools.universe_os_gap_analysis.evaluators.boot_types import BootGateSpec
 from tools.universe_os_gap_analysis.language_evaluator import (
     LANGUAGE_TYPE_SYSTEM_CHECKLIST,
     evaluate_language_type_system,
@@ -46,6 +48,40 @@ class MarkerMatchingTests(unittest.TestCase):
             self.assertIs(item, original)
             for record, source in zip(matches, records, strict=True):
                 self.assertIs(record, source)
+
+    def test_catalog_groups_preserve_order_across_batch_boundaries(self) -> None:
+        first = _record(claim_key="α", claim="Alpha", source_path="one.nb")
+        second = _record(claim_key="ALPHA", claim="Beta", source_path="two.nb")
+        unrelated = [
+            _record(claim_key=f"k-{n}", claim="unrelated", source_path="other.nb")
+            for n in range(128)
+        ]
+        bundle = _bundle([second, *unrelated, first])
+        item = BOOT_CHAIN_SPECS[0]
+        alpha = replace(item, markers=("pha", "alpha", "alpha"))
+        beta = replace(item, markers=("beta",))
+        empty = replace(item, markers=())
+        catalog = (alpha, beta, empty) * 23
+        expected = ((second, first), (second,), ()) * 23
+        groups = tuple(bundle.match_checklist(catalog))
+        self.assertEqual(groups, tuple(zip(catalog, expected, strict=True)))
+        for (found, matches), original, records in zip(groups, catalog, expected, strict=True):
+            self.assertIs(found, original)
+            for record, source in zip(matches, records, strict=True):
+                self.assertIs(record, source)
+
+    def test_matching_an_iterator_does_not_read_ahead(self) -> None:
+        item = replace(BOOT_CHAIN_SPECS[0], markers=("yes",))
+        record = _record(claim_key="one", claim="yes", source_path="one.nb")
+
+        def catalog() -> Iterator[BootGateSpec]:
+            yield item
+            raise ValueError("unavailable catalog entry")
+
+        matches = _bundle([record]).match_checklist(catalog())
+        self.assertEqual(next(matches), (item, (record,)))
+        with self.assertRaisesRegex(ValueError, "unavailable catalog entry"):
+            next(matches)
 
     def test_matching_does_not_share_claim_text_between_runs(self) -> None:
         item = replace(BOOT_CHAIN_SPECS[0], markers=("present",))

@@ -95,6 +95,26 @@ class EvidenceAdmissionContractTests(unittest.TestCase):
                     )
                     self.assertTrue(cli.owner_from_evidence)
 
+    def test_mixed_evidence_blocks_promotion_without_being_scoped_only(self) -> None:
+        capability = "capability-release-release-smoke"
+        scoped = fixtures._record(
+            claim_key="source:release",
+            claim="Linux backend SDK release smoke test.",
+        )
+        ordinary = fixtures._record(
+            claim_key="source:tests",
+            claim="Release smoke test coverage.",
+        )
+        for records in ((ordinary, scoped), (scoped, ordinary)):
+            result = evaluate_application_ecosystem_release(fixtures._bundle(*records))
+            draft = result.ecosystem_draft_for(capability)
+            assert draft is not None
+            self.assertCountEqual(draft.supporting_evidence_ids, (ordinary.id, scoped.id))
+            self.assertTrue(draft.substrate_promotion_blocked)
+            self.assertFalse(draft.scoped_release_only)
+            self.assertFalse(draft.satisfied)
+            self.assertIsNotNone(result.gap_for(capability))
+
     def test_unvalidated_or_inexact_evidence_cannot_close_gap(self) -> None:
         """Validated, current, exact capability/target scope is mandatory."""
 

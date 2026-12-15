@@ -99,22 +99,24 @@ class ApplicationEcosystemReleaseEvaluator:
         if not isinstance(guarded, GuardedEvidence):
             raise TypeError("guarded must be a GuardedEvidence")
 
-        records = bundle.records
         present_permitted = {
             str(claim.evidence_id): claim.present_tense_permitted
             for claim in guarded.claims
         }
 
-        responsibility_drafts = tuple(
-            self._assess_responsibility(item, self._match(records, item.markers))
-            for item in APPLICATION_RESPONSIBILITIES
+        checklist: tuple[ApplicationResponsibilityItem | MaturityChecklistItem, ...] = (
+            *APPLICATION_RESPONSIBILITIES,
+            *ECOSYSTEM_CHECKLIST,
+            *RELEASE_CHECKLIST,
         )
-
+        responsibility_drafts: list[ApplicationResponsibilityDraft] = []
         ecosystem_drafts: list[MaturityDomainDraft] = []
         release_drafts: list[MaturityDomainDraft] = []
         gaps: list[GapEntry] = []
-        for item in (*ECOSYSTEM_CHECKLIST, *RELEASE_CHECKLIST):
-            matched = self._match(records, item.markers)
+        for item, matched in bundle.match_checklist(checklist):
+            if isinstance(item, ApplicationResponsibilityItem):
+                responsibility_drafts.append(self._assess_responsibility(item, matched))
+                continue
             draft, gap = self._assess_maturity_item(
                 item, matched, present_permitted
             )
@@ -126,7 +128,7 @@ class ApplicationEcosystemReleaseEvaluator:
                 gaps.append(gap)
 
         return ApplicationEcosystemReleaseEvaluation(
-            responsibility_drafts=responsibility_drafts,
+            responsibility_drafts=tuple(responsibility_drafts),
             ecosystem_drafts=tuple(ecosystem_drafts),
             release_drafts=tuple(release_drafts),
             gaps=tuple(gaps),
@@ -202,10 +204,8 @@ class ApplicationEcosystemReleaseEvaluator:
         observed_status = _strongest_status(matched)
         supporting_ids = tuple(reference(record.id) for record in matched)
 
-        scoped_records = tuple(
-            record for record in matched if _is_scoped_release(record)
-        )
-        scoped_release_only = bool(matched) and len(scoped_records) == len(matched)
+        scoped_count = sum(1 for record in matched if _is_scoped_release(record))
+        scoped_release_only = bool(matched) and scoped_count == len(matched)
 
         # Exact capability and target scope, Validated execution/source state,
         # direct implementation kind/status, and Claim Guard permission are all
@@ -218,9 +218,7 @@ class ApplicationEcosystemReleaseEvaluator:
             for record in matched
         )
 
-        substrate_promotion_blocked = any(
-            _is_scoped_release(record) for record in matched
-        )
+        substrate_promotion_blocked = scoped_count > 0
         limitations = self._maturity_limitations(
             item, matched, scoped_release_only
         )
