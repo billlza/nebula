@@ -66,8 +66,8 @@ source_kind = "path"
 source_hint = "../../official/nebula-qcomm-sim"
 resolved_rev = ""
 manifest_hash = "cefe92a03e24ae5b"
-source_fingerprint = "ee1c79e5b1d3b5b"
-integrity_fingerprint = "3b8e3a38cec4e28e"
+source_fingerprint = "2bc85ff3468a9ea8"
+integrity_fingerprint = "4731c76531383478"
 is_root = 0
 native_cxx_sources = ["native/bridge.cpp"]
 dependencies = ["crypto=nebula-crypto", "pqc=nebula-pqc-protocols"]

@@ -3,13 +3,147 @@ suite = "test"
 
 [[steps]]
 kind = "shell"
-run = '"$NEBULA_BINARY" check "$NEBULA_REPO_ROOT/official/nebula-qcomm-sim" --profile deep 2>&1'
+run = '"$NEBULA_BINARY" check "$NEBULA_REPO_ROOT/official/nebula-qcomm-sim" --profile deep --warnings-as-errors 2>&1'
 expect_rc = 0
 expect_stdout_contains = ["ok: check passed"]
 
 [[steps]]
 kind = "shell"
-run = "rm -rf work/official-qcomm-sim && mkdir -p work/official-qcomm-sim && cp -R \"$NEBULA_REPO_ROOT/official/nebula-crypto\" work/official-qcomm-sim/nebula-crypto && cp -R \"$NEBULA_REPO_ROOT/official/nebula-pqc-protocols\" work/official-qcomm-sim/nebula-pqc-protocols && cp -R \"$NEBULA_REPO_ROOT/official/nebula-qcomm-sim\" work/official-qcomm-sim/qcomm && mkdir -p work/official-qcomm-sim/app/src && cat > work/official-qcomm-sim/app/nebula.toml <<'EOF'\nschema_version = 1\n\n[package]\nname = \"official-qcomm-sim-app\"\nversion = \"0.1.0\"\nentry = \"src/main.nb\"\nsrc_dir = \"src\"\n\n[dependencies]\ncrypto = { path = \"../nebula-crypto\" }\nqcomm = { path = \"../qcomm\" }\nEOF\ncat > work/official-qcomm-sim/app/src/main.nb <<'EOF'\nmodule main\nimport crypto::aead\nimport crypto::kdf\nimport qcomm::bb84\nimport std::bytes\nimport std::json\nimport std::result\n\nfn main() -> Void {\n  let ok = true\n  let seed = from_string(\"bb84-seed\")\n  let cfg = with_sample_reveal(default_config(128), 16)\n  match simulate_seeded(cfg, seed) {\n    Ok(report1) => {\n      match simulate_seeded(cfg, seed) {\n        Ok(report2) => {\n          if stringify(report1.as_json()) != stringify(report2.as_json()) {\n            ok = false\n          }\n          if report1.abort_reason != \"\" {\n            ok = false\n          }\n          match shared_key_bytes(report1) {\n            Ok(shared_key) => {\n              match blake3_derive_key(\"qcomm/test/aead\", shared_key, 32) {\n                Ok(derived) => {\n                  match chacha20_poly1305_key_from_bytes(derived) {\n                    Ok(aead_key) => {\n                      let aad = from_string(\"bb84-test\")\n                      match seal(aead_key, from_string(\"0123456789ab\"), aad, from_string(\"qcomm-ok\")) {\n                        Ok(ciphertext) => {\n                          match open(aead_key, from_string(\"0123456789ab\"), aad, ciphertext) {\n                            Ok(plaintext) => {\n                              if to_string(plaintext) != \"qcomm-ok\" {\n                                ok = false\n                              }\n                            }\n                            Err(_) => {\n                              ok = false\n                            }\n                          }\n                        }\n                        Err(_) => {\n                          ok = false\n                        }\n                      }\n                    }\n                    Err(_) => {\n                      ok = false\n                    }\n                  }\n                }\n                Err(_) => {\n                  ok = false\n                }\n              }\n            }\n            Err(_) => {\n              ok = false\n            }\n          }\n        }\n        Err(_) => {\n          ok = false\n        }\n      }\n      match simulate_seeded(with_channel_flip_ppm(cfg, 400000), seed) {\n        Ok(noisy) => {\n          if noisy.abort_reason != \"high_qber\" {\n            ok = false\n          }\n        }\n        Err(_) => {\n          ok = false\n        }\n      }\n      match simulate_seeded(with_classical_auth_failure(cfg, true), seed) {\n        Ok(auth_fail) => {\n          if auth_fail.abort_reason != \"classical_auth_failed\" {\n            ok = false\n          }\n        }\n        Err(_) => {\n          ok = false\n        }\n      }\n    }\n    Err(_) => {\n      ok = false\n    }\n  }\n  if ok {\n    print(\"qcomm-sim-ok\")\n  } else {\n    print(\"qcomm-sim-bad\")\n  }\n}\nEOF"
+run = '''
+rm -rf work/official-qcomm-sim && mkdir -p work/official-qcomm-sim && cp -R "$NEBULA_REPO_ROOT/official/nebula-crypto" work/official-qcomm-sim/nebula-crypto && cp -R "$NEBULA_REPO_ROOT/official/nebula-pqc-protocols" work/official-qcomm-sim/nebula-pqc-protocols && cp -R "$NEBULA_REPO_ROOT/official/nebula-qcomm-sim" work/official-qcomm-sim/qcomm && mkdir -p work/official-qcomm-sim/app/src && cat > work/official-qcomm-sim/app/nebula.toml <<'EOF'
+schema_version = 1
+
+[package]
+name = "official-qcomm-sim-app"
+version = "0.1.0"
+entry = "src/main.nb"
+src_dir = "src"
+
+[dependencies]
+crypto = { path = "../nebula-crypto" }
+qcomm = { path = "../qcomm" }
+EOF
+cat > work/official-qcomm-sim/app/src/main.nb <<'EOF'
+module main
+import crypto::aead
+import crypto::kdf
+import qcomm::bb84
+import std::bytes
+import std::json
+import std::result
+
+fn report_error_is(text: String, expected: String) -> Bool {
+  match simulation_report_from_json_text(text) {
+    Ok(_) => {
+      return false
+    }
+    Err(msg) => {
+      return msg == expected
+    }
+  }
+}
+
+fn main() -> Void {
+  let ok = true
+  if !report_error_is("{\"raw_bits\":8,\"sifted_key_bits\":false}", "JSON field is not an int: sifted_key_bits") {
+    ok = false
+  }
+  if !report_error_is("{\"raw_bits\":8,\"sifted_key_bits\":4,\"qber_ppm\":0,\"abort_reason\":\"\"}",
+                      "JSON string field not found: shared_key_hex") {
+    ok = false
+  }
+  let seed = from_string("bb84-seed")
+  let cfg = with_sample_reveal(default_config(128), 16)
+  match simulate_seeded(cfg, seed) {
+    Ok(report1) => {
+      match simulate_seeded(cfg, seed) {
+        Ok(report2) => {
+          if stringify(report1.as_json()) != stringify(report2.as_json()) {
+            ok = false
+          }
+          if report1.abort_reason != "" {
+            ok = false
+          }
+          match shared_key_bytes(report1) {
+            Ok(shared_key) => {
+              match blake3_derive_key("qcomm/test/aead", shared_key, 32) {
+                Ok(derived) => {
+                  match chacha20_poly1305_key_from_bytes(derived) {
+                    Ok(aead_key) => {
+                      let aad = from_string("bb84-test")
+                      match seal(aead_key, from_string("0123456789ab"), aad, from_string("qcomm-ok")) {
+                        Ok(ciphertext) => {
+                          match open(aead_key, from_string("0123456789ab"), aad, ciphertext) {
+                            Ok(plaintext) => {
+                              if to_string(plaintext) != "qcomm-ok" {
+                                ok = false
+                              }
+                            }
+                            Err(_) => {
+                              ok = false
+                            }
+                          }
+                        }
+                        Err(_) => {
+                          ok = false
+                        }
+                      }
+                    }
+                    Err(_) => {
+                      ok = false
+                    }
+                  }
+                }
+                Err(_) => {
+                  ok = false
+                }
+              }
+            }
+            Err(_) => {
+              ok = false
+            }
+          }
+        }
+        Err(_) => {
+          ok = false
+        }
+      }
+      match simulate_seeded(with_channel_flip_ppm(cfg, 400000), seed) {
+        Ok(noisy) => {
+          if noisy.abort_reason != "high_qber" {
+            ok = false
+          }
+        }
+        Err(_) => {
+          ok = false
+        }
+      }
+      match simulate_seeded(with_classical_auth_failure(cfg, true), seed) {
+        Ok(auth_fail) => {
+          if auth_fail.abort_reason != "classical_auth_failed" {
+            ok = false
+          }
+          if auth_fail.shared_key_hex != "" {
+            ok = false
+          }
+        }
+        Err(_) => {
+          ok = false
+        }
+      }
+    }
+    Err(_) => {
+      ok = false
+    }
+  }
+  if ok {
+    print("qcomm-sim-ok")
+  } else {
+    print("qcomm-sim-bad")
+  }
+}
+EOF
+'''
 expect_rc = 0
 
 [[steps]]

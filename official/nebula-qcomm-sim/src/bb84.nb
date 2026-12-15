@@ -82,46 +82,12 @@ fn SimulationReport_as_json(self: SimulationReport) -> Json {
 }
 
 fn simulation_report_from_json(value: Json) -> Result<SimulationReport, String> {
-  match get_int(value, "raw_bits") {
-    Ok(raw_bits) => {
-      match get_int(value, "sifted_key_bits") {
-        Ok(sifted_key_bits) => {
-          match get_int(value, "qber_ppm") {
-            Ok(qber_ppm) => {
-              match get_string(value, "abort_reason") {
-                Ok(abort_reason) => {
-                  match get_string(value, "shared_key_hex") {
-                    Ok(shared_key_hex) => {
-                      return Ok(SimulationReport(raw_bits,
-                                                 sifted_key_bits,
-                                                 qber_ppm,
-                                                 abort_reason,
-                                                 shared_key_hex))
-                    }
-                    Err(msg) => {
-                      return Err(msg)
-                    }
-                  }
-                }
-                Err(msg) => {
-                  return Err(msg)
-                }
-              }
-            }
-            Err(msg) => {
-              return Err(msg)
-            }
-          }
-        }
-        Err(msg) => {
-          return Err(msg)
-        }
-      }
-    }
-    Err(msg) => {
-      return Err(msg)
-    }
-  }
+  let raw_bits = get_int(value, "raw_bits")?
+  let sifted_key_bits = get_int(value, "sifted_key_bits")?
+  let qber_ppm = get_int(value, "qber_ppm")?
+  let abort_reason = get_string(value, "abort_reason")?
+  let shared_key_hex = get_string(value, "shared_key_hex")?
+  return Ok(SimulationReport(raw_bits, sifted_key_bits, qber_ppm, abort_reason, shared_key_hex))
 }
 
 fn simulation_report_from_json_text(text: String) -> Result<SimulationReport, String> {
@@ -143,52 +109,24 @@ fn authenticate_report(report: SimulationReport, fail_classical_auth: Bool) -> R
   if report.abort_reason != "" {
     return Ok(report)
   }
-  match ml_dsa_65_keypair() {
-    Ok(keypair) => {
-      match sign_body(keypair.secret_key(), report_auth_bytes(report)) {
-        Ok(signed_report) => {
-          if fail_classical_auth {
-            match verify_signed_body(keypair.public_key(), from_string("tampered"), signed_report) {
-              Ok(valid) => {
-                if valid {
-                  return Err("bb84 classical auth tamper simulation failed")
-                }
-              }
-              Err(msg) => {
-                return Err(msg)
-              }
-            }
-            return Ok(SimulationReport(report.raw_bits,
-                                       report.sifted_key_bits,
-                                       report.qber_ppm,
-                                       "classical_auth_failed",
-                                       ""))
-          }
-          match verify_signed_body(keypair.public_key(), report_auth_bytes(report), signed_report) {
-            Ok(valid) => {
-              if valid {
-                return Ok(report)
-              }
-            }
-            Err(msg) => {
-              return Err(msg)
-            }
-          }
-          return Ok(SimulationReport(report.raw_bits,
-                                     report.sifted_key_bits,
-                                     report.qber_ppm,
-                                     "classical_auth_failed",
-                                     ""))
-        }
-        Err(msg) => {
-          return Err(msg)
-        }
-      }
-    }
-    Err(msg) => {
-      return Err(msg)
-    }
+  let keypair = ml_dsa_65_keypair()?
+  let body = report_auth_bytes(report)
+  let signed_report = sign_body(keypair.secret_key(), body)?
+  if fail_classical_auth {
+    body = from_string("tampered")
   }
+  let valid = verify_signed_body(keypair.public_key(), body, signed_report)?
+  if valid {
+    if fail_classical_auth {
+      return Err("bb84 classical auth tamper simulation failed")
+    }
+    return Ok(report)
+  }
+  return Ok(SimulationReport(report.raw_bits,
+                             report.sifted_key_bits,
+                             report.qber_ppm,
+                             "classical_auth_failed",
+                             ""))
 }
 
 fn simulate_seeded(config: SimulationConfig, seed: Bytes) -> Result<SimulationReport, String> {
