@@ -17,14 +17,20 @@ machine = platform.machine().strip().lower()
 if machine in ('arm64', 'aarch64'):
     host_arch = 'arm64'
     other_arch = 'x86_64'
+    target_guard = '!defined(__aarch64__) && !defined(__arm64__) && !defined(_M_ARM64)'
 elif machine in ('x86_64', 'amd64'):
     host_arch = 'x86_64'
     other_arch = 'arm64'
+    target_guard = '!defined(__x86_64__) && !defined(_M_X64)'
 else:
     raise SystemExit(f'unsupported host for arch selection smoke: {machine}')
 (dep / 'nebula.toml').write_text(f'schema_version = 1\n\n[package]\nname = "dep-arch"\nversion = "0.1.0"\nentry = "src/lib.nb"\nsrc_dir = "src"\n\n[[native.sources]]\npath = "native/host.c"\nlanguage = "c"\narch = ["{host_arch}"]\n\n[[native.sources]]\npath = "native/other.c"\nlanguage = "c"\narch = ["{other_arch}"]\n\n[[native.sources]]\npath = "native/bridge.cpp"\nlanguage = "cxx"\n', encoding='utf-8')
 (dep / 'src' / 'lib.nb').write_text('module lib\n\nextern fn native_arch_value() -> Int\n\nfn dep_value() -> Int {\n  return native_arch_value()\n}\n', encoding='utf-8')
-(dep / 'native' / 'host.c').write_text('#include <stdint.h>\nint64_t native_arch_impl(void) { return 42; }\n', encoding='utf-8')
+(dep / 'native' / 'host.c').write_text(
+    f'#if {target_guard}\n#error native-source-architecture-mismatch\n#endif\n'
+    '#include <stdint.h>\nint64_t native_arch_impl(void) { return 42; }\n',
+    encoding='utf-8',
+)
 (dep / 'native' / 'other.c').write_text('#error wrong-arch-source-selected\n', encoding='utf-8')
 (dep / 'native' / 'bridge.cpp').write_text('#include <cstdint>\nextern "C" std::int64_t native_arch_impl();\nstd::int64_t native_arch_value() { return native_arch_impl(); }\n', encoding='utf-8')
 (app / 'nebula.toml').write_text('schema_version = 1\n\n[package]\nname = "arch-app"\nversion = "0.1.0"\nentry = "src/main.nb"\nsrc_dir = "src"\n\n[dependencies]\ndep = { path = "../dep" }\n', encoding='utf-8')

@@ -1,8 +1,8 @@
 #include "cli/hosted_toolchain.hpp"
 #include "cli/tool_lookup.hpp"
+#include "hosted_tool_fixture.hpp"
 #include "private_fixture_directory.hpp"
 
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -105,89 +105,11 @@ void expect(bool condition, std::string_view message, int &failures) {
   ++failures;
 }
 
-int fake_tool_main(int argc, char **argv) {
-  if (argc <= 0 || argv == nullptr || argv[0] == nullptr)
-    return 85;
-  const std::filesystem::path self_path{std::string(argv[0])};
-  std::ofstream query_marker(self_path.string() + ".query-ran", std::ios::binary | std::ios::app);
-  query_marker.put('q');
-  query_marker.close();
-  if (query_marker.fail())
-    return 84;
-  char stdin_byte = '\0';
-  if (std::cin.get(stdin_byte))
-    return 90;
-  if (!std::cin.eof())
-    return 91;
-  if (argc == 4 && std::string_view(argv[1]) == "t" && std::string_view(argv[3]) == "probe.o") {
-    std::cout << (self_path.filename().string().starts_with("missing-member-archiver")
-                    ? "other.o\n"
-                    : "probe.o\n");
-    return 0;
-  }
-  if (argc == 4 && std::string_view(argv[1]) == "rcs") {
-    if (self_path.filename().string().starts_with("broken-archiver"))
-      return 86;
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(std::filesystem::path(argv[3]), error) || error)
-      return 87;
-    std::ofstream archive(std::filesystem::path(argv[2]), std::ios::binary | std::ios::trunc);
-    archive << (self_path.filename().string().starts_with("bad-magic-archiver") ? "not-archive"
-                                                                                : "!<arch>\nprobe");
-    archive.close();
-    if (self_path.filename().string().starts_with("warning-archiver"))
-      std::cerr << "unexpected archiver warning\n";
-    return archive.fail() ? 88 : 0;
-  }
-  for (int index = 1; index + 1 < argc; ++index) {
-    if (std::string_view(argv[index]) != "-o")
-      continue;
-    const bool compile_only = std::any_of(argv + 1, argv + argc, [](const char *argument) {
-      return std::string_view(argument) == "-c";
-    });
-    if (!compile_only)
-      break;
-    std::ofstream object(std::filesystem::path(argv[index + 1]),
-                         std::ios::binary | std::ios::trunc);
-    if (!self_path.filename().string().starts_with("empty-object-compiler"))
-      object << "fake-object";
-    object.close();
-    return object.fail() ? 89 : 0;
-  }
-  for (int index = 1; index < argc; ++index) {
-    const std::string_view argument(argv[index]);
-    if (argument == "--version") {
-      if (self_path.filename().string().starts_with("fake-archiver"))
-        return 92;
-      std::cout << "fake clang version 1.0\n";
-      return 0;
-    }
-    if (argument == "-dumpmachine") {
-      std::cout << "x86_64-fake-nebula\n";
-      return 0;
-    }
-    if (argument == "-print-prog-name=ld") {
-      const std::optional<std::filesystem::path> linker = find_executable_on_path("ld");
-      if (!linker.has_value())
-        return 81;
-      std::cout << linker->string() << '\n';
-      return 0;
-    }
-    if (argument == "--verify-epoch") {
-      const char *epoch = std::getenv("SOURCE_DATE_EPOCH");
-      return epoch != nullptr && std::string_view(epoch) == "1" ? 0 : 83;
-    }
-    if (argument == "-fsyntax-only")
-      return 0;
-  }
-  return 82;
-}
-
 } // namespace
 
 int main(int argc, char **argv) {
   if (argc > 1)
-    return fake_tool_main(argc, argv);
+    return nebula::test::fake_tool_main(argc, argv);
 
   int failures = 0;
   const std::optional<std::filesystem::path> linker = find_executable_on_path("ld");
@@ -395,6 +317,40 @@ int main(int argc, char **argv) {
     expect(!invalid_resolution.ok() &&
              invalid_resolution.detail.find("one NUL-free") != std::string::npos,
            "multi-argument standard override must fail explicitly", failures);
+
+#if defined(__APPLE__) && (defined(__x86_64__) || defined(__arm64__))
+    const auto resolve_darwin_driver = [&](std::string_view name, bool has_native_sources) {
+      auto darwin_request = request;
+      darwin_request.compiler_command = copy_tool(name).string();
+      darwin_request.has_native_sources = has_native_sources;
+      return nebula::cli::resolve_hosted_toolchain(darwin_request);
+    };
+    const auto plain = resolve_darwin_driver("darwin-default", false);
+    expect(plain.ok() &&
+             plain.value->target_triple() ==
+               std::string(nebula::test::kOtherArch) + "-apple-darwin25.0.0" &&
+             plain.value->provenance_identity().find("darwin_arch=") == std::string::npos,
+           "builds without native sources retain the compiler's default target", failures);
+    const auto selected = resolve_darwin_driver("darwin-select", true);
+    expect(selected.ok(), "resolve a driver with the opposite macOS default", failures);
+    if (selected.ok()) {
+      const auto &bound = *selected.value;
+      const std::string arch(nebula::test::kHostArch);
+      expect(bound.target_triple() == arch + "-apple-darwin25.0.0" &&
+               bound.provenance_identity().find("darwin_arch=" + arch + "\n") != std::string::npos,
+             "provenance records the effective macOS target and override", failures);
+      auto link = bound.cxx_link_command();
+      link.push_back("--verify-epoch");
+      expect(bound.execute(bound.compiler().executable, link, 5000U).succeeded(),
+             "final driver invocation uses the same target as its probes", failures);
+    }
+    const auto ignored = resolve_darwin_driver("darwin-ignore", true);
+    expect(!ignored.ok() && ignored.detail.find("after selecting -arch") != std::string::npos,
+           "a driver ignoring the host architecture must fail explicitly", failures);
+    const auto rejected_arch = resolve_darwin_driver("darwin-reject", true);
+    expect(!rejected_arch.ok() && rejected_arch.detail.find("exit status 94") != std::string::npos,
+           "a rejected architecture must preserve the compiler status", failures);
+#endif
 
     const auto verify_rejected_archiver = [&](std::string_view filename,
                                               std::string_view expected_detail) {

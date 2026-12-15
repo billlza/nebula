@@ -54,7 +54,7 @@
     },
     {
       "path": "cli/build_run.cpp",
-      "maximum_logical_lines": 1457
+      "maximum_logical_lines": 1455
     },
     {
       "path": "cli/compiler_process.cpp",
@@ -90,11 +90,11 @@
     },
     {
       "path": "cli/hosted_toolchain.cpp",
-      "maximum_logical_lines": 883
+      "maximum_logical_lines": 801
     },
     {
       "path": "cli/main.cpp",
-      "maximum_logical_lines": 4263
+      "maximum_logical_lines": 4250
     },
     {
       "path": "cli/parse.cpp",
@@ -102,7 +102,7 @@
     },
     {
       "path": "cli/project.cpp",
-      "maximum_logical_lines": 3068
+      "maximum_logical_lines": 3054
     },
     {
       "path": "cli/tooling.cpp",
@@ -367,10 +367,6 @@
     {
       "path": "tests/cpp/hosted_artifact_transaction_test.cpp",
       "maximum_logical_lines": 1089
-    },
-    {
-      "path": "tests/cpp/hosted_toolchain_test.cpp",
-      "maximum_logical_lines": 426
     },
     {
       "path": "tests/cpp/protocol_abi_contract_test.cpp",

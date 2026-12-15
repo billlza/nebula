@@ -355,7 +355,7 @@ plan_hosted_compile_units(const CliOptions &opt,
                           const std::vector<fs::path> &extra_sources,
                           const NativeBuildInputs &native_inputs, BuildArtifactKind artifact_kind);
 std::optional<nebula::cli::ResolvedHostedToolchain> resolve_hosted_toolchain_or_emit(
-  const CliOptions &opt, BuildArtifactKind artifact_kind, nebula::frontend::DiagnosticStage stage,
+  const CliOptions &opt, BuildArtifactKind artifact_kind, const NativeBuildInputs &native_inputs,
   const nebula::cli::ResolvedHostedToolPaths *expected_paths = nullptr,
   CompilerTerminationSignalScope *termination_signals = nullptr);
 std::optional<nebula::cli::ResolvedHostedToolPaths>

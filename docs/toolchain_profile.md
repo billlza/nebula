@@ -66,6 +66,14 @@ It does not promote repo-local preview packages such as Postgres, TLS, PQC, QKD,
 Nebula does not currently download per-target standard libraries. The bundled `std` is source-level
 and hosted builds rely on the host C++ toolchain for ABI and platform linkage.
 
+On macOS, native source selectors use the architecture of the running Nebula
+executable. When a build includes native sources and the compiler defaults to
+the other supported macOS architecture, Nebula selects the matching slice with
+`-arch` and checks the effective target before scanning dependencies, compiling,
+or linking. A driver that rejects or ignores the selection stops the build.
+Builds without native sources, including C ABI libraries, retain the compiler's
+default target so external consumers can link with the same toolchain.
+
 Current release targets are documented in `docs/support_matrix.md`. Experimental system-profile
 flags (`--target system|freestanding|<triple>`, `--profile system`, `--no-std`) are contract gates,
 not a freestanding runtime or kernel support claim.

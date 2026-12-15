@@ -973,8 +973,7 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
     std::move(begun.transaction);
 
   const auto hosted_toolchain = resolve_hosted_toolchain_or_emit(
-    opt, opt.artifact_kind, nebula::frontend::DiagnosticStage::Build, &*tool_paths,
-    termination_boundary);
+    opt, opt.artifact_kind, loaded.native_inputs, &*tool_paths, termination_boundary);
   if (!hosted_toolchain.has_value()) {
     return {
       abort_transaction(*transaction, 1, out_bin, opt, nebula::frontend::DiagnosticStage::Build),
@@ -1187,8 +1186,7 @@ int cmd_run(const fs::path &file, const CliOptions &opt) {
   std::unique_ptr<nebula::cli::HostedArtifactTransaction> transaction =
     std::move(begun.transaction);
   const auto hosted_toolchain = resolve_hosted_toolchain_or_emit(
-    opt, BuildArtifactKind::Executable, nebula::frontend::DiagnosticStage::Build, &*tool_paths,
-    termination_boundary);
+    opt, BuildArtifactKind::Executable, loaded.native_inputs, &*tool_paths, termination_boundary);
   if (!hosted_toolchain.has_value()) {
     return abort_transaction(*transaction, 1, out_bin, opt,
                              nebula::frontend::DiagnosticStage::Build);

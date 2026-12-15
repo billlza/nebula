@@ -1,5 +1,6 @@
 #include "cli/project.hpp"
 #include "cli/artifact_digest.hpp"
+#include "cli/host_architecture.hpp"
 #include "cli/local_registry_lock.hpp"
 #include "cli/local_registry_transaction.hpp"
 #include "cli/package_identity.hpp"
@@ -2657,23 +2658,8 @@ bool load_project_input(const fs::path& input,
         source_defines.erase(std::unique(source_defines.begin(), source_defines.end()),
                              source_defines.end());
 
-        auto host_arch_matches = [&](const std::vector<std::string> &wanted) {
-          if (wanted.empty())
-            return true;
-#if defined(__x86_64__) || defined(_M_X64)
-          static const std::vector<std::string> host_arch = {"x86_64", "amd64"};
-#elif defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
-          static const std::vector<std::string> host_arch = {"arm64", "aarch64"};
-#else
-          static const std::vector<std::string> host_arch = {};
-#endif
-          for (const auto &item : wanted) {
-            if (std::find(host_arch.begin(), host_arch.end(), item) != host_arch.end())
-              return true;
-          }
-          return false;
-        };
-        if (!host_arch_matches(source.arch))
+        if (!source.arch.empty() &&
+            std::none_of(source.arch.begin(), source.arch.end(), nebula::cli::matches_native_host))
           continue;
 
         std::vector<std::string> extra_flags;

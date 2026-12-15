@@ -188,6 +188,7 @@ add_library(nebula-cli-support STATIC
   cli/hosted_native_dependencies.cpp
   cli/hosted_object_workspace.cpp
   cli/hosted_tool_batch.cpp
+  cli/hosted_tool_query.cpp
   cli/hosted_toolchain.cpp
   cli/freestanding_toolchain.cpp
   cli/json.cpp

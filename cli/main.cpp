@@ -58,6 +58,7 @@
 #include "cli/atomic_file.hpp"
 #include "cli/pipeline_disk_cache.hpp"
 #include "cli/benchmark_report.hpp"
+#include "cli/host_architecture.hpp"
 #include "cli/host_process.hpp"
 #include "cli/hosted_object_workspace.hpp"
 #include "cli/hosted_tool_batch.hpp"
@@ -548,8 +549,7 @@ static bool analyze_loaded_input(LoadedCompileInput &loaded, const fs::path &sou
     return 0;
   }
   const std::optional<nebula::cli::ResolvedHostedToolchain> toolchain =
-    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable,
-                                     nebula::frontend::DiagnosticStage::Build);
+    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable, loaded.native_inputs);
   if (!toolchain.has_value())
     return 1;
 
@@ -686,8 +686,7 @@ static int cmd_bench_project_target(const CliOptions &opt, LoadedCompileInput &l
     return publish_bench_report(opt, report);
   }
   const std::optional<nebula::cli::ResolvedHostedToolchain> toolchain =
-    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable,
-                                     nebula::frontend::DiagnosticStage::Build);
+    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable, loaded.native_inputs);
   if (!toolchain.has_value())
     return 1;
 
@@ -3644,11 +3643,11 @@ resolve_hosted_tool_paths_or_emit(const CliOptions &opt, BuildArtifactKind artif
 
 std::optional<nebula::cli::ResolvedHostedToolchain>
 resolve_hosted_toolchain_or_emit(const CliOptions &opt, BuildArtifactKind artifact_kind,
-                                 nebula::frontend::DiagnosticStage stage,
+                                 const NativeBuildInputs &native_inputs,
                                  const nebula::cli::ResolvedHostedToolPaths *expected_paths,
                                  CompilerTerminationSignalScope *termination_signals) {
-  const nebula::cli::HostedToolchainRequest request =
-    hosted_toolchain_request_for(opt, artifact_kind, termination_signals);
+  auto request = hosted_toolchain_request_for(opt, artifact_kind, termination_signals);
+  request.has_native_sources = !native_inputs.empty();
   nebula::cli::HostedToolchainResolutionResult resolution =
     expected_paths == nullptr ? nebula::cli::resolve_hosted_toolchain(request)
                               : nebula::cli::resolve_hosted_toolchain(request, *expected_paths);
@@ -3665,7 +3664,8 @@ resolve_hosted_toolchain_or_emit(const CliOptions &opt, BuildArtifactKind artifa
   }
   auto diagnostic = make_cli_diag(
     nebula::frontend::Severity::Error, "NBL-CLI-TOOLCHAIN-IDENTITY",
-    "failed to resolve bounded hosted toolchain identity and capabilities", stage,
+    "failed to resolve bounded hosted toolchain identity and capabilities",
+    nebula::frontend::DiagnosticStage::Build,
     nebula::frontend::DiagnosticRisk::High, resolution.detail,
     "Nebula cannot compile or reuse hosted output when the compiler, its direct child tools, "
     "the archiver, the executable, working directory, or compilation environment is ambiguous",
@@ -3995,18 +3995,6 @@ static const char *host_operating_system_name() {
 #endif
 }
 
-static const char *host_architecture_name() {
-#if defined(__x86_64__) || defined(_M_X64)
-  return "x86_64";
-#elif defined(__aarch64__) || defined(_M_ARM64)
-  return "aarch64";
-#elif defined(__i386__) || defined(_M_IX86)
-  return "x86";
-#else
-  return "unknown-arch";
-#endif
-}
-
 static ArtifactBuildKeyResult artifact_build_key_failure(std::string detail) {
   ArtifactBuildKeyResult result;
   result.detail = std::move(detail);
@@ -4064,7 +4052,7 @@ ArtifactBuildKeyResult derive_artifact_build_key_for(
   identity << "source_graph_sha256=" << source_graph_sha256 << '\n';
   identity << "nebula_version=" << NEBULA_VERSION << '\n';
   identity << "host_os=" << host_operating_system_name() << '\n';
-  identity << "host_arch=" << host_architecture_name() << '\n';
+  identity << "host_arch=" << nebula::cli::kHostArchitectureName << '\n';
   const std::string toolchain_identity = toolchain.provenance_identity();
   identity << "hosted_toolchain_identity_size=" << toolchain_identity.size() << '\n';
   identity << toolchain_identity;
@@ -4125,7 +4113,7 @@ ArtifactBuildKeyResult derive_freestanding_artifact_build_key_for(
   identity << "source_graph_sha256=" << source_graph_sha256 << '\n';
   identity << "nebula_version=" << NEBULA_VERSION << '\n';
   identity << "host_os=" << host_operating_system_name() << '\n';
-  identity << "host_arch=" << host_architecture_name() << '\n';
+  identity << "host_arch=" << nebula::cli::kHostArchitectureName << '\n';
   identity << "protocol_abi_contract_id=" << nebula::boot::kUosX86_64ContractId << '\n';
   identity << "protocol_abi_manifest_size=" << nebula::boot::kProtocolAbiManifestSize << '\n';
   identity << "protocol_abi_manifest_sha256=" << nebula::boot::kProtocolAbiManifestSha256 << '\n';
@@ -4406,8 +4394,7 @@ int cmd_test(const CliOptions &opt) {
   const AnalysisProfile resolved_profile = resolve_profile(opt.mode, requested);
   const AnalysisTier tier = resolve_analysis_tier(opt.mode, opt.analysis_tier);
   const std::optional<nebula::cli::ResolvedHostedToolchain> toolchain =
-    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable,
-                                     nebula::frontend::DiagnosticStage::Build);
+    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable, {});
   if (!toolchain.has_value())
     return 1;
 
@@ -4510,8 +4497,7 @@ int cmd_bench(const CliOptions &opt) {
   nebula::cli::BenchmarkReport report;
   int failed = 0;
   const std::optional<nebula::cli::ResolvedHostedToolchain> toolchain =
-    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable,
-                                     nebula::frontend::DiagnosticStage::Build);
+    resolve_hosted_toolchain_or_emit(opt, BuildArtifactKind::Executable, {});
   if (!toolchain.has_value())
     return 1;
 

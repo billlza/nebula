@@ -1,6 +1,7 @@
 #pragma once
 
 #include "host_process.hpp"
+#include "hosted_tool_query.hpp"
 #include "tool_identity.hpp"
 
 #include <cstdint>
@@ -20,6 +21,7 @@ struct HostedToolchainRequest {
   std::string compiler_command;
   std::optional<std::string> cxx_standard_override;
   bool require_archiver = false;
+  bool has_native_sources = false;
   std::string archiver_command;
   CompilerTerminationSignalScope *termination_signals = nullptr;
 };
@@ -68,7 +70,7 @@ public:
   ResolvedHostedToolchain &operator=(ResolvedHostedToolchain &&) noexcept = default;
 
   [[nodiscard]] const ResolvedToolIdentity &compiler() const noexcept { return compiler_; }
-  [[nodiscard]] const std::string &compiler_argv0() const noexcept { return compiler_argv0_; }
+  [[nodiscard]] const std::string &compiler_argv0() const noexcept { return driver_.argv0; }
   // Some hosts start the canonical clang driver without preserving the clang++
   // alias. Object-only links must still select the C++ runtime on those hosts.
   [[nodiscard]] std::vector<std::string> cxx_link_command() const;
@@ -78,7 +80,7 @@ public:
   [[nodiscard]] const ResolvedToolIdentity &nebula_executable() const noexcept {
     return nebula_executable_;
   }
-  [[nodiscard]] const std::string &target_triple() const noexcept { return target_triple_; }
+  [[nodiscard]] const std::string &target_triple() const noexcept { return driver_.target_triple; }
   [[nodiscard]] const std::string &cxx_standard_flag() const noexcept { return cxx_standard_flag_; }
   [[nodiscard]] const std::string &environment_sha256() const noexcept {
     return environment_sha256_;
@@ -114,9 +116,9 @@ private:
   friend HostedToolchainResolutionResult
   resolve_hosted_toolchain(const HostedToolchainRequest &request);
 
-  ResolvedHostedToolchain(ResolvedToolIdentity compiler, std::string compiler_argv0,
+  ResolvedHostedToolchain(ResolvedToolIdentity compiler, hosted::CompilerDriver driver,
                           std::optional<ResolvedToolIdentity> archiver,
-                          ResolvedToolIdentity nebula_executable, std::string target_triple,
+                          ResolvedToolIdentity nebula_executable,
                           std::string cxx_standard_flag, std::filesystem::path working_directory,
                           std::vector<ResolvedToolDependency> compiler_dependencies,
                           std::vector<HostEnvironmentOverride> execution_environment,
@@ -124,10 +126,9 @@ private:
                           CompilerTerminationSignalScope *termination_signals);
 
   ResolvedToolIdentity compiler_;
-  std::string compiler_argv0_;
+  hosted::CompilerDriver driver_;
   std::optional<ResolvedToolIdentity> archiver_;
   ResolvedToolIdentity nebula_executable_;
-  std::string target_triple_;
   std::string cxx_standard_flag_;
   std::filesystem::path working_directory_;
   std::vector<ResolvedToolDependency> compiler_dependencies_;
