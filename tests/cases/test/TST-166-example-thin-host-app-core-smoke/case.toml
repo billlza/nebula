@@ -3,6 +3,12 @@ suite = "test"
 
 [[steps]]
 kind = "shell"
+run = '"$NEBULA_BINARY" check "$NEBULA_REPO_ROOT/examples/thin_host_app_core/packages/counter_core" --profile deep 2>&1'
+expect_rc = 0
+expect_stdout_contains = ["ok: check passed"]
+
+[[steps]]
+kind = "shell"
 run = "\"$NEBULA_BINARY\" run \"$NEBULA_REPO_ROOT/examples/thin_host_app_core\" --run-gate none"
 expect_rc = 0
 expect_stdout_contains = ["host-shell-begin", "event:{\"schema\":\"thin-host-bridge.event.v1\",\"kind\":\"booted\"", "render:{\"schema\":\"thin-host-bridge.snapshot.v1\",\"screen\":\"counter\",\"payload\":{\"counter\":0", "\"kind\":\"quit_requested\"", "\"last_command\":\"quit\"}", "\"terminal\":true", "host-shell-end"]
