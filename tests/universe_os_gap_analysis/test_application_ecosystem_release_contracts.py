@@ -10,7 +10,11 @@ from tests.universe_os_gap_analysis import (
 )
 from tools.universe_os_gap_analysis.evaluators import (
     application_ecosystem_types as internal_types,
+)
+from tools.universe_os_gap_analysis.evaluators import (
     application_maturity_catalog as maturity_catalog,
+)
+from tools.universe_os_gap_analysis.evaluators import (
     application_responsibility_catalog as responsibility_catalog,
 )
 from tools.universe_os_gap_analysis.evaluators.application_ecosystem_release import (
@@ -29,17 +33,68 @@ from tools.universe_os_gap_analysis.evaluators.application_ecosystem_release imp
 )
 from tools.universe_os_gap_analysis.models import (
     EvidenceKind,
+    EvidenceStatus,
+    Ownership,
     RevisionOrigin,
     TargetLevel,
     VerificationState,
 )
-
 
 _CONTRACT_SUITES = "capability-release-contract-suites"
 _T1 = TargetLevel.T1_INDEPENDENT_LANGUAGE_PLATFORM
 
 
 class EvidenceAdmissionContractTests(unittest.TestCase):
+    def test_cli_ownership_and_scoped_lts_evidence_are_independent(self) -> None:
+        capability = "capability-ecosystem-long-term-support"
+        for key, suffix, matched in (
+            ("00000000", "", False),
+            ("00000000", " lts", True),
+            ("lts", "", True),
+        ):
+            with self.subTest(key=key, suffix=suffix):
+                record = fixtures._record(
+                    claim_key=f"source:cli/{key}.nb",
+                    claim=f"The cli tool subsystem entry.{suffix}",
+                    status=EvidenceStatus.COMPILER_TOOLING_GA,
+                    origin=RevisionOrigin.TAGGED_RELEASE,
+                    ownership=Ownership.NEBULA_OWNED,
+                    verification_state=VerificationState.NOT_RUN,
+                )
+                result = evaluate_application_ecosystem_release(fixtures._bundle(record))
+                cli = result.responsibility_for("responsibility-app-cli-tools")
+                assert cli is not None
+                self.assertEqual(cli.ownership, Ownership.NEBULA_OWNED)
+                self.assertEqual(cli.supporting_evidence_ids, (record.id,))
+                draft = result.ecosystem_draft_for(capability)
+                assert draft is not None
+                self.assertEqual(
+                    draft.supporting_evidence_ids, (record.id,) if matched else ()
+                )
+                self.assertEqual(draft.scoped_release_only, matched)
+                self.assertEqual(draft.substrate_promotion_blocked, matched)
+                self.assertFalse(draft.satisfied)
+                self.assertIsNotNone(result.gap_for(capability))
+
+    def test_explicit_cli_owner_precedes_rollout_text(self) -> None:
+        for key, suffix in (("00000000", " rollout"), ("rollout", "")):
+            for declared in (None, Ownership.NEBULA_OWNED):
+                with self.subTest(key=key, suffix=suffix, owner=declared):
+                    record = fixtures._record(
+                        claim_key=f"source:cli/{key}.nb",
+                        claim=f"The cli tool subsystem entry.{suffix}",
+                        ownership=declared,
+                    )
+                    result = evaluate_application_ecosystem_release(
+                        fixtures._bundle(record)
+                    )
+                    cli = result.responsibility_for("responsibility-app-cli-tools")
+                    assert cli is not None
+                    self.assertEqual(
+                        cli.ownership, declared or Ownership.OPERATIONS_OWNED
+                    )
+                    self.assertTrue(cli.owner_from_evidence)
+
     def test_unvalidated_or_inexact_evidence_cannot_close_gap(self) -> None:
         """Validated, current, exact capability/target scope is mandatory."""
 

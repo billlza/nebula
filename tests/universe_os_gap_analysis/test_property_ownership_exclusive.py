@@ -82,9 +82,14 @@ _CLI_RESPONSIBILITY_ID = "responsibility-app-cli-tools"
 _CLI_MARKER = "cli tool"
 _CLI_DEFAULT_OWNER = Ownership.NEBULA_OWNED
 
-# Safe filler: alnum-only, so it can never accidentally form a multi-word marker.
-_SAFE_FILLER = st.from_regex(r"[a-z0-9]{0,12}", fullmatch=True)
+# Free text may carry additional markers such as "lts" or "rollout".
+_FILLER = st.from_regex(r"[a-z0-9]{0,12}", fullmatch=True)
 _UNIQUE = st.from_regex(r"[a-z0-9]{8}", fullmatch=True)
+
+# Both claim and claim_key are searched. Keep the controlled CLI examples
+# neutral in both fields, while varying their lengths and record identities.
+_CLI_FILLER = st.text(alphabet="0123456789", max_size=12)
+_CLI_KEY = st.text(alphabet="0123456789", min_size=8, max_size=8)
 
 # A spread of distinct responsibility markers used to exercise matching in the
 # general exclusivity test. None of these is a substring of another.
@@ -187,7 +192,7 @@ def _arbitrary_record(draw: st.DrawFn) -> EvidenceRecord:
     marker = draw(st.sampled_from(_PROBE_MARKERS))
     owner_text = draw(st.sampled_from((None, *_ALL_OWNERS)))
     text_fragment = "" if owner_text is None else f" {_OWNER_TEXT_PHRASE[owner_text]}"
-    filler = draw(_SAFE_FILLER)
+    filler = draw(_FILLER)
     claim = f"The {marker} note{text_fragment}. {filler}".strip()
     unique = draw(_UNIQUE)
     return _make_record(
@@ -231,6 +236,12 @@ def test_ownership_is_exclusive_complete_and_order_independent(
     assert len(partition) == len(expected_ids)
     assert set(partition) == expected_ids
 
+    # Even when free text matches a capability, these records have no
+    # verified implementation. A match cannot close the corresponding gap.
+    for maturity in result.maturity_drafts():
+        assert maturity.satisfied is False
+        assert result.gap_for(str(maturity.domain.id)) is not None
+
     # Order independence: reversing the input yields identical assignments.
     reversed_result = evaluate_application_ecosystem_release(_bundle(list(reversed(records))))
     assert {
@@ -255,8 +266,8 @@ def _cli_signal_record(draw: st.DrawFn) -> EvidenceRecord:
     """A record matching the CLI responsibility carrying a controlled owner signal."""
 
     signal = draw(st.sampled_from((_SIGNAL_SCOPE, _SIGNAL_TEXT, _SIGNAL_NEUTRAL)))
-    filler = draw(_SAFE_FILLER)
-    unique = draw(_UNIQUE)
+    filler = draw(_CLI_FILLER)
+    unique = draw(_CLI_KEY)
     ownership: Ownership | None = None
     if signal == _SIGNAL_SCOPE:
         ownership = draw(st.sampled_from(_ALL_OWNERS))
@@ -351,6 +362,7 @@ def test_ownership_does_not_imply_capability_maturity(
     for draft in result.maturity_drafts():
         seen.add(str(draft.domain.id))
         assert draft.satisfied is False
+        assert not draft.supporting_evidence_ids
         assert draft.substrate_promotion_blocked is False
         assert result.gap_for(str(draft.domain.id)) is not None
     assert seen == expected_capability_ids
