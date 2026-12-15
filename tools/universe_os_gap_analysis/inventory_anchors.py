@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from pathlib import PurePosixPath
@@ -120,6 +121,8 @@ def _symbol_anchors(text: str, relative: str) -> tuple[str, ...]:
     suffix = path.suffix.lower()
     if suffix not in SOURCE_SUFFIXES and path.name != "CMakeLists.txt" and suffix != ".cmake":
         return ()
+    if suffix == ".py":
+        return _python_symbols(text, relative)
     symbols: set[str] = set()
     for line in text.splitlines():
         for name in _DECLARATION.findall(line):
@@ -129,6 +132,33 @@ def _symbol_anchors(text: str, relative: str) -> tuple[str, ...]:
     if suffix in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}:
         for match in _C_LIKE_FUNCTION.finditer(text):
             symbols.add(f"Symbol:{match.group('name')}")
+    return tuple(sorted(symbols))
+
+
+def _python_symbols(text: str, relative: str) -> tuple[str, ...]:
+    # Parse declarations without importing or executing the inventoried module.
+    try:
+        module = ast.parse(text.removeprefix("\ufeff"), filename=relative)
+    except (SyntaxError, ValueError, RecursionError) as error:
+        raise InventoryError(
+            "INV-PYTHON-PARSE",
+            str(error),
+            operation="parse-python-source",
+            path=relative,
+        ) from error
+    # Only statements can declare names here. Handlers and match cases
+    # contain statement blocks, but expressions cannot contain declarations.
+    pending: list[ast.AST] = [module]
+    symbols: set[str] = set()
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            symbols.add(f"Symbol:{node.name}")
+        pending.extend(
+            child
+            for child in ast.iter_child_nodes(node)
+            if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case))
+        )
     return tuple(sorted(symbols))
 
 

@@ -15,6 +15,13 @@ Network access and external command execution are disabled by default. The tool
 may read the selected repository and writes only to the explicit assessment
 output directory or the documented repository-local default below.
 
+For UTF-8 Python files up to 2 MiB, the inventory uses the running interpreter's
+parser to locate named classes and functions, including methods and nested or
+asynchronous definitions. It does not execute the code. Use a Python version
+that understands the source syntax. A parse failure stops discovery with
+`INV-PYTHON-PARSE` and the relative path. Larger files retain their content
+hash and file location, with symbol extraction marked as skipped.
+
 Generate the durable assessment with the repository-local, untracked default
 output directory:
 

@@ -136,6 +136,78 @@ class InventoryFacadeCompatibilityTests(unittest.TestCase):
         )
 
 
+class PythonAnchorTests(unittest.TestCase):
+    def test_imports_comments_and_embedded_code_are_not_declarations(self) -> None:
+        payload = b'''
+from enum import Enum
+import enum as _enum
+# class Comment:
+example = """def pretend(): ...
+class Example:
+add_library(fake ignored)
+"""
+raise RuntimeError("inventory must never execute source")
+'''
+        self.assertEqual(
+            facade.SourceInventoryDiscoverer._anchors(
+                "tools/demo.py", SourceCategory.SOURCE_CODE, payload
+            ),
+            ("File:tools/demo.py",),
+        )
+
+    def test_collects_class_method_and_nested_function_names_once(self) -> None:
+        payload = """\ufeffclass Worker:
+    @decorator
+    async def work(self):
+        def inner(): ...
+        return inner()
+
+class Résultat(Worker):
+    def work(self): ...
+"""
+        self.assertEqual(
+            facade.SourceInventoryDiscoverer._anchors(
+                "tools/worker.py", SourceCategory.SOURCE_CODE, payload.encode()
+            ),
+            (
+                "File:tools/worker.py",
+                "Symbol:Résultat",
+                "Symbol:Worker",
+                "Symbol:inner",
+                "Symbol:work",
+            ),
+        )
+
+    def test_tracks_declarations_inside_handlers_and_match_cases(self) -> None:
+        payload = b"""
+try:
+    match value:
+        case None:
+            class Missing: ...
+except LookupError:
+    def recover(): ...
+"""
+        self.assertEqual(
+            facade.SourceInventoryDiscoverer._anchors(
+                "tests/sample.py", SourceCategory.TEST, payload
+            ),
+            ("File:tests/sample.py", "Symbol:Missing", "Symbol:recover"),
+        )
+
+    def test_invalid_python_stops_inventory_with_source_context(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _write_fixture(root)
+            path = "frontend/broken.py"
+            (root / path).write_text("def incomplete(\n", encoding="utf-8")
+            with self.assertRaises(facade.InventoryError) as captured:
+                facade.discover_source_inventory(root, _revision(clean=False))
+            self.assertEqual(captured.exception.path, path)
+            self.assertEqual(captured.exception.code, "INV-PYTHON-PARSE")
+            self.assertEqual(captured.exception.operation, "parse-python-source")
+            self.assertIsInstance(captured.exception.__cause__, SyntaxError)
+
+
 class InventoryFacadeSafetyTests(unittest.TestCase):
     def test_symbols_remain_line_local_and_case_ids_keep_both_sources(self) -> None:
         anchors = facade.SourceInventoryDiscoverer._anchors
