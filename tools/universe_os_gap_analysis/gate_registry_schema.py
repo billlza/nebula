@@ -8,10 +8,17 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import NoReturn
 
-from .dependency_graph import dependency_cycle
-from .models import EvidenceKind, EvidenceStatus, ExecutionState, TargetLevel
-from .public_api_compat import bind_public_type
+from . import dependency_graph as _dependency_graph
+from . import models as _models
+from . import public_api_compat as _compat
 
+# Keep direct imports and wildcard imports in their historical order.
+dependency_cycle = _dependency_graph.dependency_cycle
+EvidenceKind = _models.EvidenceKind
+EvidenceStatus = _models.EvidenceStatus
+ExecutionState = _models.ExecutionState
+TargetLevel = _models.TargetLevel
+bind_public_type = _compat.bind_public_type
 
 GATE_REGISTRY_VERSION = 4
 GATE_ID_PATTERN = re.compile(r"^UOS-[A-Z]+-\d{3}$")

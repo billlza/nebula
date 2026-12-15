@@ -64,20 +64,19 @@ from ..models import (
     Severity,
     TargetLevel,
 )
+from . import preview_security_specs as _specs
 from .application_ecosystem_release import (
     ApplicationEcosystemReleaseEvaluation,
     ApplicationResponsibilityDraft,
     MaturityDomainDraft,
     evaluate_application_ecosystem_release,
 )
-from .preview_security_specs import (
-    OBLIGATION_SPECS,
-    ObligationSpec,
-    SecurityObligation,
-    SubjectKind,
-)
 
 # Keep historical module attributes bound to their original providers.
+OBLIGATION_SPECS = _specs.OBLIGATION_SPECS
+ObligationSpec = _specs.ObligationSpec
+SecurityObligation = _specs.SecurityObligation
+SubjectKind = _specs.SubjectKind
 Iterable = _typing.Iterable
 Mapping = _typing.Mapping
 ClosedStrEnum = _models.ClosedStrEnum

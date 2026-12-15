@@ -2,27 +2,30 @@
 
 from __future__ import annotations
 
+import enum as _enum
 import typing as _typing
 
 # Keep the original dataclasses imports visible to static type checkers.
 from dataclasses import dataclass
-from enum import Enum
 
-from .catalog_types import (
-    CapabilityBoundary,
-    CapabilityDefinition,
-    ChecklistItemDefinition,
-    ConclusionEvidence,
-    EvidencePathNode,
-    InitialConclusion,
-    MaturityRubricEntry,
-    TargetLevelDefinition,
-)
+from . import catalog_types as _catalog_types
+from . import identifiers as _identifiers
+from . import models as _models
 from .dependency_graph import dependency_cycle as _dependency_cycle
-from .identifiers import StableId
-from .models import MaturityScore, TargetLevel
 
 # Keep historical module attributes bound to their original providers.
+Enum = _enum.Enum
+CapabilityBoundary = _catalog_types.CapabilityBoundary
+CapabilityDefinition = _catalog_types.CapabilityDefinition
+ChecklistItemDefinition = _catalog_types.ChecklistItemDefinition
+ConclusionEvidence = _catalog_types.ConclusionEvidence
+EvidencePathNode = _catalog_types.EvidencePathNode
+InitialConclusion = _catalog_types.InitialConclusion
+MaturityRubricEntry = _catalog_types.MaturityRubricEntry
+TargetLevelDefinition = _catalog_types.TargetLevelDefinition
+StableId = _identifiers.StableId
+MaturityScore = _models.MaturityScore
+TargetLevel = _models.TargetLevel
 Iterable = _typing.Iterable
 
 UNIVERSE_OS_DEFINITION = (
