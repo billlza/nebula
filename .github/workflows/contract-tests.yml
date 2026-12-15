@@ -154,7 +154,8 @@ jobs:
 
       - name: Build
         if: matrix.shell_kind == 'unix'
-        run: cmake --build build -j
+        # Only the first shard runs CTest and needs its native test binaries.
+        run: &build-contract-targets cmake --build build --target ${{ matrix.shard == 1 && 'all' || 'nebula' }} -j
 
       - name: Run C++ Tests
         if: matrix.shell_kind == 'unix' && matrix.shard == 1
@@ -183,7 +184,7 @@ jobs:
       - name: Build (MSYS2)
         if: matrix.shell_kind == 'msys2'
         shell: msys2 {0}
-        run: cmake --build build -j
+        run: *build-contract-targets
 
       - name: Run C++ Tests (MSYS2)
         if: matrix.shell_kind == 'msys2' && matrix.shard == 1

@@ -163,6 +163,20 @@ class WorkflowQualityGateTests(unittest.TestCase):
         for item in ("contract-tests.txt", "contract-tests.json", "contract-tests.junit.xml"):
             self.assertIn(f"            {item}\n", reports)
 
+    def test_only_ctest_shards_build_the_extra_native_targets(self) -> None:
+        job = job_body(self.contract, "contract-tests")
+        unix = job.split("- name: Build\n", 1)[1].split("- name: Run C++ Tests\n", 1)[0]
+        windows = job.split("- name: Build (MSYS2)\n", 1)[1].split(
+            "- name: Run C++ Tests (MSYS2)\n", 1
+        )[0]
+        target = "${{ matrix.shard == 1 && 'all' || 'nebula' }}"
+        self.assertIn(
+            f"run: &build-contract-targets cmake --build build --target {target} -j\n",
+            unix,
+        )
+        self.assertIn("run: *build-contract-targets\n", windows)
+        self.assertIn("add_dependencies(nebula nebula-protocol-abi-validator)", self.cmake)
+
     def test_python_runner_and_unittest_entries_reject_warnings(self) -> None:
         self.assertEqual(
             self.cmake_tests.count("${Python3_EXECUTABLE} -W error"),

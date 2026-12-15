@@ -411,7 +411,10 @@ python3 tests/run.py --suite all --report text \
 The hosted matrix uses `--shard INDEX/TOTAL --balance-shards`. Intel macOS
 uses seven shards to fit the build, first-shard CTest and contract checks
 within the 50-minute job limit. Linux, Windows and Apple silicon use four.
-Each platform still runs the entire inventory once. To reproduce the first
+Each platform runs the entire inventory once. Shard 1 builds the default
+CMake targets and runs CTest. The remaining shards use
+`cmake --build build --target nebula -j` to build the compiler and its
+dependencies, including the protocol ABI validator. To reproduce the first
 Intel macOS shard, use `--shard 1/7 --balance-shards --progress --timeout 600`.
 Plain `--shard INDEX/TOTAL` retains round-robin assignment.
 Both modes apply suite, name and tag filters before sharding and preserve case order.
