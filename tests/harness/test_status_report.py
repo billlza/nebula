@@ -86,12 +86,39 @@ class StatusReportTests(unittest.TestCase):
         self.assertEqual("1", junit.get("skipped"))
         cases = {case.get("name"): case for case in junit.findall("testcase")}
         self.assertIsNotNone(cases["FAIL"].find("failure"))
-        self.assertIsNotNone(cases["SKIP"].find("skipped"))
         self.assertIsNotNone(cases["ERROR"].find("error"))
-        self.assertEqual(
-            "declared dependency unavailable",
-            cases["SKIP"].find("skipped").get("message"),
+        skipped = cases["SKIP"].find("skipped")
+        if skipped is None:
+            self.fail("JUnit omitted the skipped element")
+        self.assertEqual("declared dependency unavailable", skipped.get("message"))
+
+    def test_perf_summary_preserves_prefixed_records_and_ignores_noise(self) -> None:
+        results = self._results()
+        results[0]["output"] = (
+            'log: {"cache_report":{"disk_hits":2,"cross_stage_reused":3}}\r\n'
+            'log: {"cache_report":{"disk_hits":5,"cross_stage_reused":7}}\r\n'
+            'note: {"grouping_total_ms":11,"grouping_index_ms":1,'
+            '"grouping_rank_ms":2,"grouping_root_cause_v2_ms":3,'
+            '"grouping_emit_ms":5,"grouping_budget_fallback":true}'
         )
+        results[1]["output"] = (
+            "diagnostic: grouping-perf: total-ms=13 index-ms=2 rank-ms=3 "
+            "root-cause-v2-ms=3 emit-ms=5 budget-fallback=off\n"
+        )
+        results[2]["output"] = "ordinary output\n" * 100
+        results[3]["output"] = 'grouping-perf: incomplete\n{"cache_report":{'
+
+        report = json.loads(render_perf_json(results))
+        self.assertEqual(10, report["cross_stage_signals"]["cross_stage_reused_total"])
+        cache = report["disk_cache_signals"]
+        self.assertEqual(1, cache["cases_with_cache_report"])
+        self.assertEqual(2, cache["cases"][0]["cache_report_samples"])
+        self.assertEqual(7, cache["disk_hits_total"])
+        grouped = report["grouped_diagnostic_signals"]
+        self.assertEqual(2, grouped["grouping_summary_samples_total"])
+        self.assertEqual(24, grouped["grouping_total_ms_total"])
+        self.assertEqual(1, grouped["grouping_budget_fallback_total"])
+        self.assertEqual(["FAIL", "PASS"], [row["id"] for row in grouped["cases"]])
 
     def test_reporters_reject_invalid_skip_and_infrastructure_states(self) -> None:
         invalid_skip = self._results()[2]

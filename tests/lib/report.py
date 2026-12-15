@@ -3,9 +3,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from xml.etree import ElementTree as ET
 from typing import Any
-
+from xml.etree import ElementTree as ET
 
 _RESULT_STATUSES = ("passed", "failed", "skipped", "infrastructure_error")
 
@@ -123,9 +122,12 @@ def _to_int(value: Any) -> int:
 
 
 def _extract_cache_reports(output: str) -> list[dict[str, Any]]:
+    prefix = '{"cache_report":{'
+    if prefix not in output:
+        return []
     out: list[dict[str, Any]] = []
     for line in output.splitlines():
-        start = line.find('{"cache_report":{')
+        start = line.find(prefix)
         if start < 0:
             continue
         payload = line[start:].strip()
@@ -157,6 +159,9 @@ _GROUPING_TEXT_RE = re.compile(
 
 
 def _extract_grouping_reports(output: str) -> list[dict[str, Any]]:
+    # Both formats contain this literal. Most cases have no grouping records.
+    if "grouping" not in output:
+        return []
     out: list[dict[str, Any]] = []
     for line in output.splitlines():
         m_json = _GROUPING_JSON_RE.search(line)

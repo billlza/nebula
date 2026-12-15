@@ -4,6 +4,13 @@ This directory hosts the automated contract test system for Nebula CLI and diagn
 
 ## Quick start
 
+Use Python 3.11 or later for TOML case manifests. On POSIX, the full suite
+also requires `os.waitid` with `P_PID`, `WEXITED`, `WNOHANG` and `WNOWAIT`
+to observe child exits before cleanup. Some macOS Python builds omit
+`os.waitid`. Check your selected interpreter with
+`python3 -c 'from os import waitid, P_PID, WEXITED, WNOHANG, WNOWAIT'`
+before running the suite on POSIX.
+
 Run these commands from the repository root.
 
 ```bash
@@ -415,6 +422,16 @@ each case, then records its final status and duration after cleanup. If a job
 ends before the reports are written, a start line without a matching result
 identifies the interrupted case. Progress never includes the command, captured
 output or environment. The selected report on stdout is unchanged.
+
+Give each output a separate regular file in a trusted, writable directory.
+The runner renders only requested formats and replaces each file after the
+new report is flushed and closed. It rejects read-only files, symlinks and
+special files. On POSIX, use files owned by the runner user. New reports
+have at most owner read and write permissions. If one write fails,
+the previous file stays in place. The runner names the failing option and
+path on stderr, attempts the remaining outputs, prints the selected report
+to stdout and exits nonzero. Check the exit code before consuming artifacts
+from a reused directory. A failed write does not change case statuses.
 
 `lib/ci_shards.py` tracks estimates for cases taking at least 20 seconds. For each case,
 take the median of successful runs on each reference host, then the median across hosts.

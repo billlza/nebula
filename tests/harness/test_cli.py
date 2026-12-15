@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_ROOT = REPO_ROOT / "tests"
@@ -14,10 +15,16 @@ TESTS_ROOT = REPO_ROOT / "tests"
 
 class FailOnSkipCliTests(unittest.TestCase):
     def _run(
-        self, *, fail_on_skip: bool, progress: bool = False
+        self,
+        *outputs: str,
+        fail_on_skip: bool = False,
+        progress: bool = False,
+        limit_writes: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         command = [
             sys.executable,
+            "-W",
+            "error",
             str(TESTS_ROOT / "run.py"),
             "--suite",
             "test",
@@ -27,7 +34,21 @@ class FailOnSkipCliTests(unittest.TestCase):
             sys.executable,
             "--report",
             "json",
+            *outputs,
         ]
+        if limit_writes:
+            # Limit only the child. Regular files fail on flush, pipes still work.
+            command = [
+                sys.executable,
+                "-c",
+                (
+                    "import os, resource, signal, sys\n"
+                    "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+                    "resource.setrlimit(resource.RLIMIT_FSIZE, (32, 32))\n"
+                    "os.execv(sys.executable, sys.argv[1:])"
+                ),
+                *command,
+            ]
         if fail_on_skip:
             command.append("--fail-on-skip")
         if progress:
@@ -75,6 +96,88 @@ class FailOnSkipCliTests(unittest.TestCase):
             ],
             result.stderr.splitlines(),
         )
+
+    def test_blocked_file_does_not_hide_stdout_or_other_reports(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            raw = root / "report.json"
+            raw.write_text("old report\n", encoding="utf-8")
+            xml = root / "nested" / "report.xml"
+            perf = root / "perf.json"
+            result = self._run(
+                "--text-out",
+                folder,
+                "--json-out",
+                str(raw),
+                "--junit-out",
+                str(xml),
+                "--perf-json-out",
+                str(perf),
+            )
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn("--text-out", result.stderr)
+            self.assertIn(repr(folder), result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            (case,) = json.loads(result.stdout)
+            self.assertEqual("skipped", case["status"])
+            self.assertEqual(result.stdout, raw.read_text(encoding="utf-8"))
+            self.assertEqual("1", ElementTree.parse(xml).getroot().get("skipped"))
+            summary = json.loads(perf.read_text(encoding="utf-8"))["summary"]
+            self.assertEqual(1, summary["skipped"])
+            self.assertEqual({raw, xml.parent, perf}, set(root.iterdir()))
+            if os.name == "posix":
+                for path in (raw, xml, perf):
+                    self.assertEqual(0, path.stat().st_mode & 0o077)
+
+    def test_read_only_report_stays_intact(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "report.json"
+            target.write_bytes(b"old report\n")
+            target.chmod(0o400)
+            try:
+                result = self._run("--json-out", str(target))
+                self.assertEqual(1, result.returncode, result.stderr)
+                self.assertIn("--json-out", result.stderr)
+                self.assertEqual(b"old report\n", target.read_bytes())
+                self.assertEqual("skipped", json.loads(result.stdout)[0]["status"])
+            finally:
+                target.chmod(0o600)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX file size limits")
+    def test_failed_writes_leave_previous_reports_and_no_partial_files(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            text = root / "report.txt"
+            text.write_bytes(b"old report\n")
+            result = self._run(
+                "--text-out",
+                str(text),
+                "--json-out",
+                str(root / "report.json"),
+                limit_writes=True,
+            )
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertEqual(b"old report\n", text.read_bytes())
+            self.assertEqual([text], list(root.iterdir()))
+            self.assertIn("--text-out", result.stderr)
+            self.assertIn("--json-out", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertNotIn("ResourceWarning", result.stderr)
+            self.assertEqual("skipped", json.loads(result.stdout)[0]["status"])
+
+    @unittest.skipUnless(os.name == "posix", "requires unprivileged symlinks")
+    def test_report_does_not_follow_or_replace_a_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "target"
+            target.write_bytes(b"unrelated\n")
+            link = Path(folder) / "report.json"
+            link.symlink_to(target)
+            result = self._run("--json-out", str(link))
+            self.assertEqual(1, result.returncode, result.stderr)
+            self.assertIn("--json-out", result.stderr)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(b"unrelated\n", target.read_bytes())
+            self.assertEqual("skipped", json.loads(result.stdout)[0]["status"])
 
     def test_nonpositive_global_timeout_is_rejected_before_execution(self) -> None:
         for timeout in ("0", "-1"):

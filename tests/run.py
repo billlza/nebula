@@ -2,8 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import os
+import stat
 import sys
+from collections.abc import Callable
+from contextlib import ExitStack, closing
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from lib.case_loader import CaseLoadError, load_cases
 from lib.freestanding_toolchain_fixture import (
@@ -25,17 +30,79 @@ def write_report(path: str, content: str) -> None:
     out_path = Path(path)
     if out_path.parent != Path("."):
         out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(content + ("\n" if content and not content.endswith("\n") else ""), encoding="utf-8")
+    try:
+        previous = out_path.lstat()
+    except FileNotFoundError:
+        previous = None
+    if previous is not None:
+        if not stat.S_ISREG(previous.st_mode):
+            raise OSError("expected a regular report file")
+        if sys.platform != "win32" and previous.st_uid != os.geteuid():
+            raise PermissionError("report file belongs to another user")
+        if not previous.st_mode & 0o222 or not os.access(out_path, os.W_OK):
+            raise PermissionError("report file is not writable")
+
+    # Publish only after the complete report has been flushed and closed.
+    with ExitStack() as cleanup:
+        # Close the wrapper explicitly even when the underlying flush fails.
+        with closing(
+            NamedTemporaryFile("w", encoding="utf-8", dir=out_path.parent, delete=False)
+        ) as stream:
+            temporary = Path(stream.name)
+            cleanup.callback(temporary.unlink, missing_ok=True)
+            if previous is not None and sys.platform != "win32":
+                mode = os.fstat(stream.fileno()).st_mode & previous.st_mode & 0o600
+                os.fchmod(stream.fileno(), mode)
+            stream.write(content)
+            if content and not content.endswith("\n"):
+                stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(out_path)
+        cleanup.pop_all()
+
+
+def emit_reports(args: argparse.Namespace, results: list[dict[str, object]]) -> bool:
+    reports: tuple[tuple[str, str, Callable[[], str]], ...] = (
+        ("text", args.text_out, lambda: render_text(results)),
+        ("json", args.json_out, lambda: render_json(results)),
+        ("junit", args.junit_out, lambda: render_junit(results)),
+        (
+            "perf-json",
+            args.perf_json_out,
+            lambda: render_perf_json(results, top_n=args.perf_top),
+        ),
+    )
+    console = None
+    written = True
+    for kind, path, render in reports:
+        if not path and kind != args.report:
+            continue
+        content = render()
+        if kind == args.report:
+            console = content
+        if path:
+            try:
+                write_report(path, content)
+            except (OSError, UnicodeEncodeError) as exc:
+                written = False
+                print(f"error: --{kind}-out {path!r}: {exc}", file=sys.stderr)
+    if console is None:
+        raise ValueError(f"unknown report format: {args.report!r}")
+    print(console)
+    return written
 
 
 def freestanding_fixture_error_result(
     cases: list[dict[str, object]], error: BaseException
 ) -> dict[str, object]:
-    affected = [
-        str(case.get("id", "<unknown>"))
-        for case in cases
-        if FREESTANDING_TOOLCHAIN_TAG in case.get("tags", [])
-    ]
+    affected = []
+    for case in cases:
+        tags = case["tags"]
+        if not isinstance(tags, list):
+            raise TypeError("expected a normalized list of case tags") from error
+        if FREESTANDING_TOOLCHAIN_TAG in tags:
+            affected.append(str(case["id"]))
     detail = f"{type(error).__name__}: {error}"
     if affected:
         detail += f"; affected cases: {', '.join(affected)}"
@@ -204,34 +271,14 @@ def main() -> int:
     except (FreestandingToolchainFixtureError, OSError) as exc:
         results.append(freestanding_fixture_error_result(cases, exc))
 
-    text_report = render_text(results)
-    json_report = render_json(results)
-    junit_report = render_junit(results)
-    perf_report = render_perf_json(results, top_n=args.perf_top)
-
-    if args.text_out:
-        write_report(args.text_out, text_report)
-    if args.json_out:
-        write_report(args.json_out, json_report)
-    if args.junit_out:
-        write_report(args.junit_out, junit_report)
-    if args.perf_json_out:
-        write_report(args.perf_json_out, perf_report)
-
-    if args.report == "text":
-        print(text_report)
-    elif args.report == "json":
-        print(json_report)
-    else:
-        print(junit_report)
-
+    reports_written = emit_reports(args, results)
     has_failure = any(
         r["status"] in {"failed", "infrastructure_error"} for r in results
     )
     has_gating_skip = args.fail_on_skip and any(
         r["status"] == "skipped" for r in results
     )
-    return 1 if has_failure or has_gating_skip else 0
+    return 1 if has_failure or has_gating_skip or not reports_written else 0
 
 
 if __name__ == "__main__":
