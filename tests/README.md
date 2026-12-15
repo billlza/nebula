@@ -401,8 +401,12 @@ python3 tests/run.py --suite all --report text \
   --perf-json-out contract-tests.perf.json
 ```
 
-The hosted matrix uses `--shard INDEX/4 --balance-shards` to split expensive cases
-across the same four workers. Plain `--shard INDEX/TOTAL` retains round-robin assignment.
+The hosted matrix uses `--shard INDEX/TOTAL --balance-shards`. Intel macOS
+uses seven shards to fit the build, first-shard CTest and contract checks
+within the 50-minute job limit. Linux, Windows and Apple silicon use four.
+Each platform still runs the entire inventory once. To reproduce the first
+Intel macOS shard, use `--shard 1/7 --balance-shards --progress --timeout 600`.
+Plain `--shard INDEX/TOTAL` retains round-robin assignment.
 Both modes apply suite, name and tag filters before sharding and preserve case order.
 Use the same options and revision to reproduce a CI shard locally.
 

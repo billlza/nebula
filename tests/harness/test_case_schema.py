@@ -74,20 +74,22 @@ class CaseSchemaTests(unittest.TestCase):
     def test_ci_shards_cover_each_case_once_and_keep_order(self) -> None:
         cases = load_cases(CASES_ROOT)
         ids = [case["id"] for case in cases]
-        shards = [
-            load_cases(CASES_ROOT, shard=(index, 4), balance_shards=True)
-            for index in range(1, 5)
-        ]
-        self.assertEqual(ids, sorted(case["id"] for shard in shards for case in shard))
-        self.assertLessEqual(max(map(len, shards)) - min(map(len, shards)), 1)
-        for index, shard in enumerate(shards, start=1):
-            actual = [case["id"] for case in shard]
-            self.assertEqual(actual, sorted(actual))
-            repeated = ci_shard(cases, index, 4)
-            self.assertEqual(actual, [case["id"] for case in repeated])
-        costs = [sum(map(estimated_seconds, shard)) for shard in shards]
-        costs[0] += 100
-        self.assertLessEqual(max(costs) - min(costs), max(map(estimated_seconds, cases)))
+        for count in (4, 7):
+            with self.subTest(shard_count=count):
+                shards = [
+                    load_cases(CASES_ROOT, shard=(index, count), balance_shards=True)
+                    for index in range(1, count + 1)
+                ]
+                self.assertEqual(ids, sorted(case["id"] for shard in shards for case in shard))
+                self.assertLessEqual(max(map(len, shards)) - min(map(len, shards)), 1)
+                for index, shard in enumerate(shards, start=1):
+                    actual = [case["id"] for case in shard]
+                    self.assertEqual(actual, sorted(actual))
+                    repeated = ci_shard(cases, index, count)
+                    self.assertEqual(actual, [case["id"] for case in repeated])
+                costs = [sum(map(estimated_seconds, shard)) for shard in shards]
+                costs[0] += 100
+                self.assertLessEqual(max(costs) - min(costs), max(map(estimated_seconds, cases)))
 
     def test_balanced_sharding_preserves_filtered_and_partial_batches(self) -> None:
         cases = load_cases(CASES_ROOT, suite="bench", filter_glob="BEN-00[1-5]-*")

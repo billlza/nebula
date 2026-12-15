@@ -85,34 +85,30 @@ jobs:
 
   contract-tests:
     needs: universe-os-gap-analysis
-    # Backstop so a hung case can never run the job to the platform's 24h ceiling
-    # (the suite has historically timed out). Each shard runs ~1/4 of the cases.
-    # 50 (not 40) leaves headroom for the shard carrying the heavy
-    # release-control-plane workspace smokes (each rebuilds the vendored crypto
-    # native C and can take several minutes on a loaded runner).
+    # The first shard also runs CTest. On Intel Macs, two four-way runs
+    # exhausted the job budget at different cases. Keep the same deadlines
+    # and distribute native workspace builds across more workers there.
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15-intel, macos-15, windows-2022]
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7]
+        exclude:
+          - {os: ubuntu-latest, shard: 5}
+          - {os: ubuntu-latest, shard: 6}
+          - {os: ubuntu-latest, shard: 7}
+          - {os: macos-15, shard: 5}
+          - {os: macos-15, shard: 6}
+          - {os: macos-15, shard: 7}
+          - {os: windows-2022, shard: 5}
+          - {os: windows-2022, shard: 6}
+          - {os: windows-2022, shard: 7}
         include:
-          - os: ubuntu-latest
-            target: linux-x86_64
-            binary: build/nebula
-            shell_kind: unix
-          - os: macos-15-intel
-            target: darwin-x86_64
-            binary: build/nebula
-            shell_kind: unix
-          - os: macos-15
-            target: darwin-arm64
-            binary: build/nebula
-            shell_kind: unix
-          - os: windows-2022
-            target: windows-x86_64
-            binary: build/nebula.exe
-            shell_kind: msys2
+          - {os: ubuntu-latest, shard_count: 4, target: linux-x86_64, binary: build/nebula, shell_kind: unix}
+          - {os: macos-15-intel, shard_count: 7, target: darwin-x86_64, binary: build/nebula, shell_kind: unix}
+          - {os: macos-15, shard_count: 4, target: darwin-arm64, binary: build/nebula, shell_kind: unix}
+          - {os: windows-2022, shard_count: 4, target: windows-x86_64, binary: build/nebula.exe, shell_kind: msys2}
 
     runs-on: ${{ matrix.os }}
 
@@ -173,7 +169,7 @@ jobs:
           # tripped rc=124 timeouts. The 50min job ceiling is the real hang
           # backstop; cases that genuinely need a tighter bound set their own.
           python3 -W error tests/run.py --suite all --report text --binary ${{ matrix.binary }} \
-            --shard ${{ matrix.shard }}/4 --balance-shards --progress \
+            --shard ${{ matrix.shard }}/${{ matrix.shard_count }} --balance-shards --progress \
             --timeout 600 \
             --text-out contract-tests.txt \
             --junit-out contract-tests.junit.xml \
@@ -200,7 +196,7 @@ jobs:
         run: |
           python3 -W error scripts/with_windows_sqlite.py --compiler "${{ matrix.binary }}" \
             python3 -W error tests/run.py --suite all --report text --binary ${{ matrix.binary }} \
-              --shard ${{ matrix.shard }}/4 --balance-shards --progress \
+              --shard ${{ matrix.shard }}/${{ matrix.shard_count }} --balance-shards --progress \
               --timeout 600 \
               --text-out contract-tests.txt \
               --junit-out contract-tests.junit.xml \
@@ -211,6 +207,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: contract-test-reports-${{ matrix.target }}-shard${{ matrix.shard }}
+          if-no-files-found: error
           path: |
             contract-tests.txt
             contract-tests.junit.xml

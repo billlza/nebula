@@ -125,14 +125,43 @@ class WorkflowQualityGateTests(unittest.TestCase):
 
         contract_job = job_body(self.contract, "contract-tests")
         self.assertIn("timeout-minutes: 50", contract_job)
-        self.assertIn("shard: [1, 2, 3, 4]", contract_job)
         self.assertEqual(
             2,
-            contract_job.count("--shard ${{ matrix.shard }}/4"),
+            contract_job.count("--shard ${{ matrix.shard }}/${{ matrix.shard_count }}"),
         )
         self.assertEqual(2, contract_job.count("--timeout 600"))
         self.assertEqual(2, contract_job.count("--balance-shards"))
         self.assertEqual(2, contract_job.count("--balance-shards --progress"))
+
+    def test_hosted_contract_shards_cover_each_platform_exactly_once(self) -> None:
+        job = job_body(self.contract, "contract-tests")
+        self.assertIn("fail-fast: false", job)
+        self.assertIn("os: [ubuntu-latest, macos-15-intel, macos-15, windows-2022]", job)
+        self.assertIn("shard: [1, 2, 3, 4, 5, 6, 7]", job)
+        totals = {"ubuntu-latest": 4, "macos-15-intel": 7, "macos-15": 4, "windows-2022": 4}
+        matrix = job.split("      matrix:\n", 1)[1].split("\n    runs-on:", 1)[0]
+        exclusions, platforms = matrix.split("        exclude:\n", 1)[1].split("        include:\n", 1)
+        self.assertCountEqual(
+            [line.strip() for line in exclusions.splitlines() if line.strip()],
+            [
+                f"- {{os: {runner}, shard: {index}}}"
+                for runner, count in totals.items()
+                for index in range(count + 1, 8)
+            ],
+        )
+        self.assertCountEqual(
+            re.findall(r"^          - \{os: ([\w-]+), shard_count: (\d+), ", platforms, re.MULTILINE),
+            [(runner, str(count)) for runner, count in totals.items()],
+        )
+        self.assertEqual(platforms.count("          - "), len(totals))
+        for shell in ("unix", "msys2"):
+            self.assertEqual(job.count(f"if: matrix.shell_kind == '{shell}' && matrix.shard == 1"), 1)
+        reports = job.split("      - name: Upload Reports\n", 1)[1]
+        self.assertIn("if: always()", reports)
+        self.assertIn("if-no-files-found: error", reports)
+        self.assertIn("name: contract-test-reports-${{ matrix.target }}-shard${{ matrix.shard }}", reports)
+        for item in ("contract-tests.txt", "contract-tests.json", "contract-tests.junit.xml"):
+            self.assertIn(f"            {item}\n", reports)
 
     def test_python_runner_and_unittest_entries_reject_warnings(self) -> None:
         self.assertEqual(
