@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import tempfile
@@ -19,6 +20,100 @@ from tools.universe_os_gap_analysis.models import ExcludedPath
 from tools.universe_os_gap_analysis.revision import RevisionBinder, RevisionBindingError
 
 from .test_revision import _create_repository, _git
+
+
+class SnapshotDirectoryTests(unittest.TestCase):
+    def test_siblings_share_directory_opens_but_read_each_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = (b"lib/a/one", b"lib/a/two", b"lib/b/one", b"other")
+            for path in paths:
+                file = root / path.decode()
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(path)
+            provider = WorktreeFingerprintProvider()
+            with mock.patch.object(os, "open", wraps=os.open) as observed:
+                entries = provider._snapshot(root, paths, frozenset(paths))
+            opened = [call.args[0] for call in observed.call_args_list]
+            self.assertEqual([entry.path for entry in entries], list(paths))
+            self.assertEqual(
+                [entry.content_digest for entry in entries],
+                [hashlib.sha256(path).digest() for path in paths],
+            )
+            for name in (b"lib", b"a", b"b"):
+                self.assertEqual(opened.count(name), 1)
+            self.assertEqual(opened.count(b"one"), 2)
+
+    def test_snapshots_remain_independent_across_deep_paths_and_missing_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parent = Path(*(f"level{i}" for i in range(16)))
+            (root / parent).mkdir(parents=True)
+            file = root / parent / "item"
+            file.write_bytes(b"old")
+            entries = tuple((parent / name).as_posix().encode() for name in ("item", "missing"))
+            provider = WorktreeFingerprintProvider()
+            first = provider._snapshot(root, entries, frozenset(entries))
+            file.write_bytes(b"new")
+            second = provider._snapshot(root, entries, frozenset(entries))
+            self.assertEqual(first[0].content_digest, hashlib.sha256(b"old").digest())
+            self.assertEqual(second[0].content_digest, hashlib.sha256(b"new").digest())
+            self.assertEqual(first[1], second[1])
+            self.assertEqual(second[1].kind, "missing")
+
+    def test_deep_directory_failure_closes_all_open_handles(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parent = Path(*(f"dir{i}" for i in range(16)))
+            (root / parent).mkdir(parents=True)
+            path = (parent / "absent" / "file").as_posix().encode()
+            opened: list[int] = []
+            open_file = os.open
+
+            def observe(name: bytes | Path, flags: int, *, dir_fd: int | None = None) -> int:
+                fd = open_file(name, flags, dir_fd=dir_fd)
+                opened.append(fd)
+                return fd
+
+            provider = WorktreeFingerprintProvider()
+            with (
+                mock.patch.object(os, "open", side_effect=observe),
+                self.assertRaises(RevisionBindingError) as raised,
+            ):
+                provider._snapshot(root, (path,), frozenset({path}))
+            self.assertEqual(raised.exception.code, "REV-PATH-ESCAPE")
+            self.assertEqual(raised.exception.operation, "read-worktree-entry")
+            self.assertIsInstance(raised.exception.__cause__, FileNotFoundError)
+            self.assertTrue(opened)
+            for fd in set(opened):
+                with self.assertRaises(OSError) as closed:
+                    os.fstat(fd)
+                self.assertEqual(closed.exception.errno, errno.EBADF)
+
+    def test_moved_parent_is_rechecked_before_the_next_sibling(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for parent in ("original", "replacement"):
+                folder = root / parent / "nested"
+                folder.mkdir(parents=True)
+                (folder / "one").write_bytes(b"first")
+                (folder / "two").write_bytes(parent.encode())
+            paths = (b"original/nested/one", b"original/nested/two")
+            provider = WorktreeFingerprintProvider()
+            read = provider._read_regular
+
+            def move_after_read(
+                parent_fd: int, name: bytes, path: bytes, before: os.stat_result
+            ) -> fingerprint_module._EntrySnapshot:
+                entry = read(parent_fd, name, path, before)
+                if path == paths[0]:
+                    (root / "original").rename(root / "old")
+                    (root / "replacement").rename(root / "original")
+                return entry
+
+            with mock.patch.object(provider, "_read_regular", side_effect=move_after_read):
+                result = provider._snapshot(root, paths, frozenset(paths))
+            self.assertEqual(result[1].content_digest, hashlib.sha256(b"replacement").digest())
 
 
 class WorktreeFingerprintIntegrationTests(unittest.TestCase):
@@ -190,9 +285,11 @@ class WorktreeFingerprintIntegrationTests(unittest.TestCase):
                     raise PermissionError("injected read denial")
                 return original_open(path, *args, **kwargs)  # type: ignore[arg-type]
 
-            with mock.patch.object(fingerprint_module.os, "open", side_effect=fail_tracked):
-                with self.assertRaises(RevisionBindingError) as raised:
-                    RevisionBinder().bind(root)
+            with (
+                mock.patch.object(fingerprint_module.os, "open", side_effect=fail_tracked),
+                self.assertRaises(RevisionBindingError) as raised,
+            ):
+                RevisionBinder().bind(root)
             self.assertEqual(raised.exception.code, "REV-FINGERPRINT-READ")
 
     def test_collection_drift_fails_closed(self) -> None:

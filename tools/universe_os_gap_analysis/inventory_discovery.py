@@ -6,6 +6,7 @@ import hashlib
 import os
 import stat
 from collections.abc import Iterable, Iterator
+from contextlib import closing as _closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from .models import (
     SourceInventoryEntry,
 )
 from .public_api_compat import bind_public_type
+from .snapshot_directories import SnapshotDirectories as _SnapshotDirectories
 
 _PUBLIC_MODULE = f"{__package__}.inventory"
 _IGNORED_DIRECTORY_NAMES = frozenset(
@@ -85,25 +87,26 @@ class SourceInventoryDiscoverer:
         entries: list[SourceInventoryEntry] = []
         root_fd = self._open_root(root)
         try:
-            for relative, kind in self._walk(root_fd, "", excluded):
-                category = classify_source_path(relative)
-                if category is None:
-                    continue
-                read = self._read(root_fd, relative, kind)
-                anchors = self._anchors(relative, category, read.payload)
-                entries.append(
-                    SourceInventoryEntry(
-                        id=stable_id("inventory", category.value, relative),
-                        category=category,
-                        path=relative,
-                        revision_origin=origin,
-                        inspected=read.inspected,
-                        execution_state=read.execution_state,
-                        execution_detail=read.execution_detail,
-                        content_hash=read.content_hash,
-                        stable_anchors=anchors,
+            with _closing(_SnapshotDirectories(root_fd)) as parents:
+                for relative, kind in self._walk(root_fd, "", excluded):
+                    category = classify_source_path(relative)
+                    if category is None:
+                        continue
+                    read = self._read(parents, relative, kind)
+                    anchors = self._anchors(relative, category, read.payload)
+                    entries.append(
+                        SourceInventoryEntry(
+                            id=stable_id("inventory", category.value, relative),
+                            category=category,
+                            path=relative,
+                            revision_origin=origin,
+                            inspected=read.inspected,
+                            execution_state=read.execution_state,
+                            execution_detail=read.execution_detail,
+                            content_hash=read.content_hash,
+                            stable_anchors=anchors,
+                        )
                     )
-                )
         finally:
             os.close(root_fd)
 
@@ -258,35 +261,22 @@ class SourceInventoryDiscoverer:
             for item in _IGNORED_TOP_LEVEL_PREFIXES
         )
 
-    def _read(self, root_fd: int, relative: str, kind: str) -> _ReadResult:
-        components = relative.split("/")
-        parent_fd = os.dup(root_fd)
-        directory_flags = (
-            os.O_RDONLY
-            | getattr(os, "O_CLOEXEC", 0)
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-        )
+    def _read(
+        self, parents: _SnapshotDirectories, relative: str, kind: str
+    ) -> _ReadResult:
+        *components, name = relative.split("/")
         try:
-            for component in components[:-1]:
-                try:
-                    child_fd = os.open(
-                        component, directory_flags, dir_fd=parent_fd
-                    )
-                except OSError as error:
-                    raise InventoryError(
-                        "INV-PATH-UNSAFE",
-                        str(error),
-                        operation="open-parent-without-following-links",
-                        path=relative,
-                    ) from error
-                os.close(parent_fd)
-                parent_fd = child_fd
-            if kind == "symlink":
-                return self._read_symlink(parent_fd, components[-1], relative)
-            return self._read_regular(parent_fd, components[-1], relative)
-        finally:
-            os.close(parent_fd)
+            parent_fd = parents.parent(components)
+        except OSError as error:
+            raise InventoryError(
+                "INV-PATH-UNSAFE",
+                str(error),
+                operation="open-parent-without-following-links",
+                path=relative,
+            ) from error
+        if kind == "symlink":
+            return self._read_symlink(parent_fd, name, relative)
+        return self._read_regular(parent_fd, name, relative)
 
     @staticmethod
     def _read_symlink(parent_fd: int, name: str, relative: str) -> _ReadResult:

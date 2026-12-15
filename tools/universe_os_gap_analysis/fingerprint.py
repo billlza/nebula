@@ -7,6 +7,7 @@ import os
 import stat
 import subprocess
 from collections.abc import Iterable, Sequence
+from contextlib import closing as _closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -14,6 +15,7 @@ from typing import NoReturn
 from .identifiers import RepositoryPath
 from .models import ExcludedPath
 from .revision_types import FingerprintCapture, RevisionBindingError
+from .snapshot_directories import SnapshotDirectories as _SnapshotDirectories
 
 FINGERPRINT_ALGORITHM = "sha256-length-prefixed-worktree-v1"
 OUTPUT_EXCLUSION_RULE_VERSION = "assessment-output-exclusion-v1"
@@ -249,51 +251,42 @@ class WorktreeFingerprintProvider:
         except OSError as error:
             self._fail("REV-FINGERPRINT-READ", str(error), "open-repository", error)
         try:
-            return tuple(self._read_entry(root_fd, path, path in tracked) for path in paths)
+            with _closing(_SnapshotDirectories(root_fd)) as parents:
+                return tuple(self._read_entry(parents, path, path in tracked) for path in paths)
         finally:
             os.close(root_fd)
 
-    def _read_entry(self, root_fd: int, path: bytes, is_tracked: bool) -> _EntrySnapshot:
-        components = path.split(b"/")
-        parent_fd = os.dup(root_fd)
+    def _read_entry(
+        self, parents: _SnapshotDirectories, path: bytes, is_tracked: bool
+    ) -> _EntrySnapshot:
+        *components, name = path.split(b"/")
         try:
-            directory_flags = (
-                os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
-                | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-            )
-            for component in components[:-1]:
-                try:
-                    next_fd = os.open(component, directory_flags, dir_fd=parent_fd)
-                except OSError as error:
-                    self._fail(
-                        "REV-PATH-ESCAPE", f"unsafe parent for {path!r}: {error}",
-                        "read-worktree-entry", error,
-                    )
-                os.close(parent_fd)
-                parent_fd = next_fd
-            name = components[-1]
-            try:
-                before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-            except FileNotFoundError as error:
-                if is_tracked:
-                    return _EntrySnapshot(
-                        path, "missing", 0, 0, hashlib.sha256(b"").digest(), None
-                    )
-                self._fail("REV-FINGERPRINT-DRIFT", str(error), "read-worktree-entry", error)
-            except OSError as error:
-                self._fail("REV-FINGERPRINT-READ", str(error), "read-worktree-entry", error)
-
-            if stat.S_ISREG(before.st_mode):
-                return self._read_regular(parent_fd, name, path, before)
-            if stat.S_ISLNK(before.st_mode):
-                return self._read_symlink(parent_fd, name, path, before)
+            parent_fd = parents.parent(components)
+        except OSError as error:
             self._fail(
-                "REV-FILE-KIND",
-                f"unsupported worktree entry kind for {path.decode('utf-8')}",
-                "read-worktree-entry",
+                "REV-PATH-ESCAPE", f"unsafe parent for {path!r}: {error}",
+                "read-worktree-entry", error,
             )
-        finally:
-            os.close(parent_fd)
+        try:
+            before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError as error:
+            if is_tracked:
+                return _EntrySnapshot(
+                    path, "missing", 0, 0, hashlib.sha256(b"").digest(), None
+                )
+            self._fail("REV-FINGERPRINT-DRIFT", str(error), "read-worktree-entry", error)
+        except OSError as error:
+            self._fail("REV-FINGERPRINT-READ", str(error), "read-worktree-entry", error)
+
+        if stat.S_ISREG(before.st_mode):
+            return self._read_regular(parent_fd, name, path, before)
+        if stat.S_ISLNK(before.st_mode):
+            return self._read_symlink(parent_fd, name, path, before)
+        self._fail(
+            "REV-FILE-KIND",
+            f"unsupported worktree entry kind for {path.decode('utf-8')}",
+            "read-worktree-entry",
+        )
 
     def _read_regular(
         self, parent_fd: int, name: bytes, path: bytes, before: os.stat_result

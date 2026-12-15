@@ -209,6 +209,26 @@ except LookupError:
 
 
 class InventoryFacadeSafetyTests(unittest.TestCase):
+    def test_sibling_sources_share_parent_opens_and_keep_distinct_hashes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _write_fixture(root)
+            folder = root / "frontend" / "siblings"
+            folder.mkdir()
+            expected = {}
+            for name in ("alpha", "beta", "gamma"):
+                payload = f"class {name} {{}};\n".encode()
+                (folder / f"{name}.cpp").write_bytes(payload)
+                expected[f"frontend/siblings/{name}.cpp"] = hashlib.sha256(payload).hexdigest()
+
+            with mock.patch.object(os, "open", wraps=os.open) as observed:
+                entries = facade.discover_source_inventory(root, _revision(clean=False))
+
+        actual = {str(item.path): item.content_hash for item in entries if item.path in expected}
+        self.assertEqual(actual, expected)
+        # One handle enumerates entries and one independently verifies their parent.
+        self.assertEqual(sum(call.args[0] == "siblings" for call in observed.call_args_list), 2)
+
     def test_symbols_remain_line_local_and_case_ids_keep_both_sources(self) -> None:
         anchors = facade.SourceInventoryDiscoverer._anchors
         source = "class First; struct Second; class First;\r\nfn\u2028Missing\nMaCro (Demo)\n"
