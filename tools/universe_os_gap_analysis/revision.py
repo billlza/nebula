@@ -30,6 +30,7 @@ from .revision_types import (
 )
 from .revision_types import RepositoryState as _RepositoryState
 from .revision_types import VersionRead as _VersionRead
+from .snapshot_directories import read_snapshot_chunks as _read_snapshot_chunks
 
 # Preserve the historical wildcard imports of this module.
 __all__ = [
@@ -240,13 +241,18 @@ class RevisionBinder:
             path_before = path.lstat()
             if not stat.S_ISREG(path_before.st_mode):
                 raise OSError("VERSION must be a regular file and not a symbolic link")
-            flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_CLOEXEC", 0)
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0)
+                | getattr(os, "O_BINARY", 0)
+            )
             descriptor = os.open(path, flags)
             before = os.fstat(descriptor)
             if not stat.S_ISREG(before.st_mode):
                 raise OSError("VERSION must be a regular file and not a symbolic link")
-            with os.fdopen(descriptor, "rb", closefd=False) as version_file:
-                data = version_file.read()
+            data = b"".join(_read_snapshot_chunks(descriptor, before.st_size))
             after = os.fstat(descriptor)
             path_after = path.lstat()
         except OSError as error:

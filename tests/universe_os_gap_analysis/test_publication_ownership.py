@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from tools.universe_os_gap_analysis import publication_ownership as ownership
+from tools.universe_os_gap_analysis import publication_workspace as workspace
 from tools.universe_os_gap_analysis import publish_transaction as transaction
 from tools.universe_os_gap_analysis.model_builder import RenderedArtifact
 from tools.universe_os_gap_analysis.pipeline import PipelineConfig
@@ -75,6 +78,82 @@ class PublicationOwnershipTests(unittest.TestCase):
             self.assertFalse((output / "stale.txt").exists())
             _assert_owned(self, output)
             self.assertNotIn(ownership.OUTPUT_OWNER_MARKER, written)
+
+    def test_valid_owner_survives_short_reads_during_a_second_publication(self) -> None:
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "assessment-output"
+            transaction._atomic_commit(output, (_artifact(b"first"),))
+            marker = output / ownership.OUTPUT_OWNER_MARKER
+            original = marker.stat()
+            read = os.read
+            calls: list[int] = []
+
+            def sliced(descriptor: int, count: int) -> bytes:
+                if os.path.samestat(original, os.fstat(descriptor)):
+                    calls.append(count)
+                    count = min(7, count)
+                return read(descriptor, count)
+
+            with patch.object(os, "read", sliced):
+                written = transaction._atomic_commit(output, (_artifact(b"second"),))
+
+            self.assertGreater(len(calls), 1)
+            self.assertEqual(max(calls), original.st_size + 1)
+            self.assertEqual(written, (str(output / "assessment.json"),))
+            self.assertEqual((output / "assessment.json").read_bytes(), b"second")
+            _assert_owned(self, output)
+
+    def test_interrupted_owner_read_keeps_the_previous_generation(self) -> None:
+        with TemporaryDirectory() as directory:
+            output = Path(directory) / "assessment-output"
+            transaction._atomic_commit(output, (_artifact(b"first"),))
+            marker = output / ownership.OUTPUT_OWNER_MARKER
+            original = marker.stat()
+            read = os.read
+            calls: list[int] = []
+
+            def interrupted(descriptor: int, count: int) -> bytes:
+                if os.path.samestat(original, os.fstat(descriptor)):
+                    calls.append(descriptor)
+                    if len(calls) == 2:
+                        raise OSError("interrupted marker read")
+                    count = min(count, 7)
+                return read(descriptor, count)
+
+            with patch.object(os, "read", interrupted), self.assertRaisesRegex(
+                OSError, "interrupted marker read"
+            ):
+                transaction._atomic_commit(output, (_artifact(b"second"),))
+
+            self.assertEqual(len(calls), 2)
+            with self.assertRaises(OSError):
+                os.fstat(calls[0])
+            self.assertEqual((output / "assessment.json").read_bytes(), b"first")
+            _assert_owned(self, output)
+
+    def test_recovery_marker_rechecks_the_file_after_a_short_read(self) -> None:
+        with TemporaryDirectory() as directory:
+            marker = Path(directory) / "first-install"
+            self.assertFalse(workspace.transaction_marker_present(marker))
+            workspace.write_transaction_marker(marker)
+            read = os.read
+            calls: list[int] = []
+
+            def append_at_end(descriptor: int, count: int) -> bytes:
+                calls.append(count)
+                fragment = read(descriptor, min(count, 1))
+                if len(calls) == 2:
+                    with marker.open("ab") as handle:
+                        handle.write(b"x")
+                return fragment
+
+            with patch.object(os, "read", append_at_end), self.assertRaisesRegex(
+                OSError, "invalid publication transaction marker"
+            ):
+                workspace.transaction_marker_present(marker)
+
+            self.assertEqual(calls, [3, 2])
+            self.assertEqual(marker.read_bytes(), b"1\nx")
 
     def test_tampered_or_misrouted_owner_marker_fails_closed(self) -> None:
         with TemporaryDirectory() as directory:

@@ -8,7 +8,7 @@ import stat
 import sys
 from pathlib import Path
 
-from .publication_ownership import _is_link_like
+from .publication_ownership import _is_link_like, _marker_matches
 
 _MARKER_CONTENT = b"1\n"
 _OWNER_MARKER = "workspace-v1"
@@ -48,11 +48,7 @@ def transaction_marker_present(path: Path) -> bool:
         metadata = path.lstat()
     except FileNotFoundError:
         return False
-    if (
-        not stat.S_ISREG(metadata.st_mode)
-        or metadata.st_size != len(_MARKER_CONTENT)
-        or path.read_bytes() != _MARKER_CONTENT
-    ):
+    if not _marker_matches(path, metadata, _MARKER_CONTENT):
         raise OSError(f"invalid publication transaction marker: {path}")
     return True
 

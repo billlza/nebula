@@ -8,6 +8,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
+from .snapshot_directories import read_snapshot_chunks as _read_snapshot_chunks
 
 OUTPUT_OWNER_MARKER = ".universe-os-assessment-owner"
 _MARKER_VERSION = b"nebula-universe-os-assessment-output-v1\n"
@@ -49,40 +50,49 @@ def validate_output_ownership(destination: Path) -> None:
 
     marker = destination / OUTPUT_OWNER_MARKER
     expected = _marker_content(destination)
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-    )
     try:
-        if _is_link_like(marker):
-            raise OSError("ownership marker must not be a link")
-        descriptor = os.open(marker, flags)
+        metadata = marker.lstat()
     except OSError as error:
         raise OSError(
             "refusing to replace a non-empty output directory without its "
             f"valid {OUTPUT_OWNER_MARKER} marker: {destination}"
         ) from error
-    try:
-        metadata = os.fstat(descriptor)
-        content = os.read(descriptor, len(expected) + 1)
-    finally:
-        os.close(descriptor)
-    try:
-        path_metadata = marker.lstat()
-    except OSError as error:
-        raise OSError(
-            f"output ownership marker changed while being checked: {marker}"
-        ) from error
-    if (
-        not stat.S_ISREG(metadata.st_mode)
-        or _stat_identity(metadata) != _stat_identity(path_metadata)
-        or content != expected
-    ):
+    if not _marker_matches(marker, metadata, expected):
         raise OSError(
             "refusing to replace a non-empty output directory with an invalid "
             f"ownership marker: {destination}"
         )
+
+
+def _marker_matches(path: Path, metadata: os.stat_result, expected: bytes) -> bool:
+    """Check one fixed-size marker without accepting a prefix or a replacement."""
+
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_size != len(expected)
+        or _is_link_like(path)
+    ):
+        return False
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    descriptor = os.open(path, flags)
+    try:
+        identity = _stat_identity(metadata)
+        if _stat_identity(os.fstat(descriptor)) != identity:
+            return False
+        content = b"".join(_read_snapshot_chunks(descriptor, len(expected)))
+        return (
+            content == expected
+            and _stat_identity(os.fstat(descriptor)) == identity
+            and _stat_identity(path.lstat()) == identity
+        )
+    finally:
+        os.close(descriptor)
 
 
 def validate_repository_output_boundary(repo_root: Path, output_dir: Path) -> None:
@@ -107,8 +117,11 @@ def _marker_content(destination: Path) -> bytes:
     return _MARKER_VERSION + b"normalized-path-sha256=" + identity + b"\n"
 
 
-def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int]:
-    return (value.st_dev, value.st_ino, value.st_mode, value.st_size)
+def _stat_identity(value: os.stat_result) -> tuple[int, ...]:
+    return (
+        value.st_dev, value.st_ino, value.st_mode, value.st_size,
+        value.st_mtime_ns, value.st_ctime_ns,
+    )
 
 
 def _is_link_like(path: Path) -> bool:

@@ -19,10 +19,35 @@ from tools.universe_os_gap_analysis.inventory import (
     discover_source_inventory,
 )
 from tools.universe_os_gap_analysis.models import SourceInventoryEntry
-from tools.universe_os_gap_analysis.revision import RevisionBindingError
+from tools.universe_os_gap_analysis.revision import RevisionBinder, RevisionBindingError
 
 
 class SnapshotReadTests(unittest.TestCase):
+    def test_version_read_stops_on_the_first_byte_beyond_the_opening_size(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            version = root / "VERSION"
+            version.write_bytes(b"1.2.3\n")
+            binder = RevisionBinder()
+            read = os.read
+            sizes: list[int] = []
+
+            def append_and_read(descriptor: int, count: int) -> bytes:
+                if not sizes:
+                    with version.open("ab") as handle:
+                        handle.write(b"x" * 4096)
+                fragment = read(descriptor, min(count, 4))
+                sizes.append(len(fragment))
+                return fragment
+
+            with mock.patch.object(os, "read", append_and_read), self.assertRaises(
+                RevisionBindingError
+            ) as caught:
+                binder._read_version(root)
+
+            self.assertEqual(caught.exception.code, "REV-VERSION-DRIFT")
+            self.assertEqual(sizes, [4, 3])
+
     def test_growth_is_detected_after_at_most_one_excess_byte(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
