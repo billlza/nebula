@@ -117,6 +117,48 @@ class SnapshotDirectoryTests(unittest.TestCase):
 
 
 class WorktreeFingerprintIntegrationTests(unittest.TestCase):
+    def test_path_parsing_is_reused_only_within_one_capture(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _create_repository(root)
+            (root / "notes.txt").write_text("local\n", encoding="utf-8")
+            provider = WorktreeFingerprintProvider()
+
+            with (
+                mock.patch.object(provider, "_git", wraps=provider._git) as git,
+                mock.patch.object(provider, "_parse_paths", wraps=provider._parse_paths) as parse,
+            ):
+                first = provider.capture(root, ())
+                second = provider.capture(root, ())
+
+            self.assertEqual(first, second)
+            commands = [call.args[1] for call in git.call_args_list]
+            self.assertEqual(commands, ["ls-files", "ls-files", "diff"] * 6)
+            self.assertEqual(
+                [call.args[1] for call in parse.call_args_list],
+                ["tracked", "untracked"] * 2,
+            )
+
+    def test_renaming_an_untracked_file_between_reads_invalidates_the_capture(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _create_repository(root)
+            original = root / "one.txt"
+            original.write_text("one\n", encoding="utf-8")
+
+            class RenameAfterRead(WorktreeFingerprintProvider):
+                def _snapshot(
+                    self, root: Path, paths: tuple[bytes, ...], tracked: frozenset[bytes]
+                ) -> tuple[fingerprint_module._EntrySnapshot, ...]:
+                    entries = super()._snapshot(root, paths, tracked)
+                    if original.exists():
+                        original.rename(root / "two.txt")
+                    return entries
+
+            with self.assertRaises(RevisionBindingError) as raised:
+                RenameAfterRead().capture(root, ())
+            self.assertEqual(raised.exception.code, "REV-FINGERPRINT-DRIFT")
+
     def test_tracked_and_untracked_hashes_are_independent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

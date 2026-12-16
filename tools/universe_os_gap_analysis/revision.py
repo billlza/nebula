@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 from dataclasses import dataclass
+from datetime import UTC as _UTC
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Protocol, Sequence
@@ -88,7 +89,7 @@ class RevisionBinder:
                 "repository root identity changed during revision binding",
                 operation="stability-check",
             )
-        assessed_at = self._utc_timestamp(clock or (lambda: datetime.now(timezone.utc)))
+        assessed_at = self._utc_timestamp(clock or (lambda: datetime.now(_UTC)))
         clean = status_is_clean(first.status, fingerprint.excluded_paths)
         tags = tuple(item.name for item in first.tags)
         try:
@@ -150,11 +151,17 @@ class RevisionBinder:
                 f"repository location is not a directory: {path}",
                 operation="resolve-repository-root",
             )
-        raw_root = self._git(path, "rev-parse", "--show-toplevel")
+        return self._parse_root(self._git(path, "rev-parse", "--show-toplevel"))
+
+    @staticmethod
+    def _parse_root(raw_root: bytes) -> Path:
         try:
-            root_text = raw_root.decode("utf-8", errors="strict").strip()
-            root = Path(root_text).resolve(strict=True)
-        except (OSError, UnicodeError) as error:
+            # Only the final LF belongs to Git. A POSIX path can itself end in LF.
+            root = Path(raw_root.removesuffix(b"\n").decode("utf-8", errors="strict"))
+            if not root.is_absolute():
+                raise ValueError("expected an absolute Git worktree root")
+            root = root.resolve(strict=True)
+        except (OSError, ValueError) as error:
             raise RevisionBindingError(
                 "REV-ROOT-READ",
                 "Git returned an unreadable repository root",
@@ -224,7 +231,7 @@ class RevisionBinder:
                 "assessment clock must return a timezone-aware datetime",
                 operation="assessment-clock",
             )
-        return value.astimezone(timezone.utc)
+        return value.astimezone(_UTC)
 
     def _read_version(self, root: Path) -> _VersionRead:
         path = root / "VERSION"
@@ -294,10 +301,11 @@ class RevisionBinder:
     def _parse_tags(output: bytes) -> tuple[TagBinding, ...]:
         tags: list[TagBinding] = []
         try:
-            text = output.decode("utf-8", errors="strict")
-            for line in text.splitlines():
-                if not line:
+            # Unicode line separators are legal inside a ref name.
+            for record in output.splitlines():
+                if not record:
                     continue
+                line = record.decode("utf-8", errors="strict")
                 name, object_id, peeled_id = line.split("\x00")
                 tags.append(
                     TagBinding(name=name, peeled_commit=peeled_id or object_id)
@@ -313,14 +321,14 @@ class RevisionBinder:
     def _git_text(self, root: Path, *arguments: str) -> str:
         output = self._git(root, *arguments)
         try:
-            value = output.decode("utf-8", errors="strict").strip()
+            value = output.removesuffix(b"\n").decode("utf-8", errors="strict")
         except UnicodeError as error:
             raise RevisionBindingError(
                 "REV-GIT-DECODE",
                 "Git identity output is not valid UTF-8",
                 operation="git-" + arguments[0],
             ) from error
-        if not value:
+        if not value.strip():
             raise RevisionBindingError(
                 "REV-GIT-EMPTY",
                 "Git identity command returned empty output",

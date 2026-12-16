@@ -3,7 +3,7 @@ from __future__ import annotations
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -25,12 +25,11 @@ def _git(root: Path, *arguments: str) -> str:
         ("git", *arguments),
         cwd=root,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         check=True,
-        text=True,
+        encoding="utf-8",
     )
-    return result.stdout.strip()
+    return result.stdout.removesuffix("\n")
 
 
 def _create_repository(root: Path) -> str:
@@ -72,6 +71,13 @@ class _DriftingFingerprintProvider:
 
 
 class RevisionBinderUnitTests(unittest.TestCase):
+    def test_unreadable_git_root_cannot_resolve_against_the_callers_directory(self) -> None:
+        for output in (b"", b"\n", b".\n", b"relative\n", b"/bad\x00path\n", b"\xff\n"):
+            with self.subTest(output=output), self.assertRaises(RevisionBindingError) as raised:
+                RevisionBinder._parse_root(output)
+            self.assertEqual(raised.exception.code, "REV-ROOT-READ")
+            self.assertEqual(raised.exception.operation, "git-show-toplevel")
+
     def test_deferred_fingerprint_explicitly_reserves_task_2_2(self) -> None:
         capture = FingerprintCapture.deferred()
 
@@ -98,6 +104,56 @@ class RevisionBinderUnitTests(unittest.TestCase):
 
 
 class RevisionBinderIntegrationTests(unittest.TestCase):
+    def test_root_keeps_trailing_whitespace_when_a_sibling_has_the_trimmed_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            sibling = Path(directory) / "project"
+            chosen = Path(directory) / "project\u3000"
+            sibling.mkdir()
+            chosen.mkdir()
+            _create_repository(sibling)
+            _create_repository(chosen)
+            (chosen / "VERSION").write_text("2.0.0\n", encoding="utf-8")
+            _git(chosen, "commit", "-am", "distinguish the selected checkout")
+            nested = chosen / "src"
+            nested.mkdir()
+
+            revision = RevisionBinder().bind(nested)
+
+            self.assertEqual(revision.commit_id, _git(chosen, "rev-parse", "HEAD"))
+            self.assertEqual(revision.version, "2.0.0")
+            self.assertEqual(
+                revision.repository_root_id,
+                RevisionBinder._repository_root_id(chosen.resolve()),
+            )
+
+    def test_branch_and_describe_keep_unicode_whitespace(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _create_repository(root)
+            branch = "\u2003topic\u3000"
+            tag = "release\u00a0"
+            _git(root, "branch", "-m", branch)
+            _git(root, "tag", tag)
+
+            revision = RevisionBinder().bind(root)
+
+            self.assertEqual((revision.branch, revision.describe), (branch, tag))
+            self.assertEqual(revision.tags, (tag,))
+
+    def test_unicode_line_separator_is_part_of_a_tag_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commit = _create_repository(root)
+            tag = "release\u2028candidate"
+            _git(root, "tag", "-a", tag, "-m", "release")
+
+            revision = RevisionBinder().bind(root)
+
+            self.assertEqual(revision.tags, (tag,))
+            self.assertEqual(revision.describe, tag)
+            assert revision.evidence_axes is not None
+            self.assertEqual(revision.evidence_axes.tagged_release.tags[0].peeled_commit, commit)
+
     def test_binds_clean_tagged_repository_and_separates_evidence_axes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -118,7 +174,7 @@ class RevisionBinderIntegrationTests(unittest.TestCase):
             self.assertTrue(revision.worktree_clean)
             self.assertEqual(
                 revision.assessed_at_utc,
-                datetime(2025, 2, 2, 20, 5, 6, tzinfo=timezone.utc),
+                datetime(2025, 2, 2, 20, 5, 6, tzinfo=UTC),
             )
             self.assertEqual(revision.fingerprint_algorithm, FINGERPRINT_ALGORITHM)
             self.assertEqual(len(revision.worktree_fingerprint), 64)
@@ -200,8 +256,8 @@ class RevisionBinderIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             _create_repository(root)
-            earlier = datetime(2025, 1, 1, tzinfo=timezone.utc)
-            later = datetime(2025, 6, 1, tzinfo=timezone.utc)
+            earlier = datetime(2025, 1, 1, tzinfo=UTC)
+            later = datetime(2025, 6, 1, tzinfo=UTC)
 
             first = RevisionBinder().bind(root, clock=lambda: earlier)
             second = RevisionBinder().bind(root, clock=lambda: later)
@@ -215,9 +271,11 @@ class RevisionBinderIntegrationTests(unittest.TestCase):
             )
 
     def test_repository_root_identity_read_failure_is_structured(self) -> None:
-        with mock.patch.object(Path, "stat", side_effect=PermissionError("denied")):
-            with self.assertRaises(RevisionBindingError) as raised:
-                RevisionBinder._repository_root_id(Path("/unreadable/repository"))
+        with (
+            mock.patch.object(Path, "stat", side_effect=PermissionError("denied")),
+            self.assertRaises(RevisionBindingError) as raised,
+        ):
+            RevisionBinder._repository_root_id(Path("/unreadable/repository"))
 
         self.assertEqual(raised.exception.code, "REV-ROOT-READ")
         self.assertEqual(raised.exception.operation, "repository-root-identity")

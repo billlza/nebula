@@ -6,9 +6,11 @@ import hashlib
 import os
 import stat
 import subprocess
+from collections.abc import Callable as _Callable
 from collections.abc import Iterable, Sequence
 from contextlib import closing as _closing
 from dataclasses import dataclass
+from functools import lru_cache as _lru_cache
 from pathlib import Path
 from typing import NoReturn
 
@@ -58,7 +60,10 @@ class WorktreeFingerprintProvider:
         self, repo_root: Path, assessment_output_paths: tuple[Path, ...]
     ) -> FingerprintCapture:
         root = self._validate_root(repo_root)
-        before = self._git_state(root)
+        # Query Git at every barrier. Reuse only identical raw path lists and
+        # keep at most the tracked and untracked results for this capture.
+        parse_paths = _lru_cache(maxsize=2)(self._parse_paths)
+        before = self._git_state(root, parse_paths)
         exclusions = self._normalize_exclusions(
             root, assessment_output_paths, before.tracked, before.untracked
         )
@@ -68,12 +73,13 @@ class WorktreeFingerprintProvider:
         if len(paths) != len(set(paths)):
             self._fail("REV-PATH-DUPLICATE", "Git returned duplicate worktree paths", "enumerate-paths")
 
-        first = self._snapshot(root, paths, frozenset(before.tracked))
-        middle = self._included_state(self._git_state(root), prefixes)
+        tracked = frozenset(before.tracked)
+        first = self._snapshot(root, paths, tracked)
+        middle = self._included_state(self._git_state(root, parse_paths), prefixes)
         if middle != before:
             self._drift("Git path or tracked-diff state changed during collection")
-        second = self._snapshot(root, paths, frozenset(before.tracked))
-        after = self._included_state(self._git_state(root), prefixes)
+        second = self._snapshot(root, paths, tracked)
+        after = self._included_state(self._git_state(root, parse_paths), prefixes)
         if after != middle or second != first:
             self._drift("worktree file content or Git state changed during collection")
 
@@ -100,11 +106,13 @@ class WorktreeFingerprintProvider:
             )
         return root
 
-    def _git_state(self, root: Path) -> _GitState:
-        tracked = self._parse_paths(
+    def _git_state(
+        self, root: Path, parse_paths: _Callable[[bytes, str], tuple[bytes, ...]]
+    ) -> _GitState:
+        tracked = parse_paths(
             self._git(root, "ls-files", "-c", "-z", "--"), "tracked"
         )
-        untracked = self._parse_paths(
+        untracked = parse_paths(
             self._git(root, "ls-files", "-o", "--exclude-standard", "-z", "--"),
             "untracked",
         )
@@ -120,8 +128,8 @@ class WorktreeFingerprintProvider:
                 "REV-GIT-PATHS", f"Git returned malformed {label} path data",
                 operation="enumerate-paths",
             )
-        paths = output[:-1].split(b"\0") if output else []
-        normalized: list[bytes] = []
+        paths = output.split(b"\0")
+        paths.pop()  # The empty field after the last terminator, also for empty output.
         for raw in paths:
             try:
                 text = raw.decode("utf-8", errors="strict")
@@ -137,13 +145,13 @@ class WorktreeFingerprintProvider:
                     "REV-PATH-INVALID", f"Git returned a non-canonical {label} path",
                     operation="enumerate-paths",
                 )
-            normalized.append(raw)
-        if len(normalized) != len(set(normalized)):
+        if len(paths) != len(set(paths)):
             raise RevisionBindingError(
                 "REV-PATH-DUPLICATE", f"Git returned duplicate {label} paths",
                 operation="enumerate-paths",
             )
-        return tuple(sorted(normalized))
+        paths.sort()
+        return tuple(paths)
 
     def _normalize_exclusions(
         self,
@@ -229,6 +237,9 @@ class WorktreeFingerprintProvider:
 
     @classmethod
     def _included_state(cls, state: _GitState, prefixes: tuple[bytes, ...]) -> _GitState:
+        if not prefixes:
+            return state
+
         def included(path: bytes) -> bool:
             return not any(cls._under(path, prefix) for prefix in prefixes)
 
