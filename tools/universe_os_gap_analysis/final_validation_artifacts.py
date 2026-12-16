@@ -42,6 +42,7 @@ from .manifest import (
     artifact_digest,
 )
 from .serialization import load_json_document
+from .snapshot_directories import read_snapshot_chunks as _read_snapshot_chunks
 
 _REVISION_FIELD_PAIRS: tuple[tuple[str, str], ...] = (
     ("repositoryRootId", "repositoryRootId"),
@@ -51,7 +52,6 @@ _REVISION_FIELD_PAIRS: tuple[tuple[str, str], ...] = (
     ("trackedDiffHash", "trackedDiffHash"),
     ("untrackedPathSetHash", "untrackedPathSetHash"),
 )
-_READ_CHUNK_BYTES = 1024 * 1024
 
 
 def _identity(value: os.stat_result) -> tuple[int, ...]:
@@ -77,16 +77,13 @@ def _read_descriptor(descriptor: int, name: str) -> tuple[bytes, os.stat_result]
             f"artifact exceeds {MAX_FINAL_ARTIFACT_BYTES} bytes: {name}"
         )
     payload = bytearray()
-    while True:
-        chunk = os.read(descriptor, _READ_CHUNK_BYTES)
-        if not chunk:
-            break
+    for chunk in _read_snapshot_chunks(descriptor, opened.st_size):
         payload.extend(chunk)
-        if len(payload) > MAX_FINAL_ARTIFACT_BYTES:
-            raise OSError(
-                f"artifact grew beyond {MAX_FINAL_ARTIFACT_BYTES} bytes: {name}"
-            )
     after = os.fstat(descriptor)
+    if len(payload) > MAX_FINAL_ARTIFACT_BYTES or after.st_size > MAX_FINAL_ARTIFACT_BYTES:
+        raise OSError(
+            f"artifact grew beyond {MAX_FINAL_ARTIFACT_BYTES} bytes: {name}"
+        )
     if _identity(opened) != _identity(after) or len(payload) != after.st_size:
         raise OSError(f"artifact changed while being read: {name}")
     return bytes(payload), opened
@@ -355,12 +352,12 @@ def check_revision_binding(
 
 
 __all__ = [
+    "MAX_FINAL_ARTIFACT_BYTES",
+    "MAX_FINAL_ARTIFACT_SET_BYTES",
     "check_manifest_digests",
     "check_revision_binding",
     "check_schema",
     "check_self_validation",
     "load_artifacts",
-    "MAX_FINAL_ARTIFACT_BYTES",
-    "MAX_FINAL_ARTIFACT_SET_BYTES",
     "parse_json",
 ]

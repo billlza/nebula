@@ -16,6 +16,7 @@ from tools.universe_os_gap_analysis.fingerprint import (
     OUTPUT_EXCLUSION_RULE_VERSION,
     WorktreeFingerprintProvider,
 )
+from tools.universe_os_gap_analysis.identifiers import RepositoryPath
 from tools.universe_os_gap_analysis.models import ExcludedPath
 from tools.universe_os_gap_analysis.revision import RevisionBinder, RevisionBindingError
 
@@ -213,7 +214,7 @@ class WorktreeFingerprintIntegrationTests(unittest.TestCase):
                 first.excluded_paths,
                 (
                     ExcludedPath(
-                        path="assessment",
+                        path=RepositoryPath("assessment"),
                         reason=OUTPUT_EXCLUSION_REASON,
                         rule_version=OUTPUT_EXCLUSION_RULE_VERSION,
                     ),
@@ -322,10 +323,16 @@ class WorktreeFingerprintIntegrationTests(unittest.TestCase):
             _create_repository(root)
             original_open = os.open
 
-            def fail_tracked(path: object, *args: object, **kwargs: object) -> int:
-                if path == b"tracked.txt" and "dir_fd" in kwargs:
+            def fail_tracked(
+                path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+                flags: int,
+                mode: int = 0o777,
+                *,
+                dir_fd: int | None = None,
+            ) -> int:
+                if path == b"tracked.txt" and dir_fd is not None:
                     raise PermissionError("injected read denial")
-                return original_open(path, *args, **kwargs)  # type: ignore[arg-type]
+                return original_open(path, flags, mode, dir_fd=dir_fd)
 
             with (
                 mock.patch.object(fingerprint_module.os, "open", side_effect=fail_tracked),
@@ -342,7 +349,7 @@ class WorktreeFingerprintIntegrationTests(unittest.TestCase):
 
             def _snapshot(
                 self, root: Path, paths: tuple[bytes, ...], tracked: frozenset[bytes]
-            ):  # type: ignore[no-untyped-def]
+            ) -> tuple[fingerprint_module._EntrySnapshot, ...]:
                 result = super()._snapshot(root, paths, tracked)
                 self.snapshots += 1
                 if self.snapshots == 1:

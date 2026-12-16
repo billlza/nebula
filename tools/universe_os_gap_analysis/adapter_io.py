@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from .adapter_validation import fail
 from .inventory_types import MAX_ADAPTER_BYTES, InventoryError
 from .models import SourceInventoryEntry
+from .snapshot_directories import read_snapshot_chunks as _read_snapshot_chunks
 
 
 def resolve_repository_root(repo_root: Path) -> Path:
@@ -138,22 +139,21 @@ class InventoriedSourceReader:
                         "bound-inventoried-source-read",
                         relative,
                     )
-                while True:
-                    chunk = os.read(descriptor, 1024 * 1024)
-                    if not chunk:
-                        break
+                for chunk in _read_snapshot_chunks(descriptor, opened.st_size):
                     length += len(chunk)
                     if length > MAX_ADAPTER_BYTES:
-                        fail(
-                            "INV-ADAPTER-SOURCE-TOO-LARGE",
-                            "adapter source grew beyond the bounded parse limit of "
-                            f"{MAX_ADAPTER_BYTES} bytes",
-                            "bound-inventoried-source-read",
-                            relative,
-                        )
+                        break
                     payload.extend(chunk)
                     digest.update(chunk)
                 after = os.fstat(descriptor)
+                if length > MAX_ADAPTER_BYTES or after.st_size > MAX_ADAPTER_BYTES:
+                    fail(
+                        "INV-ADAPTER-SOURCE-TOO-LARGE",
+                        "adapter source grew beyond the bounded parse limit of "
+                        f"{MAX_ADAPTER_BYTES} bytes",
+                        "bound-inventoried-source-read",
+                        relative,
+                    )
                 path_after = os.stat(
                     components[-1], dir_fd=parent_fd, follow_symlinks=False
                 )

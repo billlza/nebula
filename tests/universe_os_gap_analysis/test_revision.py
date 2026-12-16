@@ -11,6 +11,7 @@ from tools.universe_os_gap_analysis.fingerprint import (
     FINGERPRINT_ALGORITHM,
     OUTPUT_EXCLUSION_RULE_VERSION,
 )
+from tools.universe_os_gap_analysis.identifiers import RepositoryPath
 from tools.universe_os_gap_analysis.models import ExcludedPath, RevisionOrigin
 from tools.universe_os_gap_analysis.revision import (
     FINGERPRINT_DEFERRED,
@@ -54,7 +55,7 @@ class _FixedFingerprintProvider:
             untracked_path_set_hash="untracked-test-hash",
             excluded_paths=(
                 ExcludedPath(
-                    path="assessment/output",
+                    path=RepositoryPath("assessment/output"),
                     reason="test output",
                     rule_version=OUTPUT_EXCLUSION_RULE_VERSION,
                 ),

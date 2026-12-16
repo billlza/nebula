@@ -18,6 +18,7 @@ from .identifiers import RepositoryPath
 from .models import ExcludedPath
 from .revision_types import FingerprintCapture, RevisionBindingError
 from .snapshot_directories import SnapshotDirectories as _SnapshotDirectories
+from .snapshot_directories import read_snapshot_chunks as _read_snapshot_chunks
 
 FINGERPRINT_ALGORITHM = "sha256-length-prefixed-worktree-v1"
 OUTPUT_EXCLUSION_RULE_VERSION = "assessment-output-exclusion-v1"
@@ -311,10 +312,7 @@ class WorktreeFingerprintProvider:
             opened = os.fstat(descriptor)
             digest = hashlib.sha256()
             length = 0
-            while True:
-                chunk = os.read(descriptor, 1024 * 1024)
-                if not chunk:
-                    break
+            for chunk in _read_snapshot_chunks(descriptor, opened.st_size):
                 digest.update(chunk)
                 length += len(chunk)
             after = os.fstat(descriptor)

@@ -28,6 +28,7 @@ from .models import (
 )
 from .public_api_compat import bind_public_type
 from .snapshot_directories import SnapshotDirectories as _SnapshotDirectories
+from .snapshot_directories import read_snapshot_chunks as _read_snapshot_chunks
 
 _PUBLIC_MODULE = f"{__package__}.inventory"
 _IGNORED_DIRECTORY_NAMES = frozenset(
@@ -330,10 +331,7 @@ class SourceInventoryDiscoverer:
         length = 0
         try:
             opened = os.fstat(descriptor)
-            while True:
-                chunk = os.read(descriptor, 1024 * 1024)
-                if not chunk:
-                    break
+            for chunk in _read_snapshot_chunks(descriptor, opened.st_size):
                 digest.update(chunk)
                 length += len(chunk)
                 if len(payload) <= MAX_ADAPTER_BYTES:

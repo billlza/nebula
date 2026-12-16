@@ -1,9 +1,9 @@
-"""Directory handles scoped to one ordered worktree snapshot."""
+"""Descriptor operations for bounded file reads and ordered directory walks."""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 
@@ -13,6 +13,27 @@ _FLAGS = (
 )
 # Reuse up to eight ancestors. Deeper paths keep only the final tail handle.
 _MAX_PREFIX = 8
+_READ_CHUNK_BYTES = 256 * 1024
+
+
+def read_snapshot_chunks(descriptor: int, size: int) -> Iterator[bytes]:
+    """Read at most one byte beyond the opening size of a regular file.
+
+    Callers must check the observed length and file identity before accepting
+    the data. The extra byte lets them detect growth without chasing a writer.
+    """
+    remaining = size + 1
+    while remaining > 0:
+        requested = min(remaining, _READ_CHUNK_BYTES)
+        chunk = os.read(descriptor, requested)
+        if not chunk:
+            return
+        yield chunk
+        remaining -= len(chunk)
+        # A partial read may still leave data. Stop only if the request
+        # included the extra byte and we received exactly the expected data.
+        if remaining == 1 and len(chunk) < requested:
+            return
 
 
 def _identity(info: os.stat_result) -> tuple[int, ...]:

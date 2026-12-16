@@ -7,7 +7,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tools.universe_os_gap_analysis.identifiers import RepositoryPath
+from tools.universe_os_gap_analysis.identifiers import RepositoryPath, StableId
 from tools.universe_os_gap_analysis.inventory import (
     REQUIRED_SOURCE_CATEGORIES,
     InventoryError,
@@ -67,7 +67,7 @@ def _revision(*, clean: bool) -> AssessmentRevision:
         tracked_diff_hash="fixture-diff",
         untracked_path_set_hash="fixture-untracked",
         excluded_paths=(),
-        repository_root_id="repository-fixture",
+        repository_root_id=StableId("repository-fixture"),
     )
 
 
