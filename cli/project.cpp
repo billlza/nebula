@@ -6,6 +6,7 @@
 #include "cli/package_identity.hpp"
 #include "cli/project_fingerprints_internal.hpp"
 #include "cli/project_git_dependencies_internal.hpp"
+#include "cli/project_manifest_strings.hpp"
 #include "cli/project_package_sources_internal.hpp"
 #include "cli/project_path_identity_internal.hpp"
 #include "cli/project_registry_access_internal.hpp"
@@ -34,6 +35,7 @@ using nebula::cli::project_detail::acquire_locked_registry_read_leases;
 using nebula::cli::project_detail::acquire_registry_read_lease;
 using nebula::cli::project_detail::collect_package_build_inputs;
 using nebula::cli::project_detail::collect_package_source_files;
+using nebula::cli::project_detail::decode_dependency_path;
 using nebula::cli::project_detail::ensure_git_checkout;
 using nebula::cli::project_detail::finalize_build_inputs;
 using nebula::cli::project_detail::fingerprint_mismatch;
@@ -50,6 +52,7 @@ using nebula::cli::project_detail::resolve_module_file;
 using nebula::cli::project_detail::resolve_std_module_file;
 using nebula::cli::project_detail::restore_missing_locked_git_checkouts;
 using nebula::cli::project_detail::stable_hash_string;
+using nebula::cli::project_detail::unquoted_delimiter;
 using nebula::cli::project_detail::validate_git_manifest_value;
 using nebula::cli::project_detail::validate_registry_identity_path;
 using nebula::frontend::Diagnostic;
@@ -76,13 +79,7 @@ std::string trim(std::string_view text) {
 }
 
 std::string strip_inline_comment(std::string_view text) {
-  bool in_string = false;
-  for (std::size_t i = 0; i < text.size(); ++i) {
-    const char ch = text[i];
-    if (ch == '"' && (i == 0 || text[i - 1] != '\\')) in_string = !in_string;
-    if (!in_string && ch == '#') return trim(text.substr(0, i));
-  }
-  return trim(text);
+  return trim(text.substr(0, unquoted_delimiter(text, '#')));
 }
 
 bool manifest_is_workspace_container(const PackageManifest& manifest) {
@@ -167,14 +164,7 @@ std::optional<std::vector<std::string>> parse_manifest_string_list(std::string_v
   std::vector<std::string> out;
   std::size_t start = 0;
   while (start < value.size()) {
-    std::size_t end = start;
-    bool in_string = false;
-    while (end < value.size()) {
-      const char ch = value[end];
-      if (ch == '"' && (end == start || value[end - 1] != '\\')) in_string = !in_string;
-      if (!in_string && ch == ',') break;
-      end += 1;
-    }
+    const auto end = unquoted_delimiter(value, ',', start);
     const std::string item = trim(std::string_view(value).substr(start, end - start));
     if (item.size() < 2 || item.front() != '"' || item.back() != '"') return std::nullopt;
     out.push_back(item.substr(1, item.size() - 2));
@@ -183,21 +173,15 @@ std::optional<std::vector<std::string>> parse_manifest_string_list(std::string_v
   return out;
 }
 
-std::optional<std::unordered_map<std::string, std::string>> parse_inline_table(std::string_view text) {
+std::optional<std::unordered_map<std::string, std::string>> parse_inline_table(
+    std::string_view text, bool dependency = false) {
   std::string value = trim(text);
   if (value.size() < 2 || value.front() != '{' || value.back() != '}') return std::nullopt;
   value = trim(std::string_view(value).substr(1, value.size() - 2));
   std::unordered_map<std::string, std::string> out;
   std::size_t start = 0;
   while (start < value.size()) {
-    std::size_t end = start;
-    bool in_string = false;
-    while (end < value.size()) {
-      const char ch = value[end];
-      if (ch == '"' && (end == start || value[end - 1] != '\\')) in_string = !in_string;
-      if (!in_string && ch == ',') break;
-      end += 1;
-    }
+    const auto end = unquoted_delimiter(value, ',', start);
     const std::string item = trim(std::string_view(value).substr(start, end - start));
     const std::size_t eq = item.find('=');
     if (eq == std::string::npos) return std::nullopt;
@@ -205,7 +189,9 @@ std::optional<std::unordered_map<std::string, std::string>> parse_inline_table(s
     const std::string raw = trim(std::string_view(item).substr(eq + 1));
     if (key.empty()) return std::nullopt;
     if (raw.size() >= 2 && raw.front() == '"' && raw.back() == '"') {
-      out[key] = raw.substr(1, raw.size() - 2);
+      auto& field = out[key];
+      field = raw.substr(1, raw.size() - 2);
+      if (dependency && key == "path" && !decode_dependency_path(field)) return std::nullopt;
     } else {
       out[key] = raw;
     }
@@ -1506,7 +1492,7 @@ bool read_package_manifest(const fs::path& path,
         dep.kind = ManifestDependencyKind::Version;
         dep.version = raw_value.substr(1, raw_value.size() - 2);
       } else {
-        auto table = parse_inline_table(raw_value);
+        auto table = parse_inline_table(raw_value, /*dependency=*/true);
         if (!table.has_value()) {
           diags.push_back(make_cli_diag(
               Severity::Error, "NBL-CLI-MANIFEST-DEPS",
@@ -1689,6 +1675,13 @@ bool read_project_lock(const fs::path& path,
   }
 
   std::string section;
+  const auto invalid_path = [&] {
+    diags.push_back(make_cli_diag(
+        Severity::Error, "NBL-CLI-LOCK-SCHEMA", "invalid path in lockfile: " + path.string(), stage,
+        DiagnosticRisk::High, "path contains an invalid escape",
+        "dependency resolution cannot continue"));
+    return false;
+  };
   LockedPackage* current = nullptr;
   std::istringstream lines(text);
   std::string line;
@@ -1744,10 +1737,12 @@ bool read_project_lock(const fs::path& path,
         continue;
       }
       if (auto root = parse_manifest_string(trimmed, "root"); root.has_value()) {
+        if (!decode_dependency_path(*root)) return invalid_path();
         current->root = *root;
         continue;
       }
       if (auto manifest_path = parse_manifest_string(trimmed, "manifest"); manifest_path.has_value()) {
+        if (!decode_dependency_path(*manifest_path)) return invalid_path();
         current->manifest_path = *manifest_path;
         continue;
       }
@@ -1861,6 +1856,7 @@ bool read_project_lock(const fs::path& path,
     pkg.root = resolve_lock_path(path, pkg.root.generic_string());
     pkg.manifest_path = resolve_lock_path(path, pkg.manifest_path.generic_string());
     if (pkg.source_kind == "path" || pkg.source_kind == "workspace") {
+      if (!decode_dependency_path(pkg.source_hint)) return invalid_path();
       pkg.source_hint = resolve_lock_path(path, pkg.source_hint).generic_string();
     }
   }

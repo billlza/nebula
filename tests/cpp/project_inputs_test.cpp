@@ -1,5 +1,6 @@
 #include "cli/artifact_digest.hpp"
 #include "cli/project_fingerprints_internal.hpp"
+#include "cli/project_manifest_strings.hpp"
 #include "cli/project_package_sources_internal.hpp"
 #include "cli/project_path_identity_internal.hpp"
 #include "private_fixture_directory.hpp"
@@ -20,6 +21,43 @@ using nebula::cli::project_detail::path_is_within;
 void require(bool ok, const char *message) {
   if (!ok)
     throw std::runtime_error(message);
+}
+
+void test_dependency_paths() {
+  using nebula::cli::project_detail::decode_dependency_path;
+  using nebula::cli::project_detail::unquoted_delimiter;
+  std::string path = R"(../\u5DE5\u7a0b, #\U0001F680)";
+  require(decode_dependency_path(path) && path == "../\xe5\xb7\xa5\xe7\xa8\x8b, #\xf0\x9f\x9a\x80",
+          "Unicode dependency path changed");
+  path = R"(dir\\u0061\"\\)";
+  require(decode_dependency_path(path) && path == "dir\\u0061\"\\", "path decoded twice");
+  for (std::string invalid : {R"(\u123)", R"(\uZZZZ)", R"(\ud800)", R"(\U00110000)", R"(\u0000)",
+                              R"(\u000A)", R"(\)", R"(\q)"}) {
+    const auto saved = invalid;
+    require(!decode_dependency_path(invalid) && invalid == saved, "invalid path escape accepted");
+  }
+  using nebula::cli::project_detail::native_windows_dependency_path;
+  require(native_windows_dependency_path(R"(C:\Users\name\package)") &&
+            native_windows_dependency_path(R"(\\server\share\package)") &&
+            !native_windows_dependency_path(R"(C:\\Users\\name)") &&
+            !native_windows_dependency_path(R"(\\\\server\\share)") &&
+            !native_windows_dependency_path(R"(\\u0061)"),
+          "native and escaped Windows path prefixes were confused");
+  path = R"(C:\\Users\\name\\package)";
+  require(decode_dependency_path(path) && path == R"(C:\Users\name\package)",
+          "escaped Windows path was not decoded");
+#if defined(_WIN32)
+  require(decode_dependency_path(path) && path == R"(C:\Users\name\package)",
+          "native Windows separators were treated as escapes");
+#endif
+  path = R"(\x41\u0023\U0000002c)";
+  require(decode_dependency_path(path) && path == "A#,", "escaped delimiters changed");
+  path = std::string("a\0b", 3);
+  require(!decode_dependency_path(path), "embedded NUL accepted in a path");
+  const std::string table = R"(path = "a,b#c\"d\\", other = "value" # comment)";
+  require(unquoted_delimiter(table, ',') == table.rfind(','), "quoted comma split a field");
+  require(unquoted_delimiter(table, '#') == table.rfind('#'),
+          "comment swallowed after backslashes");
 }
 
 void test_containment(const fs::path &root) {
@@ -182,6 +220,7 @@ void test_digest() {
 } // namespace
 
 int main() {
+  test_dependency_paths();
   test_digest();
   nebula::test::PrivateFixtureDirectory fixture("inputs");
   test_package_inputs(fixture.path());

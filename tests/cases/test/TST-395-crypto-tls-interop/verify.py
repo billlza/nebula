@@ -146,9 +146,9 @@ version = "0.1.0"
 entry = "src/main.nb"
 src_dir = "src"
 [dependencies]
-crypto = {{path = {json.dumps(str(packages / "nebula-crypto"))}}}
-tls = {{path = {json.dumps(str(packages / "nebula-tls"))}}}
-""")
+crypto = {{path = {json.dumps(str(packages / "nebula-crypto"), ensure_ascii=False)}}}
+tls = {{path = {json.dumps(str(packages / "nebula-tls"), ensure_ascii=False)}}}
+""", encoding="utf-8")
     artifact = root / "out/contract"
     for args in [
         ["fetch", "."],
