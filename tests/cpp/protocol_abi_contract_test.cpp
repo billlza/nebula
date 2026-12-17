@@ -197,14 +197,14 @@ bool test_canonical_contract(std::string_view manifest) {
 
   ok &=
     expect(contract.limine.release_repository == "https://github.com/Limine-Bootloader/Limine" &&
-             contract.limine.release_tag == "v12.11.3" &&
-             contract.limine.release_tag_object == "723d655ddfca03dcdf613962d290c636fd4babcd" &&
-             contract.limine.release_commit == "7166c8600f2aba95b4ea171f4cf4131515f8ea1e",
+             contract.limine.release_tag == "v12.12.0" &&
+             contract.limine.release_tag_object == "08185e5f038322620275c1784f850e89d7182aeb" &&
+             contract.limine.release_commit == "6fc3a9586270de622bf92391b031f7767ee9cd84",
            "Limine release identity changed");
   ok &= expect(contract.limine.protocol_repository ==
                    "https://github.com/Limine-Bootloader/limine-protocol" &&
                  contract.limine.protocol_commit == "877c2d4c50e170575f8b8e7fbf7b8fa89b1dc157",
-               "manifest is not using the v12.11.3 bootstrap-pinned protocol commit");
+               "manifest is not using the v12.12.0 bootstrap-pinned protocol commit");
   ok &= expect(contract.limine.base_revision == UINT64_C(6) &&
                  contract.limine.base_revision_support_check ==
                    nebula::boot::LimineBaseRevisionSupportCheck::Qword2EqualsZero &&
@@ -459,8 +459,8 @@ bool test_value_and_path_validation(std::string_view canonical) {
                                         "minimum_boot_stack_bytes=65537"),
                            ProtocolAbiContractErrorCode::InvalidValue, "wrong canonical stack size",
                            18U, "minimum_boot_stack_bytes");
-  ok &= expect_parse_error(replace_once(std::string(canonical), "limine_release_tag=v12.11.3",
-                                        "limine_release_tag=v12.11.2"),
+  ok &= expect_parse_error(replace_once(std::string(canonical), "limine_release_tag=v12.12.0",
+                                        "limine_release_tag=v12.11.3"),
                            ProtocolAbiContractErrorCode::InvalidValue,
                            "wrong but syntactically valid release tag", 26U, "limine_release_tag");
   ok &= expect_parse_error(

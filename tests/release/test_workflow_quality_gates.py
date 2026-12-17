@@ -313,7 +313,7 @@ class WorkflowQualityGateTests(unittest.TestCase):
             "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
             "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
             "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
-            "msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0",
+            "msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0",
             "softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6",
         }
         used = set(re.findall(r"^\s*(?:- )?uses:\s*(.+)$", workflows, re.MULTILINE))

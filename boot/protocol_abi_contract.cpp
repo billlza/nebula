@@ -395,9 +395,9 @@ ProtocolAbiContract canonical_contract() {
 
   contract.limine.protocol = BootProtocol::Limine;
   contract.limine.release_repository = "https://github.com/Limine-Bootloader/Limine";
-  contract.limine.release_tag = "v12.11.3";
-  contract.limine.release_tag_object = "723d655ddfca03dcdf613962d290c636fd4babcd";
-  contract.limine.release_commit = "7166c8600f2aba95b4ea171f4cf4131515f8ea1e";
+  contract.limine.release_tag = "v12.12.0";
+  contract.limine.release_tag_object = "08185e5f038322620275c1784f850e89d7182aeb";
+  contract.limine.release_commit = "6fc3a9586270de622bf92391b031f7767ee9cd84";
   contract.limine.protocol_repository = "https://github.com/Limine-Bootloader/limine-protocol";
   contract.limine.protocol_commit = "877c2d4c50e170575f8b8e7fbf7b8fa89b1dc157";
   contract.limine.base_revision = UINT64_C(6);

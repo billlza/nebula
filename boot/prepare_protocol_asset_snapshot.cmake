@@ -2,6 +2,9 @@ include_guard(GLOBAL)
 
 include(CMakeParseArguments)
 
+# Use the wide entry point for the configure, install and test validators on MinGW.
+set(NEBULA_PROTOCOL_VALIDATOR_LINK_OPTION "$<$<BOOL:${MINGW}>:-municode>")
+
 # Freeze the protocol contract and its manifest-declared vendored assets as one
 # configure-time identity. Callers must install only the returned snapshot paths.
 
@@ -34,6 +37,7 @@ function(_nebula_protocol_validate_canonical_contract validator_source manifest 
       "-DCMAKE_CXX_STANDARD_REQUIRED=ON"
       "-DCMAKE_CXX_EXTENSIONS=OFF"
       "-DCMAKE_CXX_FLAGS:STRING=${validator_cxx_flags}"
+    LINK_OPTIONS "${NEBULA_PROTOCOL_VALIDATOR_LINK_OPTION}"
     COMPILE_OUTPUT_VARIABLE validator_compile_output
     RUN_OUTPUT_VARIABLE validator_run_output
     ARGS "${manifest}"

@@ -19,7 +19,7 @@ backend-independent object backend.
   control, compositor-input, and input-performance boundaries; design contract only
 - `docs/language_maturity_comparison.md`: evidence-based distance from C++, Rust, and Swift and the
   separate no-go decision for a standalone UniverseOS release
-- `boot/uos-x86_64-limine-v1/contract.manifest`: canonical Limine v12.11.3 protocol/ABI candidate;
+- `boot/uos-x86_64-limine-v1/contract.manifest`: canonical Limine v12.12.0 protocol/ABI candidate;
   it is not a complete toolchain or boot gate
 
 ## Product Layers

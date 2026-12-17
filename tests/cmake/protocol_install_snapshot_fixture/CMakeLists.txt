@@ -26,6 +26,7 @@ set_target_properties(fixture-protocol-validator PROPERTIES
 )
 
 include("${NEBULA_PROTOCOL_SNAPSHOT_MODULE}")
+target_link_options(fixture-protocol-validator PRIVATE "${NEBULA_PROTOCOL_VALIDATOR_LINK_OPTION}")
 nebula_prepare_protocol_asset_snapshot(
   PREFIX FIXTURE_PROTOCOL
   MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/boot/uos-x86_64-limine-v1/contract.manifest"

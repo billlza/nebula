@@ -230,6 +230,7 @@ add_executable(nebula-protocol-abi-validator
 )
 target_include_directories(nebula-protocol-abi-validator PRIVATE "${NEBULA_GENERATED_INCLUDE_DIR}/boot")
 target_link_libraries(nebula-protocol-abi-validator PRIVATE nebula-boot-contract)
+target_link_options(nebula-protocol-abi-validator PRIVATE "${NEBULA_PROTOCOL_VALIDATOR_LINK_OPTION}")
 add_dependencies(nebula nebula-protocol-abi-validator)
 
 add_library(nebula-freestanding-support STATIC

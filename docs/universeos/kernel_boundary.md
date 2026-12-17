@@ -20,7 +20,7 @@ Current Nebula support remains hosted:
 - A separate exact `freestanding-object` request can emit an audited primitive-only ELF relocatable
   object through generated C++ and an explicitly rooted immutable clang snapshot; it has no
   startup/runtime/link/boot behavior.
-- A strict Limine v12.11.3 protocol/ABI candidate fixes image/payload entry ownership and protocol
+- A strict Limine v12.12.0 protocol/ABI candidate fixes image/payload entry ownership and protocol
   bytes, but complete compiler/linker/image-tool closure is absent and `UOS-BOOT-001` remains planned.
 - No direct object backend, linker-script flow, boot image, QEMU boot, syscall ABI, driver ABI,
   scheduler, interrupt model, MMU model, or kernel entry path exists.

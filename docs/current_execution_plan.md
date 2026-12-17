@@ -208,7 +208,7 @@ Current evidence:
 
 - `UOS-BOOT-002` has an experimental primitive-only ELF object slice for the exact
   `x86_64-unknown-none`/trap request.
-- `UOS-BOOT-001` now has a strict Limine v12.11.3 protocol/ABI candidate, but remains planned because
+- `UOS-BOOT-001` now has a strict Limine v12.12.0 protocol/ABI candidate, but remains planned because
   compiler/linker/boot/image-tool provenance and compatibility are incomplete.
 - These remove only narrow object and protocol/ABI prerequisites; they do not satisfy the runtime,
   complete toolchain closure (`UOS-BOOT-001`), linked-kernel ELF (`UOS-BOOT-003`), boot-media

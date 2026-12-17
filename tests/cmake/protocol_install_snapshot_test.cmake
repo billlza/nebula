@@ -154,6 +154,8 @@ file(MAKE_DIRECTORY "${NEBULA_TEST_BINARY_DIR}")
 # A configured build installs only its verified snapshot even if every source
 # asset is subsequently changed.
 prepare_fixture(source_mutation source_mutation_source source_mutation_build source_mutation_install)
+# Exercise UTF-8 manifest entries even when the checkout path is ASCII.
+string(APPEND source_mutation_install "-安装")
 configure_fixture(
   source_mutation
   "${source_mutation_source}"
@@ -258,9 +260,8 @@ set(expected_install_manifest_entries
   "${installed_root}/protocol/LICENSE"
   "${installed_root}/protocol/limine.h"
 )
-file(STRINGS
-  "${source_mutation_build}/install_manifest.txt"
-  actual_install_manifest_entries
+file(STRINGS "${source_mutation_build}/install_manifest.txt"
+  actual_install_manifest_entries ENCODING UTF-8
 )
 list(SORT expected_install_manifest_entries)
 list(SORT actual_install_manifest_entries)
