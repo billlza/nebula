@@ -24,7 +24,6 @@
 #include <map>
 #include <set>
 #include <span>
-#include <sstream>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -307,43 +306,43 @@ bool same_platform_security(const PlatformSecuritySnapshot &left,
 }
 
 std::string describe_snapshot_difference(const NativeIdentity &expected,
-                                         const NativeIdentity &observed) {
-  std::vector<std::string> fields;
+                                         const NativeIdentity &observed, std::string_view subject,
+                                         bool digest_changed) {
+  std::string detail(subject);
+  detail += " snapshot changed fields=";
+  const auto start = detail.size();
+  const auto append = [&](std::string_view field) {
+    if (detail.size() != start)
+      detail += ',';
+    detail += field;
+  };
   if (!same_object(expected, observed))
-    fields.emplace_back("native-object");
+    append("native-object");
   if (expected.size != observed.size)
-    fields.emplace_back("size");
+    append("size");
   if (expected.modified_low != observed.modified_low ||
       expected.modified_high != observed.modified_high) {
-    fields.emplace_back("modification-time");
+    append("modification-time");
   }
   if (expected.changed_low != observed.changed_low ||
       expected.changed_high != observed.changed_high) {
-    fields.emplace_back("change-time");
+    append("change-time");
   }
   if (expected.links != observed.links)
-    fields.emplace_back("link-count");
+    append("link-count");
   if (expected.mode != observed.mode)
-    fields.emplace_back("mode");
+    append("mode");
   if (expected.owner != observed.owner)
-    fields.emplace_back("owner");
+    append("owner");
   if (expected.group != observed.group)
-    fields.emplace_back("group");
+    append("group");
   if (expected.flags != observed.flags)
-    fields.emplace_back("flags");
+    append("flags");
   if (expected.attributes != observed.attributes)
-    fields.emplace_back("attributes");
-  if (fields.empty())
-    return "staged output identity or content changed";
-
-  std::ostringstream detail;
-  detail << "staged output snapshot changed fields=";
-  for (std::size_t index = 0U; index < fields.size(); ++index) {
-    if (index != 0U)
-      detail << ',';
-    detail << fields[index];
-  }
-  return detail.str();
+    append("attributes");
+  if (digest_changed)
+    append("digest");
+  return detail;
 }
 
 #if defined(_WIN32)
@@ -1358,7 +1357,8 @@ bool reconcile_sealed_publication_entry(PublicationEntry &entry, AdoptedFile obs
     return false;
   }
   if (!same_snapshot_except_change_time(observation.identity, entry.staged_identity)) {
-    detail = describe_snapshot_difference(entry.staged_identity, observation.identity);
+    detail = describe_snapshot_difference(entry.staged_identity, observation.identity,
+                                          "staged output", false);
     return false;
   }
 
@@ -2006,6 +2006,32 @@ struct HostedArtifactTransaction::Impl {
   std::optional<FileDigest> sealed_artifact_digest;
   std::size_t artifact_index = 0U;
   std::size_t metadata_index = 0U;
+
+  bool aliases_protected_file(const NativeIdentity &identity) const {
+    return std::any_of(protected_identities.begin(), protected_identities.end(),
+                       [&](const auto &input) { return same_object(identity, input); });
+  }
+
+  enum class InputChange { Unchanged, LinkOrChangeTime, Other };
+
+  [[nodiscard]] InputChange check_protected_file(std::size_t index, std::string &detail) const {
+    const auto file =
+      observe_regular_file(protected_paths[index], true, false, false, false, detail);
+    if (!file || !file->digest) {
+      if (detail.empty())
+        detail = "protected input could not be verified";
+      return InputChange::Other;
+    }
+    const auto &expected = protected_identities[index];
+    const bool digest_changed = !same_file_digest(*file->digest, protected_digests[index]);
+    if (!digest_changed && same_snapshot(file->identity, expected))
+      return InputChange::Unchanged;
+    detail =
+      describe_snapshot_difference(expected, file->identity, "protected input", digest_changed);
+    return !digest_changed && same_content_snapshot(file->identity, expected)
+             ? InputChange::LinkOrChangeTime
+             : InputChange::Other;
+  }
 };
 
 HostedArtifactTransaction::HostedArtifactTransaction(std::unique_ptr<Impl> implementation)
@@ -2227,16 +2253,10 @@ HostedArtifactTransactionResult HostedArtifactTransaction::revalidate_protected_
 
   for (std::size_t index = 0U; index < impl_->protected_paths.size(); ++index) {
     std::string detail;
-    const auto observed =
-      observe_regular_file(impl_->protected_paths[index], true, false, false, false, detail);
-    if (!observed.has_value() || !observed->digest.has_value() ||
-        !same_snapshot(observed->identity, impl_->protected_identities[index]) ||
-        !same_file_digest(*observed->digest, impl_->protected_digests[index])) {
+    if (impl_->check_protected_file(index, detail) != Impl::InputChange::Unchanged)
       return failure_result(HostedArtifactTransactionErrorCode::ConcurrentModification,
                             "revalidate-protected-input", impl_->protected_paths[index],
-                            detail.empty() ? "protected input identity or content changed"
-                                           : detail);
-    }
+                            std::move(detail));
   }
   for (std::size_t index = 0U; index < impl_->protected_directory_paths.size(); ++index) {
     const DirectoryTreeDigestResult membership =
@@ -2816,22 +2836,24 @@ HostedArtifactTransactionResult HostedArtifactTransaction::commit() {
                           "revalidate-lock-before-commit", invalid_lock_path, invalid_lock_detail);
   }
 
-  std::vector<NativeIdentity> current_protected;
-  current_protected.reserve(impl_->protected_paths.size());
+  // A destination hard link also changes the input's link count and change time.
+  // Defer only these failures until the path conflict check. Both permitted
+  // paths through this loop establish same_object with the original identity.
+  HostedArtifactTransactionResult pending_change;
   for (std::size_t index = 0U; index < impl_->protected_paths.size(); ++index) {
     std::string detail;
-    const auto input =
-      observe_regular_file(impl_->protected_paths[index], true, false, false, false, detail);
-    if (!input.has_value() || !input->digest.has_value() ||
-        !same_content_snapshot(input->identity, impl_->protected_identities[index]) ||
-        !same_file_digest(*input->digest, impl_->protected_digests[index])) {
+    const auto change = impl_->check_protected_file(index, detail);
+    if (change == Impl::InputChange::Unchanged)
+      continue;
+    auto failure = failure_result(HostedArtifactTransactionErrorCode::ConcurrentModification,
+                                  "revalidate-protected-input", impl_->protected_paths[index],
+                                  std::move(detail));
+    if (change != Impl::InputChange::LinkOrChangeTime) {
       impl_->state = HostedArtifactTransactionState::Failed;
-      return failure_result(HostedArtifactTransactionErrorCode::ConcurrentModification,
-                            "revalidate-protected-input", impl_->protected_paths[index],
-                            detail.empty() ? "protected input identity or content changed"
-                                           : detail);
+      return failure;
     }
-    current_protected.push_back(input->identity);
+    if (pending_change.ok())
+      pending_change = std::move(failure);
   }
   for (std::size_t index = 0U; index < impl_->protected_directory_paths.size(); ++index) {
     const DirectoryTreeDigestResult membership =
@@ -2867,16 +2889,11 @@ HostedArtifactTransactionResult HostedArtifactTransaction::commit() {
         HostedArtifactTransactionErrorCode::UnsafePath, "preflight-destination", entry.destination,
         destination.detail.empty() ? "destination is not a regular file" : destination.detail);
     }
-    if (destination.exists) {
-      for (std::size_t index = 0U; index < current_protected.size(); ++index) {
-        if (same_object(destination.identity, current_protected[index]) ||
-            same_object(destination.identity, impl_->protected_identities[index])) {
-          impl_->state = HostedArtifactTransactionState::Failed;
-          return failure_result(HostedArtifactTransactionErrorCode::PathConflict,
-                                "revalidate-protected-output", entry.destination,
-                                "destination became a hard link to a protected input");
-        }
-      }
+    if (destination.exists && impl_->aliases_protected_file(destination.identity)) {
+      impl_->state = HostedArtifactTransactionState::Failed;
+      return failure_result(HostedArtifactTransactionErrorCode::PathConflict,
+                            "revalidate-protected-output", entry.destination,
+                            "destination became a hard link to a protected input");
     }
     if (destination.exists != entry.initial_existed ||
         (destination.exists && !same_snapshot(destination.identity, entry.initial_identity))) {
@@ -2892,13 +2909,9 @@ HostedArtifactTransactionResult HostedArtifactTransaction::commit() {
       entry.prior_identity = destination.identity;
   }
 
-  for (std::size_t index = 0U; index < current_protected.size(); ++index) {
-    if (!same_snapshot(current_protected[index], impl_->protected_identities[index])) {
-      impl_->state = HostedArtifactTransactionState::Failed;
-      return failure_result(HostedArtifactTransactionErrorCode::ConcurrentModification,
-                            "revalidate-protected-input", impl_->protected_paths[index],
-                            "protected input identity or content changed during the transaction");
-    }
+  if (!pending_change.ok()) {
+    impl_->state = HostedArtifactTransactionState::Failed;
+    return pending_change;
   }
 
   if (!impl_->sealed_artifact_digest) {
@@ -2946,17 +2959,12 @@ HostedArtifactTransactionResult HostedArtifactTransaction::commit() {
         failure_code = HostedArtifactTransactionErrorCode::ConcurrentModification;
         break;
       }
-      for (std::size_t index = 0U; index < current_protected.size(); ++index) {
-        if (same_object(backup.identity, current_protected[index]) ||
-            same_object(backup.identity, impl_->protected_identities[index])) {
-          failure_detail = "destination became a hard link to a protected input during publication";
-          failure_path = entry.backup;
-          failure_code = HostedArtifactTransactionErrorCode::PathConflict;
-          break;
-        }
-      }
-      if (!failure_detail.empty())
+      if (impl_->aliases_protected_file(backup.identity)) {
+        failure_detail = "destination became a hard link to a protected input during publication";
+        failure_path = entry.backup;
+        failure_code = HostedArtifactTransactionErrorCode::PathConflict;
         break;
+      }
       if (consume_test_fault(InternalFaultPoint::AfterBackup)) {
         failure_detail = "injected failure after backing up the destination";
         failure_path = entry.backup;
@@ -2988,14 +2996,8 @@ HostedArtifactTransactionResult HostedArtifactTransaction::commit() {
   const auto revalidate_protected_after_publication = [&](std::string_view timing) {
     for (std::size_t index = 0U; index < impl_->protected_paths.size(); ++index) {
       std::string detail;
-      const auto input =
-        observe_regular_file(impl_->protected_paths[index], true, false, false, false, detail);
-      if (!input.has_value() || !input->digest.has_value() ||
-          !same_snapshot(input->identity, impl_->protected_identities[index]) ||
-          !same_file_digest(*input->digest, impl_->protected_digests[index])) {
-        failure_detail = detail.empty()
-                           ? "protected input identity or content changed " + std::string(timing)
-                           : detail;
+      if (impl_->check_protected_file(index, detail) != Impl::InputChange::Unchanged) {
+        failure_detail = std::move(detail) + " " + std::string(timing);
         failure_path = impl_->protected_paths[index];
         failure_code = HostedArtifactTransactionErrorCode::ConcurrentModification;
         return false;

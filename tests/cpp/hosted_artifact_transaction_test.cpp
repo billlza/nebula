@@ -255,8 +255,7 @@ bool run_large_additional_input_index_test(const fs::path &root) {
   ok &= expect(!rejected_batch.ok(), "partially invalid additional-input batch was accepted");
   ok &= expect(write_file(atomic_candidate, "atomic-mutated-after-rejection\n"),
                "failed to mutate rejected additional-input fixture");
-  const auto atomic_revalidation = begun.transaction->revalidate_protected_inputs();
-  ok &= expect(atomic_revalidation.ok(),
+  ok &= expect(begun.transaction->revalidate_protected_inputs().ok(),
                "failed additional-input batch partially changed transaction state");
 
   constexpr std::size_t kInputCount = 1024U;
@@ -302,8 +301,9 @@ bool run_large_additional_input_index_test(const fs::path &root) {
                "failed to mutate indexed protected-input fixture");
   const auto changed = begun.transaction->revalidate_protected_inputs();
   ok &= expect(!changed.ok() &&
-                 changed.error.code == HostedArtifactTransactionErrorCode::ConcurrentModification,
-               "indexed additional inputs were not retained as the transaction source of truth");
+                 changed.error.code == HostedArtifactTransactionErrorCode::ConcurrentModification &&
+                 changed.error.detail.find("size") != std::string::npos,
+               "indexed input size change was not diagnosed");
   const auto aborted = begun.transaction->abort();
   ok &= expect(aborted.ok(),
                "large additional-input transaction abort failed: " + aborted.error.detail);
@@ -343,9 +343,12 @@ bool run_additional_input_hardlink_transition_test(const fs::path &root) {
                changed.error.operation == "reprotect-input",
              "link-count change was accepted as an idempotent hard-link duplicate");
     const auto revalidated = begun.transaction->revalidate_protected_inputs();
-    ok &= expect(!revalidated.ok() && revalidated.error.code ==
-                                        HostedArtifactTransactionErrorCode::ConcurrentModification,
-                 "protected-input revalidation accepted a post-protection hard link");
+    ok &= expect(!revalidated.ok() &&
+                   revalidated.error.code ==
+                     HostedArtifactTransactionErrorCode::ConcurrentModification &&
+                   revalidated.error.detail.find("link-count") != std::string::npos &&
+                   revalidated.error.detail.find("digest") == std::string::npos,
+                 "revalidation did not distinguish a link-count change from a content change");
   }
   const auto aborted = begun.transaction->abort();
   ok &=
@@ -883,23 +886,18 @@ bool run_final_protected_input_revalidation_test(const fs::path &root) {
   inject_before_final_protected_input_revalidation_once(nullptr, nullptr);
   ok &= expect(context.invoked && context.write_succeeded,
                "final protected-input mutation hook did not update the protected file");
-  ok &= expect(!committed.ok() &&
-                 committed.error.code == HostedArtifactTransactionErrorCode::ConcurrentModification,
-               "final protected-input mutation was not rejected");
+  ok &=
+    expect(!committed.ok() &&
+             committed.error.code == HostedArtifactTransactionErrorCode::ConcurrentModification &&
+             committed.error.detail.find("digest") != std::string::npos &&
+             committed.error.detail.find("after publication directory flush") != std::string::npos,
+           "missing digest change diagnostic after publication directory flush");
   ok &= expect(read_file(artifact) == "old-artifact" && read_file(generated) == "old-generated",
                "final protected-input rejection did not restore prior outputs");
   ok &= expect(!fs::exists(artifact_metadata_path(artifact)),
                "final protected-input rejection left newly published metadata");
-  if (committed.ok()) {
-    const auto finished = begun.transaction->finish();
-    ok &= expect(finished.ok(), "unexpectedly committed final protected-input transaction could "
-                                "not be finished: " +
-                                  finished.error.detail);
-  } else {
-    const auto aborted = begun.transaction->abort();
-    ok &= expect(aborted.ok(),
-                 "final protected-input transaction abort failed: " + aborted.error.detail);
-  }
+  const auto cleanup = committed.ok() ? begun.transaction->finish() : begun.transaction->abort();
+  ok &= expect(cleanup.ok(), "final protected-input cleanup failed: " + cleanup.error.detail);
   return ok;
 }
 
@@ -963,9 +961,11 @@ bool run_protected_content_mutation_test(const fs::path &root) {
   ok &= expect(write_file(input, "mutated-input-with-a-different-size"),
                "failed to mutate a protected input in place");
   const auto committed = begun.transaction->commit();
-  ok &= expect(!committed.ok() &&
-                 committed.error.code == HostedArtifactTransactionErrorCode::ConcurrentModification,
-               "commit did not reject in-place protected input mutation");
+  ok &=
+    expect(!committed.ok() &&
+             committed.error.code == HostedArtifactTransactionErrorCode::ConcurrentModification &&
+             committed.error.detail.find("digest") != std::string::npos,
+           "commit did not diagnose a protected input digest change");
   ok &= expect(read_file(artifact) == "old-artifact",
                "protected input mutation changed the public artifact");
   const auto aborted = begun.transaction->abort();
