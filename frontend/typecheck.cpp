@@ -2,6 +2,7 @@
 
 #include "frontend/errors.hpp"
 #include "frontend/external_contract.hpp"
+#include "frontend/generic_inference.hpp"
 #include "frontend/statement_borrows.hpp"
 #include "frontend/types.hpp"
 
@@ -116,8 +117,8 @@ private:
     typecheck_type_bodies();
     detect_safe_struct_cycles();
 
-    const bool has_error =
-        std::any_of(diags_.begin(), diags_.end(), [](const Diagnostic& d) { return d.is_error(); });
+    const bool has_error = std::any_of(committed_.diags.begin(), committed_.diags.end(),
+                                       [](const Diagnostic& d) { return d.is_error(); });
 
     TypecheckUnitsResult result;
     if (!has_error) {
@@ -152,11 +153,10 @@ private:
       current_unit_ = nullptr;
     }
 
-    result.diags = std::move(diags_);
+    result.diags = std::move(committed_.diags);
     return result;
   }
   TypecheckOptions opt_{};
-  std::vector<Diagnostic> diags_;
   std::vector<UnitInfo> units_;
   const UnitInfo* current_unit_ = nullptr;
 
@@ -181,7 +181,6 @@ private:
   // Nested expression checks can push scopes while holding an outer binding.
   // Appending a scope must keep references to the enclosing maps valid.
   std::deque<std::unordered_map<std::string, BindingInfo>> scopes_;
-  BindingId next_binding_id_ = 1;
 
   // Function-local state
   Ty current_ret_ = Ty::Void();
@@ -193,24 +192,50 @@ private:
   bool in_mapped_method_fn_ = false;
   bool mapped_method_self_is_ref_ = false;
   bool suppress_borrow_read_checks_ = false;
-  // When set, diagnostics are dropped — used for speculative "probe" typechecks
-  // (e.g. inferring generic type arguments) whose results are re-checked, with
-  // real diagnostics, in a subsequent pass.
-  bool suppress_diags_ = false;
   bool in_async_context_ = false;
   bool current_async_fn_ = false;
   bool current_fn_has_ref_param_ = false;
 
-  StatementBorrows borrows_{diags_};
+  // Only a contextual check can commit an argument's effects. A speculative
+  // check shares name resolution but owns its diagnostics, borrows and IDs.
+  struct ExpressionEffects {
+    std::vector<Diagnostic> diags;
+    StatementBorrows borrows{diags};
+    BindingId next_binding_id;
+
+    explicit ExpressionEffects(BindingId first_id) : next_binding_id(first_id) {}
+  };
+
+  ExpressionEffects committed_{1};
+  std::optional<ExpressionEffects> probe_;
+  std::unordered_map<const Expr*, Ty> argument_types_;
+
+  ExpressionEffects& effects() { return probe_ ? *probe_ : committed_; }
+
+  Ty probe_argument_type(const Expr& arg) {
+    // A nested generic call can ask for the same standalone type repeatedly.
+    // Only cache nested probes. Each AST node belongs to one lexical scope, and
+    // the contextual pass still checks every argument in evaluation order.
+    if (auto it = argument_types_.find(&arg); it != argument_types_.end()) return it->second;
+    if (probe_) {
+      auto typed = typecheck_expr(arg);
+      argument_types_.emplace(&arg, typed->ty);
+      return std::move(typed->ty);
+    }
+
+    probe_.emplace(committed_.next_binding_id);
+    auto typed = typecheck_expr(arg);
+    probe_.reset();
+    return std::move(typed->ty);
+  }
 
   void add_diag(Severity sev, std::string code, std::string msg, Span span) {
-    if (suppress_diags_) return;
     Diagnostic d;
     d.severity = sev;
     d.code = std::move(code);
     d.message = std::move(msg);
     d.span = span;
-    diags_.push_back(std::move(d));
+    effects().diags.push_back(std::move(d));
   }
 
   void error(std::string code, std::string msg, Span span) {
@@ -349,102 +374,8 @@ private:
     return matches;
   }
 
-  static bool infer_type_args(const Ty& pattern,
-                              const Ty& actual,
-                              const std::unordered_set<std::string>& type_params,
-                              std::unordered_map<std::string, Ty>& inferred) {
-    if (pattern.kind == Ty::Kind::TypeParam && type_params.count(pattern.name) != 0) {
-      auto it = inferred.find(pattern.name);
-      if (it == inferred.end()) {
-        inferred.insert({pattern.name, actual});
-        return true;
-      }
-      return ty_equal(it->second, actual);
-    }
-
-    if (pattern.kind != actual.kind) return false;
-    if (pattern.qualified_name.has_value() || actual.qualified_name.has_value()) {
-      if (pattern.qualified_name.has_value() != actual.qualified_name.has_value()) return false;
-      if (pattern.qualified_name.has_value() && *pattern.qualified_name != *actual.qualified_name) {
-        return false;
-      }
-    } else if (pattern.name != actual.name) {
-      return false;
-    }
-
-    if (pattern.kind == Ty::Kind::Callable) {
-      if (pattern.callable_params.size() != actual.callable_params.size()) return false;
-      if (pattern.callable_params_ref != actual.callable_params_ref) return false;
-      for (std::size_t i = 0; i < pattern.callable_params.size(); ++i) {
-        if (!infer_type_args(pattern.callable_params[i], actual.callable_params[i], type_params,
-                             inferred)) {
-          return false;
-        }
-      }
-      if (pattern.callable_ret == nullptr || actual.callable_ret == nullptr) {
-        return pattern.callable_ret == nullptr && actual.callable_ret == nullptr;
-      }
-      return infer_type_args(*pattern.callable_ret, *actual.callable_ret, type_params, inferred);
-    }
-
-    if (pattern.type_args.size() != actual.type_args.size()) return false;
-    for (std::size_t i = 0; i < pattern.type_args.size(); ++i) {
-      if (!infer_type_args(pattern.type_args[i], actual.type_args[i], type_params, inferred)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   static bool variant_payload_is_zero_arg(const Ty& payload) {
     return payload.kind == Ty::Kind::Void;
-  }
-
-  static Ty substitute_type_params(const Ty& pattern,
-                                   const std::unordered_map<std::string, Ty>& inferred) {
-    if (pattern.kind == Ty::Kind::TypeParam) {
-      auto it = inferred.find(pattern.name);
-      if (it != inferred.end()) return it->second;
-    }
-
-    Ty out = pattern;
-    if (pattern.kind == Ty::Kind::Callable) {
-      out.callable_params.clear();
-      out.callable_params.reserve(pattern.callable_params.size());
-      for (const auto& param : pattern.callable_params) {
-        out.callable_params.push_back(substitute_type_params(param, inferred));
-      }
-      if (pattern.callable_ret != nullptr) {
-        out.callable_ret =
-            std::make_shared<Ty>(substitute_type_params(*pattern.callable_ret, inferred));
-      } else {
-        out.callable_ret.reset();
-      }
-      return out;
-    }
-
-    out.type_args.clear();
-    out.type_args.reserve(pattern.type_args.size());
-    for (const auto& arg : pattern.type_args) {
-      out.type_args.push_back(substitute_type_params(arg, inferred));
-    }
-    return out;
-  }
-
-  static std::unordered_map<std::string, Ty> bind_type_params(const std::vector<std::string>& params,
-                                                              const std::vector<Ty>& args) {
-    std::unordered_map<std::string, Ty> out;
-    const std::size_t count = std::min(params.size(), args.size());
-    for (std::size_t i = 0; i < count; ++i) out.insert({params[i], args[i]});
-    return out;
-  }
-
-  static bool all_type_params_inferred(const std::vector<std::string>& params,
-                                       const std::unordered_map<std::string, Ty>& inferred) {
-    for (const auto& param : params) {
-      if (inferred.find(param) == inferred.end()) return false;
-    }
-    return true;
   }
 
   void report_ambiguous_type(const std::string& name, Span span,
@@ -529,7 +460,7 @@ private:
     if (callee_span.start.offset != 0 || callee_span.end.offset != 0) {
       d.related_spans.push_back(callee_span);
     }
-    diags_.push_back(std::move(d));
+    effects().diags.push_back(std::move(d));
   }
 
   void emit_invalid_unsafe_annotation(std::string item_kind,
@@ -548,7 +479,7 @@ private:
     d.suggestions = {"remove @unsafe from this " + item_kind,
                      "or move @unsafe to the function that performs unsafe operations"};
     d.related_spans.push_back(span);
-    diags_.push_back(std::move(d));
+    effects().diags.push_back(std::move(d));
   }
 
   void emit_invalid_external_contract_annotation(const std::string& message, Span span) {
@@ -565,7 +496,7 @@ private:
                      "use valid param indices and one escape state per parameter",
                      "or remove the invalid contract annotation"};
     d.related_spans.push_back(span);
-    diags_.push_back(std::move(d));
+    effects().diags.push_back(std::move(d));
   }
 
   Ty callable_ty_from_sig(const FuncSigInfo& info) const {
@@ -594,7 +525,8 @@ private:
   static Ty instantiate_struct_field_type(const Ty& owner, const StructInfo& info,
                                            const TField& field) {
     if (info.type_params.empty()) return field.ty;
-    return substitute_type_params(field.ty, bind_type_params(info.type_params, owner.type_args));
+    const auto bindings = generics::bind_type_params(info.type_params, owner.type_args);
+    return generics::substitute_type_params(field.ty, bindings);
   }
 
   std::optional<Ty> resolve_field_path(const Ty& base_ty,
@@ -724,7 +656,7 @@ private:
     if (enum_info == nullptr) return std::nullopt;
     if (enum_info->type_params.size() != 2 || ty.type_args.size() != 2) return std::nullopt;
 
-    const auto bindings = bind_type_params(enum_info->type_params, ty.type_args);
+    const auto bindings = generics::bind_type_params(enum_info->type_params, ty.type_args);
     std::optional<ResultTyInfo> out;
     out.emplace();
     out->full_ty = ty;
@@ -733,11 +665,11 @@ private:
     for (std::size_t i = 0; i < enum_info->variants.size(); ++i) {
       const auto& variant = enum_info->variants[i];
       if (variant.name == "Ok") {
-        out->ok_ty = substitute_type_params(variant.payload, bindings);
+        out->ok_ty = generics::substitute_type_params(variant.payload, bindings);
         out->ok_variant_index = static_cast<std::uint32_t>(i);
         saw_ok = true;
       } else if (variant.name == "Err") {
-        out->err_ty = substitute_type_params(variant.payload, bindings);
+        out->err_ty = generics::substitute_type_params(variant.payload, bindings);
         out->err_variant_index = static_cast<std::uint32_t>(i);
         saw_err = true;
       }
@@ -752,13 +684,13 @@ private:
     if (expected_ty.kind != Ty::Kind::Enum) return std::nullopt;
     const auto* enum_info = lookup_enum_info(expected_ty);
     if (enum_info == nullptr) return std::nullopt;
-    const auto bindings = bind_type_params(enum_info->type_params, expected_ty.type_args);
+    const auto bindings = generics::bind_type_params(enum_info->type_params, expected_ty.type_args);
     for (std::size_t i = 0; i < enum_info->variants.size(); ++i) {
       const auto& variant = enum_info->variants[i];
       if (variant.name != name) continue;
       return ExpectedVariantMatch{variant.name,
                                   static_cast<std::uint32_t>(i),
-                                  substitute_type_params(variant.payload, bindings),
+                                  generics::substitute_type_params(variant.payload, bindings),
                                   variant_payload_is_zero_arg(variant.payload)};
     }
     return std::nullopt;
@@ -894,25 +826,9 @@ private:
                 return out;
               }
             }
-            // Empty generic construction: take the type arguments from the
-            // expected type (e.g. `Vec()` whose element type is fixed by
-            // `-> Vec<Int>`). Without this the constructor cannot infer its type
-            // arguments and errors. Restricted to the no-argument case so no
-            // argument diagnostics are suppressed; the probe only hides the
-            // would-be "cannot infer type arguments" error.
-            if (n.args.empty() && !expected->type_args.empty() &&
-                (expected->kind == Ty::Kind::Struct || expected->kind == Ty::Kind::Enum)) {
-              const bool prev_suppress = suppress_diags_;
-              suppress_diags_ = true;
-              auto probe = typecheck_expr(e);
-              suppress_diags_ = prev_suppress;
-              if (std::holds_alternative<TExpr::Construct>(probe->node) &&
-                  probe->ty.kind == expected->kind && probe->ty.name == expected->name) {
-                probe->ty = *expected;
-                return probe;
-              }
-            }
-            return typecheck_expr(e);
+            // An empty constructor can take type arguments from context.
+            // Resolve the callee and check arity on the normal construction path.
+            return typecheck_expr(e, n.args.empty() ? expected : nullptr);
           } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
             auto inner = typecheck_expr_with_expected(*n.inner, expected);
             auto out = std::make_unique<TExpr>();
@@ -957,7 +873,7 @@ private:
       error("NBL-T063", "ref parameter requires an lvalue argument", arg.span);
       return;
     }
-    borrows_.borrow(arg, borrow_span, call);
+    effects().borrows.borrow(arg, borrow_span, call);
   }
 
   // The receiver is already typed for method lookup. It participates in alias
@@ -975,7 +891,7 @@ private:
       if (sig.params_ref.front()) {
         check_ref_argument(*receiver, call_span, call);
       } else if (!suppress_borrow_read_checks_) {
-        borrows_.read(*receiver, call_span);
+        effects().borrows.read(*receiver, call_span);
       }
       args.push_back(std::move(receiver));
     }
@@ -1011,7 +927,7 @@ private:
       }
       args.push_back(std::move(arg));
     }
-    borrows_.check_call(sig.callee, sig.params_ref, args, call_span);
+    effects().borrows.check_call(sig.callee, sig.params_ref, args, call_span);
     return args;
   }
 
@@ -1647,7 +1563,7 @@ private:
     if (!scopes_.empty()) scopes_.pop_back();
   }
 
-  BindingId fresh_binding_id() { return next_binding_id_++; }
+  BindingId fresh_binding_id() { return effects().next_binding_id++; }
 
   BindingId declare_var(const std::string& name,
                         Ty ty,
@@ -1662,8 +1578,8 @@ private:
     BindingId binding_id = preferred_binding_id;
     if (binding_id == kInvalidBindingId) {
       binding_id = fresh_binding_id();
-    } else if (binding_id >= next_binding_id_) {
-      next_binding_id_ = binding_id + 1;
+    } else if (binding_id >= effects().next_binding_id) {
+      effects().next_binding_id = binding_id + 1;
     }
     m.emplace(name, BindingInfo{std::move(ty), binding_id});
     return binding_id;
@@ -1791,7 +1707,8 @@ private:
     in_mapped_method_fn_ = false;
     mapped_method_self_is_ref_ = false;
     scopes_.clear();
-    next_binding_id_ = 1;
+    argument_types_.clear();
+    committed_.next_binding_id = 1;
     push_scope();
 
     out.params.reserve(ui.params.size());
@@ -1870,7 +1787,8 @@ private:
     current_ret_ = out.ret;
     saw_return_ = false;
     scopes_.clear();
-    next_binding_id_ = 1;
+    argument_types_.clear();
+    committed_.next_binding_id = 1;
     push_scope();
     for (auto& p : out.params) {
       p.binding_id = declare_var(p.name, p.ty, p.span);
@@ -2108,7 +2026,7 @@ private:
   std::string fresh_synthetic_name(const char* prefix) {
     std::string name;
     do {
-      name = std::string(prefix) + std::to_string(next_binding_id_++);
+      name = std::string(prefix) + std::to_string(effects().next_binding_id++);
     } while (lookup_binding(name));
     return name;
   }
@@ -2353,10 +2271,9 @@ private:
                 return;
               }
 
-              arm.payload_ty =
-                  substitute_type_params(matched_variant->payload,
-                                         bind_type_params(enum_info->type_params,
-                                                          result.subject_ty.type_args));
+              const auto bindings =
+                  generics::bind_type_params(enum_info->type_params, result.subject_ty.type_args);
+              arm.payload_ty = generics::substitute_type_params(matched_variant->payload, bindings);
               if (const auto* binding_payload =
                       std::get_if<Pattern::Variant::BindingPayload>(&*pattern_node.payload)) {
                 arm.payload_binding =
@@ -2627,7 +2544,7 @@ private:
   }
 
   void append_typechecked_stmt(std::vector<TStmt>& out, const Stmt& s) {
-    borrows_.begin_statement();
+    effects().borrows.begin_statement();
     if (const auto* binding = std::get_if<Stmt::LetStruct>(&s.node)) {
       append_typechecked_let_struct_stmt(out, s, *binding);
     } else if (const auto* match_stmt = std::get_if<Stmt::Match>(&s.node)) {
@@ -2635,7 +2552,8 @@ private:
     } else {
       out.push_back(typecheck_stmt(s));
     }
-    borrows_.end_statement();
+    effects().borrows.end_statement();
+    if (!argument_types_.empty()) argument_types_.clear();
   }
 
   TStmt typecheck_stmt(const Stmt& s) {
@@ -2683,7 +2601,7 @@ private:
               error("NBL-T083", "invalid assignment target: " + n.name, s.span);
             } else {
               if (!suppress_borrow_read_checks_)
-                borrows_.write(dst->binding_id, {n.name, std::nullopt}, s.span);
+                effects().borrows.write(dst->binding_id, {n.name, std::nullopt}, s.span);
               st.ty = dst->ty;
               if (!ty_equal(st.value->ty, dst->ty) && st.value->ty.kind != Ty::Kind::Unknown &&
                   dst->ty.kind != Ty::Kind::Unknown) {
@@ -2727,7 +2645,7 @@ private:
               error("NBL-T083", "invalid assignment target: " + n.base + "." + n.field, s.span);
             } else {
               if (!suppress_borrow_read_checks_)
-                borrows_.write(st.base_binding_id, {n.base, n.field}, s.span);
+                effects().borrows.write(st.base_binding_id, {n.base, n.field}, s.span);
               if (st.ty.kind != Ty::Kind::Unknown && st.value->ty.kind != Ty::Kind::Unknown &&
                   !ty_equal(st.value->ty, st.ty)) {
                 error("NBL-T082",
@@ -3393,7 +3311,7 @@ private:
   }
 
   // Expressions
-  TExprPtr typecheck_expr(const Expr& e) {
+  TExprPtr typecheck_expr(const Expr& e, const Ty* empty_constructor_type = nullptr) {
     auto out = std::make_unique<TExpr>();
     out->span = e.span;
 
@@ -3416,7 +3334,7 @@ private:
             if (const auto* binding = lookup_binding(n.ident)) {
               out->ty = binding->ty;
               out->node = TExpr::VarRef{n.ident, std::nullopt, binding->binding_id};
-              if (!suppress_borrow_read_checks_) borrows_.read(*out, e.span);
+              if (!suppress_borrow_read_checks_) effects().borrows.read(*out, e.span);
               return;
             }
 
@@ -3473,7 +3391,7 @@ private:
               if (!rooted->field.empty()) rooted->field.push_back('.');
               rooted->field += n.field;
               out->node = std::move(*rooted);
-              if (!suppress_borrow_read_checks_) borrows_.read(*out, e.span);
+              if (!suppress_borrow_read_checks_) effects().borrows.read(*out, e.span);
             } else {
               out->node = TExpr::TempFieldRef{std::move(base), n.field};
             }
@@ -3663,12 +3581,12 @@ private:
                                                                     candidate.enum_type_params.end());
                 bool payload_ok = true;
                 if (!expects_zero) {
-                  payload_ok = infer_type_args(candidate.variant.payload, args[0]->ty, type_param_set,
-                                               inferred);
+                  payload_ok = generics::infer_type_args(candidate.variant.payload, args[0]->ty,
+                                                         type_param_set, inferred);
                 }
                 if (!payload_ok) continue;
 
-                if (!all_type_params_inferred(candidate.enum_type_params, inferred)) {
+                if (!generics::all_type_params_inferred(candidate.enum_type_params, inferred)) {
                   continue;
                 }
 
@@ -3764,25 +3682,28 @@ private:
               for (std::size_t i = 0; i < n.args.size(); ++i) {
                 auto a = typecheck_expr(*n.args[i]);
                 if (i < fields.size()) {
-                  (void)infer_type_args(fields[i].ty, a->ty, type_param_set, inferred);
+                  (void)generics::infer_type_args(fields[i].ty, a->ty, type_param_set, inferred);
                 }
                 args.push_back(std::move(a));
               }
 
               std::vector<Ty> instantiated_type_args;
-              if (st_info != nullptr) {
+              if (empty_constructor_type && empty_constructor_type->kind == Ty::Kind::Struct &&
+                  empty_constructor_type->qualified_name == struct_matches.front().qualified_name) {
+                instantiated_type_args = empty_constructor_type->type_args;
+              } else if (st_info != nullptr) {
                 instantiated_type_args.reserve(st_info->type_params.size());
                 for (const auto& param : st_info->type_params) {
                   auto it = inferred.find(param);
                   instantiated_type_args.push_back(it == inferred.end() ? Ty::Unknown() : it->second);
                 }
-                if (!all_type_params_inferred(st_info->type_params, inferred)) {
+                if (!generics::all_type_params_inferred(st_info->type_params, inferred)) {
                   error("NBL-T122", "cannot infer type arguments for constructor: " + n.callee, e.span);
                 }
               }
 
               for (std::size_t i = 0; i < args.size() && i < fields.size(); ++i) {
-                const Ty expected_field_ty = substitute_type_params(fields[i].ty, inferred);
+                const Ty expected_field_ty = generics::substitute_type_params(fields[i].ty, inferred);
                 if (!ty_equal(args[i]->ty, expected_field_ty) &&
                     args[i]->ty.kind != Ty::Kind::Unknown && expected_field_ty.kind != Ty::Kind::Unknown) {
                   error("NBL-T061",
@@ -3829,25 +3750,17 @@ private:
             if (!sig.type_params.empty()) {
               const std::unordered_set<std::string> type_param_set(sig.type_params.begin(),
                                                                    sig.type_params.end());
-              // Speculative probe to infer type arguments; an argument that
-              // cannot stand alone (e.g. a bare zero-payload variant like `Nil`)
-              // contributes nothing here and is resolved in the real pass below
-              // against its instantiated parameter type — so probe diagnostics
-              // are suppressed.
               const std::size_t infer_count = std::min(n.args.size(), sig.params.size());
-              const bool prev_suppress = suppress_diags_;
-              suppress_diags_ = true;
               for (std::size_t i = 0; i < infer_count; ++i) {
-                auto probe = typecheck_expr(*n.args[i]);
-                (void)infer_type_args(sig.params[i], probe->ty, type_param_set, inferred);
+                const Ty actual = probe_argument_type(*n.args[i]);
+                (void)generics::infer_type_args(sig.params[i], actual, type_param_set, inferred);
               }
-              suppress_diags_ = prev_suppress;
-              if (!all_type_params_inferred(sig.type_params, inferred)) {
+              if (!generics::all_type_params_inferred(sig.type_params, inferred)) {
                 error("NBL-T123", "cannot infer type arguments for function: " + n.callee, e.span);
               }
               substituted.reserve(sig.params.size());
               for (const auto& param : sig.params) {
-                substituted.push_back(substitute_type_params(param, inferred));
+                substituted.push_back(generics::substitute_type_params(param, inferred));
               }
             }
             const auto& instantiated_params = sig.type_params.empty() ? sig.params : substituted;
@@ -3858,7 +3771,7 @@ private:
             if (sig.type_params.empty()) {
               out->ty = sig.ret;
             } else {
-              out->ty = substitute_type_params(sig.ret, inferred);
+              out->ty = generics::substitute_type_params(sig.ret, inferred);
             }
             TExpr::Call direct_call;
             direct_call.callee = n.callee;

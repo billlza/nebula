@@ -12,6 +12,13 @@ fn id<T>(value: T) -> T {
 }
 
 fn main() -> Void {
+  // Inference must not borrow the argument before the actual call.
+  let x = 40
+  expect_eq(id(bump(x)), 41)
+  let increment = bump
+  expect_eq(id(id(increment(x))), 42)
+  expect_eq(x, 42)
+
   let pair = Pair(7, true)
   let swapped = swap(pair)
   expect_eq(id(swapped.second), 7)
@@ -20,4 +27,9 @@ fn main() -> Void {
   } else {
     print("bad")
   }
+}
+
+fn bump(ref value: Int) -> Int {
+  value = value + 1
+  return value
 }

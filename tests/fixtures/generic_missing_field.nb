@@ -1,0 +1,7 @@
+struct Holder<T> {
+  value: T
+}
+
+fn make() -> Holder<Int> {
+  return Holder()
+}

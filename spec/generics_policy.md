@@ -45,6 +45,19 @@ instantiation is inferred from value arguments and expected result context.
 - **Monomorphized**: the compiler may emit specialized code for each instantiated type.
   - In the C++ backend bootstrap, this maps to C++ templates.
 
+### Checking arguments
+
+Inferring a standalone argument type does not evaluate the argument or start a
+borrow. The compiler checks the arguments in source order against the instantiated
+parameters. Only this check reports diagnostics and records the argument's borrows.
+For example, `id(bump(x))` borrows `x` once when `bump` takes `ref x`. Reading `x`
+again in `id(bump(x)) + x` still violates [statement exclusivity](safety_contract.md#ref-exclusivity-boundary).
+
+A constructor with no arguments can use the expected type arguments of the same
+struct. This does not supply missing field values. A fieldless `Holder<T>` can
+use `return Holder()` in a function returning `Holder<Int>`. A `Holder<T>` with a
+required field rejects the same call with `NBL-T060`.
+
 ## Current intentional restrictions
 
 - No traits or interface-constrained generics.

@@ -1,10 +1,48 @@
 id = "CHK-186-generic-fn-infer-fail"
 suite = "check"
+
+[[steps]]
+kind = "nebula"
 command = "check"
 source = "fixtures/generic_fn_infer_fail.nb"
 args = ["--diag-format", "json"]
 expect_rc = 1
 
-[[expect_diagnostics]]
+[[steps.expect_diag]]
 code = "NBL-T123"
+severity = "error"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/generic_argument_errors.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+# A speculative visit must not report a second copy of any diagnostic.
+expect_stdout_regex = ['\A\s*\[\s*(?:\{[^\n]+\}\s*,\s*){2}\{[^\n]+\}\s*\]\s*\Z']
+
+[[steps.expect_diag]]
+code = "NBL-T092"
+line = 17
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-T092"
+line = 18
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-U001"
+line = 19
+severity = "error"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/generic_missing_field.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T060"
 severity = "error"

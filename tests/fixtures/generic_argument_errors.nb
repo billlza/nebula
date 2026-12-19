@@ -1,0 +1,20 @@
+fn id<T>(value: T) -> T {
+  return value
+}
+
+fn bump(ref value: Int) -> Int {
+  value = value + 1
+  return value
+}
+
+@unsafe
+fn restricted() -> Int {
+  return 1
+}
+
+fn main() -> Void {
+  let x = 42
+  let read_after_borrow = id(bump(x)) + x
+  let borrow_twice = bump(x) + id(bump(x))
+  let outside_unsafe = id(id(restricted()))
+}
