@@ -314,11 +314,12 @@ class WorkflowQualityGateTests(unittest.TestCase):
             "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
             "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2",
             "msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0",
-            "softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6",
+            "softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0",
         }
         used = set(re.findall(r"^\s*(?:- )?uses:\s*(.+)$", workflows, re.MULTILINE))
         self.assertEqual(used, expected)
         for retired_commit in (
+            "76df9a0d4636bcedaa4271df5a97749b18adabf5",
             "34e114876b0b11c390a56381ad16ebd13914f8d5",
             "a26af69be951a213d495a4c3e4e4022e16d87065",
             "ea165f8d65b6e75b540449e92b4886f43607fa02",
