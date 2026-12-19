@@ -1,5 +1,6 @@
 #include "passes/borrow_xstmt.hpp"
 
+#include "frontend/borrow_path.hpp"
 #include "nir/visit.hpp"
 
 #include <algorithm>
@@ -39,12 +40,12 @@ enum class BorrowOriginKind : std::uint8_t {
 enum class AccessKind : std::uint8_t { Read, Write, RefBorrow };
 
 struct AliasKey {
-  enum class Kind : std::uint8_t { Whole, Field };
-
   VarId base_var{};
-  std::string base_name;
-  Kind kind = Kind::Whole;
-  std::string field;
+  nebula::frontend::BorrowPath path;
+
+  bool overlaps(const AliasKey& other) const {
+    return base_var != 0 && base_var == other.base_var && path.overlaps(other.path);
+  }
 };
 
 struct VarOrigin {
@@ -77,42 +78,6 @@ struct DirectPersistDecision {
   bool persist = false;
   BorrowOriginKind origin_kind = BorrowOriginKind::KnownMayEscape;
 };
-
-static std::string alias_to_string(const AliasKey& key) {
-  if (key.kind == AliasKey::Kind::Field) return key.base_name + "." + key.field;
-  return key.base_name;
-}
-
-static bool field_path_overlaps(std::string_view lhs, std::string_view rhs) {
-  if (lhs == rhs) return true;
-  if (lhs.size() < rhs.size()) {
-    return rhs.substr(0, lhs.size()) == lhs && rhs[lhs.size()] == '.';
-  }
-  if (rhs.size() < lhs.size()) {
-    return lhs.substr(0, rhs.size()) == rhs && lhs[rhs.size()] == '.';
-  }
-  return false;
-}
-
-static bool alias_overlaps(const AliasKey& lhs, const AliasKey& rhs) {
-  if (lhs.base_var == 0 || rhs.base_var == 0) return false;
-  if (lhs.base_var != rhs.base_var) return false;
-  if (lhs.kind == AliasKey::Kind::Whole || rhs.kind == AliasKey::Kind::Whole) return true;
-  return field_path_overlaps(lhs.field, rhs.field);
-}
-
-static std::string overlap_label(const AliasKey& lhs, const AliasKey& rhs) {
-  if (lhs.base_var != rhs.base_var) return alias_to_string(lhs);
-  if (lhs.kind == AliasKey::Kind::Whole || rhs.kind == AliasKey::Kind::Whole) return lhs.base_name;
-  if (lhs.field == rhs.field) return lhs.base_name + "." + lhs.field;
-  if (lhs.field.size() < rhs.field.size() && field_path_overlaps(lhs.field, rhs.field)) {
-    return lhs.base_name + "." + lhs.field;
-  }
-  if (rhs.field.size() < lhs.field.size() && field_path_overlaps(lhs.field, rhs.field)) {
-    return rhs.base_name + "." + rhs.field;
-  }
-  return lhs.base_name + "." + lhs.field;
-}
 
 static std::string origin_reason(BorrowOriginKind origin_kind) {
   switch (origin_kind) {
@@ -185,23 +150,14 @@ private:
 
   std::optional<AliasKey> alias_for_var(VarId var, const std::string& name) const {
     if (var == 0) return std::nullopt;
-    AliasKey key;
-    key.base_var = var;
-    key.base_name = name;
-    key.kind = AliasKey::Kind::Whole;
-    return key;
+    return AliasKey{var, {name, std::nullopt}};
   }
 
   std::optional<AliasKey> alias_for_field(VarId base_var,
                                           const std::string& base_name,
                                           const std::string& field) const {
     if (base_var == 0) return std::nullopt;
-    AliasKey key;
-    key.base_var = base_var;
-    key.base_name = base_name;
-    key.kind = AliasKey::Kind::Field;
-    key.field = field;
-    return key;
+    return AliasKey{base_var, {base_name, field}};
   }
 
   std::optional<AliasKey> alias_from_expr(const Expr& e) const {
@@ -269,7 +225,7 @@ private:
     AccessRef out;
     out.alias = alias_from_expr(e);
     if (out.alias.has_value()) {
-      if (out.alias->kind == AliasKey::Kind::Whole) {
+      if (!out.alias->path.field) {
         out.origin = origin_for_var(out.alias->base_var);
       } else {
         out.origin = {};
@@ -303,14 +259,15 @@ private:
     for (auto fit = active_frames_.rbegin(); fit != active_frames_.rend(); ++fit) {
       for (auto bit = fit->rbegin(); bit != fit->rend(); ++bit) {
         const ActiveBorrow& active = *bit;
-        if (has_alias && alias_overlaps(active.key, *access.alias)) {
-          return ConflictMatch{&active, overlap_label(active.key, *access.alias), true, false, false};
+        if (has_alias && active.key.overlaps(*access.alias)) {
+          return ConflictMatch{&active, active.key.path.overlap_label(access.alias->path),
+                               true, false, false};
         }
         if (has_token && access.origin.token_ids.find(active.token_id) != access.origin.token_ids.end()) {
-          return ConflictMatch{&active, alias_to_string(active.key), false, true, false};
+          return ConflictMatch{&active, active.key.path.describe(), false, true, false};
         }
         if (has_unknown_origin) {
-          return ConflictMatch{&active, alias_to_string(active.key), false, false, true};
+          return ConflictMatch{&active, active.key.path.describe(), false, false, true};
         }
       }
     }

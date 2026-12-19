@@ -226,7 +226,7 @@
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 4015
+      "maximum_logical_lines": 3615
     },
     {
       "path": "nir/cfg_ir.cpp",
@@ -290,7 +290,7 @@
     },
     {
       "path": "passes/borrow_xstmt.cpp",
-      "maximum_logical_lines": 517
+      "maximum_logical_lines": 478
     },
     {
       "path": "passes/epistemic_lint.cpp",

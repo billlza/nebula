@@ -13,3 +13,14 @@ fn ref_field_refref_distinct_ok() -> Int {
   let p = Pair(1, 2)
   return touch_two(p.a, p.b)
 }
+
+struct PrefixFields {
+  item: Int
+  items: Int
+}
+
+fn ref_sibling_names_with_shared_prefix() -> Int {
+  let p = PrefixFields(1, 2)
+  let call = touch_two
+  return call(p.item, p.items)
+}

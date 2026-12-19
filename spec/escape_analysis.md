@@ -19,24 +19,20 @@ We compute a call graph and solve to a fixpoint:
 - For each function, compute which parameters may flow to its return value (`returns_param` summary).
 - Unknown/external calls are treated conservatively (arguments may escape).
 
-## Limitations (v0.2.x)
+## Aliasing and borrow checks
 
-The escape/rep-owner model remains conservative and mostly alias-blind beyond simple variable aliasing
-(`let b = a`). v0.2.x now supports field access/assignment and `ref` calls, but:
-- field-sensitive points-to is not implemented for escape/rep-owner (ref/borrow diagnostics
-  use single-layer field-sensitive alias keys)
-- no lifetime-style borrow checker is run across statement ranges
+Escape and representation inference conservatively follow simple variable aliases
+such as `let b = a`. General field-sensitive points-to analysis remains outside
+this model.
 
-Current mitigation: call-site `ref` exclusivity and statement-local borrow window checks are enforced
-as hard type errors (`NBL-T090`/`NBL-T091`/`NBL-T092`) plus escape-risk cross-statement checks
-(`NBL-T093`/`NBL-T094`/`NBL-T095`).
-Alias identity for these borrow diagnostics is binding-based, so inner-scope shadowed names do not
-conflict with outer bindings. `NBL-T095` remains reserved for true cross-statement re-borrows; same-call
-argument overlap stays on `NBL-T090/NBL-T091`.
-Current cross-statement lifetime is summary-aware for direct and resolvable indirect calls,
-while unresolved/unsafe/unknown-summary paths remain conservative.
-Future versions can refine this with callee escape summaries, SCC fixpoint convergence, and
-deeper points-to precision.
+[Ref exclusivity](safety_contract.md#ref-exclusivity-boundary) uses a narrower
+test. Given a known binding, the compiler can compare two rooted field paths
+directly. The type checker enforces call and statement exclusivity
+(`NBL-T090` through `NBL-T092`). A separate NIR pass combines the same path rule
+with call resolution, escape summaries and borrow origins for later statements
+(`NBL-T093` through `NBL-T095`). Unknown call targets, unsafe boundaries and
+unknown summaries receive conservative treatment. These checks do not establish
+general lifetime soundness.
 
 ## Summary precision compatibility (v0.3-a)
 

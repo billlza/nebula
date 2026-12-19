@@ -1,7 +1,8 @@
 #include "frontend/typecheck.hpp"
 
-#include "frontend/external_contract.hpp"
 #include "frontend/errors.hpp"
+#include "frontend/external_contract.hpp"
+#include "frontend/statement_borrows.hpp"
 #include "frontend/types.hpp"
 
 #include <algorithm>
@@ -169,8 +170,8 @@ private:
   std::optional<std::unordered_multimap<std::string_view, VariantCandidate>> variant_names_;
   std::unordered_map<std::string, FuncSigInfo> builtins_;
 
-  using BindingId = std::uint32_t;
-  static constexpr BindingId kInvalidBindingId = 0;
+  using BindingId = LocalBindingId;
+  static constexpr BindingId kInvalidBindingId = kInvalidLocalBindingId;
 
   struct BindingInfo {
     Ty ty = Ty::Unknown();
@@ -200,27 +201,7 @@ private:
   bool current_async_fn_ = false;
   bool current_fn_has_ref_param_ = false;
 
-  struct AliasKey {
-    enum class Kind : std::uint8_t { Whole, Field };
-
-    BindingId binding_id = kInvalidBindingId;
-    std::string base;
-    Kind kind = Kind::Whole;
-    std::string field;
-  };
-
-  struct BorrowEntry {
-    AliasKey key;
-    Span borrow_span{};
-  };
-
-  struct StmtBorrowState {
-    bool active = false;
-    std::vector<BorrowEntry> active_borrows;
-  };
-  StmtBorrowState stmt_borrow_;
-
-  enum class BorrowAccessKind : std::uint8_t { Read, Write, RefBorrow };
+  StatementBorrows borrows_{diags_};
 
   void add_diag(Severity sev, std::string code, std::string msg, Span span) {
     if (suppress_diags_) return;
@@ -616,76 +597,6 @@ private:
     return substitute_type_params(field.ty, bind_type_params(info.type_params, owner.type_args));
   }
 
-  void begin_stmt_borrow_scope() {
-    stmt_borrow_.active = true;
-    stmt_borrow_.active_borrows.clear();
-  }
-
-  void end_stmt_borrow_scope() {
-    stmt_borrow_.active = false;
-    stmt_borrow_.active_borrows.clear();
-  }
-
-  void clear_persistent_borrow_state() {}
-
-  void push_persistent_borrow_frame() {}
-
-  void pop_persistent_borrow_frame(bool /*propagate_to_parent*/) {}
-
-  static AliasKey make_whole_alias(BindingId binding_id, std::string base) {
-    AliasKey key;
-    key.binding_id = binding_id;
-    key.base = std::move(base);
-    key.kind = AliasKey::Kind::Whole;
-    return key;
-  }
-
-  static AliasKey make_field_alias(BindingId binding_id, std::string base, std::string field) {
-    AliasKey key;
-    key.binding_id = binding_id;
-    key.base = std::move(base);
-    key.kind = AliasKey::Kind::Field;
-    key.field = std::move(field);
-    return key;
-  }
-
-  static std::string alias_to_string(const AliasKey& key) {
-    if (key.kind == AliasKey::Kind::Field) return key.base + "." + key.field;
-    return key.base;
-  }
-
-  static bool field_path_overlaps(std::string_view lhs, std::string_view rhs) {
-    if (lhs == rhs) return true;
-    if (lhs.size() < rhs.size()) {
-      return rhs.substr(0, lhs.size()) == lhs && rhs[lhs.size()] == '.';
-    }
-    if (rhs.size() < lhs.size()) {
-      return lhs.substr(0, rhs.size()) == rhs && lhs[rhs.size()] == '.';
-    }
-    return false;
-  }
-
-  static bool alias_overlaps(const AliasKey& lhs, const AliasKey& rhs) {
-    if (lhs.binding_id == kInvalidBindingId || rhs.binding_id == kInvalidBindingId) return false;
-    if (lhs.binding_id != rhs.binding_id) return false;
-    if (lhs.base != rhs.base) return false;
-    if (lhs.kind == AliasKey::Kind::Whole || rhs.kind == AliasKey::Kind::Whole) return true;
-    return field_path_overlaps(lhs.field, rhs.field);
-  }
-
-  static std::string overlap_label(const AliasKey& lhs, const AliasKey& rhs) {
-    if (lhs.base != rhs.base) return alias_to_string(lhs);
-    if (lhs.kind == AliasKey::Kind::Whole || rhs.kind == AliasKey::Kind::Whole) return lhs.base;
-    if (lhs.field == rhs.field) return lhs.base + "." + lhs.field;
-    if (lhs.field.size() < rhs.field.size() && field_path_overlaps(lhs.field, rhs.field)) {
-      return lhs.base + "." + lhs.field;
-    }
-    if (rhs.field.size() < lhs.field.size() && field_path_overlaps(lhs.field, rhs.field)) {
-      return rhs.base + "." + rhs.field;
-    }
-    return lhs.base + "." + lhs.field;
-  }
-
   std::optional<Ty> resolve_field_path(const Ty& base_ty,
                                        const std::string& base_name,
                                        std::string_view field_path,
@@ -715,16 +626,6 @@ private:
       if (dot == std::string_view::npos) return result;
       start = dot + 1;
     }
-  }
-
-  static std::optional<AliasKey> extract_alias_key(const TExpr& e) {
-    if (const auto* var = std::get_if<TExpr::VarRef>(&e.node)) {
-      if (var->binding_id != kInvalidBindingId) return make_whole_alias(var->binding_id, var->name);
-    } else if (const auto* field = std::get_if<TExpr::FieldRef>(&e.node)) {
-      if (field->base_binding_id != kInvalidBindingId)
-        return make_field_alias(field->base_binding_id, field->base, field->field);
-    }
-    return std::nullopt;
   }
 
   static std::string append_field_path(std::string lhs, std::string_view rhs) {
@@ -787,177 +688,6 @@ private:
   static bool is_ref_lvalue(const TExpr& e) {
     return std::holds_alternative<TExpr::VarRef>(e.node) ||
            std::holds_alternative<TExpr::FieldRef>(e.node);
-  }
-
-  void emit_stmt_borrow_conflict(const std::string& overlap,
-                                 Span first_borrow_span,
-                                 Span conflict_span,
-                                 BorrowAccessKind access_kind) {
-    Diagnostic d;
-    d.severity = Severity::Error;
-    d.code = "NBL-T092";
-    d.span = conflict_span;
-    d.category = "typecheck";
-    d.risk = DiagnosticRisk::High;
-    d.related_spans.push_back(first_borrow_span);
-    d.related_spans.push_back(conflict_span);
-
-    if (access_kind == BorrowAccessKind::Read) {
-      d.message = "same-statement borrow conflict on `" + overlap + "` during read access";
-      d.cause = "value is read after being mutably borrowed by a ref parameter earlier in this statement";
-      d.impact = "exclusive mutable borrow is violated and read/write ordering becomes unsafe";
-      d.suggestions = {"move the read before the ref-taking call",
-                       "or split this logic into multiple statements"};
-    } else if (access_kind == BorrowAccessKind::Write) {
-      d.message = "same-statement borrow conflict on `" + overlap + "` during write access";
-      d.cause = "value is written after being mutably borrowed by a ref parameter earlier in this statement";
-      d.impact = "exclusive mutable borrow is violated and may cause overlapping writes";
-      d.suggestions = {"move the write before the ref-taking call",
-                       "or split this logic into multiple statements"};
-    } else {
-      d.message = "same-statement borrow conflict on `" + overlap + "` during ref borrow";
-      d.cause = "value is borrowed again as ref while an earlier ref borrow is still active in this statement";
-      d.impact = "exclusive mutable borrow is violated by overlapping ref borrows";
-      d.suggestions = {"avoid re-borrowing the same root in one statement",
-                       "or split calls into separate statements"};
-    }
-
-    diags_.push_back(std::move(d));
-  }
-
-  void emit_persistent_borrow_conflict(const std::string& code,
-                                       const std::string& overlap,
-                                       Span first_borrow_span,
-                                       Span conflict_span) {
-    Diagnostic d;
-    d.severity = Severity::Error;
-    d.code = code;
-    d.span = conflict_span;
-    d.category = "typecheck";
-    d.risk = DiagnosticRisk::High;
-    d.related_spans.push_back(first_borrow_span);
-    d.related_spans.push_back(conflict_span);
-
-    if (code == "NBL-T093") {
-      d.message = "cross-statement borrow conflict on `" + overlap + "` during read access";
-      d.cause = "value is read in a later statement while a ref borrow from an earlier statement is still active";
-      d.impact = "exclusive mutable borrow is violated across statement boundaries";
-      d.suggestions = {"move this read before the ref-taking call",
-                       "or isolate the ref-taking operation in a separate block"};
-    } else if (code == "NBL-T094") {
-      d.message = "cross-statement borrow conflict on `" + overlap + "` during write access";
-      d.cause = "value is written in a later statement while a ref borrow from an earlier statement is still active";
-      d.impact = "exclusive mutable borrow is violated and may cause overlapping mutation";
-      d.suggestions = {"perform this write before the ref-taking call",
-                       "or split code so the ref borrow does not span this statement"};
-    } else {
-      d.message = "cross-statement borrow conflict on `" + overlap + "` during ref borrow";
-      d.cause = "value is re-borrowed as ref while a prior statement-level ref borrow is still active";
-      d.impact = "exclusive mutable borrow is violated by overlapping borrow windows";
-      d.suggestions = {"end the earlier borrow before re-borrowing",
-                       "or split operations into disjoint storage roots"};
-    }
-
-    diags_.push_back(std::move(d));
-  }
-
-  bool check_stmt_borrow_access_conflict(const std::optional<AliasKey>& alias,
-                                         Span access_span,
-                                         BorrowAccessKind access_kind) {
-    if (!stmt_borrow_.active || !alias.has_value()) return false;
-    for (const auto& active : stmt_borrow_.active_borrows) {
-      if (!alias_overlaps(active.key, *alias)) continue;
-      emit_stmt_borrow_conflict(overlap_label(active.key, *alias), active.borrow_span, access_span,
-                                access_kind);
-      return true;
-    }
-    return false;
-  }
-
-  std::optional<BorrowEntry> find_persistent_borrow_overlap(const AliasKey& alias) const {
-    (void)alias;
-    return std::nullopt;
-  }
-
-  bool check_persistent_borrow_conflict(const std::optional<AliasKey>& alias,
-                                        Span access_span,
-                                        BorrowAccessKind access_kind) {
-    if (!alias.has_value()) return false;
-    auto active = find_persistent_borrow_overlap(*alias);
-    if (!active.has_value()) return false;
-    if (access_kind == BorrowAccessKind::Read) {
-      emit_persistent_borrow_conflict("NBL-T093", overlap_label(active->key, *alias),
-                                      active->borrow_span, access_span);
-    } else if (access_kind == BorrowAccessKind::Write) {
-      emit_persistent_borrow_conflict("NBL-T094", overlap_label(active->key, *alias),
-                                      active->borrow_span, access_span);
-    } else {
-      emit_persistent_borrow_conflict("NBL-T095", overlap_label(active->key, *alias),
-                                      active->borrow_span, access_span);
-    }
-    return true;
-  }
-
-  bool check_borrow_access_conflict(const std::optional<AliasKey>& alias,
-                                    Span access_span,
-                                    BorrowAccessKind access_kind) {
-    if (suppress_borrow_read_checks_) return false;
-    return check_stmt_borrow_access_conflict(alias, access_span, access_kind);
-  }
-
-  bool record_stmt_ref_borrow(const std::optional<AliasKey>& alias,
-                              Span borrow_span,
-                              std::vector<AliasKey>* local_aliases) {
-    if (!stmt_borrow_.active || !alias.has_value()) return false;
-    for (const auto& active : stmt_borrow_.active_borrows) {
-      if (!alias_overlaps(active.key, *alias)) continue;
-      bool from_same_call = false;
-      if (local_aliases != nullptr) {
-        for (const auto& local : *local_aliases) {
-          if (alias_overlaps(local, *alias)) {
-            from_same_call = true;
-            break;
-          }
-        }
-      }
-      if (!from_same_call) {
-        emit_stmt_borrow_conflict(overlap_label(active.key, *alias), active.borrow_span, borrow_span,
-                                  BorrowAccessKind::RefBorrow);
-        return true;
-      }
-      return false;
-    }
-    stmt_borrow_.active_borrows.push_back(BorrowEntry{*alias, borrow_span});
-    if (local_aliases != nullptr) local_aliases->push_back(*alias);
-    return false;
-  }
-
-  void record_persistent_ref_borrow(const std::optional<AliasKey>& alias, Span borrow_span) {
-    (void)alias;
-    (void)borrow_span;
-  }
-
-  void enqueue_pending_persistent_ref_borrow(const std::optional<AliasKey>& alias,
-                                             Span borrow_span,
-                                             std::vector<BorrowEntry>* pending_borrows) {
-    (void)alias;
-    (void)borrow_span;
-    (void)pending_borrows;
-  }
-
-  void commit_pending_persistent_ref_borrows(const std::vector<BorrowEntry>& pending_borrows) {
-    (void)pending_borrows;
-  }
-
-  void register_ref_borrow(const std::optional<AliasKey>& alias,
-                           Span borrow_span,
-                           std::vector<AliasKey>* local_aliases,
-                           std::vector<BorrowEntry>* pending_persistent_borrows,
-                           bool persist_across_statements) {
-    (void)pending_persistent_borrows;
-    (void)persist_across_statements;
-    const bool stmt_conflict = record_stmt_ref_borrow(alias, borrow_span, local_aliases);
-    if (stmt_conflict) return;
   }
 
   TExprPtr typecheck_expr_for_ref_binding(const Expr& e) {
@@ -1214,66 +944,75 @@ private:
         e.node);
   }
 
-  void emit_ref_alias_conflict(std::string code,
-                               const std::string& callee,
-                               const std::string& overlap,
-                               Span call_span,
-                               Span lhs_span,
-                               Span rhs_span) {
-    Diagnostic d;
-    d.severity = Severity::Error;
-    d.code = std::move(code);
-    d.span = call_span;
-    d.category = "typecheck";
-    d.risk = DiagnosticRisk::High;
-    d.related_spans.push_back(lhs_span);
-    d.related_spans.push_back(rhs_span);
-    if (d.code == "NBL-T090") {
-      d.message = "mutable ref alias conflict in call to " + callee + " on `" + overlap + "`";
-      d.cause = "multiple ref parameters overlap on the same mutable alias location in a single call";
-      d.impact = "exclusive mutable borrow is violated and may cause write-write aliasing";
-      d.suggestions = {"pass distinct storage roots to each ref parameter",
-                       "split the operation into separate calls to avoid overlapping mutable borrows"};
-    } else {
-      d.message = "ref parameter overlaps non-ref argument in call to " + callee + " on `" +
-                  overlap + "`";
-      d.cause = "a ref parameter and a non-ref argument overlap on the same mutable alias location";
-      d.impact = "mutable borrow may overlap read/write access and break exclusivity guarantees";
-      d.suggestions = {"avoid using the same base value in ref and non-ref arguments",
-                       "compute non-ref values before taking the ref argument"};
+  struct CallSignature {
+    const std::string& callee;
+    const std::vector<Ty>& params;
+    const std::vector<bool>& params_ref;
+    TExpr::CallKind kind;
+  };
+
+  void check_ref_argument(const TExpr& arg, Span borrow_span,
+                          StatementBorrows::CallBorrows& call) {
+    if (!is_ref_lvalue(arg)) {
+      error("NBL-T063", "ref parameter requires an lvalue argument", arg.span);
+      return;
     }
-    diags_.push_back(std::move(d));
+    borrows_.borrow(arg, borrow_span, call);
   }
 
-  void check_ref_alias_conflicts(const std::string& callee,
-                                 const std::vector<bool>& params_ref,
-                                 const std::vector<TExprPtr>& args,
-                                 Span call_span) {
-    const std::size_t n = std::min(params_ref.size(), args.size());
-    if (n < 2) return;
-    std::vector<std::optional<AliasKey>> keys;
-    keys.reserve(n);
-    for (std::size_t i = 0; i < n; ++i) {
-      keys.push_back(extract_alias_key(*args[i]));
+  // The receiver is already typed for method lookup. It participates in alias
+  // checks as parameter zero and is excluded from the user-facing arity.
+  std::vector<TExprPtr> typecheck_arguments(const CallSignature& sig,
+                                           const std::vector<ExprPtr>& source,
+                                           Span call_span,
+                                           TExprPtr receiver = nullptr) {
+    const std::size_t offset = receiver ? 1 : 0;
+    const bool indirect = sig.kind == TExpr::CallKind::Indirect;
+    StatementBorrows::CallBorrows call;
+    std::vector<TExprPtr> args;
+    args.reserve(source.size() + offset);
+    if (receiver) {
+      if (sig.params_ref.front()) {
+        check_ref_argument(*receiver, call_span, call);
+      } else if (!suppress_borrow_read_checks_) {
+        borrows_.read(*receiver, call_span);
+      }
+      args.push_back(std::move(receiver));
     }
 
-    for (std::size_t i = 0; i < n; ++i) {
-      if (!keys[i].has_value()) continue;
-      for (std::size_t j = i + 1; j < n; ++j) {
-        if (!keys[j].has_value()) continue;
-        if (!alias_overlaps(*keys[i], *keys[j])) continue;
-        const std::string overlap = overlap_label(*keys[i], *keys[j]);
-        if (params_ref[i] && params_ref[j]) {
-          emit_ref_alias_conflict("NBL-T090", callee, overlap, call_span, args[i]->span,
-                                  args[j]->span);
-          continue;
-        }
-        if (params_ref[i] || params_ref[j]) {
-          emit_ref_alias_conflict("NBL-T091", callee, overlap, call_span, args[i]->span,
-                                  args[j]->span);
+    const std::size_t arity = sig.params.size() - offset;
+    if (source.size() != arity) {
+      const std::string prefix =
+          indirect ? "callable arity mismatch for " : "call arity mismatch for ";
+      error(indirect ? "NBL-T066" : "NBL-T062",
+            prefix + sig.callee + ": expected " + std::to_string(arity) + ", got " +
+                std::to_string(source.size()),
+            call_span);
+    }
+
+    for (std::size_t i = 0; i < source.size(); ++i) {
+      const auto index = i + offset;
+      const bool wants_ref = index < sig.params_ref.size() && sig.params_ref[index];
+      const Ty* expected = index < sig.params.size() ? &sig.params[index] : nullptr;
+      auto arg = wants_ref ? typecheck_expr_for_ref_binding(*source[i])
+                           : typecheck_expr_with_expected(*source[i], expected);
+      // Check extra arguments for their own errors even after an arity mismatch.
+      if (expected) {
+        if (wants_ref) check_ref_argument(*arg, arg->span, call);
+        if (arg->ty.kind != Ty::Kind::Unknown && expected->kind != Ty::Kind::Unknown &&
+            !ty_equal(arg->ty, *expected)) {
+          const std::string prefix = indirect ? "callable argument type mismatch for "
+                                              : "argument type mismatch for ";
+          error(indirect ? "NBL-T067" : "NBL-T064",
+                prefix + sig.callee + ": expected " + ty_to_string(*expected) + ", got " +
+                    ty_to_string(arg->ty),
+                arg->span);
         }
       }
+      args.push_back(std::move(arg));
     }
+    borrows_.check_call(sig.callee, sig.params_ref, args, call_span);
+    return args;
   }
 
   void install_builtins() {
@@ -2053,7 +1792,6 @@ private:
     mapped_method_self_is_ref_ = false;
     scopes_.clear();
     next_binding_id_ = 1;
-    clear_persistent_borrow_state();
     push_scope();
 
     out.params.reserve(ui.params.size());
@@ -2069,7 +1807,6 @@ private:
     out.body = typecheck_ui_nodes(ui.body);
 
     pop_scope();
-    clear_persistent_borrow_state();
     current_ret_ = prev_current_ret;
     current_surface_ret_ = prev_current_surface_ret;
     saw_return_ = prev_saw_return;
@@ -2134,17 +1871,15 @@ private:
     saw_return_ = false;
     scopes_.clear();
     next_binding_id_ = 1;
-    clear_persistent_borrow_state();
     push_scope();
     for (auto& p : out.params) {
       p.binding_id = declare_var(p.name, p.ty, p.span);
     }
     if (!fn.is_extern && fn.body.has_value()) {
-      out.body = typecheck_block(*fn.body, true);
+      out.body = typecheck_block(*fn.body);
       out.body = lower_effectful_block(std::move(*out.body));
     }
     pop_scope();
-    clear_persistent_borrow_state();
 
     if (!fn.is_extern && current_ret_.kind != Ty::Kind::Void &&
         (!out.body.has_value() || !block_guarantees_return(*out.body))) {
@@ -2355,14 +2090,11 @@ private:
     return analysis;
   }
 
-  TBlock typecheck_block_with_bindings(const Block& b,
-                                       bool propagate_persistent_borrows_to_parent,
-                                       const std::vector<BindingDecl>& bindings) {
+  TBlock typecheck_block(const Block& b, const std::vector<BindingDecl>& bindings = {}) {
     TBlock out;
     out.span = b.span;
     out.stmts.reserve(b.stmts.size());
     push_scope();
-    push_persistent_borrow_frame();
     for (const auto& binding : bindings) {
       declare_var(binding.name, binding.ty, binding.span, binding.binding_id);
     }
@@ -2370,13 +2102,7 @@ private:
       append_typechecked_stmt(out.stmts, s);
     }
     pop_scope();
-    pop_persistent_borrow_frame(propagate_persistent_borrows_to_parent);
     return out;
-  }
-
-  TBlock typecheck_block(const Block& b, bool propagate_persistent_borrows_to_parent) {
-    return typecheck_block_with_bindings(b, propagate_persistent_borrows_to_parent,
-                                         std::vector<BindingDecl>{});
   }
 
   std::string fresh_synthetic_name(const char* prefix) {
@@ -2453,16 +2179,13 @@ private:
 
   TExprPtr typecheck_expr_with_bindings(const Expr& e,
                                         const Ty* expected,
-                                        const std::vector<BindingDecl>& bindings,
-                                        bool propagate_persistent_borrows_to_parent = false) {
+                                        const std::vector<BindingDecl>& bindings) {
     push_scope();
-    push_persistent_borrow_frame();
     for (const auto& binding : bindings) {
       declare_var(binding.name, binding.ty, binding.span, binding.binding_id);
     }
     auto result = typecheck_expr_with_expected(e, expected);
     pop_scope();
-    pop_persistent_borrow_frame(propagate_persistent_borrows_to_parent);
     return result;
   }
 
@@ -2781,7 +2504,7 @@ private:
     typed_bodies.reserve(match_stmt.arms.size());
     for (std::size_t i = 0; i < match_stmt.arms.size(); ++i) {
       typed_bodies.push_back(
-          typecheck_block_with_bindings(match_stmt.arms[i].body, false, analysis.arms[i].bindings));
+          typecheck_block(match_stmt.arms[i].body, analysis.arms[i].bindings));
     }
 
     std::string temp_name = fresh_synthetic_name("__nebula_match_");
@@ -2904,19 +2627,15 @@ private:
   }
 
   void append_typechecked_stmt(std::vector<TStmt>& out, const Stmt& s) {
-    begin_stmt_borrow_scope();
-    if (std::holds_alternative<Stmt::LetStruct>(s.node)) {
-      append_typechecked_let_struct_stmt(out, s, std::get<Stmt::LetStruct>(s.node));
-      end_stmt_borrow_scope();
-      return;
+    borrows_.begin_statement();
+    if (const auto* binding = std::get_if<Stmt::LetStruct>(&s.node)) {
+      append_typechecked_let_struct_stmt(out, s, *binding);
+    } else if (const auto* match_stmt = std::get_if<Stmt::Match>(&s.node)) {
+      append_typechecked_match_stmt(out, s, *match_stmt);
+    } else {
+      out.push_back(typecheck_stmt(s));
     }
-    if (std::holds_alternative<Stmt::Match>(s.node)) {
-      append_typechecked_match_stmt(out, s, std::get<Stmt::Match>(s.node));
-      end_stmt_borrow_scope();
-      return;
-    }
-    out.push_back(typecheck_stmt(s));
-    end_stmt_borrow_scope();
+    borrows_.end_statement();
   }
 
   TStmt typecheck_stmt(const Stmt& s) {
@@ -2963,8 +2682,8 @@ private:
             if (!dst) {
               error("NBL-T083", "invalid assignment target: " + n.name, s.span);
             } else {
-              check_borrow_access_conflict(make_whole_alias(dst->binding_id, n.name), s.span,
-                                           BorrowAccessKind::Write);
+              if (!suppress_borrow_read_checks_)
+                borrows_.write(dst->binding_id, {n.name, std::nullopt}, s.span);
               st.ty = dst->ty;
               if (!ty_equal(st.value->ty, dst->ty) && st.value->ty.kind != Ty::Kind::Unknown &&
                   dst->ty.kind != Ty::Kind::Unknown) {
@@ -3007,8 +2726,8 @@ private:
             if (!base_binding) {
               error("NBL-T083", "invalid assignment target: " + n.base + "." + n.field, s.span);
             } else {
-              check_borrow_access_conflict(make_field_alias(st.base_binding_id, n.base, n.field),
-                                           s.span, BorrowAccessKind::Write);
+              if (!suppress_borrow_read_checks_)
+                borrows_.write(st.base_binding_id, {n.base, n.field}, s.span);
               if (st.ty.kind != Ty::Kind::Unknown && st.value->ty.kind != Ty::Kind::Unknown &&
                   !ty_equal(st.value->ty, st.ty)) {
                 error("NBL-T082",
@@ -3026,12 +2745,12 @@ private:
           } else if constexpr (std::is_same_v<N, Stmt::Region>) {
             TStmt::Region r;
             r.name = n.name;
-            r.body = typecheck_block(n.body, false);
+            r.body = typecheck_block(n.body);
             out.node = std::move(r);
           } else if constexpr (std::is_same_v<N, Stmt::Unsafe>) {
             unsafe_depth_ += 1;
             TStmt::Unsafe u;
-            u.body = typecheck_block(n.body, false);
+            u.body = typecheck_block(n.body);
             unsafe_depth_ -= 1;
             out.node = std::move(u);
           } else if constexpr (std::is_same_v<N, Stmt::If>) {
@@ -3041,9 +2760,9 @@ private:
             }
             TStmt::If if_stmt;
             if_stmt.cond = std::move(cond);
-            if_stmt.then_body = typecheck_block(n.then_body, false);
+            if_stmt.then_body = typecheck_block(n.then_body);
             if (n.else_body.has_value()) {
-              if_stmt.else_body = typecheck_block(*n.else_body, false);
+              if_stmt.else_body = typecheck_block(*n.else_body);
             }
             out.node = std::move(if_stmt);
           } else if constexpr (std::is_same_v<N, Stmt::For>) {
@@ -3060,7 +2779,7 @@ private:
             loop_depth_ += 1;
             push_scope();
             const BindingId loop_binding_id = declare_var(n.var, Ty::Int(), s.span);
-            TBlock body = typecheck_block(n.body, true);
+            TBlock body = typecheck_block(n.body);
             pop_scope();
             loop_depth_ -= 1;
 
@@ -3079,7 +2798,7 @@ private:
             }
 
             loop_depth_ += 1;
-            TBlock body = typecheck_block(n.body, true);
+            TBlock body = typecheck_block(n.body);
             loop_depth_ -= 1;
 
             TStmt::While while_stmt;
@@ -3697,8 +3416,7 @@ private:
             if (const auto* binding = lookup_binding(n.ident)) {
               out->ty = binding->ty;
               out->node = TExpr::VarRef{n.ident, std::nullopt, binding->binding_id};
-              check_borrow_access_conflict(make_whole_alias(binding->binding_id, n.ident), e.span,
-                                           BorrowAccessKind::Read);
+              if (!suppress_borrow_read_checks_) borrows_.read(*out, e.span);
               return;
             }
 
@@ -3755,7 +3473,7 @@ private:
               if (!rooted->field.empty()) rooted->field.push_back('.');
               rooted->field += n.field;
               out->node = std::move(*rooted);
-              check_borrow_access_conflict(extract_alias_key(*out), e.span, BorrowAccessKind::Read);
+              if (!suppress_borrow_read_checks_) borrows_.read(*out, e.span);
             } else {
               out->node = TExpr::TempFieldRef{std::move(base), n.field};
             }
@@ -3769,22 +3487,22 @@ private:
 
             std::string mapped_callee = (base_ty.kind == Ty::Kind::Struct ? base_ty.name : base_label) +
                                         "_" + n.method;
-            std::vector<TExprPtr> args;
-            args.reserve(n.args.size() + 1);
-            args.push_back(std::move(self));
-
             out->ty = Ty::Unknown();
             TExpr::Call mapped_call;
             mapped_call.callee = mapped_callee;
             mapped_call.kind = TExpr::CallKind::Direct;
             out->node = std::move(mapped_call);
+            auto& call = std::get<TExpr::Call>(out->node);
+
+            // Preserve argument diagnostics when method resolution fails.
+            auto check_unresolved_args = [&] {
+              call.args.reserve(n.args.size() + 1);
+              call.args.push_back(std::move(self));
+              for (const auto& arg : n.args) call.args.push_back(typecheck_expr(*arg));
+            };
 
             if (base_ty.kind != Ty::Kind::Struct) {
-              std::vector<TExprPtr> user_args;
-              user_args.reserve(n.args.size());
-              for (const auto& a : n.args) user_args.push_back(typecheck_expr(*a));
-              for (auto& a : user_args) args.push_back(std::move(a));
-              std::get<TExpr::Call>(out->node).args = std::move(args);
+              check_unresolved_args();
               return;
             }
 
@@ -3801,11 +3519,7 @@ private:
               if (!fn_matches.empty()) {
                 if (fn_matches.size() > 1) {
                   report_ambiguous_function(mapped_callee, e.span, fn_matches);
-                  std::vector<TExprPtr> user_args;
-                  user_args.reserve(n.args.size());
-                  for (const auto& a : n.args) user_args.push_back(typecheck_expr(*a));
-                  for (auto& a : user_args) args.push_back(std::move(a));
-                  std::get<TExpr::Call>(out->node).args = std::move(args);
+                  check_unresolved_args();
                   return;
                 }
                 mapped_fn_info = fn_matches.front();
@@ -3815,17 +3529,13 @@ private:
 
             if (mapped_fn_info == nullptr) {
               error("NBL-T084", "unknown mapped method: " + mapped_callee, e.span);
-              std::vector<TExprPtr> user_args;
-              user_args.reserve(n.args.size());
-              for (const auto& a : n.args) user_args.push_back(typecheck_expr(*a));
-              for (auto& a : user_args) args.push_back(std::move(a));
-              std::get<TExpr::Call>(out->node).args = std::move(args);
+              check_unresolved_args();
               return;
             }
 
             const auto& fn_info = *mapped_fn_info;
             const auto& sig = fn_info.sig;
-            std::get<TExpr::Call>(out->node).resolved_callee = mapped_symbol;
+            call.resolved_callee = mapped_symbol;
 
             const bool bad_shape = sig.params.empty() || sig.param_names.empty() ||
                                    sig.params_ref.size() != sig.params.size() ||
@@ -3836,76 +3546,15 @@ private:
                         ": first parameter must be `self: " + base_ty.name + "` or `self: ref " +
                         base_ty.name + "`",
                     e.span);
-              std::vector<TExprPtr> user_args;
-              user_args.reserve(n.args.size());
-              for (const auto& a : n.args) user_args.push_back(typecheck_expr(*a));
-              for (auto& a : user_args) args.push_back(std::move(a));
-              std::get<TExpr::Call>(out->node).args = std::move(args);
+              check_unresolved_args();
               return;
             }
 
             enforce_unsafe_call_context(mapped_callee, sig.is_unsafe_callable, e.span, fn_info.span);
-            const bool persist_ref_borrows = false;
-            std::get<TExpr::Call>(out->node).args_ref = sig.params_ref;
-
-            std::vector<AliasKey> local_ref_aliases;
-            std::vector<BorrowEntry> pending_persistent_borrows;
-            if (sig.params_ref[0]) {
-              if (!is_ref_lvalue(*args[0])) {
-                error("NBL-T063", "ref parameter requires an lvalue argument", args[0]->span);
-              } else {
-                register_ref_borrow(extract_alias_key(*args[0]), e.span, &local_ref_aliases,
-                                    &pending_persistent_borrows, persist_ref_borrows);
-              }
-            } else {
-              check_borrow_access_conflict(extract_alias_key(*args[0]), e.span,
-                                           BorrowAccessKind::Read);
-            }
-
-            const std::size_t expected_user_arity = sig.params.size() - 1;
-            if (n.args.size() != expected_user_arity) {
-              error("NBL-T062",
-                    "call arity mismatch for " + mapped_callee + ": expected " +
-                        std::to_string(expected_user_arity) + ", got " +
-                        std::to_string(n.args.size()),
-                    e.span);
-            }
-
-            for (std::size_t i = 0; i < n.args.size(); ++i) {
-              const std::size_t sig_i = i + 1;
-              const bool wants_ref = (sig_i < sig.params_ref.size()) && sig.params_ref[sig_i];
-              auto a = wants_ref
-                           ? typecheck_expr_for_ref_binding(*n.args[i])
-                           : typecheck_expr_with_expected(*n.args[i],
-                                                          sig_i < sig.params.size()
-                                                              ? &sig.params[sig_i]
-                                                              : nullptr);
-              if (sig_i < sig.params.size()) {
-                if (wants_ref) {
-                  if (!is_ref_lvalue(*a)) {
-                    error("NBL-T063", "ref parameter requires an lvalue argument", a->span);
-                  } else {
-                    register_ref_borrow(extract_alias_key(*a), a->span, &local_ref_aliases,
-                                        &pending_persistent_borrows, persist_ref_borrows);
-                  }
-                }
-                if (!ty_equal(a->ty, sig.params[sig_i]) && a->ty.kind != Ty::Kind::Unknown &&
-                    sig.params[sig_i].kind != Ty::Kind::Unknown) {
-                  error("NBL-T064",
-                        "argument type mismatch for " + mapped_callee + ": expected " +
-                            ty_to_string(sig.params[sig_i]) + ", got " + ty_to_string(a->ty),
-                        a->span);
-                }
-              }
-              args.push_back(std::move(a));
-            }
-
-            std::get<TExpr::Call>(out->node).args = std::move(args);
-            auto& rewritten = std::get<TExpr::Call>(out->node);
-            check_ref_alias_conflicts(mapped_callee, sig.params_ref, rewritten.args, e.span);
-            if (persist_ref_borrows) {
-              commit_pending_persistent_ref_borrows(pending_persistent_borrows);
-            }
+            call.args_ref = sig.params_ref;
+            call.args = typecheck_arguments(
+                {mapped_callee, sig.params, sig.params_ref, TExpr::CallKind::Direct},
+                n.args, e.span, std::move(self));
             out->ty = sig.ret;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
             if (const auto* callee_binding = lookup_binding(n.callee)) {
@@ -3928,54 +3577,10 @@ private:
               }
 
               enforce_unsafe_call_context(n.callee, var_ty.is_unsafe_callable, e.span, Span{});
-              const bool persist_ref_borrows = true;
-
-              if (n.args.size() != var_ty.callable_params.size()) {
-                error("NBL-T066",
-                      "callable arity mismatch for " + n.callee + ": expected " +
-                          std::to_string(var_ty.callable_params.size()) + ", got " +
-                          std::to_string(n.args.size()),
-                      e.span);
-              }
-
-              std::vector<TExprPtr> args;
-              args.reserve(n.args.size());
-              std::vector<AliasKey> local_ref_aliases;
-              std::vector<BorrowEntry> pending_persistent_borrows;
-              for (std::size_t i = 0; i < n.args.size(); ++i) {
-                const bool wants_ref =
-                    (i < var_ty.callable_params_ref.size()) && var_ty.callable_params_ref[i];
-                auto a = wants_ref ? typecheck_expr_for_ref_binding(*n.args[i])
-                                   : typecheck_expr_with_expected(
-                                         *n.args[i],
-                                         i < var_ty.callable_params.size()
-                                             ? &var_ty.callable_params[i]
-                                             : nullptr);
-                if (i < var_ty.callable_params.size()) {
-                  if (wants_ref) {
-                    if (!is_ref_lvalue(*a)) {
-                      error("NBL-T063", "ref parameter requires an lvalue argument", a->span);
-                    } else {
-                      register_ref_borrow(extract_alias_key(*a), a->span, &local_ref_aliases,
-                                          &pending_persistent_borrows, persist_ref_borrows);
-                    }
-                  }
-                  if (!ty_equal(a->ty, var_ty.callable_params[i]) &&
-                      a->ty.kind != Ty::Kind::Unknown &&
-                      var_ty.callable_params[i].kind != Ty::Kind::Unknown) {
-                    error("NBL-T067",
-                          "callable argument type mismatch for " + n.callee + ": expected " +
-                              ty_to_string(var_ty.callable_params[i]) + ", got " +
-                              ty_to_string(a->ty),
-                          a->span);
-                  }
-                }
-                args.push_back(std::move(a));
-              }
-              check_ref_alias_conflicts(n.callee, var_ty.callable_params_ref, args, e.span);
-              if (persist_ref_borrows) {
-                commit_pending_persistent_ref_borrows(pending_persistent_borrows);
-              }
+              auto args = typecheck_arguments(
+                  {n.callee, var_ty.callable_params, var_ty.callable_params_ref,
+                   TExpr::CallKind::Indirect},
+                  n.args, e.span);
 
               out->ty = var_ty.callable_ret ? *var_ty.callable_ret : Ty::Unknown();
               TExpr::Call indirect_call;
@@ -4247,46 +3852,9 @@ private:
             }
             const auto& instantiated_params = sig.type_params.empty() ? sig.params : substituted;
             enforce_unsafe_call_context(n.callee, sig.is_unsafe_callable, e.span, fn_info->span);
-            const bool persist_ref_borrows = false;
-            if (n.args.size() != instantiated_params.size()) {
-              error("NBL-T062",
-                    "call arity mismatch for " + n.callee + ": expected " +
-                        std::to_string(instantiated_params.size()) + ", got " +
-                        std::to_string(n.args.size()),
-                    e.span);
-            }
-            std::vector<TExprPtr> args;
-            args.reserve(n.args.size());
-            std::vector<AliasKey> local_ref_aliases;
-            std::vector<BorrowEntry> pending_persistent_borrows;
-            for (std::size_t i = 0; i < n.args.size(); ++i) {
-              const bool wants_ref = (i < sig.params_ref.size()) && sig.params_ref[i];
-              auto a = wants_ref ? typecheck_expr_for_ref_binding(*n.args[i])
-                                 : typecheck_expr_with_expected(
-                                       *n.args[i], i < instantiated_params.size() ? &instantiated_params[i] : nullptr);
-              if (i < instantiated_params.size()) {
-                if (wants_ref) {
-                  if (!is_ref_lvalue(*a)) {
-                    error("NBL-T063", "ref parameter requires an lvalue argument", a->span);
-                  } else {
-                    register_ref_borrow(extract_alias_key(*a), a->span, &local_ref_aliases,
-                                        &pending_persistent_borrows, persist_ref_borrows);
-                  }
-                }
-                if (!ty_equal(a->ty, instantiated_params[i]) && a->ty.kind != Ty::Kind::Unknown &&
-                    instantiated_params[i].kind != Ty::Kind::Unknown) {
-                  error("NBL-T064",
-                        "argument type mismatch for " + n.callee + ": expected " +
-                            ty_to_string(instantiated_params[i]) + ", got " + ty_to_string(a->ty),
-                        a->span);
-                }
-              }
-              args.push_back(std::move(a));
-            }
-            check_ref_alias_conflicts(n.callee, sig.params_ref, args, e.span);
-            if (persist_ref_borrows) {
-              commit_pending_persistent_ref_borrows(pending_persistent_borrows);
-            }
+            auto args = typecheck_arguments(
+                {n.callee, instantiated_params, sig.params_ref, TExpr::CallKind::Direct},
+                n.args, e.span);
             if (sig.type_params.empty()) {
               out->ty = sig.ret;
             } else {

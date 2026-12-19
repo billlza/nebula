@@ -34,22 +34,30 @@ A call is allowed when either condition is true:
 
 Otherwise, calling an unsafe-callable emits `NBL-U001` (direct or indirect).
 
-## Ref exclusivity boundary (v0.2.x)
+## Ref exclusivity boundary
 
-`ref` parameters are treated as exclusive mutable borrows at call sites. For each call
-(direct/indirect/method-sugar), Nebula extracts alias keys:
-- `VarRef(x)` -> `Whole(x)`
-- `FieldRef(x.f)` -> `Field(x, f)` (single-layer)
+A `ref` argument must be a local binding or a field path rooted in one, such as
+`x`, `x.item` or `x.item.count`. A temporary value cannot supply a mutable location.
+The same rule applies to direct calls, calls through function values and mapped
+methods. A method taking `ref self` borrows its receiver, including the receiver's
+fields.
 
-Overlap rules:
-- `Whole(x)` vs `Whole(x)` => overlap
-- `Whole(x)` vs `Field(x, any)` => overlap
-- `Field(x, f1)` vs `Field(x, f2)` => overlap only when `f1 == f2`
-- different bindings => no overlap (including same textual name under shadowing)
+The compiler identifies the root by its binding. Two bindings with the same
+spelling in different scopes remain distinct. For accesses to the same binding,
+compare entire field names from the root.
 
-`ref self` in mapped methods remains conservative `Whole(self)` borrow.
+| First access | Second access | Overlap | Shared location |
+| --- | --- | --- | --- |
+| `x` | `x.item` | Yes | `x` |
+| `x.item` | `x.item` | Yes | `x.item` |
+| `x.item.count` | `x.item` | Yes | `x.item` |
+| `x.item.count` | `x.item.limit` | No | — |
+| `x.item` | `x.items` | No | — |
 
-`ref` arguments accept lvalues in the form `x` and `x.f` (single-layer field only).
+[CHK-033](../tests/cases/check/CHK-033-ref-field-refref-distinct-ok/case.toml)
+covers distinct fields, including sibling names with a common text prefix.
+[CHK-162](../tests/cases/check/CHK-162-ref-chained-field-prefix-overlap/case.toml)
+covers an enclosing path and its descendant in both argument orders.
 
 Conflicts are rejected as hard errors:
 - `NBL-T090`: two `ref` arguments overlap on one alias location
@@ -63,10 +71,13 @@ Conflicts are rejected as hard errors:
 `NBL-T095` is only for re-borrow conflicts against borrows that were already active before the
 current call. Same-call argument overlap remains `NBL-T090/NBL-T091`.
 
-Borrow window in v0.2.x is statement-local and evaluated left-to-right:
-- borrow starts when a `ref` argument is bound
-- borrow ends at end of current statement
-- state is reset for next statement
+The type checker processes arguments from left to right. Its statement-local
+window opens when a `ref` argument is bound and closes at the end of the statement.
+Nested calls share that window. Each call also checks overlaps among its own arguments.
+
+The NIR pass uses resolved call targets and escape summaries to determine which
+borrows remain active across statements. It also tracks value origins, so different
+bindings may still carry the same borrow token.
 
 For escape-risk calls, Nebula also tracks cross-statement active borrow windows until current
 lexical block end:

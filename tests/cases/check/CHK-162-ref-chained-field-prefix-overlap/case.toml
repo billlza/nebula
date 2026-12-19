@@ -11,3 +11,12 @@ code = "NBL-T091"
 severity = "error"
 category = "typecheck"
 risk = "high"
+
+[[expect_diag]]
+code = "NBL-T090"
+severity = "error"
+category = "typecheck"
+risk = "high"
+
+[[forbid_diag]]
+code = "NBL-T095"

@@ -16,3 +16,13 @@ fn ref_chained_field_prefix_overlap() -> Int {
   let o = Outer(Inner(1, 2))
   return touch(o.inner, o.inner.a)
 }
+
+fn touch_child_first(ref child: Int, ref parent: Inner) -> Int {
+  child = child + 1
+  return parent.b
+}
+
+fn ref_descendant_then_parent() -> Int {
+  let o = Outer(Inner(1, 2))
+  return touch_child_first(o.inner.a, o.inner)
+}
