@@ -82,11 +82,14 @@ except ValueError as error:
     if "changed" not in str(error):
         raise
 else:
-    if not changed:
-        raise AssertionError("source was never saved during packaging")
-    raise AssertionError("archive published despite a changed input")
-if not changed or output.read_bytes() != b"prior" or set(root.iterdir()) != {stage, output}:
-    raise AssertionError("missing save, overwritten output or leftover temporary file")
+    raise AssertionError(f"archive unexpectedly published during mutation test ({changed=})")
+if not changed:
+    raise AssertionError("source was never saved during packaging")
+if output.read_bytes() != b"prior":
+    raise AssertionError("previous archive was overwritten")
+entries = os.listdir(root)
+if sorted(entries) != sorted((stage.name, output.name)):
+    raise AssertionError(f"unexpected directory entries after aborted write: {entries!r}")
 """
         for kind in ("tar", "zip"):
             for change in ("replace", "grow", "add"):

@@ -124,7 +124,7 @@ class FailOnSkipCliTests(unittest.TestCase):
             self.assertEqual("1", ElementTree.parse(xml).getroot().get("skipped"))
             summary = json.loads(perf.read_text(encoding="utf-8"))["summary"]
             self.assertEqual(1, summary["skipped"])
-            self.assertEqual({raw, xml.parent, perf}, set(root.iterdir()))
+            self.assertCountEqual(os.listdir(root), (raw.name, xml.parent.name, perf.name))
             if os.name == "posix":
                 for path in (raw, xml, perf):
                     self.assertEqual(0, path.stat().st_mode & 0o077)
@@ -158,7 +158,7 @@ class FailOnSkipCliTests(unittest.TestCase):
             )
             self.assertEqual(1, result.returncode, result.stderr)
             self.assertEqual(b"old report\n", text.read_bytes())
-            self.assertEqual([text], list(root.iterdir()))
+            self.assertEqual([text.name], os.listdir(root))
             self.assertIn("--text-out", result.stderr)
             self.assertIn("--json-out", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
