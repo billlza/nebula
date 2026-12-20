@@ -19,6 +19,12 @@ We compute a call graph and solve to a fixpoint:
 - For each function, compute which parameters may flow to its return value (`returns_param` summary).
 - Unknown/external calls are treated conservatively (arguments may escape).
 
+The return summary tracks storage dependencies. A typed scalar result is copied
+at the return boundary. Its expression is still analyzed for calls and writes,
+including references passed through wrappers. Before that boundary, field reads
+retain their provenance for aggregate construction and ownership decisions.
+Unknown types and aggregate results keep the conservative return rule.
+
 ## Aliasing and borrow checks
 
 Escape and representation inference conservatively follow simple variable aliases

@@ -1,0 +1,56 @@
+id = "CHK-241-ref-control-flow"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/ref_condition_lifetime.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T093"
+line = 10
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-T094"
+line = 12
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-T095"
+line = 19
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-T094"
+line = 26
+severity = "error"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/ref_condition_lifetime.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T093"
+line = 10
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-T094"
+line = 12
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-T095"
+line = 19
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-T094"
+line = 26
+severity = "error"

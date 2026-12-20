@@ -3,9 +3,9 @@
 #include "frontend/external_contract.hpp"
 #include "nir/visit.hpp"
 #include "passes/forward_dataflow.hpp"
+#include "passes/param_dependencies.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -33,45 +33,7 @@ static EscapeState join_escape(EscapeState lhs, EscapeState rhs) {
       std::max(static_cast<std::uint8_t>(lhs), static_cast<std::uint8_t>(rhs)));
 }
 
-// Dependencies never cross function boundaries. Most functions fit in
-// one word, so copying a dependency usually needs no heap allocation.
-class DepSet {
-  using Word = std::uint64_t;
-  static constexpr std::size_t width = 64;
-  Word first = 0;
-  std::vector<Word> remaining;
-
-public:
-  explicit DepSet(std::size_t n) : remaining(n == 0 ? 0 : (n - 1) / width) {}
-
-  void set(std::size_t i) {
-    auto& word = i < width ? first : remaining.at(i / width - 1);
-    word |= Word{1} << (i % width);
-  }
-
-  bool join(const DepSet& other) {
-    bool changed = (other.first & ~first) != 0;
-    first |= other.first;
-    for (std::size_t i = 0; i < remaining.size(); ++i) {
-      const auto incoming = other.remaining.at(i);
-      if ((incoming & ~remaining[i]) != 0) changed = true;
-      remaining[i] |= incoming;
-    }
-    return changed;
-  }
-
-  template <typename Visit>
-  void for_each(const Visit& visit) const {
-    const auto emit = [&](Word bits, std::size_t offset) {
-      while (bits) {
-        visit(offset + static_cast<std::size_t>(std::countr_zero(bits)));
-        bits &= bits - 1;
-      }
-    };
-    emit(first, 0);
-    for (std::size_t i = 0; i < remaining.size(); ++i) emit(remaining[i], (i + 1) * width);
-  }
-};
+using DepSet = detail::ParamDependencies;
 
 struct InternalFuncSummary {
   std::vector<char> return_depends_on_param;
@@ -218,9 +180,7 @@ static DepSet eval_expr(const Expr& e,
         } else if constexpr (std::is_same_v<N, Expr::Call>) {
           std::vector<DepSet> arg_deps;
           arg_deps.reserve(n.args.size());
-          for (const auto& a : n.args) {
-            arg_deps.push_back(evaluate(*a));
-          }
+          for (const auto& arg : n.args) arg_deps.push_back(evaluate(*arg));
 
           const auto target = resolve_call_target(n, call_resolution);
           const auto sit = target.has_value() ? summaries.find(*target) : summaries.end();
@@ -274,6 +234,12 @@ static InternalFuncSummary analyze_function(
   }
   DepSet return_deps(nparams);
   auto& escaped_states = out.param_escape;
+  // Wrappers must not hide an unsafe callee's ability to retain a ref.
+  if (std::find(f.annotations.begin(), f.annotations.end(), "unsafe") != f.annotations.end()) {
+    for (std::size_t i = 0; i < nparams; ++i) {
+      if (f.params[i].is_ref) escaped_states[i] = EscapeState::Unknown;
+    }
+  }
 
   auto transfer = [&](const Stmt& s, Env& env) {
     std::visit(
@@ -285,6 +251,18 @@ static InternalFuncSummary analyze_function(
                                std::is_same_v<S, Stmt::AssignVar>) {
             // Evaluate before overwriting the old binding, including x = f(x).
             auto dep = eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
+            if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
+              // Assigning through a ref replaces its contents, never its address.
+              for (std::size_t i = 0; i < nparams; ++i) {
+                if (f.params[i].is_ref && f.params[i].var == st.var) {
+                  if (!frontend::is_copy_scalar(st.value->ty)) {
+                    mark_state_from_dep(dep, escaped_states, EscapeState::Unknown);
+                  }
+                  dep.set(i);
+                  break;
+                }
+              }
+            }
             env.insert_or_assign(st.var, std::move(dep));
           } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
             DepSet d =
@@ -295,8 +273,13 @@ static InternalFuncSummary analyze_function(
           } else if constexpr (std::is_same_v<S, Stmt::Return>) {
             DepSet d =
                 eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
-            return_deps.join(d);
-            mark_state_from_dep(d, escaped_states, EscapeState::KnownMayEscape);
+            // Scalar results copy out of their source. Keep provenance during
+            // evaluation: a nested call can still retain the original storage,
+            // and aggregate construction and field writes need the full flow.
+            if (!frontend::is_copy_scalar(st.value->ty)) {
+              return_deps.join(d);
+              mark_state_from_dep(d, escaped_states, EscapeState::KnownMayEscape);
+            }
           } else if constexpr (std::is_same_v<S, Stmt::If>) {
             (void)eval_expr(*st.cond, env, summaries, call_resolution, escaped_states, nparams);
           } else if constexpr (std::is_same_v<S, Stmt::For>) {

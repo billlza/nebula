@@ -1,0 +1,21 @@
+id = "CHK-243-ref-scalar-contract"
+suite = "check"
+command = "check"
+source = "fixtures/ref_scalar_contract.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 18
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 35

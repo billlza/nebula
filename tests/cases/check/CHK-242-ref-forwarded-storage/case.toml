@@ -1,0 +1,32 @@
+id = "CHK-242-ref-forwarded-storage"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/ref_forwarded_storage.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T093"
+line = 15
+severity = "error"
+
+[[steps.forbid_diag]]
+code = "NBL-T094"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/ref_forwarded_storage.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T093"
+line = 15
+severity = "error"
+
+[[steps.forbid_diag]]
+code = "NBL-T094"

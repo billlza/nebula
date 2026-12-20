@@ -1,0 +1,7 @@
+id = "RUN-119-ref-copy-lifetime"
+suite = "run"
+command = "run"
+source = "fixtures/ref_copy_lifetime.nb"
+args = ["--run-gate", "none", "--profile", "deep"]
+expect_rc = 0
+expect_stdout_contains = ["copy-lifetime-ok"]

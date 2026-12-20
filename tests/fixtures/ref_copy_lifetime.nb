@@ -1,0 +1,32 @@
+struct Counter {
+  value: Int
+  enabled: Bool
+}
+
+fn peek(ref c: Counter) -> Int {
+  return c.value
+}
+
+fn Counter_next(ref self: Counter) -> Int {
+  return self.value + 1
+}
+
+fn from_alias(ref c: Counter) -> Int {
+  let alias = c
+  let copy = alias.value
+  return copy + 1
+}
+
+fn main() -> Void {
+  let counter = Counter(41, true)
+  let read = peek
+  let before = read(counter)
+  let expected = from_alias(counter)
+  let after = counter.next()
+  expect_eq(before, 41)
+  expect_eq(after, expected)
+  expect_eq(counter.value, 41)
+  counter.value = 43
+  expect_eq(peek(counter), 43)
+  print("copy-lifetime-ok")
+}

@@ -1,0 +1,28 @@
+struct Box {
+  v: Int
+}
+
+extern fn observe(ref b: Box) -> Bool
+extern fn limit(ref b: Box) -> Int
+
+fn conditional(ref b: Box) -> Int {
+  if observe(b) {
+    return b.v
+  } else {
+    b.v = 1
+  }
+  return 0
+}
+
+fn loop_test(ref b: Box) -> Void {
+  while observe(b) {
+    observe(b)
+    break
+  }
+}
+
+fn bound(ref b: Box) -> Void {
+  for i in 0..limit(b) {
+    b.v = i
+  }
+}

@@ -1,0 +1,27 @@
+struct Box {
+  v: Int
+}
+
+extern fn store(ref value: Int) -> Void
+
+fn forward(ref b: Box) -> Int {
+  store(b.v)
+  return 1
+}
+
+fn main() -> Int {
+  let box = Box(5)
+  let copied = forward(box)
+  return box.v + copied
+}
+
+fn sibling() -> Void {
+  let pair = Pair(1, 2)
+  store(pair.first)
+  pair.second = 3
+}
+
+struct Pair {
+  first: Int
+  second: Int
+}

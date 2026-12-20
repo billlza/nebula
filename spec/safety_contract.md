@@ -143,8 +143,19 @@ Propagation rules for nested blocks:
 
 Priority rule: same-statement conflicts always report `NBL-T092`; they must not be replaced by
 `NBL-T093/T094/T095`.
-Implementation rule: cross-statement pass compares only borrows committed from previous
-statements; current-statement borrows commit at statement end.
+The cross-statement pass commits new borrows after evaluating the statement's
+expressions. For an `if` or `while` condition or a `for` range, this occurs before
+checking any body or alternative. The condition's own arguments still share a
+single statement window.
+
+A read-only function returning `c.value` as `Int`, `Float`, `Bool` or `String`
+copies that value. The return alone does not extend a borrow of `c`. Calls that
+may retain a reference, writes of derived data into fields and unsafe boundaries
+still contribute their own escape effects. Replacing a scalar through a `ref`
+parameter does not change which caller storage the parameter refers to.
+Explicit external retention contracts apply even to scalar references.
+See [copying a field](../tests/fixtures/ref_copy_lifetime.nb) and
+[forwarding storage](../tests/fixtures/ref_scalar_contract.nb).
 
 ## IR and lowering
 

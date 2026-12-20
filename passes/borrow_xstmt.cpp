@@ -263,7 +263,10 @@ private:
           return ConflictMatch{&active, active.key.path.overlap_label(access.alias->path),
                                true, false, false};
         }
-        if (has_token && access.origin.token_ids.find(active.token_id) != access.origin.token_ids.end()) {
+        // For a known root the exact field path takes precedence over its
+        // coarser origin token. Different roots can still share a borrow.
+        if (has_alias && active.key.base_var == access.alias->base_var) continue;
+        if (has_token && access.origin.token_ids.contains(active.token_id)) {
           return ConflictMatch{&active, active.key.path.describe(), false, true, false};
         }
         if (has_unknown_origin) {
@@ -344,47 +347,21 @@ private:
     return resolution_.resolve(nebula::nir::function_identity(fn_), &call);
   }
 
-  DirectPersistDecision classify_call_persist(const Expr::Call& call, std::size_t arg_index) const {
-    DirectPersistDecision out;
-    if (arg_index >= call.args_ref.size() || !call.args_ref[arg_index]) return out;
-    if (arg_index >= call.args.size() || !call.args[arg_index]) return out;
+  DirectPersistDecision classify_ref(const ResolvedTargetState& target,
+                                     std::size_t index) const {
+    if (!target.is_known()) return {true, BorrowOriginKind::TargetUnknown};
+    if (is_unsafe_function(target.callee)) return {true, BorrowOriginKind::UnknownUnsafeBoundary};
 
-    auto target = resolve_call_target(call);
-    if (!target.is_known()) {
-      out.persist = true;
-      out.origin_kind = BorrowOriginKind::TargetUnknown;
-      return out;
+    const auto it = escape_.by_function.find(target.callee);
+    if (it == escape_.by_function.end()) return {true, BorrowOriginKind::UnknownExternal};
+    const auto& summary = it->second;
+    if (index >= summary.param_may_escape.size() ||
+        index >= summary.param_escape_unknown.size() || summary.param_escape_unknown[index]) {
+      return {true, BorrowOriginKind::SummaryUnknown};
     }
+    if (!summary.param_may_escape[index]) return {};
 
-    if (is_unsafe_function(target.callee)) {
-      out.persist = true;
-      out.origin_kind = BorrowOriginKind::UnknownUnsafeBoundary;
-      return out;
-    }
-
-    auto sit = escape_.by_function.find(target.callee);
-    if (sit == escape_.by_function.end()) {
-      out.persist = true;
-      out.origin_kind = BorrowOriginKind::UnknownExternal;
-      return out;
-    }
-
-    const auto& s = sit->second;
-    const auto& arg_ty = call.args[arg_index]->ty;
-    const bool scalar_copy_arg = arg_ty.kind == nebula::frontend::Ty::Kind::Int ||
-                                 arg_ty.kind == nebula::frontend::Ty::Kind::Bool ||
-                                 arg_ty.kind == nebula::frontend::Ty::Kind::Float ||
-                                 arg_ty.kind == nebula::frontend::Ty::Kind::String ||
-                                 arg_ty.kind == nebula::frontend::Ty::Kind::Void;
-    if (scalar_copy_arg) return out;
-    const bool may_escape =
-        (arg_index < s.param_may_escape.size()) ? s.param_may_escape[arg_index] : true;
-    const bool unknown =
-        (arg_index < s.param_escape_unknown.size()) ? s.param_escape_unknown[arg_index] : true;
-    if (!(may_escape || unknown)) return out;
-    out.persist = true;
-    out.origin_kind = unknown ? BorrowOriginKind::SummaryUnknown : BorrowOriginKind::KnownMayEscape;
-    return out;
+    return {true, BorrowOriginKind::KnownMayEscape};
   }
 
   void commit_pending(std::vector<ActiveBorrow>& pending) {
@@ -411,10 +388,12 @@ private:
       }
     }
 
+    if (std::find(call.args_ref.begin(), call.args_ref.end(), true) == call.args_ref.end()) return;
     const auto resolved_target = resolve_call_target(call);
-
-    for (std::size_t i = 0; i < call.args.size(); ++i) {
-      auto persist = classify_call_persist(call, i);
+    const auto count = std::min(call.args_ref.size(), call.args.size());
+    for (std::size_t i = 0; i < count; ++i) {
+      if (!call.args_ref[i]) continue;
+      const auto persist = classify_ref(resolved_target, i);
       if (!persist.persist) continue;
       auto alias = alias_from_expr(*call.args[i]);
       if (!alias.has_value()) continue;
@@ -476,6 +455,7 @@ private:
             analyze_expr(*st.value, pending);
           } else if constexpr (std::is_same_v<S, Stmt::If>) {
             analyze_expr(*st.cond, pending);
+            commit_pending(pending);
             analyze_block(st.then_body, false);
             if (st.else_body.has_value()) analyze_block(*st.else_body, false);
           } else if constexpr (std::is_same_v<S, Stmt::Region>) {
@@ -485,10 +465,12 @@ private:
           } else if constexpr (std::is_same_v<S, Stmt::For>) {
             analyze_expr(*st.start, pending);
             analyze_expr(*st.end, pending);
+            commit_pending(pending);
             var_origins_.erase(st.var);
             analyze_block(st.body, true);
           } else if constexpr (std::is_same_v<S, Stmt::While>) {
             analyze_expr(*st.cond, pending);
+            commit_pending(pending);
             analyze_block(st.body, true);
           } else if constexpr (std::is_same_v<S, Stmt::Break> ||
                                std::is_same_v<S, Stmt::Continue>) {

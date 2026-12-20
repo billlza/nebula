@@ -1,0 +1,36 @@
+@param0_may_escape
+extern fn retain(ref x: Int) -> Void
+
+fn main() -> Int {
+  let value = 41
+  retain(value)
+  return value + 1
+}
+
+fn forward(ref x: Int) -> Void {
+  x = 9
+  retain(x)
+}
+
+fn indirect_storage() -> Int {
+  let value = 1
+  forward(value)
+  return value
+}
+
+@unsafe
+fn hidden(ref x: Int) -> Int {
+  return x
+}
+
+fn wrapper(ref x: Int) -> Int {
+  unsafe {
+    return hidden(x)
+  }
+}
+
+fn through_unsafe() -> Int {
+  let number = 4
+  let read = wrapper(number)
+  return number + read
+}

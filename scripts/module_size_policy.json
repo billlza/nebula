@@ -290,7 +290,7 @@
     },
     {
       "path": "passes/borrow_xstmt.cpp",
-      "maximum_logical_lines": 478
+      "maximum_logical_lines": 461
     },
     {
       "path": "passes/epistemic_lint.cpp",
@@ -298,7 +298,7 @@
     },
     {
       "path": "passes/escape_analysis.cpp",
-      "maximum_logical_lines": 563
+      "maximum_logical_lines": 547
     },
     {
       "path": "passes/rep_owner_infer.cpp",

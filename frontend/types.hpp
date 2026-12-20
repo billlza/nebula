@@ -113,6 +113,12 @@ struct Ty {
   }
 };
 
+// Reading one of these values never carries a borrow of its container.
+inline bool is_copy_scalar(const Ty& ty) {
+  return ty.kind == Ty::Kind::Int || ty.kind == Ty::Kind::Float ||
+         ty.kind == Ty::Kind::Bool || ty.kind == Ty::Kind::String;
+}
+
 inline bool ty_equal(const Ty& a, const Ty& b) {
   if (a.kind != b.kind) return false;
   if (a.kind == Ty::Kind::Callable) {
