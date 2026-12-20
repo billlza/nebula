@@ -106,7 +106,7 @@
     },
     {
       "path": "cli/tooling.cpp",
-      "maximum_logical_lines": 6041
+      "maximum_logical_lines": 5996
     },
     {
       "path": "cli/verified_executable_lease.cpp",
@@ -114,7 +114,7 @@
     },
     {
       "path": "codegen/cpp_backend.cpp",
-      "maximum_logical_lines": 2124
+      "maximum_logical_lines": 2111
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
@@ -226,7 +226,7 @@
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 3539
+      "maximum_logical_lines": 3315
     },
     {
       "path": "nir/cfg_ir.cpp",
@@ -234,7 +234,7 @@
     },
     {
       "path": "nir/lower.cpp",
-      "maximum_logical_lines": 573
+      "maximum_logical_lines": 569
     },
     {
       "path": "official/nebula-app-local/src/substrate.nb",

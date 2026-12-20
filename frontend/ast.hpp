@@ -148,11 +148,19 @@ struct Pattern {
       std::vector<StructBindingField> fields;
     };
 
+    using NestedPayload = std::unique_ptr<Pattern>;
+    using Payload =
+        std::variant<EmptyPayload, BindingPayload, WildcardPayload, StructPayload, NestedPayload>;
+
     std::string name;
     Span name_span{};
-    using Payload =
-        std::variant<EmptyPayload, BindingPayload, WildcardPayload, StructPayload>;
     std::optional<Payload> payload;
+
+    const Pattern* nested() const {
+      if (!payload) return nullptr;
+      const auto* child = std::get_if<NestedPayload>(&*payload);
+      return child ? child->get() : nullptr;
+    }
   };
 
   Span span{};

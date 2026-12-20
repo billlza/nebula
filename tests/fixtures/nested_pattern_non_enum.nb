@@ -1,0 +1,11 @@
+enum Option<T> {
+  Some(T)
+  None(Void)
+}
+
+fn inspect(value: Option<Int>) -> Int {
+  return match value {
+    Some(Ok(x)) => x,
+    _ => 0,
+  }
+}

@@ -1,0 +1,24 @@
+id = "CHK-255-nested-pattern-arity"
+suite = "check"
+command = "check"
+source = "fixtures/nested_pattern_arity.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T115"
+severity = "error"
+line = 11
+
+[[expect_diag]]
+code = "NBL-T115"
+severity = "error"
+line = 12
+
+[[forbid_diag]]
+code = "NBL-T050"
+
+[[expect_diag]]
+code = "NBL-T115"
+severity = "error"
+line = 19

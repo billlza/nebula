@@ -62,7 +62,9 @@ MatchArm        ::= Pattern "=>" Block [ "," ]
 Pattern         ::= "_"
                   | Bool
                   | VariantPattern
-VariantPattern  ::= Ident [ "(" [ Ident | "_" | StructPatternPayload ] ")" ]
+VariantPattern  ::= Ident [ "(" [ PayloadPattern ] ")" ]
+PayloadPattern  ::= "_" | Ident | Bool | StructPatternPayload
+                  | Ident "(" [ PayloadPattern ] ")"
 StructPatternPayload ::= "{"
                          StructBindingField
                          { "," StructBindingField }
@@ -117,8 +119,7 @@ Promote         ::= "promote" Expr
 // v0.2.x method/field restriction:
 // - rooted and temporary-base postfix chains are supported (`x.f.g`, `foo().x`, `foo().m()`)
 // - assignment targets remain rooted-only (`x.f = v`, not `foo().x = v`)
-// current match restriction:
-// - patterns are first-level only (`_`, `Bool`, enum variants with at most one payload binder)
+// A bare payload name binds a value. Write None() to test a nested tag without a payload.
 // current generic restriction:
 // - function calls do not yet support explicit type-argument syntax (`foo<Int>(x)` is not in the
 //   surface grammar yet)

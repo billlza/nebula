@@ -2,6 +2,7 @@
 
 #include "frontend/binary_operator.hpp"
 #include "frontend/format_grouping.hpp"
+#include "frontend/format_pattern.hpp"
 
 #include <sstream>
 #include <type_traits>
@@ -132,61 +133,13 @@ struct Formatter {
             s << "match " << format_expr(*n.subject) << " { ";
             for (std::size_t i = 0; i < n.arms.size(); ++i) {
               if (i) s << ", ";
-              s << format_pattern(n.arms[i]->pattern) << " => " << format_expr(*n.arms[i]->value);
+              s << formatting::format_pattern(n.arms[i]->pattern) << " => " << format_expr(*n.arms[i]->value);
             }
             s << " }";
             return s.str();
           }
         },
         expr.node);
-  }
-
-  std::string format_struct_binding_field(const StructBindingField& field) {
-    if (field.skip) return field.field_name + ": _";
-    if (field.binding_name.has_value() && *field.binding_name != field.field_name) {
-      return field.field_name + ": " + *field.binding_name;
-    }
-    return field.field_name;
-  }
-
-  std::string format_pattern(const Pattern& pattern) {
-    return std::visit(
-        [&](auto&& n) -> std::string {
-          using N = std::decay_t<decltype(n)>;
-          if constexpr (std::is_same_v<N, Pattern::Wildcard>) {
-            return "_";
-          } else if constexpr (std::is_same_v<N, Pattern::BoolLit>) {
-            return n.value ? "true" : "false";
-          } else {
-            static_assert(std::is_same_v<N, Pattern::Variant>, "unhandled formatter pattern");
-            std::string out = n.name;
-            if (n.payload.has_value()) {
-              out += "(";
-              std::visit(
-                  [&](auto&& payload) {
-                    using P = std::decay_t<decltype(payload)>;
-                    if constexpr (std::is_same_v<P, Pattern::Variant::EmptyPayload>) {
-                    } else if constexpr (std::is_same_v<P, Pattern::Variant::BindingPayload>) {
-                      out += payload.name;
-                    } else if constexpr (std::is_same_v<P, Pattern::Variant::WildcardPayload>) {
-                      out += "_";
-                    } else {
-                      static_assert(std::is_same_v<P, Pattern::Variant::StructPayload>);
-                      out += "{ ";
-                      for (std::size_t i = 0; i < payload.fields.size(); ++i) {
-                        if (i) out += ", ";
-                        out += format_struct_binding_field(payload.fields[i]);
-                      }
-                      out += " }";
-                    }
-                  },
-                  *n.payload);
-              out += ")";
-            }
-            return out;
-          }
-        },
-        pattern.node);
   }
 
   void format_block(const Block& block) {
@@ -274,7 +227,7 @@ struct Formatter {
             binding << "let { ";
             for (std::size_t i = 0; i < n.fields.size(); ++i) {
               if (i) binding << ", ";
-              binding << format_struct_binding_field(n.fields[i]);
+              binding << formatting::format_struct_binding_field(n.fields[i]);
             }
             binding << " } = " << statement_value(*n.value);
             line(binding.str());
@@ -318,7 +271,7 @@ struct Formatter {
             line("match " + format_expr(*n.subject) + " {");
             indent += 1;
             for (const auto& arm : n.arms) {
-              line(format_pattern(arm.pattern) + " => ");
+              line(formatting::format_pattern(arm.pattern) + " => ");
               format_block(arm.body);
             }
             indent -= 1;

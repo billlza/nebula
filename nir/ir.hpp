@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frontend/source.hpp"
+#include "frontend/match_test.hpp"
 #include "frontend/types.hpp"
 
 #include <cstdint>
@@ -126,15 +127,7 @@ struct Expr {
       Binding binding;
       Span field_span{};
     };
-    struct Arm {
-      enum class Kind : std::uint8_t { Wildcard, Bool, EnumVariant };
-
-      Kind kind = Kind::Wildcard;
-      Span span{};
-      bool bool_value = false;
-      std::string variant_name;
-      std::uint32_t variant_index = 0;
-      Ty payload_ty = Ty::Unknown();
+    struct Arm : frontend::MatchTest {
       std::optional<Binding> payload_binding;
       std::vector<StructBinding> payload_struct_bindings;
       ExprPtr value;

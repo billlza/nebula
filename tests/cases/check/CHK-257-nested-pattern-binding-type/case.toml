@@ -1,0 +1,14 @@
+id = "CHK-257-nested-pattern-binding-type"
+suite = "check"
+command = "check"
+source = "fixtures/nested_pattern_binding_type.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T121"
+severity = "error"
+message = "match arm type mismatch: expected Int, got String"
+
+[[forbid_diag]]
+code = "NBL-T050"

@@ -199,42 +199,24 @@ struct Builder {
             std::vector<std::pair<BlockId, ValueId>> incoming_values;
             BlockId decision = cur;
 
-            auto emit_arm_bindings = [&](const nir::Expr::Match::Arm& arm) {
-              if (arm.payload_binding.has_value()) {
-                Op payload_op;
-                payload_op.node = Op::EnumPayload{subject, arm.variant_name, arm.variant_index};
-                ValueId payload_value = emit(std::move(payload_op), arm.payload_ty, arm.span);
-                env[arm.payload_binding->var] = payload_value;
-              } else if (!arm.payload_struct_bindings.empty()) {
-                Op payload_op;
-                payload_op.node = Op::EnumPayload{subject, arm.variant_name, arm.variant_index};
-                ValueId payload_value = emit(std::move(payload_op), arm.payload_ty, arm.span);
-                for (const auto& field : arm.payload_struct_bindings) {
-                  ValueId current_value = payload_value;
-                  const auto path = split_field_path(field.field_name);
-                  for (std::size_t i = 0; i < path.size(); ++i) {
-                    Op load;
-                    load.node = Op::LoadField{current_value, path[i]};
-                    current_value = emit(std::move(load),
-                                         (i + 1 == path.size()) ? field.binding.ty
-                                                                : frontend::Ty::Unknown(),
-                                         field.field_span);
-                  }
-                  env[field.binding.var] = current_value;
+            auto emit_arm_bindings = [&](const nir::Expr::Match::Arm& arm, ValueId value) {
+              if (!arm.payload_binding && arm.payload_struct_bindings.empty()) return;
+              Op payload_op;
+              payload_op.node = Op::EnumPayload{value, arm.variant_name, arm.variant_index};
+              const auto payload = emit(std::move(payload_op), arm.payload_ty, arm.span);
+              if (arm.payload_binding) env[arm.payload_binding->var] = payload;
+              for (const auto& field : arm.payload_struct_bindings) {
+                ValueId current_value = payload;
+                const auto path = split_field_path(field.field_name);
+                for (std::size_t i = 0; i < path.size(); ++i) {
+                  Op load;
+                  load.node = Op::LoadField{current_value, path[i]};
+                  current_value = emit(std::move(load),
+                                       (i + 1 == path.size()) ? field.binding.ty : frontend::Ty::Unknown(),
+                                       field.field_span);
                 }
+                env[field.binding.var] = current_value;
               }
-            };
-
-            auto emit_match_condition = [&](const nir::Expr::Match::Arm& arm) -> ValueId {
-              if (arm.kind == nir::Expr::Match::Arm::Kind::Bool) {
-                if (arm.bool_value) return subject;
-                Op negate;
-                negate.node = Op::Unary{UnaryOp::Not, subject};
-                return emit(std::move(negate), frontend::Ty::Bool(), arm.span);
-              }
-              Op variant_check;
-              variant_check.node = Op::EnumIsVariant{subject, arm.variant_name, arm.variant_index};
-              return emit(std::move(variant_check), frontend::Ty::Bool(), arm.span);
             };
 
             for (std::size_t i = 0; i < n.arms.size(); ++i) {
@@ -243,30 +225,50 @@ struct Builder {
                   arm.kind == nir::Expr::Match::Arm::Kind::Wildcard ||
                   (n.exhaustive && i + 1 == n.arms.size());
 
-              BlockId arm_bb = decision;
-              BlockId next_decision = 0;
-              if (!unconditional) {
-                arm_bb = new_block();
-                next_decision = new_block();
-
-                cur = decision;
-                bb(decision).region_stack = region_stack;
-                bb(decision).annotation_stack = ann_stack;
-                const ValueId cond = emit_match_condition(arm);
+              cur = decision;
+              const BlockId next_decision = unconditional ? decision : new_block();
+              ValueId current = subject;
+              auto guard = [&](ValueId condition, Span span) {
+                const auto success = new_block();
                 Terminator t;
-                t.span = arm.span;
-                t.node = Terminator::Branch{cond, arm_bb, next_decision};
-                set_term(decision, std::move(t));
+                t.span = span;
+                t.node = Terminator::Branch{condition, success, next_decision};
+                set_term(cur, std::move(t));
+                cur = success;
+              };
+              auto guard_variant = [&](const std::string& name, std::uint32_t index, Span span) {
+                Op test;
+                test.node = Op::EnumIsVariant{current, name, index};
+                guard(emit(std::move(test), frontend::Ty::Bool(), span), span);
+              };
 
-                bb(arm_bb).region_stack = region_stack;
-                bb(arm_bb).annotation_stack = ann_stack;
-                bb(next_decision).region_stack = region_stack;
-                bb(next_decision).annotation_stack = ann_stack;
+              // Every failing test goes to the next arm. The payload op is
+              // emitted only in the block dominated by a successful tag test.
+              if (!unconditional || arm.payload_binding || !arm.payload_struct_bindings.empty()) {
+                for (const auto& projection : arm.projections) {
+                  if (!unconditional) {
+                    guard_variant(projection.variant_name, projection.variant_index, projection.span);
+                  }
+                  Op payload;
+                  payload.node = Op::EnumPayload{current, projection.variant_name, projection.variant_index};
+                  current = emit(std::move(payload), projection.payload_ty, projection.span);
+                }
+              }
+              if (!unconditional) {
+                if (arm.kind == nir::Expr::Match::Arm::Kind::Bool) {
+                  if (!arm.bool_value) {
+                    Op negate;
+                    negate.node = Op::Unary{UnaryOp::Not, current};
+                    current = emit(std::move(negate), frontend::Ty::Bool(), arm.span);
+                  }
+                  guard(current, arm.span);
+                } else {
+                  guard_variant(arm.variant_name, arm.variant_index, arm.span);
+                }
               }
 
-              cur = arm_bb;
               auto saved_env = env;
-              emit_arm_bindings(arm);
+              emit_arm_bindings(arm, current);
               if (!terminated(cur)) {
                 const ValueId arm_value = lower_expr(*arm.value);
                 incoming_values.push_back({cur, arm_value});
@@ -279,9 +281,7 @@ struct Builder {
               }
               env = std::move(saved_env);
 
-              if (unconditional) {
-                break;
-              }
+              if (unconditional) break;
               decision = next_decision;
             }
 

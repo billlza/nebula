@@ -1,0 +1,14 @@
+id = "CHK-254-nested-pattern-unknown"
+suite = "check"
+command = "check"
+source = "fixtures/nested_pattern_unknown.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T112"
+severity = "error"
+message = "unknown enum variant in match for Inner: Other"
+
+[[forbid_diag]]
+code = "NBL-T050"

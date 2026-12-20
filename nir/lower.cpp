@@ -245,12 +245,8 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
           for (const auto& arm_ptr : n.arms) {
             const auto& arm = *arm_ptr;
             auto lowered_arm = std::make_unique<MatchExprArm>();
-            lowered_arm->kind = static_cast<decltype(lowered_arm->kind)>(arm.kind);
-            lowered_arm->span = arm.span;
-            lowered_arm->bool_value = arm.bool_value;
-            lowered_arm->variant_name = arm.variant_name;
-            lowered_arm->variant_index = arm.variant_index;
-            lowered_arm->payload_ty = arm.payload_ty;
+            frontend::MatchTest& test = *lowered_arm;
+            test = arm;
             ctx.push();
             if (arm.payload_binding.has_value()) {
               Expr::Match::Binding binding;

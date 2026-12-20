@@ -1,0 +1,19 @@
+id = "CHK-250-nested-pattern-missing"
+suite = "check"
+command = "check"
+source = "fixtures/nested_pattern_missing.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T114"
+severity = "error"
+message = "non-exhaustive enum match on Option: missing Some(Err(_))"
+
+[[forbid_diag]]
+code = "NBL-T050"
+
+[[expect_diag]]
+code = "NBL-T114"
+severity = "error"
+message = "non-exhaustive enum match on Option: missing Some(false)"

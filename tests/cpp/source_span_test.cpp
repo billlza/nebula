@@ -217,6 +217,17 @@ void check_recursion_error() {
               error.span.source_path.str() == path && text.at(error.span.start.offset) == '+',
             "depth error lost its token location");
   }
+  std::string nested = "fn inspect() { return match x { ";
+  for (int i = 0; i < 600; ++i) nested += "Item(";
+  nested += "_" + std::string(600, ')') + " => 1 } }";
+  try {
+    (void)Parser(Lexer(nested, path).lex_all()).parse_program();
+    throw std::runtime_error("missing nested pattern depth error");
+  } catch (const ParseError &error) {
+    require(std::string_view(error.what()).find("nesting too deep") != std::string_view::npos &&
+              error.span.source_path.str() == path && nested.at(error.span.start.offset) == 'I',
+            "nested pattern depth error lost its token location");
+  }
 }
 } // namespace
 

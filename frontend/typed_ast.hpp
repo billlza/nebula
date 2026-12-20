@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frontend/ast.hpp"
+#include "frontend/match_test.hpp"
 #include "frontend/types.hpp"
 
 #include <cstdint>
@@ -110,15 +111,7 @@ struct TExpr {
       Binding binding;
       Span field_span{};
     };
-    struct Arm {
-      enum class Kind : std::uint8_t { Wildcard, Bool, EnumVariant };
-
-      Kind kind = Kind::Wildcard;
-      Span span{};
-      bool bool_value = false;
-      std::string variant_name;
-      std::uint32_t variant_index = 0;
-      Ty payload_ty = Ty::Unknown();
+    struct Arm : MatchTest {
       std::optional<Binding> payload_binding;
       std::vector<StructBinding> payload_struct_bindings;
       TExprPtr value;
@@ -190,6 +183,7 @@ struct TStmt {
     TExprPtr cond;
     TBlock then_body;
     std::optional<TBlock> else_body;
+    bool irrefutable_match = false;
   };
   struct For {
     std::string var;
@@ -322,11 +316,20 @@ struct TItem {
   std::variant<TFunction, TStruct, TEnum, TUi> node;
 };
 
+// Statement lowering can eliminate an irrefutable tag test. Preserve the
+// source identity of nested variants independently of emitted control flow.
+struct TNestedVariant {
+  Span name_span;
+  QualifiedName owner;
+  std::uint32_t index;
+};
+
 struct TProgram {
   std::optional<std::string> package_name;
   std::optional<std::string> module_name;
   std::vector<std::string> imports;
   std::vector<TItem> items;
+  std::vector<TNestedVariant> nested_variants;
 };
 
 } // namespace nebula::frontend

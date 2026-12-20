@@ -1,0 +1,17 @@
+id = "RUN-121-nested-pattern-payloads"
+suite = "run"
+description = "Project struct fields, Bool values, boxed recursive variants and fallible arms"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/nested_pattern_payloads.nb"
+args = ["--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/nested_pattern_payloads.nb"
+expect_rc = 0
+expect_stdout_contains = ["nested-payloads-ok"]

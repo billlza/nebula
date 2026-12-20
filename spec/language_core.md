@@ -34,7 +34,7 @@ Pattern/control-flow highlights:
 - supported arm patterns in the current slice:
   - `_`
   - `true` / `false`
-  - enum variant match with optional first-level payload binding, for example `Some(x)`, `Some(_)`, `None`
+  - [nested enum patterns](nested_patterns.md), for example `Some(Ok(x))`, `Some(Err(_))`, `None`
   - enum payload first-level struct destructuring, for example `Some({ x, y: y0, z: _ })`
 
 Binding/postfix highlights:
@@ -70,7 +70,7 @@ Current intentional restrictions:
 - async blocks / async move blocks are not in the shipped phase-1 executable slice yet
 - rooted and temporary-base postfix chains are supported for reads / method sugar
 - assignment targets still require a rooted base (`x.f = v`, not `foo().x = v`)
-- patterns are intentionally first-level only; no guards, top-level struct arms, or nested recursive patterns
+- match guards, top-level struct arms and tests inside struct fields are unsupported
 - function calls do not yet expose explicit type-argument syntax such as `foo<Int>(x)`
 - generic `extern fn` is intentionally rejected until the host ABI contract is defined
 - first-generation C ABI export only supports top-level non-generic functions over `Int/Float/Bool/Void`

@@ -1,0 +1,11 @@
+id = "CHK-259-nested-pattern-navigation"
+suite = "check"
+description = "Resolve nested binders and variants by arm and enum identity"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-259-nested-pattern-navigation/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["nested-navigation-ok"]

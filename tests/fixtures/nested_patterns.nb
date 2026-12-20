@@ -1,0 +1,62 @@
+module main
+import std::result
+
+enum Option<T> {
+  Some(T)
+  None(Void)
+}
+
+fn read(ref calls: Int, n: Int) -> Option<Result<Int, String>> {
+  calls = calls + 1
+  if n > 0 { return Some(Ok(n)) }
+  if n < 0 { return Some(Err("missing")) }
+  return None
+}
+
+fn expression(ref calls: Int, n: Int) -> Int {
+  return match read(calls, n) {
+    Some(Ok(x)) => x + 1,
+    None => 0,
+    Some(Err(_)) => -1,
+  }
+}
+
+fn statement(ref calls: Int, n: Int) -> Int {
+  match read(calls, n) {
+    Some(Err(msg)) => {
+      if msg == "missing" { return -3 }
+      return -4
+    }
+    Some(Ok(x)) => { return x + 2 }
+    None => { return -2 }
+  }
+}
+
+fn fallback(v: Option<Result<Int, String>>) -> Int {
+  return match v {
+    Some(Ok(value)) => value,
+    Some(rest) => match rest { Err(_) => 9, Ok(_) => 10 },
+    _ => 11,
+  }
+}
+
+fn check_once() -> Void {
+  let calls = 0
+  expect_eq(expression(calls, 41), 42)
+  expect_eq(expression(calls, 0), 0)
+  expect_eq(expression(calls, -1), -1)
+  expect_eq(calls, 3)
+  expect_eq(statement(calls, 40), 42)
+  expect_eq(statement(calls, 0), -2)
+  expect_eq(statement(calls, -1), -3)
+  expect_eq(calls, 6)
+}
+
+fn main() -> Void {
+  check_once()
+  let calls = 0
+  expect_eq(fallback(read(calls, 12)), 12)
+  expect_eq(fallback(read(calls, -1)), 9)
+  expect_eq(fallback(None), 11)
+  print("nested-patterns-ok")
+}

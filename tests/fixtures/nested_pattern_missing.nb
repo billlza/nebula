@@ -1,0 +1,23 @@
+enum Option<T> {
+  Some(T)
+  None(Void)
+}
+
+enum Inner {
+  Ok(Int)
+  Err(String)
+}
+
+fn inspect(value: Option<Inner>) -> Int {
+  return match value {
+    Some(Ok(x)) => x,
+    None => 0,
+  }
+}
+
+fn inspect_flag(value: Option<Bool>) -> Int {
+  match value {
+    Some(true) => { return 1 }
+    None => { return 0 }
+  }
+}

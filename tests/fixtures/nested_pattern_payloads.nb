@@ -1,0 +1,92 @@
+module main
+import std::result
+
+struct Pair<T> {
+  left: T
+  right: Int
+}
+
+enum Wrap<T> {
+  Item(T)
+}
+
+enum Depth {
+  More(Depth)
+  Stop(Void)
+}
+
+fn pair(v: Wrap<Wrap<Result<Pair<Int>, String>>>) -> Int {
+  return match v {
+    Item(Item(Ok({ left: x, right }))) => x + right,
+    Item(Item(Err(_))) => -1,
+  }
+}
+
+fn flag(v: Wrap<Bool>) -> Int {
+  match v {
+    Item(true) => { return 1 }
+    Item(false) => { return 0 }
+  }
+}
+
+fn depth(v: Depth) -> Int {
+  return match v {
+    More(More(Stop())) => 2,
+    More(Stop()) => 1,
+    More(More(_)) => 3,
+    Stop => 0,
+  }
+}
+
+fn value(v: Wrap<Result<Int, String>>) -> Result<Int, String> {
+  let n = match v {
+    Item(Ok(x)) => x + 1,
+    Item(Err(msg)) => fail(msg)?,
+  }
+  return Ok(n)
+}
+
+fn fail(msg: String) -> Result<Int, String> {
+  return Err(msg)
+}
+
+fn status(v: Wrap<Result<Void, String>>) -> Int {
+  return match v {
+    Item(Ok(_)) => 1,
+    Item(Err(_)) => 0,
+  }
+}
+
+fn check_payloads() -> Void {
+  expect_eq(pair(Item(Item(Ok(Pair(19, 23))))), 42)
+  expect_eq(pair(Item(Item(Err("empty")))), -1)
+  expect_eq(flag(Item(true)), 1)
+  expect_eq(flag(Item(false)), 0)
+  expect_eq(status(Item(Err("failed"))), 0)
+}
+
+fn check_recursive() -> Void {
+  expect_eq(depth(Stop), 0)
+  expect_eq(depth(More(Stop)), 1)
+  expect_eq(depth(More(More(Stop))), 2)
+  expect_eq(depth(More(More(More(Stop)))), 3)
+}
+
+fn shadow(v: Wrap<Wrap<Int>>) -> Int {
+  let x = 7
+  match v {
+    Item(Item(x)) => { expect_eq(x, 9) }
+  }
+  return x
+}
+
+fn main() -> Void {
+  expect_eq(shadow(Item(Item(9))), 7)
+  check_payloads()
+  check_recursive()
+  expect_eq(match value(Item(Ok(41))) { Ok(x) => x, Err(_) => -1 }, 42)
+  match value(Item(Err("failed"))) {
+    Ok(_) => { print("unexpected") }
+    Err(msg) => { if msg == "failed" { print("nested-payloads-ok") } }
+  }
+}

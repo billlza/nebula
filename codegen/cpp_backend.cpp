@@ -958,61 +958,46 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             const bool unconditional =
                 arm.kind == Expr::Match::Arm::Kind::Wildcard ||
                 (n.exhaustive && i + 1 == n.arms.size());
-            auto emit_arm_body = [&]() {
-              if (arm.kind == Expr::Match::Arm::Kind::EnumVariant) {
-                if (arm.payload_binding.has_value()) {
-                  os << "const auto& " << arm.payload_binding->name << " = "
-                     << emit_match_enum_payload(ctx, subject_name, n.subject->ty, arm.variant_name) << "; ";
-                } else if (!arm.payload_struct_bindings.empty()) {
-                  const std::string payload_name =
-                      "__nebula_payload_" + std::to_string(ctx.temp_counter++);
-                  os << "const auto& " << payload_name << " = "
-                     << emit_match_enum_payload(ctx, subject_name, n.subject->ty, arm.variant_name) << "; ";
-                  for (const auto& field : arm.payload_struct_bindings) {
-                    os << "const auto& " << field.binding.name << " = "
-                       << emit_value_field_chain(payload_name, field.field_name) << "; ";
-                  }
-                }
-              }
-              os << "return " << emit_value_operand(ctx, *arm.value) << "; ";
+            std::string current = subject_name;
+            const Ty* current_ty = &n.subject->ty;
+            std::size_t guards = 0;
+            auto test_variant = [&](const std::string& name) {
+              if (unconditional) return emit_match_enum_payload(ctx, current, *current_ty, name);
+              const auto ptr = "__nebula_variant_" + std::to_string(ctx.temp_counter++);
+              os << "if (auto* " << ptr << " = "
+                 << emit_match_enum_variant_ptr(current, *current_ty, name) << ") { ";
+              ++guards;
+              return is_boxed_variant_payload(ctx.boxed_payloads, nebula::nir::type_identity(*current_ty), name)
+                         ? "(*" + ptr + "->value)" : ptr + "->value";
             };
 
-            if (unconditional) {
-              emit_arm_body();
-            } else {
+            const bool binds = arm.payload_binding || !arm.payload_struct_bindings.empty();
+            if (!unconditional || binds) {
+              for (const auto& projection : arm.projections) {
+                const auto payload = test_variant(projection.variant_name);
+                current = "__nebula_payload_" + std::to_string(ctx.temp_counter++);
+                current_ty = &projection.payload_ty;
+                os << "const auto& " << current << " = " << payload << "; ";
+              }
               if (arm.kind == Expr::Match::Arm::Kind::Bool) {
-                os << "if (" << (arm.bool_value ? subject_name : "(!" + subject_name + ")") << ") { ";
+                os << "if (" << (arm.bool_value ? current : "(!" + current + ")") << ") { ";
+                ++guards;
               } else {
-                const std::string variant_ptr =
-                    "__nebula_variant_" + std::to_string(ctx.temp_counter++);
-                os << "if (auto* " << variant_ptr << " = "
-                   << emit_match_enum_variant_ptr(subject_name, n.subject->ty, arm.variant_name)
-                   << ") { ";
-                // Boxed (recursive) payloads are stored as shared_ptr; deref to
-                // bind the payload value.
-                const std::string payload_value =
-                    is_boxed_variant_payload(ctx.boxed_payloads,
-                                             nebula::nir::type_identity(n.subject->ty), arm.variant_name)
-                        ? "(*" + variant_ptr + "->value)"
-                        : variant_ptr + "->value";
-                if (arm.payload_binding.has_value()) {
-                  os << "const auto& " << arm.payload_binding->name << " = " << payload_value << "; ";
+                const auto value = test_variant(arm.variant_name);
+                if (arm.payload_binding) {
+                  os << "const auto& " << arm.payload_binding->name << " = " << value << "; ";
                 } else if (!arm.payload_struct_bindings.empty()) {
-                  const std::string payload_name =
-                      "__nebula_payload_" + std::to_string(ctx.temp_counter++);
-                  os << "const auto& " << payload_name << " = " << payload_value << "; ";
+                  const auto payload = "__nebula_payload_" + std::to_string(ctx.temp_counter++);
+                  os << "const auto& " << payload << " = " << value << "; ";
                   for (const auto& field : arm.payload_struct_bindings) {
                     os << "const auto& " << field.binding.name << " = "
-                       << emit_value_field_chain(payload_name, field.field_name) << "; ";
+                       << emit_value_field_chain(payload, field.field_name) << "; ";
                   }
                 }
-                os << "return " << emit_value_operand(ctx, *arm.value) << "; ";
-                os << "} ";
-                continue;
               }
-              emit_arm_body();
-              os << "} ";
             }
+            os << "return " << emit_value_operand(ctx, *arm.value) << "; ";
+            for (std::size_t j = 0; j < guards; ++j) os << "} ";
           }
           if (!n.exhaustive) {
             os << "return " << (e.ty.kind == Ty::Kind::Void ? "" : "{}") << "; ";

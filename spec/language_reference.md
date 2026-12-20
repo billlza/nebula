@@ -97,12 +97,11 @@ Implemented:
 - field read/write through rooted field chains such as `x.f` and `x.f.g`
 - rooted assignment targets such as `x.f = value`
 - first-level `let` struct destructuring
-- first-level enum payload destructuring in `match`
+- [nested enum and Bool patterns](nested_patterns.md) with terminal payload destructuring
 - bare zero-payload enum constructors in expected enum contexts
 
 Current restrictions:
 
-- recursive/nested pattern matching is not implemented
 - match guards are not implemented
 - assignment to a temporary-base postfix chain, such as `foo().x = value`, is not implemented
 
@@ -241,7 +240,7 @@ Implemented:
 Current restrictions:
 
 - pattern guards are not implemented
-- recursive patterns are not implemented
+- patterns inside individual struct fields are not implemented
 - top-level struct match arms are not implemented
 
 ## System Profile Relationship

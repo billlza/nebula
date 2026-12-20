@@ -1,0 +1,26 @@
+enum Option<T> {
+  Some(T)
+  None(Void)
+}
+
+enum Inner {
+  Ok(Int)
+  Err(String)
+}
+
+fn inspect(value: Option<Inner>) -> Int {
+  return match value {
+    Some(Ok(_)) => 1,
+    Some(Err(_)) => 2,
+    Some(rest) => 3,
+    _ => 0,
+  }
+}
+
+fn catch_all(value: Option<Inner>) -> Int {
+  return match value {
+    Some(_) => 1,
+    Some(Ok(x)) => x,
+    _ => 0,
+  }
+}

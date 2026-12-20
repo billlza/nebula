@@ -3,6 +3,7 @@
 #include "frontend/errors.hpp"
 #include "frontend/external_contract.hpp"
 #include "frontend/generic_inference.hpp"
+#include "frontend/match_coverage.hpp"
 #include "frontend/statement_borrows.hpp"
 #include "frontend/types.hpp"
 
@@ -148,6 +149,7 @@ private:
               it.node);
         }
 
+        out.nested_variants = std::exchange(committed_.nested_variants, {});
         result.programs.push_back(std::move(out));
       }
       current_unit_ = nullptr;
@@ -200,6 +202,7 @@ private:
   // check shares name resolution but owns its diagnostics, borrows and IDs.
   struct ExpressionEffects {
     std::vector<Diagnostic> diags;
+    std::vector<TNestedVariant> nested_variants;
     StatementBorrows borrows{diags};
     BindingId next_binding_id;
 
@@ -1822,6 +1825,7 @@ private:
           if constexpr (std::is_same_v<S, TStmt::Return>) {
             return true;
           } else if constexpr (std::is_same_v<S, TStmt::If>) {
+            if (st.irrefutable_match) return block_guarantees_return(st.then_body);
             if (!st.else_body.has_value()) return false;
             return block_guarantees_return(st.then_body) && block_guarantees_return(*st.else_body);
           } else if constexpr (std::is_same_v<S, TStmt::Region>) {
@@ -1910,22 +1914,13 @@ private:
     return out;
   }
 
-  struct BindingDecl {
-    std::string name;
-    Ty ty = Ty::Unknown();
-    Span span{};
-    BindingId binding_id = kInvalidBindingId;
-  };
+  using BindingDecl = TExpr::Match::Binding;
 
   BindingDecl make_binding_decl(std::string name, Ty ty, Span span) {
     return BindingDecl{std::move(name), std::move(ty), std::move(span), fresh_binding_id()};
   }
 
-  struct StructBindingPlan {
-    std::string field_name;
-    BindingDecl binding;
-    Span field_span{};
-  };
+  using StructBindingPlan = TExpr::Match::StructBinding;
 
   struct StructBindingAnalysis {
     std::vector<StructBindingPlan> plans;
@@ -2074,25 +2069,9 @@ private:
     Span span{};
   };
 
-  struct MatchArmAnalysis {
-    using Kind = TExpr::Match::Arm::Kind;
-
-    Kind kind = Kind::Wildcard;
-    Span span{};
-    bool bool_value = false;
-    std::string variant_name;
-    std::uint32_t variant_index = 0;
-    std::optional<BindingDecl> payload_binding;
-    std::vector<StructBindingPlan> payload_struct_bindings;
-    Ty payload_ty = Ty::Unknown();
-    std::vector<BindingDecl> bindings;
-  };
-
   struct MatchAnalysis {
-    TExprPtr subject;
-    Ty subject_ty = Ty::Unknown();
-    std::vector<MatchArmAnalysis> arms;
-    bool exhaustive = false;
+    TExpr::Match match;
+    std::vector<std::vector<BindingDecl>> bindings;
   };
 
   TExprPtr typecheck_expr_with_bindings(const Expr& e,
@@ -2107,234 +2086,156 @@ private:
     return result;
   }
 
+  bool analyze_match_arm(const Pattern& root, const Ty& subject_ty, TMatchExprArm& arm,
+                         std::vector<BindingDecl>& bindings, MatchCoverage& coverage) {
+    using Variant = Pattern::Variant;
+    std::vector<MatchCoverage::Choice> path;
+    Ty current_ty = subject_ty;
+    bool valid = true;
+    const Pattern* pattern = &root;
+    while (pattern) {
+      const auto* variant = std::get_if<Variant>(&pattern->node);
+      if (variant == nullptr) {
+        if (const auto* lit = std::get_if<Pattern::BoolLit>(&pattern->node)) {
+          arm.kind = MatchTest::Kind::Bool;
+          arm.bool_value = lit->value;
+          if (current_ty.kind != Ty::Kind::Bool && current_ty.kind != Ty::Kind::Unknown) {
+            error("NBL-T113", "Bool pattern does not match non-Bool subject", pattern->span);
+            valid = false;
+          }
+          path.push_back({lit->value ? 0U : 1U, 2});
+        }
+        break;
+      }
+
+      arm.kind = MatchTest::Kind::EnumVariant;
+      arm.variant_name = variant->name;
+      const auto* info = lookup_enum_info(current_ty);
+      const auto matched = try_resolve_expected_variant(variant->name, current_ty);
+      Ty payload_ty = Ty::Unknown();
+      if (info == nullptr || !matched) {
+        if (current_ty.kind == Ty::Kind::Enum) {
+          error("NBL-T112", "unknown enum variant in match for " + current_ty.name + ": " +
+                                variant->name, variant->name_span);
+        } else if (current_ty.kind != Ty::Kind::Unknown) {
+          error("NBL-T113", "enum variant pattern does not match non-enum subject", pattern->span);
+        }
+        // Continue through invalid patterns to put leaf binders in scope for
+        // recovery. They must not generate secondary unknown-name errors.
+        valid = false;
+      } else {
+        arm.variant_index = matched->variant_index;
+        if (pattern != &root && current_ty.qualified_name) {
+          effects().nested_variants.push_back(
+              {variant->name_span, *current_ty.qualified_name, matched->variant_index});
+        }
+        path.push_back({matched->variant_index, info->variants.size()});
+        const bool has_payload = variant->payload &&
+            !std::holds_alternative<Variant::EmptyPayload>(*variant->payload);
+        // A declared type parameter can instantiate to Void, as in
+        // Result<Void, E>. The usual Ok(_) discard reads no value.
+        const bool discard = variant->payload &&
+            std::holds_alternative<Variant::WildcardPayload>(*variant->payload);
+        if (has_payload && (matched->zero_payload ||
+                            (matched->payload_ty.kind == Ty::Kind::Void && !discard))) {
+          error("NBL-T115", "zero-payload enum variant pattern cannot bind a payload", pattern->span);
+          valid = false;
+        } else if (!matched->zero_payload && !has_payload) {
+          error("NBL-T115", "payload enum variant pattern requires a payload pattern", pattern->span);
+          valid = false;
+        } else {
+          payload_ty = matched->payload_ty;
+        }
+      }
+
+      if (const auto* nested = variant->nested()) {
+        arm.projections.push_back({variant->name, arm.variant_index, payload_ty, variant->name_span});
+        current_ty = std::move(payload_ty);
+        pattern = nested;
+        continue;
+      }
+      arm.payload_ty = std::move(payload_ty);
+      if (variant->payload) {
+        if (const auto* binding = std::get_if<Variant::BindingPayload>(&*variant->payload)) {
+          arm.payload_binding = make_binding_decl(binding->name, arm.payload_ty, binding->binding_span);
+          bindings.push_back(*arm.payload_binding);
+        } else if (const auto* fields = std::get_if<Variant::StructPayload>(&*variant->payload)) {
+          auto analysis = analyze_struct_binding_fields(
+              fields->fields, arm.payload_ty, pattern->span,
+              "enum payload struct destructuring requires a Struct payload");
+          arm.payload_struct_bindings = std::move(analysis.plans);
+          for (const auto& plan : arm.payload_struct_bindings) bindings.push_back(plan.binding);
+          for (const auto& binding : analysis.recovery_bindings) bindings.push_back(binding);
+        }
+      }
+      break;
+    }
+
+    if (valid && !coverage.insert(path)) {
+      const char* kind = std::holds_alternative<Pattern::Wildcard>(root.node) ? "wildcard" :
+                         std::holds_alternative<Pattern::BoolLit>(root.node) ? "Bool" : "enum";
+      error("NBL-T111", std::string("duplicate or unreachable ") + kind + " match arm", root.span);
+    }
+    return valid;
+  }
+
+  void missing_match_cases(const MatchCoverage& coverage, const Ty& ty,
+                           const std::string& prefix, std::size_t depth, std::string& missing) const {
+    auto append = [&](const std::string& name) {
+      if (!missing.empty()) missing += ", ";
+      missing += prefix + name + std::string(depth, ')');
+    };
+    if (ty.kind == Ty::Kind::Bool) {
+      if (!coverage.child(0)) append("true");
+      if (!coverage.child(1)) append("false");
+      return;
+    }
+    const auto* info = lookup_enum_info(ty);
+    if (!info) return;
+    for (std::size_t i = 0; i < info->variants.size(); ++i) {
+      const auto& variant = info->variants[i];
+      const auto* child = coverage.child(i);
+      if (child == nullptr) {
+        if (depth == 0) append(variant.name);
+        else append(variant.name + (variant_payload_is_zero_arg(variant.payload) ? "()" : "(_)"));
+      } else if (!child->complete()) {
+        const auto params = generics::bind_type_params(info->type_params, ty.type_args);
+        missing_match_cases(*child, generics::substitute_type_params(variant.payload, params),
+                            prefix + variant.name + "(", depth + 1, missing);
+      }
+    }
+  }
+
   MatchAnalysis analyze_match_patterns(TExprPtr subject,
                                        const std::vector<MatchArmInput>& arm_inputs,
                                        Span match_span) {
     MatchAnalysis result;
-    result.subject_ty = subject->ty;
-    result.subject = std::move(subject);
-    result.arms.reserve(arm_inputs.size());
-
-    bool wildcard_seen = false;
-    bool bool_true_seen = false;
-    bool bool_false_seen = false;
-    std::vector<bool> enum_variants_seen;
-    const EnumInfo* enum_info = nullptr;
-    if (result.subject_ty.kind == Ty::Kind::Enum) {
-      enum_info = lookup_enum_info(result.subject_ty);
-      if (enum_info != nullptr) enum_variants_seen.assign(enum_info->variants.size(), false);
+    auto& match = result.match;
+    match.subject = std::move(subject);
+    match.arms.reserve(arm_inputs.size());
+    result.bindings.reserve(arm_inputs.size());
+    const Ty& ty = match.subject->ty;
+    bool valid = ty.kind == Ty::Kind::Bool || ty.kind == Ty::Kind::Enum;
+    if (!valid && ty.kind != Ty::Kind::Unknown) {
+      error("NBL-T110", "match subject must be Bool or Enum", match.subject->span);
     }
 
-    const bool subject_unknown = result.subject_ty.kind == Ty::Kind::Unknown;
-    const bool subject_bool = result.subject_ty.kind == Ty::Kind::Bool;
-    const bool subject_enum = result.subject_ty.kind == Ty::Kind::Enum && enum_info != nullptr;
-
-    if (!subject_bool && !subject_enum && !subject_unknown) {
-      error("NBL-T110", "match subject must be Bool or Enum", result.subject->span);
+    MatchCoverage coverage;
+    for (const auto& input : arm_inputs) {
+      auto arm = std::make_unique<TMatchExprArm>();
+      arm->span = input.span;
+      auto& bindings = result.bindings.emplace_back();
+      if (!analyze_match_arm(*input.pattern, ty, *arm, bindings, coverage)) valid = false;
+      match.arms.push_back(std::move(arm));
     }
 
-    for (const auto& arm_input : arm_inputs) {
-      MatchArmAnalysis arm;
-      arm.span = arm_input.span;
-      const Pattern& pattern = *arm_input.pattern;
-
-      std::visit(
-          [&](auto&& pattern_node) {
-            using P = std::decay_t<decltype(pattern_node)>;
-            if constexpr (std::is_same_v<P, Pattern::Wildcard>) {
-              arm.kind = MatchArmAnalysis::Kind::Wildcard;
-              if (wildcard_seen) {
-                error("NBL-T111", "duplicate or unreachable wildcard match arm", pattern.span);
-              }
-              wildcard_seen = true;
-            } else if constexpr (std::is_same_v<P, Pattern::BoolLit>) {
-              arm.kind = MatchArmAnalysis::Kind::Bool;
-              arm.bool_value = pattern_node.value;
-              if (!subject_bool && !subject_unknown) {
-                error("NBL-T113", "Bool pattern does not match non-Bool subject", pattern.span);
-              }
-              if (subject_bool) {
-                bool& seen = pattern_node.value ? bool_true_seen : bool_false_seen;
-                if (wildcard_seen || seen) {
-                  error("NBL-T111", "duplicate or unreachable Bool match arm", pattern.span);
-                }
-                seen = true;
-              }
-            } else if constexpr (std::is_same_v<P, Pattern::Variant>) {
-              arm.kind = MatchArmAnalysis::Kind::EnumVariant;
-              arm.variant_name = pattern_node.name;
-              if (!subject_enum && !subject_unknown) {
-                error("NBL-T113", "enum variant pattern does not match non-enum subject", pattern.span);
-                if (pattern_node.payload.has_value()) {
-                    if (const auto* binding_payload =
-                            std::get_if<Pattern::Variant::BindingPayload>(&*pattern_node.payload)) {
-                    arm.bindings.push_back(
-                        make_binding_decl(binding_payload->name, Ty::Unknown(), binding_payload->binding_span));
-                  } else if (const auto* struct_payload =
-                                 std::get_if<Pattern::Variant::StructPayload>(&*pattern_node.payload)) {
-                    auto analysis =
-                        analyze_struct_binding_fields(struct_payload->fields,
-                                                      Ty::Unknown(),
-                                                      pattern.span,
-                                                      "enum payload struct destructuring requires a Struct payload");
-                    for (const auto& plan : analysis.plans) {
-                      arm.bindings.push_back(plan.binding);
-                    }
-                    for (const auto& binding : analysis.recovery_bindings) {
-                      arm.bindings.push_back(binding);
-                    }
-                  }
-                }
-                return;
-              }
-              if (!subject_enum) {
-                if (pattern_node.payload.has_value()) {
-                  if (const auto* binding_payload =
-                          std::get_if<Pattern::Variant::BindingPayload>(&*pattern_node.payload)) {
-                    arm.bindings.push_back(
-                        make_binding_decl(binding_payload->name, Ty::Unknown(), binding_payload->binding_span));
-                  } else if (const auto* struct_payload =
-                                 std::get_if<Pattern::Variant::StructPayload>(&*pattern_node.payload)) {
-                    auto analysis =
-                        analyze_struct_binding_fields(struct_payload->fields,
-                                                      Ty::Unknown(),
-                                                      pattern.span,
-                                                      "enum payload struct destructuring requires a Struct payload");
-                    for (const auto& plan : analysis.plans) {
-                      arm.bindings.push_back(plan.binding);
-                    }
-                    for (const auto& binding : analysis.recovery_bindings) {
-                      arm.bindings.push_back(binding);
-                    }
-                  }
-                }
-                return;
-              }
-
-              const TVariant* matched_variant = nullptr;
-              std::uint32_t matched_index = 0;
-              for (std::size_t i = 0; i < enum_info->variants.size(); ++i) {
-                if (enum_info->variants[i].name == pattern_node.name) {
-                  matched_variant = &enum_info->variants[i];
-                  matched_index = static_cast<std::uint32_t>(i);
-                  break;
-                }
-              }
-              if (matched_variant == nullptr) {
-                error("NBL-T112",
-                      "unknown enum variant in match for " + result.subject_ty.name + ": " +
-                          pattern_node.name,
-                      pattern.span);
-                return;
-              }
-
-              arm.variant_index = matched_index;
-              if (wildcard_seen || enum_variants_seen[matched_index]) {
-                error("NBL-T111", "duplicate or unreachable enum match arm", pattern.span);
-              }
-              enum_variants_seen[matched_index] = true;
-
-              const bool zero_payload = variant_payload_is_zero_arg(matched_variant->payload);
-              if (zero_payload) {
-                if (pattern_node.payload.has_value() &&
-                    !std::holds_alternative<Pattern::Variant::EmptyPayload>(*pattern_node.payload)) {
-                  error("NBL-T115",
-                        "zero-payload enum variant pattern cannot bind a payload",
-                        pattern.span);
-                  if (const auto* binding_payload =
-                          std::get_if<Pattern::Variant::BindingPayload>(&*pattern_node.payload)) {
-                    arm.bindings.push_back(
-                        make_binding_decl(binding_payload->name, Ty::Unknown(), binding_payload->binding_span));
-                  } else if (const auto* struct_payload =
-                                 std::get_if<Pattern::Variant::StructPayload>(&*pattern_node.payload)) {
-                    auto analysis =
-                        analyze_struct_binding_fields(struct_payload->fields,
-                                                      Ty::Unknown(),
-                                                      pattern.span,
-                                                      "enum payload struct destructuring requires a Struct payload");
-                    for (const auto& plan : analysis.plans) {
-                      arm.bindings.push_back(plan.binding);
-                    }
-                    for (const auto& binding : analysis.recovery_bindings) {
-                      arm.bindings.push_back(binding);
-                    }
-                  }
-                }
-                return;
-              }
-
-              if (!pattern_node.payload.has_value() ||
-                  std::holds_alternative<Pattern::Variant::EmptyPayload>(*pattern_node.payload)) {
-                error("NBL-T115",
-                      "payload enum variant pattern must use Variant(name), Variant(_), or Variant({ ... })",
-                      pattern.span);
-                return;
-              }
-
-              const auto bindings =
-                  generics::bind_type_params(enum_info->type_params, result.subject_ty.type_args);
-              arm.payload_ty = generics::substitute_type_params(matched_variant->payload, bindings);
-              if (const auto* binding_payload =
-                      std::get_if<Pattern::Variant::BindingPayload>(&*pattern_node.payload)) {
-                arm.payload_binding =
-                    make_binding_decl(binding_payload->name, arm.payload_ty, binding_payload->binding_span);
-                arm.bindings.push_back(*arm.payload_binding);
-              } else if (const auto* struct_payload =
-                             std::get_if<Pattern::Variant::StructPayload>(&*pattern_node.payload)) {
-                auto analysis =
-                    analyze_struct_binding_fields(struct_payload->fields,
-                                                  arm.payload_ty,
-                                                  pattern.span,
-                                                  "enum payload struct destructuring requires a Struct payload");
-                arm.payload_struct_bindings = std::move(analysis.plans);
-                for (const auto& plan : arm.payload_struct_bindings) {
-                  arm.bindings.push_back(plan.binding);
-                }
-                for (const auto& binding : analysis.recovery_bindings) {
-                  arm.bindings.push_back(binding);
-                }
-              }
-            }
-          },
-          pattern.node);
-
-      result.arms.push_back(std::move(arm));
-    }
-
-    result.exhaustive = wildcard_seen;
-    if (subject_bool && !wildcard_seen && (!bool_true_seen || !bool_false_seen)) {
+    match.exhaustive = coverage.complete() || ty.kind == Ty::Kind::Unknown;
+    if (valid && !match.exhaustive) {
       std::string missing;
-      if (!bool_true_seen) missing += "true";
-      if (!bool_false_seen) {
-        if (!missing.empty()) missing += ", ";
-        missing += "false";
-      }
-      error("NBL-T114", "non-exhaustive Bool match: missing " + missing, match_span);
-    } else if (subject_bool && (wildcard_seen || (bool_true_seen && bool_false_seen))) {
-      result.exhaustive = true;
+      missing_match_cases(coverage, ty, "", 0, missing);
+      const std::string kind = ty.kind == Ty::Kind::Bool ? "Bool match" : "enum match on " + ty.name;
+      error("NBL-T114", "non-exhaustive " + kind + ": missing " + missing, match_span);
     }
-
-    if (subject_enum && !wildcard_seen) {
-      std::vector<std::string> missing;
-      for (std::size_t i = 0; i < enum_info->variants.size(); ++i) {
-        if (!enum_variants_seen[i]) missing.push_back(enum_info->variants[i].name);
-      }
-      if (!missing.empty()) {
-        std::string message = "non-exhaustive enum match on " + result.subject_ty.name + ": missing ";
-        for (std::size_t i = 0; i < missing.size(); ++i) {
-          if (i != 0) message += ", ";
-          message += missing[i];
-        }
-        error("NBL-T114", std::move(message), match_span);
-      } else {
-        result.exhaustive = true;
-      }
-    }
-
-    if (subject_unknown) {
-      result.exhaustive = true;
-    }
-
     return result;
   }
 
@@ -2353,23 +2254,10 @@ private:
     auto out = std::make_unique<TExpr>();
     out->span = e.span;
 
-    TExpr::Match match_out;
-    match_out.subject = std::move(analysis.subject);
-    match_out.arms.reserve(match_expr.arms.size());
-    match_out.exhaustive = analysis.exhaustive;
-
-    auto make_binding = [](const BindingDecl& binding) {
-      return TExpr::Match::Binding{binding.name, binding.ty, binding.span, binding.binding_id};
-    };
-    auto make_struct_binding = [&](const StructBindingPlan& plan) {
-      return TExpr::Match::StructBinding{plan.field_name, make_binding(plan.binding), plan.field_span};
-    };
-
     for (std::size_t i = 0; i < match_expr.arms.size(); ++i) {
       const auto& source_arm = *match_expr.arms[i];
-      const auto& analysis_arm = analysis.arms[i];
       const Ty* arm_expected = (result_ty.kind != Ty::Kind::Unknown) ? &result_ty : nullptr;
-      auto arm_value = typecheck_expr_with_bindings(*source_arm.value, arm_expected, analysis_arm.bindings);
+      auto arm_value = typecheck_expr_with_bindings(*source_arm.value, arm_expected, analysis.bindings[i]);
 
       if (result_ty.kind == Ty::Kind::Unknown && arm_value->ty.kind != Ty::Kind::Unknown) {
         result_ty = arm_value->ty;
@@ -2381,27 +2269,110 @@ private:
               arm_value->span);
       }
 
-      auto typed_arm = std::make_unique<TMatchExprArm>();
-      typed_arm->kind = analysis_arm.kind;
-      typed_arm->span = analysis_arm.span;
-      typed_arm->bool_value = analysis_arm.bool_value;
-      typed_arm->variant_name = analysis_arm.variant_name;
-      typed_arm->variant_index = analysis_arm.variant_index;
-      typed_arm->payload_ty = analysis_arm.payload_ty;
-      if (analysis_arm.payload_binding.has_value()) {
-        typed_arm->payload_binding = make_binding(*analysis_arm.payload_binding);
-      }
-      typed_arm->payload_struct_bindings.reserve(analysis_arm.payload_struct_bindings.size());
-      for (const auto& plan : analysis_arm.payload_struct_bindings) {
-        typed_arm->payload_struct_bindings.push_back(make_struct_binding(plan));
-      }
-      typed_arm->value = std::move(arm_value);
-      match_out.arms.push_back(std::move(typed_arm));
+      analysis.match.arms[i]->value = std::move(arm_value);
     }
 
     out->ty = result_ty;
-    out->node = std::move(match_out);
+    out->node = std::move(analysis.match);
     return out;
+  }
+
+  TExprPtr match_condition(const MatchTest& test, const BindingDecl& subject) {
+    auto ref = make_var_ref_expr(subject.name, subject.ty, test.span, subject.binding_id);
+    if (test.projections.empty()) {
+      if (test.kind == MatchTest::Kind::Bool) {
+        return test.bool_value ? std::move(ref) : make_not_expr(std::move(ref), test.span);
+      }
+      return make_enum_is_variant_expr(std::move(ref), subject.ty, test.variant_name,
+                                       test.variant_index, test.span);
+    }
+
+    // Reuse the expression decision path for the statement predicate. In
+    // particular a failed outer tag must skip the inner payload even in CFG.
+    TExpr::Match predicate;
+    predicate.subject = std::move(ref);
+    predicate.exhaustive = true;
+    auto success = std::make_unique<TMatchExprArm>();
+    MatchTest& success_test = *success;
+    success_test = test;
+    success->value = make_bool_lit_expr(true, test.span);
+    predicate.arms.push_back(std::move(success));
+    auto failure = std::make_unique<TMatchExprArm>();
+    failure->span = test.span;
+    failure->value = make_bool_lit_expr(false, test.span);
+    predicate.arms.push_back(std::move(failure));
+    auto result = std::make_unique<TExpr>();
+    result->span = test.span;
+    result->ty = Ty::Bool();
+    result->node = std::move(predicate);
+    return result;
+  }
+
+  TBlock bind_match_payload(const TMatchExprArm& arm, const BindingDecl& subject, TBlock body) {
+    if (!arm.payload_binding && arm.payload_struct_bindings.empty()) return body;
+    std::vector<TStmt> prefix;
+    auto current = subject;
+    auto project = [&](const std::string& variant_name, std::uint32_t index,
+                       const BindingDecl& binding) {
+      auto ref = make_var_ref_expr(current.name, current.ty, binding.span, current.binding_id);
+      auto payload = make_enum_payload_expr(std::move(ref), current.ty, binding.ty, variant_name,
+                                            index, binding.span);
+      prefix.push_back(make_let_stmt(binding.name, binding.ty, std::move(payload), binding.span,
+                                     binding.binding_id));
+    };
+    for (const auto& projection : arm.projections) {
+      auto next = make_binding_decl(fresh_synthetic_name("__nebula_payload_"),
+                                    projection.payload_ty, projection.span);
+      project(projection.variant_name, projection.variant_index, next);
+      current = std::move(next);
+    }
+
+    if (arm.payload_binding) {
+      project(arm.variant_name, arm.variant_index, *arm.payload_binding);
+    } else {
+      auto temp = make_binding_decl(fresh_synthetic_name("__nebula_payload_"), arm.payload_ty,
+                                    arm.span);
+      project(arm.variant_name, arm.variant_index, temp);
+      for (const auto& plan : arm.payload_struct_bindings) {
+        const auto& binding = plan.binding;
+        auto value = make_rooted_field_ref_expr(temp.name, plan.field_name, binding.ty,
+                                                plan.field_span, temp.binding_id);
+        prefix.push_back(make_let_stmt(binding.name, binding.ty, std::move(value), binding.span,
+                                       binding.binding_id));
+      }
+    }
+    append_stmt_vector(prefix, std::move(body.stmts));
+    body.stmts = std::move(prefix);
+    return body;
+  }
+
+  void append_match_decisions(std::vector<TStmt>& out, const TExpr::Match& match,
+                              const BindingDecl& subject, std::vector<TBlock> bodies,
+                              const std::vector<std::string>& annotations) {
+    // Statement matches and expression arms with effects such as '?' must
+    // project the same payloads, and evaluate only the selected arm's effects.
+    std::optional<TBlock> tail;
+    for (std::size_t i = match.arms.size(); i > 0; --i) {
+      const auto& arm = *match.arms[i - 1];
+      auto body = bind_match_payload(arm, subject, std::move(bodies[i - 1]));
+      const bool unconditional = arm.kind == MatchTest::Kind::Wildcard ||
+                                 (match.exhaustive && i == match.arms.size());
+      if (unconditional && i > 1) {
+        tail = std::move(body);
+        continue;
+      }
+      // The sole arm still has its own lexical scope: flattening it into the
+      // enclosing block would leak bindings or redeclare a shadowed local.
+      auto condition = unconditional ? make_bool_lit_expr(true, arm.span) : match_condition(arm, subject);
+      TStmt decision;
+      decision.span = arm.span;
+      decision.node = TStmt::If{std::move(condition), std::move(body), std::move(tail), unconditional};
+      if (i == 1) decision.annotations = annotations;
+      tail.emplace();
+      tail->span = arm.span;
+      tail->stmts.push_back(std::move(decision));
+    }
+    if (tail) append_stmt_vector(out, std::move(tail->stmts));
   }
 
   void append_typechecked_match_stmt(std::vector<TStmt>& out,
@@ -2415,132 +2386,16 @@ private:
 
     MatchAnalysis analysis =
         analyze_match_patterns(typecheck_expr(*match_stmt.subject), arm_inputs, s.span);
-    const Ty subject_ty = analysis.subject_ty;
-
     std::vector<TBlock> typed_bodies;
     typed_bodies.reserve(match_stmt.arms.size());
     for (std::size_t i = 0; i < match_stmt.arms.size(); ++i) {
-      typed_bodies.push_back(
-          typecheck_block(match_stmt.arms[i].body, analysis.arms[i].bindings));
+      typed_bodies.push_back(typecheck_block(match_stmt.arms[i].body, analysis.bindings[i]));
     }
 
-    std::string temp_name = fresh_synthetic_name("__nebula_match_");
-    TStmt temp_stmt;
-    temp_stmt.span = s.span;
-    TStmt::Let temp_let;
-    temp_let.name = temp_name;
-    temp_let.ty = subject_ty;
-    temp_let.value = std::move(analysis.subject);
-    temp_let.binding_id = declare_var(temp_let.name, temp_let.ty, s.span);
-    temp_stmt.node = std::move(temp_let);
-    out.push_back(std::move(temp_stmt));
-
-    if (analysis.arms.empty()) return;
-
-    auto materialize_arm_body = [&](MatchArmAnalysis& arm, TBlock body) -> TBlock {
-      if (arm.kind == MatchArmAnalysis::Kind::EnumVariant &&
-          (arm.payload_binding.has_value() || !arm.payload_struct_bindings.empty())) {
-        std::vector<TStmt> prefix;
-        if (arm.payload_binding.has_value()) {
-          TStmt binding_stmt;
-          binding_stmt.span = arm.payload_binding->span;
-          TStmt::Let binding_let;
-          binding_let.name = arm.payload_binding->name;
-          binding_let.ty = arm.payload_binding->ty;
-          binding_let.binding_id = arm.payload_binding->binding_id;
-          binding_let.value = make_enum_payload_expr(
-              make_var_ref_expr(temp_name, subject_ty, arm.span, temp_let.binding_id), subject_ty, arm.payload_ty,
-              arm.variant_name, arm.variant_index, arm.payload_binding->span);
-          binding_stmt.node = std::move(binding_let);
-          prefix.push_back(std::move(binding_stmt));
-        } else {
-          const std::string payload_temp_name = fresh_synthetic_name("__nebula_payload_");
-
-          TStmt payload_stmt;
-          payload_stmt.span = arm.span;
-          TStmt::Let payload_let;
-          payload_let.name = payload_temp_name;
-          payload_let.ty = arm.payload_ty;
-          payload_let.binding_id = fresh_binding_id();
-          payload_let.value = make_enum_payload_expr(
-              make_var_ref_expr(temp_name, subject_ty, arm.span, temp_let.binding_id), subject_ty, arm.payload_ty,
-              arm.variant_name, arm.variant_index, arm.span);
-          payload_stmt.node = std::move(payload_let);
-          prefix.push_back(std::move(payload_stmt));
-
-          for (const auto& plan : arm.payload_struct_bindings) {
-            TStmt binding_stmt;
-            binding_stmt.span = plan.binding.span;
-            TStmt::Let binding_let;
-            binding_let.name = plan.binding.name;
-            binding_let.ty = plan.binding.ty;
-            binding_let.binding_id = plan.binding.binding_id;
-            binding_let.value = make_rooted_field_ref_expr(payload_temp_name,
-                                                           plan.field_name,
-                                                           plan.binding.ty,
-                                                           plan.field_span,
-                                                           payload_let.binding_id);
-            binding_stmt.node = std::move(binding_let);
-            prefix.push_back(std::move(binding_stmt));
-          }
-        }
-
-        std::vector<TStmt> merged;
-        merged.reserve(prefix.size() + body.stmts.size());
-        for (auto& stmt : prefix) merged.push_back(std::move(stmt));
-        for (auto& stmt : body.stmts) merged.push_back(std::move(stmt));
-        body.stmts = std::move(merged);
-      }
-      return body;
-    };
-
-    auto build_if_chain = [&](auto&& self, std::size_t index) -> TStmt {
-      MatchArmAnalysis& arm = analysis.arms[index];
-      TStmt if_stmt_out;
-      if_stmt_out.span = arm.span;
-      if (index == 0) if_stmt_out.annotations = s.annotations;
-
-      TStmt::If if_stmt;
-      if (arm.kind == MatchArmAnalysis::Kind::Bool) {
-        auto subject_ref = make_var_ref_expr(temp_name, subject_ty, arm.span, temp_let.binding_id);
-        if_stmt.cond = arm.bool_value ? std::move(subject_ref)
-                                      : make_not_expr(std::move(subject_ref), arm.span);
-      } else {
-        auto subject_ref = make_var_ref_expr(temp_name, subject_ty, arm.span, temp_let.binding_id);
-        if_stmt.cond = make_enum_is_variant_expr(std::move(subject_ref), subject_ty,
-                                                 arm.variant_name, arm.variant_index, arm.span);
-      }
-
-      if_stmt.then_body = materialize_arm_body(arm, std::move(typed_bodies[index]));
-
-      if (index + 1 < analysis.arms.size()) {
-        if (analysis.arms[index + 1].kind == MatchArmAnalysis::Kind::Wildcard) {
-          if_stmt.else_body =
-              materialize_arm_body(analysis.arms[index + 1], std::move(typed_bodies[index + 1]));
-        } else if (analysis.exhaustive && index + 1 == analysis.arms.size() - 1) {
-          if_stmt.else_body =
-              materialize_arm_body(analysis.arms[index + 1], std::move(typed_bodies[index + 1]));
-        } else {
-          TBlock else_block;
-          else_block.span = analysis.arms[index + 1].span;
-          else_block.stmts.push_back(self(self, index + 1));
-          if_stmt.else_body = std::move(else_block);
-        }
-      }
-
-      if_stmt_out.node = std::move(if_stmt);
-      return if_stmt_out;
-    };
-
-    if (analysis.arms.front().kind == MatchArmAnalysis::Kind::Wildcard) {
-      TBlock body = materialize_arm_body(analysis.arms.front(), std::move(typed_bodies.front()));
-      for (auto& stmt : body.stmts) {
-        out.push_back(std::move(stmt));
-      }
-      return;
-    }
-
-    out.push_back(build_if_chain(build_if_chain, 0));
+    auto& match = analysis.match;
+    auto temp = make_binding_decl(fresh_synthetic_name("__nebula_match_"), match.subject->ty, s.span);
+    out.push_back(make_let_stmt(temp.name, temp.ty, std::move(match.subject), s.span, temp.binding_id));
+    append_match_decisions(out, match, temp, std::move(typed_bodies), s.annotations);
   }
 
   void append_typechecked_stmt(std::vector<TStmt>& out, const Stmt& s) {
@@ -2977,111 +2832,18 @@ private:
             const BindingId result_binding_id = fresh_binding_id();
             result.prefix.push_back(make_declare_stmt(result_name, ty, span, result_binding_id));
 
-            auto materialize_arm_body = [&](TExpr::Match::Arm& arm,
-                                           std::vector<TStmt> prefix,
-                                           TExprPtr value) -> TBlock {
-              TBlock body;
-              body.span = arm.span;
-              if (arm.kind == TExpr::Match::Arm::Kind::EnumVariant) {
-                if (arm.payload_binding.has_value()) {
-                  body.stmts.push_back(make_let_stmt(
-                      arm.payload_binding->name,
-                      arm.payload_binding->ty,
-                      make_enum_payload_expr(
-                          make_var_ref_expr(subject_name, subject_ty, arm.span, subject_binding_id),
-                          subject_ty,
-                          arm.payload_ty,
-                          arm.variant_name,
-                          arm.variant_index,
-                          arm.payload_binding->span),
-                      arm.payload_binding->span,
-                      arm.payload_binding->binding_id));
-                } else if (!arm.payload_struct_bindings.empty()) {
-                  const std::string payload_temp_name = fresh_synthetic_name("__nebula_payload_");
-                  const BindingId payload_temp_binding_id = fresh_binding_id();
-                  body.stmts.push_back(make_let_stmt(
-                      payload_temp_name,
-                      arm.payload_ty,
-                      make_enum_payload_expr(
-                                             make_var_ref_expr(subject_name, subject_ty, arm.span,
-                                                               subject_binding_id),
-                                             subject_ty,
-                                             arm.payload_ty,
-                                             arm.variant_name,
-                                             arm.variant_index,
-                                             arm.span),
-                      arm.span,
-                      payload_temp_binding_id));
-                  for (const auto& plan : arm.payload_struct_bindings) {
-                    body.stmts.push_back(make_let_stmt(
-                        plan.binding.name,
-                        plan.binding.ty,
-                        make_rooted_field_ref_expr(payload_temp_name,
-                                                   plan.field_name,
-                                                   plan.binding.ty,
-                                                   plan.field_span,
-                                                   payload_temp_binding_id),
-                        plan.binding.span,
-                        plan.binding.binding_id));
-                  }
-                }
-              }
-              append_stmt_vector(body.stmts, std::move(prefix));
+            std::vector<TBlock> bodies;
+            bodies.reserve(n.arms.size());
+            for (std::size_t i = 0; i < n.arms.size(); ++i) {
+              auto& arm = *n.arms[i];
+              TBlock body{arm.span, std::move(arm_prefixes[i])};
               body.stmts.push_back(
-                  make_assign_var_stmt(result_name, ty, std::move(value), arm.span, result_binding_id));
-              return body;
-            };
-
-            auto build_if_chain = [&](auto&& self, std::size_t index) -> TStmt {
-              TExpr::Match::Arm& arm = *n.arms[index];
-              TStmt out_stmt;
-              out_stmt.span = arm.span;
-              TStmt::If if_stmt;
-              if (arm.kind == TExpr::Match::Arm::Kind::Bool) {
-                auto subject_ref = make_var_ref_expr(subject_name, subject_ty, arm.span);
-                if_stmt.cond = arm.bool_value ? std::move(subject_ref)
-                                              : make_not_expr(std::move(subject_ref), arm.span);
-              } else {
-                if_stmt.cond = make_enum_is_variant_expr(
-                    make_var_ref_expr(subject_name, subject_ty, arm.span),
-                    subject_ty,
-                    arm.variant_name,
-                    arm.variant_index,
-                    arm.span);
-              }
-              if_stmt.then_body = materialize_arm_body(
-                  arm, std::move(arm_prefixes[index]), std::move(arm.value));
-
-              const bool unconditional =
-                  arm.kind == TExpr::Match::Arm::Kind::Wildcard ||
-                  (n.exhaustive && index + 1 == n.arms.size());
-              if (!unconditional && index + 1 < n.arms.size()) {
-                TExpr::Match::Arm& next_arm = *n.arms[index + 1];
-                const bool next_unconditional =
-                    next_arm.kind == TExpr::Match::Arm::Kind::Wildcard ||
-                    (n.exhaustive && index + 2 == n.arms.size());
-                if (next_unconditional) {
-                  if_stmt.else_body = materialize_arm_body(
-                      next_arm, std::move(arm_prefixes[index + 1]), std::move(next_arm.value));
-                } else {
-                  TBlock else_block;
-                  else_block.span = next_arm.span;
-                  else_block.stmts.push_back(self(self, index + 1));
-                  if_stmt.else_body = std::move(else_block);
-                }
-              }
-
-              out_stmt.node = std::move(if_stmt);
-              return out_stmt;
-            };
-
-            if (n.arms.front()->kind == TExpr::Match::Arm::Kind::Wildcard) {
-              TBlock body = materialize_arm_body(
-                  *n.arms.front(), std::move(arm_prefixes.front()), std::move(n.arms.front()->value));
-              append_stmt_vector(result.prefix, std::move(body.stmts));
-            } else {
-              result.prefix.push_back(build_if_chain(build_if_chain, 0));
+                  make_assign_var_stmt(result_name, ty, std::move(arm.value), arm.span, result_binding_id));
+              bodies.push_back(std::move(body));
             }
+            append_match_decisions(result.prefix, n,
+                                   BindingDecl{subject_name, subject_ty, span, subject_binding_id},
+                                   std::move(bodies), {});
 
             result.value = make_var_ref_expr(result_name, ty, span, result_binding_id);
           } else if constexpr (std::is_same_v<N, TExpr::Try>) {

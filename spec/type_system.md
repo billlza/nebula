@@ -77,7 +77,7 @@ Enum declarations introduce nominal sum types. The current surface supports:
 - payload variants
 - zero-payload constructor use where the implementation supports expected-type context
 - variant matching in statement-form and expression-form `match`
-- first-level enum payload binding
+- [nested enum patterns](nested_patterns.md) with generic substitution at each payload
 - first-level struct destructuring inside enum payload patterns
 - generic enum instantiation
 

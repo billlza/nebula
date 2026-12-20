@@ -1,0 +1,19 @@
+id = "CHK-252-nested-pattern-subsumed"
+suite = "check"
+command = "check"
+source = "fixtures/nested_pattern_subsumed.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T111"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-T111"
+severity = "error"
+line = 23
+
+[[forbid_diag]]
+code = "NBL-T050"

@@ -422,6 +422,7 @@ Type Parser::parse_type() {
 }
 
 Pattern Parser::parse_pattern() {
+  RecursionGuard guard(*this);
   const Token& start = peek();
   Pattern pattern;
 
@@ -444,15 +445,17 @@ Pattern Parser::parse_pattern() {
   Pattern::Variant variant;
   variant.name = name.lexeme;
   variant.name_span = name.span;
-  SourcePos end = name.span.end;
+  pattern.span = name.span;
 
   if (match(TokenKind::LParen)) {
     if (match(TokenKind::LBrace)) {
       Pattern::Variant::StructPayload payload;
       payload.fields = parse_struct_binding_fields();
-      const Token& rb = expect(TokenKind::RBrace, "`}`");
+      expect(TokenKind::RBrace, "`}`");
       variant.payload = std::move(payload);
-      end = rb.span.end;
+    } else if (at(TokenKind::KwTrue) || at(TokenKind::KwFalse) ||
+               (at(TokenKind::Ident) && peek(1).kind == TokenKind::LParen)) {
+      variant.payload = std::make_unique<Pattern>(parse_pattern());
     } else if (!at(TokenKind::RParen)) {
       const Token& payload = expect(TokenKind::Ident, "pattern binding");
       if (payload.lexeme == "_") {
@@ -460,15 +463,12 @@ Pattern Parser::parse_pattern() {
       } else {
         variant.payload = Pattern::Variant::BindingPayload{payload.lexeme, payload.span};
       }
-      end = payload.span.end;
     } else {
       variant.payload = Pattern::Variant::EmptyPayload{};
     }
-    const Token& rp = expect(TokenKind::RParen, "`)`");
-    end = rp.span.end;
+    pattern.span.end = expect(TokenKind::RParen, "`)`").span.end;
   }
 
-  pattern.span = make_span(name.span.start, end, name.span.source_path);
   pattern.node = std::move(variant);
   return pattern;
 }

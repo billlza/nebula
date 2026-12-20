@@ -1,0 +1,22 @@
+module main
+import std::result
+
+enum Option<T> {
+  Some(T)
+  None(Void)
+}
+
+fn inspect(value: Option<Option<Int>>) -> Int {
+  return match value {
+    Some(None(x)) => x,
+    Some(Some()) => 0,
+    _ => 1,
+  }
+}
+
+fn inspect_void(value: Option<Result<Void, String>>) -> Int {
+  return match value {
+    Some(Ok(x)) => 1,
+    _ => 0,
+  }
+}

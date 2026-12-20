@@ -53,6 +53,21 @@ template <typename Fn> void visit_source_exprs(const Expr &expr, Fn &&fn) {
     expr.node);
 }
 
+template <typename Fn> void visit_pattern_bindings(const Pattern &pattern, Fn &&visit) {
+  for (auto *p = &pattern; p;) {
+    const auto *variant = std::get_if<Pattern::Variant>(&p->node);
+    if (!variant || !variant->payload) return;
+    const auto &payload = *variant->payload;
+    if (const auto *binding = std::get_if<Pattern::Variant::BindingPayload>(&payload)) {
+      visit(binding->name, binding->binding_span);
+    } else if (const auto *fields = std::get_if<Pattern::Variant::StructPayload>(&payload)) {
+      for (const auto &field : fields->fields)
+        if (!field.skip && field.binding_name) visit(*field.binding_name, field.binding_span);
+    }
+    p = variant->nested();
+  }
+}
+
 using PatternVisitor = std::function<void(const Pattern &, const Span &)>;
 
 template <typename Fn>
@@ -166,6 +181,15 @@ public:
     });
   }
 
+  void add(const frontend::TNestedVariant &variant) {
+    nested_variants_.emplace(variant.name_span.start.offset, &variant);
+  }
+
+  const frontend::TNestedVariant *nested_variant(const frontend::Token &token) const {
+    const auto it = nested_variants_.find(token.span.start.offset);
+    return it == nested_variants_.end() ? nullptr : it->second;
+  }
+
   void add(const frontend::TExpr &expr) {
     // Several lowered expressions can share a span. Keep the first, as in a point lookup.
     typed_.try_emplace(span_key(expr.span), &expr);
@@ -182,6 +206,7 @@ public:
 
 private:
   std::vector<ReferenceSite> sites_;
+  std::map<std::size_t, const frontend::TNestedVariant *> nested_variants_;
   std::map<decltype(span_key(std::declval<const Span &>())), const frontend::TExpr *> typed_;
 };
 

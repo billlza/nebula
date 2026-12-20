@@ -1,0 +1,32 @@
+struct Box {
+  value: Int
+}
+
+enum Wrap<T> {
+  Item(T)
+}
+
+fn relay(box: Box) -> Box {
+  return box
+}
+
+fn escapes() -> Int {
+  region R {
+    let box = Box(42)
+    let wrapped = Item(Item(box))
+    let ignored = match wrapped {
+      Item(Item(x)) => relay(x),
+    }
+    return 0
+  }
+}
+
+fn local() -> Int {
+  region R {
+    let box = Box(42)
+    let wrapped = Item(Item(box))
+    return match wrapped {
+      Item(Item(x)) => x.value,
+    }
+  }
+}

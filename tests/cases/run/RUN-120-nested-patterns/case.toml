@@ -1,0 +1,17 @@
+id = "RUN-120-nested-patterns"
+suite = "run"
+description = "Nested enum arms share a single subject evaluation in expressions and statements"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/nested_patterns.nb"
+args = ["--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/nested_patterns.nb"
+expect_rc = 0
+expect_stdout_contains = ["nested-patterns-ok"]

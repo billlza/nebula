@@ -1,0 +1,24 @@
+id = "CHK-258-nested-pattern-region"
+suite = "check"
+command = "check"
+source = "fixtures/nested_pattern_region.nb"
+args = ["--diag-format", "json", "--strict-region", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 16
+
+[[forbid_diag]]
+code = "NBL-R001"
+line = 26
+
+[[forbid_diag]]
+code = "NBL-R001"
+line = 27

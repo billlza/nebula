@@ -52,6 +52,7 @@ using nebula::cli::lsp::SymbolDefinition;
 using nebula::cli::lsp::SymbolKind;
 using nebula::cli::lsp::SymbolUse;
 using nebula::cli::lsp::TokenReferences;
+using nebula::cli::lsp::visit_pattern_bindings;
 using nebula::cli::lsp::visit_reference_sites;
 using nebula::cli::lsp::visit_source_block_exprs;
 using nebula::cli::lsp::WorkspaceQuery;
@@ -63,7 +64,6 @@ using nebula::frontend::Function;
 using nebula::frontend::Item;
 using nebula::frontend::Lexer;
 using nebula::frontend::Parser;
-using nebula::frontend::Pattern;
 using nebula::frontend::Program;
 using nebula::frontend::QualifiedName;
 using nebula::frontend::Severity;
@@ -1456,33 +1456,9 @@ void collect_expr_local_symbols(const Expr& expr, std::vector<SymbolDefinition>&
         } else if constexpr (std::is_same_v<N, Expr::Match>) {
           collect_expr_local_symbols(*node.subject, out);
           for (const auto& arm : node.arms) {
-            if (std::holds_alternative<Pattern::Variant>(arm->pattern.node)) {
-              const auto& variant = std::get<Pattern::Variant>(arm->pattern.node);
-              if (variant.payload.has_value()) {
-                std::visit(
-                    [&](auto&& payload) {
-                      using P = std::decay_t<decltype(payload)>;
-                      if constexpr (std::is_same_v<P, Pattern::Variant::BindingPayload>) {
-                        push_local_symbol(out,
-                                          payload.name,
-                                          "match " + payload.name,
-                                          payload.binding_span,
-                                          arm->value->span);
-                      } else if constexpr (std::is_same_v<P, Pattern::Variant::StructPayload>) {
-                        for (const auto& field : payload.fields) {
-                          if (!field.skip && field.binding_name.has_value()) {
-                            push_local_symbol(out,
-                                              *field.binding_name,
-                                              "match " + *field.binding_name,
-                                              field.binding_span,
-                                              arm->value->span);
-                          }
-                        }
-                      }
-                    },
-                    *variant.payload);
-              }
-            }
+            visit_pattern_bindings(arm->pattern, [&](const auto& name, const auto& span) {
+              push_local_symbol(out, name, "match " + name, span, arm->value->span);
+            });
             collect_expr_local_symbols(*arm->value, out);
           }
         }
@@ -1537,33 +1513,9 @@ void collect_block_symbols(const Block& block, std::vector<SymbolDefinition>& ou
           } else if constexpr (std::is_same_v<N, Stmt::Match>) {
             collect_expr_local_symbols(*node.subject, out);
             for (const auto& arm : node.arms) {
-              if (std::holds_alternative<Pattern::Variant>(arm.pattern.node)) {
-                const auto& variant = std::get<Pattern::Variant>(arm.pattern.node);
-                if (variant.payload.has_value()) {
-                  std::visit(
-                      [&](auto&& payload) {
-                        using P = std::decay_t<decltype(payload)>;
-                        if constexpr (std::is_same_v<P, Pattern::Variant::BindingPayload>) {
-                          push_local_symbol(out,
-                                            payload.name,
-                                            "match " + payload.name,
-                                            payload.binding_span,
-                                            arm.body.span);
-                        } else if constexpr (std::is_same_v<P, Pattern::Variant::StructPayload>) {
-                          for (const auto& field : payload.fields) {
-                            if (!field.skip && field.binding_name.has_value()) {
-                              push_local_symbol(out,
-                                                *field.binding_name,
-                                                "match " + *field.binding_name,
-                                                field.binding_span,
-                                                arm.body.span);
-                            }
-                          }
-                        }
-                      },
-                      *variant.payload);
-                }
-              }
+              visit_pattern_bindings(arm.pattern, [&](const auto& name, const auto& span) {
+                push_local_symbol(out, name, "match " + name, span, arm.body.span);
+              });
               collect_block_symbols(arm.body, out);
             }
           }
@@ -2687,25 +2639,9 @@ void collect_async_block_facts(const Block& block, AsyncFunctionFacts& facts) {
           } else if constexpr (std::is_same_v<N, Stmt::Match>) {
             collect_async_expr_facts(*node.subject, facts);
             for (const auto& arm : node.arms) {
-              if (std::holds_alternative<Pattern::Variant>(arm.pattern.node)) {
-                const auto& variant = std::get<Pattern::Variant>(arm.pattern.node);
-                if (variant.payload.has_value()) {
-                  std::visit(
-                      [&](auto&& payload) {
-                        using P = std::decay_t<decltype(payload)>;
-                        if constexpr (std::is_same_v<P, Pattern::Variant::BindingPayload>) {
-                          facts.declarations.push_back({payload.name, payload.binding_span});
-                        } else if constexpr (std::is_same_v<P, Pattern::Variant::StructPayload>) {
-                          for (const auto& field : payload.fields) {
-                            if (!field.skip && field.binding_name.has_value()) {
-                              facts.declarations.push_back({*field.binding_name, field.binding_span});
-                            }
-                          }
-                        }
-                      },
-                      *variant.payload);
-                }
-              }
+              visit_pattern_bindings(arm.pattern, [&](const auto& name, const auto& span) {
+                facts.declarations.emplace_back(name, span);
+              });
               collect_async_block_facts(arm.body, facts);
             }
           }
@@ -2740,7 +2676,12 @@ void collect_async_expr_facts(const Expr& expr, AsyncFunctionFacts& facts) {
           collect_async_expr_facts(*node.inner, facts);
         } else if constexpr (std::is_same_v<N, Expr::Match>) {
           collect_async_expr_facts(*node.subject, facts);
-          for (const auto& arm : node.arms) collect_async_expr_facts(*arm->value, facts);
+          for (const auto& arm : node.arms) {
+            visit_pattern_bindings(arm->pattern, [&](const auto& name, const auto& span) {
+              facts.declarations.emplace_back(name, span);
+            });
+            collect_async_expr_facts(*arm->value, facts);
+          }
         }
       },
       expr.node);
@@ -3385,6 +3326,10 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
     const std::string& ident,
     int line_zero_based,
     int char_zero_based) {
+  for (const auto& variant : typed_program.nested_variants) {
+    if (lsp_position_matches(variant.name_span, line_zero_based, char_zero_based))
+      return named_symbols(symbols, ident).variant(variant.owner, variant.index);
+  }
   ReferenceSite best;
   visit_reference_sites(parsed_program, [&](std::string_view name, ReferenceSite::Kind kind,
                                              const auto& token, const auto& expression) {
@@ -3894,6 +3839,7 @@ std::optional<TokenReferences> index_references(const std::optional<Program>& pa
   std::optional<TokenReferences> references;
   if (parsed && typed) {
     references.emplace(*parsed, tokens);
+    for (const auto& variant : typed->nested_variants) references->add(variant);
     for (const auto& item : typed->items) {
       const auto* function = std::get_if<TFunction>(&item.node);
       if (function && function->body) {
@@ -3912,6 +3858,8 @@ const SymbolDefinition* symbol_at_identifier_token(
     std::span<const nebula::frontend::Token> tokens, std::size_t index) {
   const auto& token = tokens[index];
   if (references) {
+    if (const auto* variant = references->nested_variant(token))
+      return named_symbols(symbols, token.lexeme).variant(variant->owner, variant->index);
     const auto& site = references->site(index);
     if (const auto* expr = references->lookup(site)) {
       if (const auto* semantic = symbol_for_reference(*expr, site.kind, symbols, token.lexeme))
@@ -3980,6 +3928,13 @@ std::vector<SymbolUse> collect_symbol_uses(
       if (!index) {
         if (!references)
           throw nebula::frontend::FrontendError("reference could not be resolved", span);
+        if (const auto* variant = references->nested_variant(token)) {
+          const SemanticTarget resolved{SemanticTarget::Kind::EnumVariant, variant->owner,
+                                        token.lexeme, variant->index};
+          if (nebula::cli::lsp::matches_reference(target, *definition, resolved))
+            out.push_back({source, span});
+          continue;
+        }
         const auto& site = references->site(i);
         if (!site.expression && !method) continue;  // A field, module name or another declaration.
         const auto* expr = references->lookup(site);
