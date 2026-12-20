@@ -1,0 +1,48 @@
+fn partial(flag: Bool) -> Int {
+  let n = 40
+  if flag { n = 42 }
+  return n
+}
+
+fn capture(flag: Bool) -> Fn() -> Int {
+  let n = 0
+  if flag { n = 1 } else { n = 2 }
+  return fn() -> Int { return n }
+}
+
+fn early(flag: Bool) -> Int {
+  let n = 40
+  if flag {
+    n = 42
+    return n
+  }
+  return n
+}
+
+fn fork(flag: Bool) -> Int {
+  let n = 40
+  if flag { n = 1 } else { n = n + 2 }
+  return n
+}
+
+fn all_return(flag: Bool) -> Int {
+  if flag { return 1 } else { return 2 }
+}
+
+fn check_paths() -> Void {
+  expect_eq(fork(true), 1)
+  expect_eq(fork(false), 42)
+  expect_eq(all_return(false), 2)
+  expect_eq(partial(false), 40)
+  expect_eq(partial(true), 42)
+  expect_eq(early(false), 40)
+  expect_eq(early(true), 42)
+}
+
+fn main() -> Void {
+  check_paths()
+  let f = capture(true)
+  let g = capture(false)
+  expect_eq(f(), 1)
+  expect_eq(g(), 2)
+}

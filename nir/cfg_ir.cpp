@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <sstream>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -38,6 +38,8 @@ struct Builder {
 
   // SSA environment: VarId -> ValueId (current)
   std::unordered_map<VarId, ValueId> env;
+  // Only assigned bindings need joins. Keep variable order stable in dumps.
+  std::map<VarId, const nir::Stmt::AssignVar*> assignments;
 
   ValueId next_value = 1;
   BlockId cur = 0;
@@ -322,6 +324,62 @@ struct Builder {
     }
   }
 
+  void jump(BlockId from, BlockId to, const Span& span) {
+    Terminator term;
+    term.span = span;
+    term.node = Terminator::Jump{to};
+    set_term(from, std::move(term));
+  }
+
+  void lower_if(const nir::Stmt::If& branch, const Span& span) {
+    const ValueId condition = lower_expr(*branch.cond);
+    const BlockId head = cur;
+    const BlockId yes = new_block();
+    const BlockId no = new_block();
+    Terminator term;
+    term.span = span;
+    term.node = Terminator::Branch{condition, yes, no};
+    set_term(head, std::move(term));
+
+    // Start both paths with the values visible immediately after the condition.
+    // An arm containing a nested match or '?' can exit in a different block.
+    auto entry = env;
+    cur = yes;
+    lower_block(branch.then_body);
+    const BlockId yes_exit = cur;
+    auto yes_values = std::exchange(env, std::move(entry));
+
+    cur = no;
+    if (branch.else_body) lower_block(*branch.else_body);
+    const BlockId no_exit = branch.else_body ? cur : head;
+    const bool yes_reaches_join = !terminated(yes_exit);
+    const bool no_reaches_join = !branch.else_body || !terminated(no_exit);
+    if (!yes_reaches_join && !no_reaches_join) return;
+
+    // With no else, the false edge already leads to the continuation.
+    cur = branch.else_body ? new_block() : no;
+    if (yes_reaches_join) jump(yes_exit, cur, span);
+    if (branch.else_body && no_reaches_join) jump(no_exit, cur, span);
+    if (!yes_reaches_join) return;
+    if (!no_reaches_join) {
+      env = std::move(yes_values);
+      return;
+    }
+
+    for (const auto& [var, assignment] : assignments) {
+      const auto left = yes_values.find(var);
+      const auto right = env.find(var);
+      if (left == yes_values.end() || right == env.end() || left->second == right->second) continue;
+      Phi phi;
+      phi.result = next_value++;
+      phi.ty = assignment->ty;
+      phi.debug_name = assignment->name;
+      phi.incomings = {{yes_exit, left->second}, {no_exit, right->second}};
+      right->second = phi.result;
+      bb(cur).phis.push_back(std::move(phi));
+    }
+  }
+
   void lower_stmt(const nir::Stmt& s) {
     // Extend annotation stack for this statement's subtree.
     const std::size_t ann_sz = ann_stack.size();
@@ -332,17 +390,9 @@ struct Builder {
           using S = std::decay_t<decltype(st)>;
           if constexpr (std::is_same_v<S, nir::Stmt::Declare>) {
             env[st.var] = emit_undef(s.span);
-          } else if constexpr (std::is_same_v<S, nir::Stmt::Let>) {
-            ValueId v = lower_expr(*st.value);
-            env[st.var] = v;
-            // Attach debug name if this value is defined in current block (best-effort).
-            for (auto& ins : bb(cur).instrs) {
-              if (ins.result == v && ins.debug_name.empty()) {
-                ins.debug_name = st.name;
-                break;
-              }
-            }
-          } else if constexpr (std::is_same_v<S, nir::Stmt::AssignVar>) {
+          } else if constexpr (std::is_same_v<S, nir::Stmt::Let> ||
+                               std::is_same_v<S, nir::Stmt::AssignVar>) {
+            if constexpr (std::is_same_v<S, nir::Stmt::AssignVar>) assignments[st.var] = &st;
             ValueId v = lower_expr(*st.value);
             env[st.var] = v;
             for (auto& ins : bb(cur).instrs) {
@@ -388,43 +438,7 @@ struct Builder {
             // Keep unsafe subtree in analysis IR; no runtime control-flow effect.
             lower_block(st.body);
           } else if constexpr (std::is_same_v<S, nir::Stmt::If>) {
-            const ValueId cond = lower_expr(*st.cond);
-            const BlockId then_bb = new_block();
-            const BlockId else_bb = st.else_body.has_value() ? new_block() : 0;
-            const BlockId after_bb = new_block();
-
-            Terminator t;
-            t.span = s.span;
-            t.node = Terminator::Branch{cond, then_bb, st.else_body.has_value() ? else_bb : after_bb};
-            set_term(cur, std::move(t));
-
-            cur = then_bb;
-            bb(then_bb).region_stack = region_stack;
-            bb(then_bb).annotation_stack = ann_stack;
-            lower_block(st.then_body);
-            if (!terminated(cur)) {
-              Terminator j;
-              j.span = s.span;
-              j.node = Terminator::Jump{after_bb};
-              set_term(cur, std::move(j));
-            }
-
-            if (st.else_body.has_value()) {
-              cur = else_bb;
-              bb(else_bb).region_stack = region_stack;
-              bb(else_bb).annotation_stack = ann_stack;
-              lower_block(*st.else_body);
-              if (!terminated(cur)) {
-                Terminator j;
-                j.span = s.span;
-                j.node = Terminator::Jump{after_bb};
-                set_term(cur, std::move(j));
-              }
-            }
-
-            cur = after_bb;
-            bb(after_bb).region_stack = region_stack;
-            bb(after_bb).annotation_stack = ann_stack;
+            lower_if(st, s.span);
           } else if constexpr (std::is_same_v<S, nir::Stmt::For>) {
             // Lower `for i in a..b { body }` into:
             // preheader(cur) -> header(phi i; cmp i<end; br) -> body -> latch(i+1; jmp header)
@@ -587,56 +601,6 @@ struct Builder {
   }
 };
 
-static std::string ty_short(const Ty& t) {
-  return frontend::ty_to_string(t);
-}
-
-static std::string op_name(const Op& op) {
-  return std::visit(
-      [&](auto&& n) -> std::string {
-        using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Op::Param>) return "param";
-        if constexpr (std::is_same_v<N, Op::ConstInt>) return "const_i64";
-        if constexpr (std::is_same_v<N, Op::ConstBool>) return "const_bool";
-        if constexpr (std::is_same_v<N, Op::ConstFloat>) return "const_f64";
-        if constexpr (std::is_same_v<N, Op::ConstString>) return "const_str";
-        if constexpr (std::is_same_v<N, Op::Bin>) return "binop";
-        if constexpr (std::is_same_v<N, Op::Unary>) return "unary";
-        if constexpr (std::is_same_v<N, Op::Await>) return "await";
-        if constexpr (std::is_same_v<N, Op::CmpLt>) return "cmp_lt";
-        if constexpr (std::is_same_v<N, Op::Call>) return "call";
-        if constexpr (std::is_same_v<N, Op::Closure>) return "closure";
-        if constexpr (std::is_same_v<N, Op::LoadField>) return "load_field";
-        if constexpr (std::is_same_v<N, Op::EnumIsVariant>) return "enum_is_variant";
-        if constexpr (std::is_same_v<N, Op::EnumPayload>) return "enum_payload";
-        if constexpr (std::is_same_v<N, Op::StoreField>) return "store_field";
-        if constexpr (std::is_same_v<N, Op::Construct>) return "construct";
-        if constexpr (std::is_same_v<N, Op::AllocHint>) return "alloc_hint";
-        if constexpr (std::is_same_v<N, Op::Undef>) return "undef";
-        return "op";
-      },
-      op.node);
-}
-
-static std::string binop_str(BinOp op) {
-  switch (op) {
-  case BinOp::Add: return "+";
-  case BinOp::Sub: return "-";
-  case BinOp::Mul: return "*";
-  case BinOp::Div: return "/";
-  case BinOp::Mod: return "%";
-  case BinOp::Eq: return "==";
-  case BinOp::Ne: return "!=";
-  case BinOp::Lt: return "<";
-  case BinOp::Lte: return "<=";
-  case BinOp::Gt: return ">";
-  case BinOp::Gte: return ">=";
-  case BinOp::And: return "&&";
-  case BinOp::Or: return "||";
-  }
-  return "+";
-}
-
 } // namespace
 
 FunctionCFG lower_to_cfg_ir(const nir::Function& fn) {
@@ -667,140 +631,6 @@ FunctionCFG lower_to_cfg_ir(const nir::Function& fn) {
   }
 
   return std::move(b.out);
-}
-
-std::string dump_cfg_ir(const FunctionCFG& f) {
-  std::ostringstream os;
-  os << "cfg_ir: fn " << f.name << " entry=bb" << f.entry << "\n";
-  for (const auto& bb : f.blocks) {
-    os << "  bb" << bb.id << " preds=[";
-    for (std::size_t i = 0; i < bb.preds.size(); ++i) {
-      if (i) os << ",";
-      os << "bb" << bb.preds[i];
-    }
-    os << "] succs=[";
-    for (std::size_t i = 0; i < bb.succs.size(); ++i) {
-      if (i) os << ",";
-      os << "bb" << bb.succs[i];
-    }
-    os << "]";
-    if (!bb.region_stack.empty()) {
-      os << " regions=[";
-      for (std::size_t i = 0; i < bb.region_stack.size(); ++i) {
-        if (i) os << "/";
-        os << bb.region_stack[i];
-      }
-      os << "]";
-    }
-    if (!bb.annotation_stack.empty()) {
-      os << " ann=[";
-      for (std::size_t i = 0; i < bb.annotation_stack.size(); ++i) {
-        if (i) os << ",";
-        os << "@" << bb.annotation_stack[i];
-      }
-      os << "]";
-    }
-    os << "\n";
-
-    for (const auto& p : bb.phis) {
-      os << "    %" << p.result;
-      if (!p.debug_name.empty()) os << "(" << p.debug_name << ")";
-      os << " : " << ty_short(p.ty) << " = phi ";
-      for (std::size_t i = 0; i < p.incomings.size(); ++i) {
-        const auto& [pred, val] = p.incomings[i];
-        if (i) os << ", ";
-        os << "[bb" << pred << " -> %" << val << "]";
-      }
-      os << "\n";
-    }
-
-    for (const auto& ins : bb.instrs) {
-      os << "    %" << ins.result;
-      if (!ins.debug_name.empty()) os << "(" << ins.debug_name << ")";
-      os << " : " << ty_short(ins.ty) << " = " << op_name(ins.op) << " ";
-
-      std::visit(
-          [&](auto&& n) {
-            using N = std::decay_t<decltype(n)>;
-            if constexpr (std::is_same_v<N, Op::Param>) {
-              os << "v" << n.var << " " << n.name;
-            } else if constexpr (std::is_same_v<N, Op::ConstInt>) {
-              os << n.value;
-            } else if constexpr (std::is_same_v<N, Op::ConstBool>) {
-              os << (n.value ? "true" : "false");
-            } else if constexpr (std::is_same_v<N, Op::ConstFloat>) {
-              os << n.value;
-            } else if constexpr (std::is_same_v<N, Op::ConstString>) {
-              os << "\"...\"";
-            } else if constexpr (std::is_same_v<N, Op::Bin>) {
-              os << "%" << n.lhs << " " << binop_str(n.op) << " %" << n.rhs;
-            } else if constexpr (std::is_same_v<N, Op::Unary>) {
-              os << "!";
-              os << "%" << n.value;
-            } else if constexpr (std::is_same_v<N, Op::Await>) {
-              os << "%" << n.future;
-            } else if constexpr (std::is_same_v<N, Op::CmpLt>) {
-              os << "%" << n.lhs << " < %" << n.rhs;
-            } else if constexpr (std::is_same_v<N, Op::Call> || std::is_same_v<N, Op::Closure> ||
-                                 std::is_same_v<N, Op::Construct>) {
-              if constexpr (std::is_same_v<N, Op::Construct>) os << n.type_name;
-              else os << n.callee;
-              os << "(";
-              for (std::size_t i = 0; i < n.args.size(); ++i) {
-                if (i) os << ", ";
-                os << "%" << n.args[i];
-              }
-              os << ")";
-            } else if constexpr (std::is_same_v<N, Op::LoadField>) {
-              os << "%" << n.base << "." << n.field;
-            } else if constexpr (std::is_same_v<N, Op::EnumIsVariant>) {
-              os << "%" << n.subject << " is " << n.variant_name << "#" << n.variant_index;
-            } else if constexpr (std::is_same_v<N, Op::EnumPayload>) {
-              os << "%" << n.subject << " payload " << n.variant_name << "#" << n.variant_index;
-            } else if constexpr (std::is_same_v<N, Op::StoreField>) {
-              os << "%" << n.base << "." << n.field << " = %" << n.value;
-            } else if constexpr (std::is_same_v<N, Op::AllocHint>) {
-              os << "hint ";
-              switch (n.kind) {
-              case PrefixKind::Shared: os << "shared "; break;
-              case PrefixKind::Unique: os << "unique "; break;
-              case PrefixKind::Heap: os << "heap "; break;
-              case PrefixKind::Promote: os << "promote "; break;
-              }
-              os << n.type_name << "(";
-              for (std::size_t i = 0; i < n.args.size(); ++i) {
-                if (i) os << ", ";
-                os << "%" << n.args[i];
-              }
-              os << ")";
-            } else if constexpr (std::is_same_v<N, Op::Undef>) {
-              os << "";
-            }
-          },
-          ins.op.node);
-
-      os << "\n";
-    }
-
-    if (bb.term.has_value()) {
-      os << "    term: ";
-      std::visit(
-          [&](auto&& t) {
-            using T = std::decay_t<decltype(t)>;
-            if constexpr (std::is_same_v<T, Terminator::Jump>) {
-              os << "jmp bb" << t.target;
-            } else if constexpr (std::is_same_v<T, Terminator::Branch>) {
-              os << "br %" << t.cond << " ? bb" << t.then_bb << " : bb" << t.else_bb;
-            } else if constexpr (std::is_same_v<T, Terminator::Ret>) {
-              os << "ret";
-              if (t.value.has_value()) os << " %" << *t.value;
-            }
-          },
-          bb.term->node);
-      os << "\n";
-    }
-  }
-  return os.str();
 }
 
 } // namespace nebula::nir::cfgir

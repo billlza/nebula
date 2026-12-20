@@ -91,6 +91,7 @@ set(NEBULA_CLI_SOURCES
   frontend/typecheck.cpp
   nir/lower.cpp
   nir/cfg_ir.cpp
+  nir/cfg_dump.cpp
   passes/async_explain.cpp
   passes/borrow_xstmt.cpp
   passes/rep_owner_infer.cpp

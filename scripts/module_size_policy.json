@@ -230,7 +230,7 @@
     },
     {
       "path": "nir/cfg_ir.cpp",
-      "maximum_logical_lines": 712
+      "maximum_logical_lines": 546
     },
     {
       "path": "nir/lower.cpp",

@@ -1,0 +1,11 @@
+id = "CHK-280-branch-values"
+suite = "check"
+description = "Track both reachable definitions of match results and captures in diagnostic IR"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-280-branch-values/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["branch-values-ok"]

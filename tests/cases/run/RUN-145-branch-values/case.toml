@@ -1,0 +1,6 @@
+id = "RUN-145-branch-values"
+suite = "run"
+command = "run"
+source = "fixtures/branch_values.nb"
+args = ["--warnings-as-errors", "--profile", "deep"]
+expect_rc = 0
