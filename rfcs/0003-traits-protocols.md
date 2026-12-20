@@ -1,5 +1,8 @@
 # RFC 0003: Traits, Protocols, And Constrained Generics
 
+> This document preserves the original proposal and its status at the time of writing.
+> See [the static interface specification](../spec/interfaces.md) for the implemented subset.
+
 Status: Draft, design-only
 
 No compiler support described here is implemented. This RFC is a design record for future work; the

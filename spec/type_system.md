@@ -26,8 +26,7 @@ Experimental:
 
 Not yet implemented:
 
-- traits or protocols
-- interfaces or constrained generics
+- existential types or dynamic dispatch through interface values
 - explicit call-site generic specialization
 - closures
 - a language-level collection hierarchy
@@ -111,7 +110,9 @@ Current generics are monomorphized:
 - generic function calls infer type arguments from values and expected result context
 - generic `extern fn` declarations are rejected
 
-There is no variance model. There is no trait/protocol constraint language.
+Type arguments are invariant. A [static interface bound](interfaces.md) must
+be satisfied by an explicit implementation or forwarded by the caller. The
+compiler checks the abstract body even if no call selects an implementation.
 Representative generic diagnostics include `NBL-T122`, `NBL-T123`, and `NBL-T124`.
 
 ## Result And Async Types
@@ -134,7 +135,7 @@ The current async runtime is hosted. It is not a freestanding scheduler or kerne
 
 Traits/protocols:
 
-- what constraint syntax should Nebula use?
+- should future bounds admit associated types or concrete type arguments?
 - how should trait/protocol dictionaries or monomorphization interact with C ABI boundaries?
 - how should trait/protocol conformance be documented for packages?
 

@@ -1,0 +1,34 @@
+interface Eq<T> {
+  fn eq(left: T, right: T) -> Bool
+}
+
+impl Eq<Int> {
+  fn eq(left: Int, right: Int) -> Bool { return left == right }
+}
+
+fn same<X>(left: X, right: X) -> Bool where X: Eq<X> {
+  return Eq<X>.eq(left, right)
+}
+
+fn unchecked<A>(left: A, right: A) -> Bool {
+  return Eq<A>.eq(left, right)
+}
+fn forward<A>(left: A, right: A) -> Bool {
+  return same(left, right)
+}
+fn unused<A>(value: A) -> A where A: Eq<A> {
+  return value
+}
+fn missing<T>(value: T) -> Bool where T: Eq<T> {
+  return Eq<T>.absent(value)
+}
+fn wrong<T>(value: T) -> Bool where T: Eq<T> {
+  return Eq<T>.eq(value, 1)
+}
+fn main() -> Int {
+  let nested = unused(same(true, false))
+  let alias = same
+  let direct = Eq<Int>.eq(3, 4)
+  let unknown = Missing<Int>.eq(1, 2)
+  return 0
+}

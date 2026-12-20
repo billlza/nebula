@@ -1,12 +1,12 @@
 # Generics policy
 
-Nebula generics are intentionally explicit and monomorphized. The current 1.0 surface is meant to
-support real reusable libraries without adding traits, runtime generic dispatch, or implicit
-lifetime machinery.
+Nebula checks explicit generic declarations and specializes calls statically.
+[Interface constraints](interfaces.md) select concrete implementations during typechecking.
+Unconstrained type parameters use backend templates.
 
 ## Surface syntax
 
-Generic parameters are currently supported on `struct`, `enum`, and `fn` items:
+Generic parameters are currently supported on `struct`, `enum`, `fn`, and `interface` items:
 
 ```nebula
 struct Pair<T, U> {
@@ -36,7 +36,7 @@ instantiation is inferred from value arguments and expected result context.
 
 ## Semantics (compiler contract)
 
-- **Item-level generics only**: generic parameters belong to `struct`, `enum`, and `fn`.
+- **Item-level generics only**: generic parameters belong to `struct`, `enum`, `fn`, and `interface`.
 - **Explicit type instantiation**: generic types must be written with the required number of type
   arguments.
 - **Argument-driven function inference**: generic functions are instantiated from call arguments,
@@ -60,7 +60,7 @@ required field rejects the same call with `NBL-T060`.
 
 ## Current intentional restrictions
 
-- No traits or interface-constrained generics.
+- Interface bounds apply to functions. Methods cannot declare additional type parameters.
 - No explicit call-site specialization syntax such as `foo<Int>(x)`.
 - No runtime generic dispatch or erased generic containers.
 - Generic `extern fn` declarations are rejected because the host ABI contract is not yet defined.

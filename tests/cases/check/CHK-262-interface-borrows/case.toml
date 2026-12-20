@@ -1,0 +1,20 @@
+id = "CHK-262-interface-borrows"
+suite = "check"
+command = "check"
+source = "fixtures/interface_borrows.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-U001"
+severity = "error"
+line = 11
+
+[[forbid_diag]]
+code = "NBL-U001"
+line = 15

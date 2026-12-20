@@ -107,7 +107,8 @@ struct Formatter {
           } else if constexpr (std::is_same_v<N, Expr::Field>) {
             return postfix_operand(*n.base) + "." + n.field;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
-            return format_call(n.callee, n.args);
+            auto name = n.interface_type ? format_type(*n.interface_type) + "." + n.callee : n.callee;
+            return format_call(std::move(name), n.args);
           } else if constexpr (std::is_same_v<N, Expr::MethodCall>) {
             return format_call(postfix_operand(*n.base) + "." + n.method, n.args);
           } else if constexpr (std::is_same_v<N, Expr::Binary>) {
@@ -281,72 +282,70 @@ struct Formatter {
         stmt.node);
   }
 
+  static std::string format_parameters(const std::vector<std::string>& parameters) {
+    if (parameters.empty()) return {};
+    std::string text = "<";
+    for (std::size_t i = 0; i < parameters.size(); ++i) {
+      if (i) text += ", ";
+      text += parameters[i];
+    }
+    return text + ">";
+  }
+
+  void format_function(const Function& fn) {
+    for (const auto& ann : fn.annotations) line("@" + ann);
+    std::ostringstream sig;
+    if (fn.is_extern) sig << "extern ";
+    if (fn.is_async) sig << "async ";
+    sig << "fn " << fn.name << format_parameters(fn.type_params) << "(";
+    for (std::size_t i = 0; i < fn.params.size(); ++i) {
+      if (i) sig << ", ";
+      if (fn.params[i].is_ref) sig << "ref ";
+      sig << fn.params[i].name << ": " << format_type(fn.params[i].type);
+    }
+    sig << ")";
+    if (fn.return_type) sig << " -> " << format_type(*fn.return_type);
+    for (std::size_t i = 0; i < fn.constraints.size(); ++i) {
+      const auto& bound = fn.constraints[i];
+      sig << (i ? ", " : " where ") << bound.parameter << ": " << format_type(bound.interface_type);
+    }
+    if (fn.body) {
+      line(sig.str() + " ");
+      format_block(*fn.body);
+    } else {
+      line(sig.str());
+    }
+  }
+
   void format_item(const Item& item) {
     std::visit(
         [&](auto&& n) {
           using N = std::decay_t<decltype(n)>;
           if constexpr (std::is_same_v<N, Function>) {
+            format_function(n);
+          } else if constexpr (std::is_same_v<N, Interface> || std::is_same_v<N, Implementation>) {
             for (const auto& ann : n.annotations) line("@" + ann);
-            std::ostringstream sig;
-            if (n.is_extern) sig << "extern ";
-            if (n.is_async) sig << "async ";
-            sig << "fn " << n.name;
-            if (!n.type_params.empty()) {
-              sig << "<";
-              for (std::size_t i = 0; i < n.type_params.size(); ++i) {
-                if (i) sig << ", ";
-                sig << n.type_params[i];
-              }
-              sig << ">";
+            if constexpr (std::is_same_v<N, Interface>) {
+              line("interface " + n.name + format_parameters(n.type_params) + " {");
+              ++indent;
+              for (const auto& fn : n.requirements) format_function(fn);
+            } else {
+              line("impl " + format_type(n.interface_type) + " {");
+              ++indent;
+              for (const auto& fn : n.methods) format_function(fn);
             }
-            sig << "(";
-            for (std::size_t i = 0; i < n.params.size(); ++i) {
-              if (i) sig << ", ";
-              if (n.params[i].is_ref) sig << "ref ";
-              sig << n.params[i].name << ": " << format_type(n.params[i].type);
-            }
-            sig << ")";
-            if (n.return_type.has_value()) sig << " -> " << format_type(*n.return_type);
-            if (n.is_extern) {
-              line(sig.str());
-            } else if (n.body.has_value()) {
-              line(sig.str() + " ");
-              format_block(*n.body);
-            }
-          } else if constexpr (std::is_same_v<N, Struct>) {
-            for (const auto& ann : n.annotations) line("@" + ann);
-            std::string header = "struct " + n.name;
-            if (!n.type_params.empty()) {
-              header += "<";
-              for (std::size_t i = 0; i < n.type_params.size(); ++i) {
-                if (i) header += ", ";
-                header += n.type_params[i];
-              }
-              header += ">";
-            }
-            line(header + " {");
-            indent += 1;
-            for (const auto& field : n.fields) {
-              line(field.name + ": " + format_type(field.type));
-            }
-            indent -= 1;
+            --indent;
             line("}");
-          } else if constexpr (std::is_same_v<N, Enum>) {
-            const auto& en = n;
-            for (const auto& ann : en.annotations) line("@" + ann);
-            std::string header = "enum " + en.name;
-            if (!en.type_params.empty()) {
-              header += "<";
-              for (std::size_t i = 0; i < en.type_params.size(); ++i) {
-                if (i) header += ", ";
-                header += en.type_params[i];
-              }
-              header += ">";
-            }
-            line(header + " {");
+          } else if constexpr (std::is_same_v<N, Struct> || std::is_same_v<N, Enum>) {
+            for (const auto& ann : n.annotations) line("@" + ann);
+            const auto keyword = std::is_same_v<N, Struct> ? "struct " : "enum ";
+            line(keyword + n.name + format_parameters(n.type_params) + " {");
             indent += 1;
-            for (const Variant& variant : en.variants) {
-              line(variant.name + "(" + format_type(variant.payload) + ")");
+            if constexpr (std::is_same_v<N, Struct>) {
+              for (const auto& field : n.fields) line(field.name + ": " + format_type(field.type));
+            } else {
+              for (const auto& variant : n.variants)
+                line(variant.name + "(" + format_type(variant.payload) + ")");
             }
             indent -= 1;
             line("}");

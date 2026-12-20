@@ -113,10 +113,12 @@ Implemented:
 - explicit type arguments on generic types, for example `Pair<Int, String>`
 - inferred generic function instantiation from arguments and expected result context
 - monomorphized lowering through the current C++23 backend
+- [static interfaces](interfaces.md) with explicit implementations, checked bounds
+  such as `where T: Eq<T>`, and qualified calls such as `Eq<T>.eq(a, b)`
 
 Not yet implemented:
 
-- traits, protocols, or interface-constrained generics
+- runtime interface values, default methods, or generic methods
 - variance rules
 - runtime generic dispatch
 - generic `extern fn` declarations

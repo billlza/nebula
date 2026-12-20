@@ -1,9 +1,11 @@
 #include "frontend/typecheck.hpp"
 
+#include "frontend/builtin_types.hpp"
 #include "frontend/errors.hpp"
 #include "frontend/external_contract.hpp"
 #include "frontend/generic_inference.hpp"
 #include "frontend/match_coverage.hpp"
+#include "frontend/interfaces.hpp"
 #include "frontend/statement_borrows.hpp"
 #include "frontend/types.hpp"
 
@@ -112,6 +114,7 @@ private:
     validate_unsafe_annotations();
     validate_external_contract_annotations();
     collect_type_decls();
+    collect_interfaces();
     collect_function_sigs();
     collect_ui_sigs();
     validate_c_abi_annotations();
@@ -137,7 +140,15 @@ private:
               [&](auto&& n) {
                 using N = std::decay_t<decltype(n)>;
                 if constexpr (std::is_same_v<N, Function>) {
-                  out.items.push_back(TItem{n.span, typecheck_function(n)});
+                  // Validate even unused constrained bodies against their abstract
+                  // requirements. Only concrete instances enter the analysis pipeline.
+                  auto checked = typecheck_function(n, funcs_.at(qualify(unit, n.name)).sig, out);
+                  if (n.constraints.empty()) out.items.push_back(TItem{n.span, std::move(checked)});
+                } else if constexpr (std::is_same_v<N, Implementation>) {
+                  for (const auto& method : n.methods) {
+                    auto checked = typecheck_function(method, interfaces_.method(method), out);
+                    out.items.push_back(TItem{method.span, std::move(checked)});
+                  }
                 } else if constexpr (std::is_same_v<N, Struct>) {
                   out.items.push_back(TItem{n.span, typecheck_struct(n)});
                 } else if constexpr (std::is_same_v<N, Enum>) {
@@ -152,6 +163,18 @@ private:
         out.nested_variants = std::exchange(committed_.nested_variants, {});
         result.programs.push_back(std::move(out));
       }
+      // Checking an instance may enqueue more instances. Deque references
+      // remain stable, and the registry interns a target before checking it.
+      const auto& instances = interfaces_.instances();
+      for (std::size_t i = 0; i < instances.size(); ++i) {
+        const auto& instance = instances[i];
+        current_unit_ = &units_[instance.unit];
+        auto& program = result.programs[instance.unit];
+        auto fn = typecheck_function(*instance.fn, instance.signature, program, &instance);
+        program.items.push_back(TItem{instance.fn->span, std::move(fn)});
+        // Source locations were recorded while checking the abstract body.
+        committed_.nested_variants.clear();
+      }
       current_unit_ = nullptr;
     }
 
@@ -161,6 +184,15 @@ private:
   TypecheckOptions opt_{};
   std::vector<UnitInfo> units_;
   const UnitInfo* current_unit_ = nullptr;
+  Interfaces interfaces_{
+      [this](std::string code, std::string message, Span span) {
+        error(std::move(code), std::move(message), span);
+      },
+      [this](const QualifiedName& name) { return is_visible_in_unit(*current_unit_, name); },
+      [this](const Type& type) { return resolve_type(type, nullptr); },
+      [this](const Function& fn, const QualifiedName& name, const std::vector<std::string>& params) {
+        return resolve_signature(fn, name, params);
+      }};
 
   std::unordered_map<QualifiedName, StructInfo, QualifiedNameHash> structs_;
   std::unordered_map<QualifiedName, EnumInfo, QualifiedNameHash> enums_;
@@ -405,7 +437,7 @@ private:
 
   bool has_local_type_name(const UnitInfo& unit, const std::string& name) const {
     const QualifiedName qualified = qualify(unit, name);
-    return structs_.find(qualified) != structs_.end() || enums_.find(qualified) != enums_.end();
+    return structs_.contains(qualified) || enums_.contains(qualified) || interfaces_.contains(qualified);
   }
 
   const StructInfo* lookup_struct_info(const QualifiedName& name) const {
@@ -800,7 +832,8 @@ private:
                                          {}};
             return out;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
-            if (!visible_function_candidates(n.callee).empty()) return typecheck_expr(e);
+            if (n.interface_type || !visible_function_candidates(n.callee).empty())
+              return typecheck_expr(e);
             if (builtins_.find(n.callee) != builtins_.end()) return typecheck_expr(e);
             if (auto matched = try_resolve_expected_variant(n.callee, *expected); matched.has_value()) {
               if (matched->zero_payload) {
@@ -953,144 +986,6 @@ private:
     add_builtin("argv", {Ty::Int()}, Ty::String());
   }
 
-  static QualifiedName std_name(std::string module_name, std::string local_name) {
-    QualifiedName name;
-    name.package_name = "std";
-    name.module_name = std::move(module_name);
-    name.local_name = std::move(local_name);
-    return name;
-  }
-
-  static bool matches_std_name(const std::optional<QualifiedName>& name,
-                               std::string_view module_name,
-                               std::string_view local_name) {
-    return name.has_value() && name->package_name == "std" && name->module_name == module_name &&
-           name->local_name == local_name;
-  }
-
-  static Ty std_struct_ty(std::string module_name,
-                          std::string local_name,
-                          std::vector<Ty> type_args = {}) {
-    const QualifiedName qualified = std_name(std::move(module_name), std::move(local_name));
-    return Ty::Struct(qualified.local_name, std::move(type_args), qualified);
-  }
-
-  static Ty std_enum_ty(std::string module_name,
-                        std::string local_name,
-                        std::vector<Ty> type_args = {}) {
-    const QualifiedName qualified = std_name(std::move(module_name), std::move(local_name));
-    return Ty::Enum(qualified.local_name, std::move(type_args), qualified);
-  }
-
-  static Ty future_ty(Ty inner) { return std_struct_ty("task", "Future", {std::move(inner)}); }
-  static Ty task_ty(Ty inner) { return std_struct_ty("task", "Task", {std::move(inner)}); }
-  static Ty duration_ty() { return std_struct_ty("time", "Duration"); }
-  static Ty json_ty() { return std_struct_ty("json", "Json"); }
-  static Ty result_ty(Ty ok, Ty err) { return std_enum_ty("result", "Result", {std::move(ok), std::move(err)}); }
-
-  static bool is_future_ty(const Ty& ty) {
-    return ty.kind == Ty::Kind::Struct && matches_std_name(ty.qualified_name, "task", "Future") &&
-           ty.type_args.size() == 1;
-  }
-
-  static bool is_task_ty(const Ty& ty) {
-    return ty.kind == Ty::Kind::Struct && matches_std_name(ty.qualified_name, "task", "Task") &&
-           ty.type_args.size() == 1;
-  }
-
-  static bool is_duration_ty(const Ty& ty) {
-    return ty.kind == Ty::Kind::Struct && matches_std_name(ty.qualified_name, "time", "Duration") &&
-           ty.type_args.empty();
-  }
-
-  static bool is_json_ty(const Ty& ty) {
-    return ty.kind == Ty::Kind::Struct && matches_std_name(ty.qualified_name, "json", "Json") &&
-           ty.type_args.empty();
-  }
-
-  static bool is_ui_prop_ty(const Ty& ty) {
-    return ty.kind == Ty::Kind::String || ty.kind == Ty::Kind::Int || ty.kind == Ty::Kind::Bool ||
-           ty.kind == Ty::Kind::Unknown || is_json_ty(ty);
-  }
-
-  static bool is_non_constructible_runtime_backed_struct(const QualifiedName& name) {
-    if (name.package_name == "std") {
-      if (name.module_name == "bytes" && name.local_name == "Bytes") return true;
-      if (name.module_name == "json" && name.local_name == "Json") return true;
-      if (name.module_name == "json" && name.local_name == "JsonArrayBuilder") return true;
-      if (name.module_name == "http" &&
-          (name.local_name == "RouteParams2" || name.local_name == "RouteParams3" ||
-           name.local_name == "RoutePattern")) {
-        return true;
-      }
-      if (name.module_name == "net" &&
-          (name.local_name == "SocketAddr" || name.local_name == "TcpListener" ||
-           name.local_name == "TcpStream")) {
-        return true;
-      }
-    }
-    if (name.package_name == "nebula-crypto") {
-      if (name.module_name == "aead" && name.local_name == "ChaCha20Poly1305Key") {
-        return true;
-      }
-      if (name.module_name == "pqc.kem" &&
-          (name.local_name == "MlKem768KeyPair" || name.local_name == "MlKem768PublicKey" ||
-           name.local_name == "MlKem768SecretKey" || name.local_name == "MlKem768Ciphertext" ||
-           name.local_name == "MlKem768SharedSecret" ||
-           name.local_name == "MlKem768Encapsulation")) {
-        return true;
-      }
-      if (name.module_name == "pqc.sign" &&
-          (name.local_name == "MlDsa65KeyPair" || name.local_name == "MlDsa65PublicKey" ||
-           name.local_name == "MlDsa65SecretKey" || name.local_name == "MlDsa65Signature")) {
-        return true;
-      }
-    }
-    if (name.package_name == "nebula-tls") {
-      if (name.module_name == "client" &&
-          (name.local_name == "TlsTrustStore" || name.local_name == "TlsServerName" ||
-           name.local_name == "TlsClientIdentity" || name.local_name == "TlsVersionPolicy" ||
-           name.local_name == "TlsAlpnPolicy" || name.local_name == "ClientConfig" ||
-           name.local_name == "TlsClientStream")) {
-        return true;
-      }
-    }
-    if (name.package_name == "nebula-tls-server") {
-      if (name.module_name == "server" &&
-          (name.local_name == "ServerIdentity" || name.local_name == "ServerConfig" ||
-           name.local_name == "TlsListener" || name.local_name == "TlsServerStream")) {
-        return true;
-      }
-    }
-    if (name.package_name == "nebula-db-sqlite") {
-      if (name.module_name == "sqlite" &&
-          (name.local_name == "Connection" || name.local_name == "Transaction" ||
-           name.local_name == "ResultSet" || name.local_name == "Row")) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static std::string runtime_backed_struct_kind_label(const QualifiedName& name) {
-    if (name.package_name == "std") return "runtime-managed std type";
-    if (name.package_name == "nebula-crypto") return "runtime-backed crypto type";
-    if (name.package_name == "nebula-tls") return "runtime-backed tls type";
-    if (name.package_name == "nebula-tls-server") return "runtime-backed tls server type";
-    if (name.package_name == "nebula-db-sqlite") return "runtime-backed sqlite type";
-    return "runtime-backed type";
-  }
-
-  static std::optional<Ty> future_inner_ty(const Ty& ty) {
-    if (!is_future_ty(ty)) return std::nullopt;
-    return ty.type_args.front();
-  }
-
-  static std::optional<Ty> task_inner_ty(const Ty& ty) {
-    if (!is_task_ty(ty)) return std::nullopt;
-    return ty.type_args.front();
-  }
-
   void register_function(const QualifiedName& qualified, Span span, TFunctionSig sig) {
     auto [it, inserted] = funcs_.insert_or_assign(qualified, FuncSigInfo{span, std::move(sig)});
     if (inserted) func_names_[qualified.local_name].push_back(&it->second);
@@ -1213,6 +1108,10 @@ private:
                         n.span);
                   return;
                 }
+                if (!n.constraints.empty()) {
+                  error("NBL-T158", "C ABI export does not support constrained generic functions", n.span);
+                  return;
+                }
                 if (!n.type_params.empty()) {
                   error("NBL-T130",
                         "C ABI export does not support generic functions",
@@ -1298,6 +1197,11 @@ private:
     }
 
     // builtins
+    if (!syn.args.empty() && (syn.name == "Int" || syn.name == "Float" || syn.name == "Bool" ||
+                              syn.name == "String" || syn.name == "Void")) {
+      error("NBL-T011", "type does not take type arguments: " + syn.name, syn.span);
+      return Ty::Unknown();
+    }
     if (syn.name == "Int") return Ty::Int();
     if (syn.name == "Float") return Ty::Float();
     if (syn.name == "Bool") return Ty::Bool();
@@ -1315,6 +1219,10 @@ private:
     }
 
     const auto type_matches = visible_type_candidates(syn.name);
+    if (type_matches.empty() && interfaces_.visible(syn.name)) {
+      error("NBL-T159", "interfaces cannot be used as value types: " + syn.name, syn.span);
+      return Ty::Unknown();
+    }
     if (type_matches.size() > 1) {
       report_ambiguous_type(syn.name, syn.span, type_matches);
       return Ty::Unknown();
@@ -1374,8 +1282,53 @@ private:
     return Ty::Enum(syn.name, std::move(args), resolved->qualified_name);
   }
 
-  void collect_function_sigs() {
+  TFunctionSig resolve_signature(const Function& fn, const QualifiedName& name,
+                                 const std::vector<std::string>& params) {
+    TFunctionSig sig;
+    sig.name = name.local_name;
+    sig.qualified_name = name;
+    sig.type_params = params;
+    sig.is_async = fn.is_async;
+    sig.param_names.reserve(fn.params.size());
+    sig.params.reserve(fn.params.size());
+    sig.params_ref.reserve(fn.params.size());
+    for (const auto& p : fn.params) {
+      sig.param_names.push_back(p.name);
+      sig.params.push_back(resolve_type(p.type, &params));
+      sig.params_ref.push_back(p.is_ref);
+    }
+    sig.body_ret = fn.return_type ? resolve_type(*fn.return_type, &params) : Ty::Void();
+    sig.ret = sig.is_async ? future_ty(sig.body_ret) : sig.body_ret;
+    sig.is_unsafe_callable = has_annotation(fn.annotations, "unsafe");
+    return sig;
+  }
+
+  void collect_interfaces() {
     for (const auto& unit : units_) {
+      current_unit_ = &unit;
+      for (const auto& item : unit.ast->items) {
+        if (const auto* decl = std::get_if<Interface>(&item.node)) {
+          if (has_local_type_name(unit, decl->name)) {
+            error("NBL-T001", "duplicate type name: " + decl->name, decl->span);
+            continue;
+          }
+          interfaces_.declare(qualify(unit, decl->name), *decl);
+        }
+      }
+    }
+    for (const auto& unit : units_) {
+      current_unit_ = &unit;
+      for (const auto& item : unit.ast->items) {
+        if (const auto* impl = std::get_if<Implementation>(&item.node))
+          interfaces_.implement(qualify(unit, {}), *impl);
+      }
+    }
+    current_unit_ = nullptr;
+  }
+
+  void collect_function_sigs() {
+    for (std::size_t index = 0; index < units_.size(); ++index) {
+      const auto& unit = units_[index];
       current_unit_ = &unit;
       for (const auto& it : unit.ast->items) {
         if (!std::holds_alternative<Function>(it.node)) continue;
@@ -1399,27 +1352,8 @@ private:
           continue;
         }
 
-        TFunctionSig sig;
-        sig.name = fn.name;
-        sig.qualified_name = qualified;
-        sig.type_params = fn.type_params;
-        sig.is_async = fn.is_async;
-        sig.param_names.reserve(fn.params.size());
-        sig.params.reserve(fn.params.size());
-        sig.params_ref.reserve(fn.params.size());
-        for (const auto& p : fn.params) {
-          sig.param_names.push_back(p.name);
-          sig.params.push_back(resolve_type(p.type, &fn.type_params));
-          sig.params_ref.push_back(p.is_ref);
-        }
-        if (fn.return_type.has_value()) {
-          sig.body_ret = resolve_type(*fn.return_type, &fn.type_params);
-        } else {
-          sig.body_ret = Ty::Void();
-        }
-        sig.ret = sig.is_async ? future_ty(sig.body_ret) : sig.body_ret;
-        sig.is_unsafe_callable = has_annotation(fn.annotations, "unsafe");
-
+        if (!fn.constraints.empty()) interfaces_.constrain(qualified, fn, index);
+        auto sig = resolve_signature(fn, qualified, fn.type_params);
         register_function(qualified, fn.span, std::move(sig));
       }
     }
@@ -1738,19 +1672,18 @@ private:
     return out;
   }
 
-  TFunction typecheck_function(const Function& fn) {
+  TFunction typecheck_function(const Function& fn, const TFunctionSig& sig, TProgram& program,
+                               const Interfaces::Instance* instance = nullptr) {
+    interfaces_.enter(instance ? qualify(*current_unit_, fn.name) : sig.qualified_name, instance, program);
     TFunction out;
     out.span = fn.span;
     out.annotations = fn.annotations;
-    out.name = fn.name;
-    out.qualified_name = qualify(*current_unit_, fn.name);
-    out.type_params = fn.type_params;
+    out.name = sig.name;
+    out.qualified_name = sig.qualified_name;
+    out.type_params = sig.type_params;
     out.is_async = fn.is_async;
     out.is_extern = fn.is_extern;
-    auto sig_it = funcs_.find(out.qualified_name);
-    const TFunctionSig* sig = nullptr;
-    if (sig_it != funcs_.end()) sig = &sig_it->second.sig;
-    out.ret = sig ? sig->body_ret : Ty::Void();
+    out.ret = sig.body_ret;
 
     out.params.reserve(fn.params.size());
     for (std::size_t i = 0; i < fn.params.size(); ++i) {
@@ -1759,7 +1692,7 @@ private:
       tp.span = p.span;
       tp.is_ref = p.is_ref;
       tp.name = p.name;
-      tp.ty = (sig && i < sig->params.size()) ? sig->params[i] : Ty::Unknown();
+      tp.ty = sig.params.at(i);
       out.params.push_back(std::move(tp));
     }
 
@@ -1772,7 +1705,7 @@ private:
     const bool prev_in_async_context = in_async_context_;
     const bool prev_current_async_fn = current_async_fn_;
     const bool prev_current_fn_has_ref_param = current_fn_has_ref_param_;
-    in_unsafe_fn_ = sig ? sig->is_unsafe_callable : has_annotation(fn.annotations, "unsafe");
+    in_unsafe_fn_ = sig.is_unsafe_callable;
     unsafe_depth_ = 0;
     loop_depth_ = 0;
     in_mapped_method_fn_ = false;
@@ -1815,6 +1748,7 @@ private:
     in_async_context_ = prev_in_async_context;
     current_async_fn_ = prev_current_async_fn;
     current_fn_has_ref_param_ = prev_current_fn_has_ref_param;
+    interfaces_.leave();
     return out;
   }
 
@@ -3109,6 +3043,9 @@ private:
                 return;
               }
               const auto& info = *fn_matches.front();
+              if (interfaces_.constrained(info.sig.qualified_name)) {
+                error("NBL-T157", "constrained functions require direct calls: " + n.ident, e.span);
+              }
               out->ty = callable_ty_from_sig(info);
               out->node = TExpr::VarRef{n.ident, info.sig.qualified_name, kInvalidBindingId};
               return;
@@ -3216,6 +3153,11 @@ private:
             const auto& fn_info = *mapped_fn_info;
             const auto& sig = fn_info.sig;
             call.resolved_callee = mapped_symbol;
+            if (interfaces_.constrained(sig.qualified_name)) {
+              error("NBL-T157", "constrained functions require direct calls: " + mapped_callee, e.span);
+              check_unresolved_args();
+              return;
+            }
 
             const bool bad_shape = sig.params.empty() || sig.param_names.empty() ||
                                    sig.params_ref.size() != sig.params.size() ||
@@ -3237,6 +3179,23 @@ private:
                 n.args, e.span, std::move(self));
             out->ty = sig.ret;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
+            if (n.interface_type) {
+              TExpr::Call call;
+              call.callee = n.callee;
+              if (auto sig = interfaces_.requirement(n, probe_.has_value())) {
+                enforce_unsafe_call_context(n.callee, sig->is_unsafe_callable, e.span, n.callee_span);
+                call.callee = sig->name;
+                call.resolved_callee = sig->qualified_name;
+                call.args_ref = sig->params_ref;
+                call.args = typecheck_arguments(
+                    {n.callee, sig->params, sig->params_ref, TExpr::CallKind::Direct}, n.args, e.span);
+                out->ty = sig->ret;
+              } else {
+                for (const auto& arg : n.args) call.args.push_back(typecheck_expr(*arg));
+              }
+              out->node = std::move(call);
+              return;
+            }
             if (const auto* callee_binding = lookup_binding(n.callee)) {
               const Ty& var_ty = callee_binding->ty;
               if (var_ty.kind != Ty::Kind::Callable) {
@@ -3519,6 +3478,8 @@ private:
               }
               if (!generics::all_type_params_inferred(sig.type_params, inferred)) {
                 error("NBL-T123", "cannot infer type arguments for function: " + n.callee, e.span);
+              } else if (interfaces_.constrained(sig.qualified_name)) {
+                resolved_callee = interfaces_.select(sig, inferred, e.span, probe_.has_value());
               }
               substituted.reserve(sig.params.size());
               for (const auto& param : sig.params) {
@@ -3537,6 +3498,7 @@ private:
             }
             TExpr::Call direct_call;
             direct_call.callee = n.callee;
+            direct_call.specialized = resolved_callee && *resolved_callee != sig.qualified_name;
             direct_call.resolved_callee = std::move(resolved_callee);
             direct_call.args = std::move(args);
             direct_call.args_ref = sig.params_ref;

@@ -50,6 +50,7 @@ struct TExpr {
     std::vector<TExprPtr> args;
     std::vector<bool> args_ref;
     CallKind kind = CallKind::Direct;
+    bool specialized = false;
     LocalBindingId callee_binding_id = kInvalidLocalBindingId;
   };
   struct FieldRef {
@@ -324,12 +325,19 @@ struct TNestedVariant {
   std::uint32_t index;
 };
 
+struct TInterfaceSite {
+  Span token;
+  Span requirement;
+  std::optional<Span> implementation;
+};
+
 struct TProgram {
   std::optional<std::string> package_name;
   std::optional<std::string> module_name;
   std::vector<std::string> imports;
   std::vector<TItem> items;
   std::vector<TNestedVariant> nested_variants;
+  std::vector<TInterfaceSite> interface_sites;
 };
 
 } // namespace nebula::frontend

@@ -1,0 +1,25 @@
+interface Convert<Input, Output> {
+  fn apply(input: Input, extra: Output) -> Output
+  fn bump(ref input: Input)
+}
+
+impl Convert<Int, Int> {
+  fn apply(a: Int, b: Int) -> Int {
+    return a + b
+  }
+  fn bump(ref value: Int) {
+    value = value + 1
+  }
+}
+
+fn step<X, Y>(ref x: X, y: Y) -> Y where X: Convert<X, Y> {
+  Convert<X, Y>.bump(x)
+  return Convert<X, Y>.apply(x, y)
+}
+
+fn main() -> Int {
+  let value = 40
+  let total = step(value, 1)
+  if value != 41 { return 1 }
+  return total
+}

@@ -1,0 +1,11 @@
+id = "CHK-265-interface-tooling"
+suite = "check"
+description = "Preserve interface syntax and select the implementation only for a unique specialization"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-265-interface-tooling/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["interface-tooling-ok"]

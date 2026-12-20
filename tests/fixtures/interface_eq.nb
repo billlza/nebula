@@ -1,0 +1,37 @@
+interface Eq<T> {
+  fn eq(left: T, right: T) -> Bool
+}
+
+struct Point {
+  x: Int
+  y: Int
+}
+
+impl Eq<Point> {
+  fn eq(left: Point, right: Point) -> Bool {
+    return left.x == right.x && left.y == right.y
+  }
+}
+
+fn same<T>(left: T, right: T) -> Bool where T: Eq<T> {
+  return Eq<T>.eq(left, right)
+}
+
+impl Eq<Int> {
+  fn eq(left: Int, right: Int) -> Bool {
+    return left == right
+  }
+}
+
+fn compare<A>(a: A, b: A) -> Bool where A: Eq<A> {
+  return same(a, b)
+}
+
+fn main() -> Int {
+  if !same(Point(1, 2), Point(1, 2)) { return 1 }
+  if compare(Point(1, 2), Point(1, 3)) { return 2 }
+  if !compare(7, 7) { return 3 }
+  if same(7, 9) { return 4 }
+  print("interface-eq-ok")
+  return 0
+}

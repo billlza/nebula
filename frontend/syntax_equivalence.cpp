@@ -70,7 +70,7 @@ struct Syntax {
   }
   static bool same(const Expr::Name &a, const Expr::Name &b) { return a.ident == b.ident; }
   static bool same(const Expr::Call &a, const Expr::Call &b) {
-    return a.callee == b.callee && same(a.args, b.args);
+    return a.callee == b.callee && same(a.interface_type, b.interface_type) && same(a.args, b.args);
   }
   static bool same(const Expr::Field &a, const Expr::Field &b) {
     return a.field == b.field && same(a.base, b.base);
@@ -186,11 +186,22 @@ struct Syntax {
     return a.var == b.var && same(a.iterable, b.iterable) && same(a.body, b.body);
   }
 
+  static bool same(const Constraint &a, const Constraint &b) {
+    return a.parameter == b.parameter && same(a.interface_type, b.interface_type);
+  }
+  static bool same(const Interface &a, const Interface &b) {
+    return a.annotations == b.annotations && a.name == b.name && a.type_params == b.type_params &&
+           same(a.requirements, b.requirements);
+  }
+  static bool same(const Implementation &a, const Implementation &b) {
+    return a.annotations == b.annotations && same(a.interface_type, b.interface_type) &&
+           same(a.methods, b.methods);
+  }
   static bool same(const Function &a, const Function &b) {
     return a.annotations == b.annotations && a.name == b.name &&
            a.type_params == b.type_params && a.is_async == b.is_async &&
            a.is_extern == b.is_extern && same(a.params, b.params) &&
-           same(a.return_type, b.return_type) && same(a.body, b.body);
+           same(a.return_type, b.return_type) && same(a.constraints, b.constraints) && same(a.body, b.body);
   }
   static bool same(const Struct &a, const Struct &b) {
     return a.annotations == b.annotations && a.name == b.name &&

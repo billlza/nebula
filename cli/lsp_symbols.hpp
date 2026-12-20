@@ -22,7 +22,9 @@ namespace nebula::cli::lsp {
 using frontend::QualifiedName;
 using frontend::SourceFile;
 
-enum class SymbolKind : std::uint8_t { Function, Struct, Enum, EnumVariant, Ui, Local };
+enum class SymbolKind : std::uint8_t {
+  Function, Struct, Enum, EnumVariant, Ui, Local, Interface, InterfaceMethod
+};
 
 // A declaration span begins at its keyword, or at the name for an enum
 // variant. Use the original tokens so comments and repeated names cannot be

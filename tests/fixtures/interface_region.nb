@@ -1,0 +1,28 @@
+struct Packet {
+  value: Int
+}
+
+interface Relay<A> {
+  fn forward(input: A) -> A
+}
+
+impl Relay<Packet> {
+  fn forward(input: Packet) -> Packet { return input }
+}
+
+impl Relay<Int> {
+  fn forward(input: Int) -> Int { return 0 }
+}
+
+fn send<T>(input: T) -> T where T: Relay<T> {
+  return Relay<T>.forward(input)
+}
+
+fn escapes() -> Packet {
+  region R {
+    let packet = Packet(1)
+    return send(packet)
+  }
+}
+
+fn main() -> Int { return send(3) }

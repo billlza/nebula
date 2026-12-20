@@ -75,6 +75,7 @@ struct Expr {
     std::string callee;
     Span callee_span{};
     std::vector<ExprPtr> args;
+    std::optional<Type> interface_type;
   };
   struct Field {
     ExprPtr base;
@@ -256,6 +257,12 @@ struct Variant {
   Type payload;
 };
 
+struct Constraint {
+  Span span{};
+  std::string parameter;
+  Type interface_type;
+};
+
 struct Function {
   Span span{};
   std::vector<std::string> annotations;
@@ -263,9 +270,25 @@ struct Function {
   std::vector<std::string> type_params;
   std::vector<Param> params;
   std::optional<Type> return_type;
+  std::vector<Constraint> constraints;
   bool is_async = false;
   bool is_extern = false;
   std::optional<Block> body;
+};
+
+struct Interface {
+  Span span{};
+  std::vector<std::string> annotations;
+  std::string name;
+  std::vector<std::string> type_params;
+  std::vector<Function> requirements;
+};
+
+struct Implementation {
+  Span span{};
+  std::vector<std::string> annotations;
+  Type interface_type;
+  std::vector<Function> methods;
 };
 
 struct Struct {
@@ -322,7 +345,7 @@ struct Ui {
 
 struct Item {
   Span span{};
-  std::variant<Function, Struct, Enum, Ui> node;
+  std::variant<Function, Struct, Enum, Ui, Interface, Implementation> node;
 };
 
 struct Program {

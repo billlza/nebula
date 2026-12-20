@@ -41,8 +41,11 @@ inline std::optional<SemanticTarget> resolve_semantic_reference(const frontend::
       using N = std::decay_t<decltype(node)>;
       if constexpr (std::is_same_v<N, frontend::TExpr::Call>) {
         if (node.resolved_callee.has_value()) {
+          auto symbol = *node.resolved_callee;
+          // Specializations have distinct analysis identities but share a source declaration.
+          if (node.specialized) symbol.local_name = node.callee;
           return SemanticTarget{
-            SemanticTarget::Kind::Symbol, *node.resolved_callee, {}, std::nullopt};
+            SemanticTarget::Kind::Symbol, std::move(symbol), {}, std::nullopt};
         }
       } else if constexpr (std::is_same_v<N, frontend::TExpr::Construct>) {
         if (!node.resolved_type.has_value())

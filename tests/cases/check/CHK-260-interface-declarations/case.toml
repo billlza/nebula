@@ -1,0 +1,81 @@
+id = "CHK-260-interface-declarations"
+suite = "check"
+command = "check"
+source = "fixtures/interface_declarations.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T152"
+severity = "error"
+line = 5
+
+[[expect_diag]]
+code = "NBL-T153"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-T153"
+severity = "error"
+line = 10
+
+[[expect_diag]]
+code = "NBL-T153"
+severity = "error"
+line = 13
+
+[[expect_diag]]
+code = "NBL-T154"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-T151"
+severity = "error"
+line = 18
+
+[[expect_diag]]
+code = "NBL-T150"
+severity = "error"
+line = 19
+
+[[expect_diag]]
+code = "NBL-T156"
+severity = "error"
+line = 20
+
+[[expect_diag]]
+code = "NBL-T150"
+severity = "error"
+line = 21
+
+[[expect_diag]]
+code = "NBL-T151"
+severity = "error"
+line = 22
+
+[[expect_diag]]
+code = "NBL-T159"
+severity = "error"
+line = 23
+
+[[expect_diag]]
+code = "NBL-T158"
+severity = "error"
+line = 25
+
+[[expect_diag]]
+code = "NBL-T159"
+severity = "error"
+line = 27
+
+[[expect_diag]]
+code = "NBL-T159"
+severity = "error"
+line = 31
+
+[[expect_diag]]
+code = "NBL-T011"
+severity = "error"
+line = 33

@@ -58,7 +58,10 @@ private:
   Item parse_item_with_annotations();
   Function parse_function(std::vector<std::string> annotations,
                           bool is_extern = false,
-                          bool is_async = false);
+                          bool is_async = false,
+                          bool requirement = false);
+  std::vector<Function> parse_interface_members(bool requirements);
+  bool starts_requirement_call() const;
   Struct parse_struct(std::vector<std::string> annotations);
   Enum parse_enum(std::vector<std::string> annotations);
   Ui parse_ui(std::vector<std::string> annotations);

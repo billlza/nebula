@@ -153,6 +153,10 @@ template <typename Fn> void visit_reference_sites(const frontend::Program &progr
     const auto *function = std::get_if<frontend::Function>(&item.node);
     if (function && function->body)
       visit_source_block_exprs(*function->body, scan, pattern);
+    if (const auto *impl = std::get_if<frontend::Implementation>(&item.node)) {
+      for (const auto &method : impl->methods)
+        if (method.body) visit_source_block_exprs(*method.body, scan, pattern);
+    }
   }
 }
 

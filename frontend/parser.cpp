@@ -1,97 +1,15 @@
 #include "frontend/parser.hpp"
 
 #include "frontend/binary_operator.hpp"
-#include "frontend/decimal.hpp"
+#include "frontend/parser_values.hpp"
 #include "frontend/errors.hpp"
 
-#include <charconv>
 #include <cstdint>
 #include <utility>
 
 namespace nebula::frontend {
 
 Parser::Parser(std::vector<Token> tokens) : toks_(std::move(tokens)) {}
-
-namespace {
-std::optional<Expr::BinOp> compound_to_binop(TokenKind kind) {
-  switch (kind) {
-  case TokenKind::PlusEqual: return Expr::BinOp::Add;
-  case TokenKind::MinusEqual: return Expr::BinOp::Sub;
-  case TokenKind::StarEqual: return Expr::BinOp::Mul;
-  case TokenKind::SlashEqual: return Expr::BinOp::Div;
-  case TokenKind::PercentEqual: return Expr::BinOp::Mod;
-  default: return std::nullopt;
-  }
-}
-
-ExprPtr make_var_name_expr(const Token& name) {
-  auto lhs = std::make_unique<Expr>();
-  lhs->span = name.span;
-  lhs->node = Expr::Name{name.lexeme};
-  return lhs;
-}
-
-Span make_span(const SourcePos& start, const SourcePos& end, const SourcePath& source_path) {
-  return Span{start, end, source_path};
-}
-
-ExprPtr make_field_expr(ExprPtr base, const Token& member) {
-  auto lhs = std::make_unique<Expr>();
-  lhs->span = make_span(base->span.start, member.span.end, base->span.source_path);
-  lhs->node = Expr::Field{std::move(base), member.lexeme, member.span};
-  return lhs;
-}
-
-ExprPtr make_binary_expr(Expr::BinOp op, ExprPtr lhs, ExprPtr rhs) {
-  auto out = std::make_unique<Expr>();
-  out->span = make_span(lhs->span.start, rhs->span.end, lhs->span.source_path);
-  out->node = Expr::Binary{op, std::move(lhs), std::move(rhs)};
-  return out;
-}
-
-ExprPtr make_int_lit_expr(std::int64_t value, Span span) {
-  auto out = std::make_unique<Expr>();
-  Expr::IntLit lit;
-  lit.value = value;
-  out->span = span;
-  out->node = lit;
-  return out;
-}
-
-ExprPtr make_inclusive_range_end(ExprPtr end_expr) {
-  auto one = make_int_lit_expr(1, end_expr->span);
-  return make_binary_expr(Expr::BinOp::Add, std::move(end_expr), std::move(one));
-}
-
-std::int64_t parse_int_literal(const Token& t) {
-  std::string_view s = t.lexeme;
-  int base = 10;
-  if (s.starts_with("0x") || s.starts_with("0X")) base = 16;
-  if (s.starts_with("0b") || s.starts_with("0B")) base = 2;
-  if (s.starts_with("0o") || s.starts_with("0O")) base = 8;
-  if (base != 10) s.remove_prefix(2);
-  if (s.empty()) throw ParseError("expected digit in numeric literal", t.span);
-  std::int64_t value = 0;
-  const auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), value, base);
-  if (error == std::errc::result_out_of_range) throw ParseError("integer literal out of range", t.span);
-  if (error != std::errc{} || end != s.data() + s.size()) {
-    throw ParseError("invalid digit in numeric literal", t.span);
-  }
-  return value;
-}
-
-double parse_float_literal(const Token& t) {
-  double value = 0.0;
-  const auto error = parse_decimal(t.lexeme, value);
-  if (error == std::errc::result_out_of_range) {
-    throw ParseError("floating-point literal out of range", t.span);
-  }
-  if (error != std::errc{}) {
-    throw ParseError("invalid floating-point literal", t.span);
-  }
-  return value;
-}
-} // namespace
 
 const Token& Parser::peek(std::size_t lookahead) const {
   const std::size_t j = i_ + lookahead;
@@ -183,22 +101,56 @@ Item Parser::parse_item_with_annotations() {
   case TokenKind::KwStruct: it.node = parse_struct(std::move(annotations)); break;
   case TokenKind::KwEnum: it.node = parse_enum(std::move(annotations)); break;
   case TokenKind::Ident:
+    if (t.lexeme == "interface") {
+      bump();
+      Interface decl;
+      decl.annotations = std::move(annotations);
+      decl.name = expect(TokenKind::Ident, "interface name").lexeme;
+      decl.type_params = parse_type_param_names();
+      decl.requirements = parse_interface_members(true);
+      decl.span = parser_values::make_span(t.span.start, toks_[i_ - 1].span.end, t.span.source_path);
+      it.node = std::move(decl);
+      break;
+    }
+    if (t.lexeme == "impl") {
+      bump();
+      Implementation impl;
+      impl.annotations = std::move(annotations);
+      impl.interface_type = parse_type();
+      impl.methods = parse_interface_members(false);
+      impl.span = parser_values::make_span(t.span.start, toks_[i_ - 1].span.end, t.span.source_path);
+      it.node = std::move(impl);
+      break;
+    }
     if (t.lexeme == "ui") {
       it.node = parse_ui(std::move(annotations));
       break;
     }
     [[fallthrough]];
   default:
-    throw ParseError("expected item (fn/extern fn/struct/enum/ui)", t.span);
+    throw ParseError("expected item (fn/extern fn/struct/enum/ui/interface/impl)", t.span);
   }
 
   // The complete item includes annotations, modifiers and closing delimiters.
   // The child retains its own diagnostic span, starting at its keyword.
-  it.span = make_span(first.span.start, toks_[i_ - 1].span.end, first.span.source_path);
+  it.span = parser_values::make_span(first.span.start, toks_[i_ - 1].span.end, first.span.source_path);
   return it;
 }
 
-Function Parser::parse_function(std::vector<std::string> annotations, bool is_extern, bool is_async) {
+std::vector<Function> Parser::parse_interface_members(bool requirements) {
+  expect(TokenKind::LBrace, "`{`");
+  std::vector<Function> members;
+  while (!at(TokenKind::RBrace)) {
+    auto annotations = parse_annotations();
+    const bool is_async = match(TokenKind::KwAsync);
+    members.push_back(parse_function(std::move(annotations), false, is_async, requirements));
+  }
+  bump();
+  return members;
+}
+
+Function Parser::parse_function(std::vector<std::string> annotations, bool is_extern, bool is_async,
+                                bool requirement) {
   const Token& kw = is_extern ? expect(TokenKind::KwExtern, "`extern`") : expect(TokenKind::KwFn, "`fn`");
   if (is_extern) expect(TokenKind::KwFn, "`fn`");
   const Token& name = expect(TokenKind::Ident, "function name");
@@ -228,13 +180,23 @@ Function Parser::parse_function(std::vector<std::string> annotations, bool is_ex
   fn.return_type = std::move(ret);
   fn.is_async = is_async;
   fn.is_extern = is_extern;
-  if (is_extern) {
-    fn.span = make_span(kw.span.start,
-                        fn.return_type.has_value() ? fn.return_type->span.end : rp.span.end,
-                        kw.span.source_path);
+  if (at(TokenKind::Ident) && peek().lexeme == "where") {
+    bump();
+    do {
+      const auto& parameter = expect(TokenKind::Ident, "constrained type parameter");
+      expect(TokenKind::Colon, "`:`");
+      auto type = parse_type();
+      const auto span = parser_values::make_span(parameter.span.start, type.span.end, parameter.span.source_path);
+      fn.constraints.push_back(Constraint{span, parameter.lexeme, std::move(type)});
+    } while (match(TokenKind::Comma));
+  }
+  if (is_extern || (requirement && !at(TokenKind::LBrace))) {
+    const auto end = !fn.constraints.empty() ? fn.constraints.back().span.end :
+                     fn.return_type ? fn.return_type->span.end : rp.span.end;
+    fn.span = parser_values::make_span(kw.span.start, end, kw.span.source_path);
   } else {
     fn.body = parse_block();
-    fn.span = make_span(kw.span.start, fn.body->span.end, kw.span.source_path);
+    fn.span = parser_values::make_span(kw.span.start, fn.body->span.end, kw.span.source_path);
   }
   return fn;
 }
@@ -245,7 +207,7 @@ UiProp Parser::parse_ui_prop() {
   auto value = parse_expr();
   UiProp prop;
   prop.name = name.lexeme;
-  prop.span = make_span(name.span.start, value->span.end, name.span.source_path);
+  prop.span = parser_values::make_span(name.span.start, value->span.end, name.span.source_path);
   prop.value = std::move(value);
   return prop;
 }
@@ -289,7 +251,7 @@ UiNode Parser::parse_ui_view_node() {
   view.props = std::move(props);
   view.children = std::move(children);
 
-  return UiNode{make_span(start.span.start, end, start.span.source_path), std::move(view)};
+  return UiNode{parser_values::make_span(start.span.start, end, start.span.source_path), std::move(view)};
 }
 
 UiNode Parser::parse_ui_if_node() {
@@ -302,7 +264,7 @@ UiNode Parser::parse_ui_if_node() {
   if_node.then_children = std::move(children);
 
   return UiNode{
-      make_span(start.span.start,
+      parser_values::make_span(start.span.start,
                 if_node.then_children.empty() ? start.span.end : if_node.then_children.back().span.end,
                 start.span.source_path),
       std::move(if_node)};
@@ -322,7 +284,7 @@ UiNode Parser::parse_ui_for_node() {
   for_node.body = std::move(children);
 
   return UiNode{
-      make_span(start.span.start,
+      parser_values::make_span(start.span.start,
                 for_node.body.empty() ? start.span.end : for_node.body.back().span.end,
                 start.span.source_path),
       std::move(for_node)};
@@ -356,7 +318,7 @@ Ui Parser::parse_ui(std::vector<std::string> annotations) {
   ui.name = name.lexeme;
   ui.params = std::move(params);
   ui.body = std::move(body);
-  ui.span = make_span(kw.span.start, ui.body.empty() ? name.span.end : ui.body.back().span.end, kw.span.source_path);
+  ui.span = parser_values::make_span(kw.span.start, ui.body.empty() ? name.span.end : ui.body.back().span.end, kw.span.source_path);
   return ui;
 }
 
@@ -383,11 +345,12 @@ Param Parser::parse_param() {
   p.is_ref = is_ref;
   p.name = name.lexeme;
   p.type = std::move(ty);
-  p.span = make_span(start.span.start, p.type.span.end, start.span.source_path);
+  p.span = parser_values::make_span(start.span.start, p.type.span.end, start.span.source_path);
   return p;
 }
 
 Type Parser::parse_type() {
+  RecursionGuard guard(*this);
   const Token& name = expect(TokenKind::Ident, "type name");
   Type t;
   t.name = name.lexeme;
@@ -482,7 +445,7 @@ StructBindingField Parser::parse_struct_binding_field() {
   out.binding_span = field.span;
   if (match(TokenKind::Colon)) {
     const Token& binding = expect(TokenKind::Ident, "binding name");
-    out.span = make_span(field.span.start, binding.span.end, field.span.source_path);
+    out.span = parser_values::make_span(field.span.start, binding.span.end, field.span.source_path);
     out.binding_span = binding.span;
     if (binding.lexeme == "_") {
       out.skip = true;
@@ -523,7 +486,7 @@ Struct Parser::parse_struct(std::vector<std::string> annotations) {
     Field f;
     f.name = fstart.lexeme;
     f.type = std::move(ty);
-    f.span = make_span(fstart.span.start, f.type.span.end, fstart.span.source_path);
+    f.span = parser_values::make_span(fstart.span.start, f.type.span.end, fstart.span.source_path);
     fields.push_back(std::move(f));
     (void)match(TokenKind::Comma); // permissive optional comma
   }
@@ -535,7 +498,7 @@ Struct Parser::parse_struct(std::vector<std::string> annotations) {
   st.name = name.lexeme;
   st.type_params = type_params;
   st.fields = std::move(fields);
-  st.span = make_span(kw.span.start, rb.span.end, kw.span.source_path);
+  st.span = parser_values::make_span(kw.span.start, rb.span.end, kw.span.source_path);
   return st;
 }
 
@@ -554,7 +517,7 @@ Enum Parser::parse_enum(std::vector<std::string> annotations) {
     Variant v;
     v.name = vname.lexeme;
     v.payload = std::move(payload);
-    v.span = make_span(vname.span.start, rp.span.end, vname.span.source_path);
+    v.span = parser_values::make_span(vname.span.start, rp.span.end, vname.span.source_path);
     vars.push_back(std::move(v));
     (void)match(TokenKind::Comma); // permissive optional comma
   }
@@ -565,7 +528,7 @@ Enum Parser::parse_enum(std::vector<std::string> annotations) {
   en.name = name.lexeme;
   en.type_params = type_params;
   en.variants = std::move(vars);
-  en.span = make_span(kw.span.start, rb.span.end, kw.span.source_path);
+  en.span = parser_values::make_span(kw.span.start, rb.span.end, kw.span.source_path);
   return en;
 }
 
@@ -604,7 +567,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
       n.fields = std::move(fields);
       n.value = std::move(value);
       s.node = std::move(n);
-      s.span = make_span(start.span.start, std::get<Stmt::LetStruct>(s.node).value->span.end,
+      s.span = parser_values::make_span(start.span.start, std::get<Stmt::LetStruct>(s.node).value->span.end,
                          start.span.source_path);
       return s;
     }
@@ -616,7 +579,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     n.name = name.lexeme;
     n.value = std::move(value);
     s.node = std::move(n);
-    s.span = make_span(start.span.start, std::get<Stmt::Let>(s.node).value->span.end,
+    s.span = parser_values::make_span(start.span.start, std::get<Stmt::Let>(s.node).value->span.end,
                        start.span.source_path);
     return s;
   }
@@ -626,7 +589,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     Stmt::Return n;
     n.value = std::move(value);
     s.node = std::move(n);
-    s.span = make_span(start.span.start, std::get<Stmt::Return>(s.node).value->span.end,
+    s.span = parser_values::make_span(start.span.start, std::get<Stmt::Return>(s.node).value->span.end,
                        start.span.source_path);
     return s;
   }
@@ -638,7 +601,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     n.name = name.lexeme;
     n.body = std::move(body);
     s.node = std::move(n);
-    s.span = make_span(start.span.start, std::get<Stmt::Region>(s.node).body.span.end,
+    s.span = parser_values::make_span(start.span.start, std::get<Stmt::Region>(s.node).body.span.end,
                        start.span.source_path);
     return s;
   }
@@ -648,7 +611,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     Stmt::Unsafe n;
     n.body = std::move(body);
     s.node = std::move(n);
-    s.span = make_span(start.span.start, std::get<Stmt::Unsafe>(s.node).body.span.end,
+    s.span = parser_values::make_span(start.span.start, std::get<Stmt::Unsafe>(s.node).body.span.end,
                        start.span.source_path);
     return s;
   }
@@ -673,7 +636,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     n.else_body = std::move(else_body);
     const SourcePos end = n.else_body ? n.else_body->span.end : n.then_body.span.end;
     s.node = std::move(n);
-    s.span = make_span(start.span.start, end, start.span.source_path);
+    s.span = parser_values::make_span(start.span.start, end, start.span.source_path);
     return s;
   }
 
@@ -686,7 +649,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
       arm.pattern = parse_pattern();
       expect(TokenKind::FatArrow, "`=>`");
       arm.body = parse_block();
-      arm.span = make_span(arm.pattern.span.start, arm.body.span.end, arm.pattern.span.source_path);
+      arm.span = parser_values::make_span(arm.pattern.span.start, arm.body.span.end, arm.pattern.span.source_path);
       arms.push_back(std::move(arm));
       (void)match(TokenKind::Comma);
     }
@@ -699,7 +662,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     n.subject = std::move(subject);
     n.arms = std::move(arms);
     s.node = std::move(n);
-    s.span = make_span(start.span.start, rb.span.end, start.span.source_path);
+    s.span = parser_values::make_span(start.span.start, rb.span.end, start.span.source_path);
     return s;
   }
 
@@ -717,10 +680,10 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     Stmt::For n;
     n.var = var.lexeme;
     n.start = std::move(a);
-    n.end = inclusive_range ? make_inclusive_range_end(std::move(b)) : std::move(b);
+    n.end = inclusive_range ? parser_values::make_inclusive_range_end(std::move(b)) : std::move(b);
     n.body = std::move(body);
     s.node = std::move(n);
-    s.span = make_span(start.span.start, std::get<Stmt::For>(s.node).body.span.end,
+    s.span = parser_values::make_span(start.span.start, std::get<Stmt::For>(s.node).body.span.end,
                        start.span.source_path);
     return s;
   }
@@ -732,7 +695,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     n.cond = std::move(cond);
     n.body = std::move(body);
     s.node = std::move(n);
-    s.span = make_span(start.span.start, std::get<Stmt::While>(s.node).body.span.end,
+    s.span = parser_values::make_span(start.span.start, std::get<Stmt::While>(s.node).body.span.end,
                        start.span.source_path);
     return s;
   }
@@ -759,23 +722,23 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     }
 
     const TokenKind tail = peek(lookahead).kind;
-    const auto compound = compound_to_binop(tail);
+    const auto compound = parser_values::compound_to_binop(tail);
     if (tail == TokenKind::Equal || compound) {
       const Token& base = bump();
-      auto lhs = compound ? make_var_name_expr(base) : nullptr;
+      auto lhs = compound ? parser_values::make_var_name_expr(base) : nullptr;
       std::string path;
       for (std::size_t i = 1; i < lookahead; i += 2) {
         expect(TokenKind::Dot, "field separator");
         const Token& member = expect(TokenKind::Ident, "field name");
         if (!path.empty()) path.push_back('.');
         path += member.lexeme;
-        if (compound) lhs = make_field_expr(std::move(lhs), member);
+        if (compound) lhs = parser_values::make_field_expr(std::move(lhs), member);
       }
       expect(tail, "assignment operator");
 
       auto value = parse_expr();
-      if (compound) value = make_binary_expr(*compound, std::move(lhs), std::move(value));
-      s.span = make_span(start.span.start, value->span.end, start.span.source_path);
+      if (compound) value = parser_values::make_binary_expr(*compound, std::move(lhs), std::move(value));
+      s.span = parser_values::make_span(start.span.start, value->span.end, start.span.source_path);
       if (path.empty()) {
         s.node = Stmt::AssignVar{base.lexeme, std::move(value)};
       } else {
@@ -787,7 +750,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
 
   // Expr statement
   ExprPtr e = parse_expr();
-  if (at(TokenKind::Equal) || compound_to_binop(peek().kind)) {
+  if (at(TokenKind::Equal) || parser_values::compound_to_binop(peek().kind)) {
     throw ParseError(
         "assignment target must be a rooted name or rooted field chain; temporary-base assignment is not supported",
         peek().span);
@@ -795,7 +758,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
   Stmt::ExprStmt n;
   n.expr = std::move(e);
   s.node = std::move(n);
-  s.span = make_span(start.span.start, std::get<Stmt::ExprStmt>(s.node).expr->span.end,
+  s.span = parser_values::make_span(start.span.start, std::get<Stmt::ExprStmt>(s.node).expr->span.end,
                      start.span.source_path);
   return s;
 }
@@ -841,7 +804,7 @@ ExprPtr Parser::parse_expr(int min_prec) {
     bump();
     ExprPtr rhs = parse_expr(prec + 1); // left associative
 
-    lhs = make_binary_expr(*op, std::move(lhs), std::move(rhs));
+    lhs = parser_values::make_binary_expr(*op, std::move(lhs), std::move(rhs));
   }
 
   return lhs;
@@ -858,7 +821,7 @@ ExprPtr Parser::parse_prefix() {
     Expr::Prefix p;
     p.kind = k;
     p.inner = std::move(inner);
-    e->span = make_span(kw.span.start, p.inner->span.end, kw.span.source_path);
+    e->span = parser_values::make_span(kw.span.start, p.inner->span.end, kw.span.source_path);
     e->node = std::move(p);
     return e;
   };
@@ -868,7 +831,7 @@ ExprPtr Parser::parse_prefix() {
   }
   if (match(TokenKind::Minus)) {
     ExprPtr rhs = parse_prefix();
-    return make_binary_expr(Expr::BinOp::Sub, make_int_lit_expr(0, t.span), std::move(rhs));
+    return parser_values::make_binary_expr(Expr::BinOp::Sub, parser_values::make_int_lit_expr(0, t.span), std::move(rhs));
   }
   if (match(TokenKind::Bang)) {
     ExprPtr rhs = parse_prefix();
@@ -876,7 +839,7 @@ ExprPtr Parser::parse_prefix() {
     Expr::Unary unary;
     unary.op = Expr::UnaryOp::Not;
     unary.inner = std::move(rhs);
-    out->span = make_span(t.span.start, unary.inner->span.end, t.span.source_path);
+    out->span = parser_values::make_span(t.span.start, unary.inner->span.end, t.span.source_path);
     out->node = std::move(unary);
     return out;
   }
@@ -888,7 +851,7 @@ ExprPtr Parser::parse_prefix() {
     auto e = std::make_unique<Expr>();
     Expr::Await a;
     a.inner = std::move(inner);
-    e->span = make_span(kw.span.start, a.inner->span.end, kw.span.source_path);
+    e->span = parser_values::make_span(kw.span.start, a.inner->span.end, kw.span.source_path);
     e->node = std::move(a);
     return e;
   }
@@ -898,6 +861,20 @@ ExprPtr Parser::parse_prefix() {
   case TokenKind::KwPromote: return mk_prefix(Expr::PrefixKind::Promote);
   default: return parse_primary();
   }
+}
+
+// A qualified requirement uses only bare type parameters. Looking for the
+// whole '<T, U>.' prefix leaves comparisons and ordinary method calls alone.
+bool Parser::starts_requirement_call() const {
+  if (peek(1).kind != TokenKind::Less) return false;
+  std::size_t i = 2;
+  while (peek(i).kind == TokenKind::Ident) {
+    ++i;
+    if (peek(i).kind == TokenKind::Greater) return peek(i + 1).kind == TokenKind::Dot;
+    if (peek(i).kind != TokenKind::Comma) return false;
+    ++i;
+  }
+  return false;
 }
 
 ExprPtr Parser::parse_primary() {
@@ -925,7 +902,7 @@ ExprPtr Parser::parse_primary() {
       expect(TokenKind::FatArrow, "`=>`");
       arm->value = parse_expr();
       arm->span =
-          make_span(arm->pattern.span.start, arm->value->span.end, arm->pattern.span.source_path);
+          parser_values::make_span(arm->pattern.span.start, arm->value->span.end, arm->pattern.span.source_path);
       arms.push_back(std::move(arm));
       (void)match(TokenKind::Comma);
     }
@@ -937,20 +914,20 @@ ExprPtr Parser::parse_primary() {
     Expr::Match m;
     m.subject = std::move(subject);
     m.arms = std::move(arms);
-    e->span = make_span(t.span.start, rb.span.end, t.span.source_path);
+    e->span = parser_values::make_span(t.span.start, rb.span.end, t.span.source_path);
     e->node = std::move(m);
     base = std::move(e);
   } else if (match(TokenKind::IntLit)) {
     auto e = std::make_unique<Expr>();
     Expr::IntLit n;
-    n.value = parse_int_literal(t);
+    n.value = parser_values::parse_int_literal(t);
     e->span = t.span;
     e->node = n;
     base = std::move(e);
   } else if (match(TokenKind::FloatLit)) {
     auto e = std::make_unique<Expr>();
     Expr::FloatLit n;
-    n.value = parse_float_literal(t);
+    n.value = parser_values::parse_float_literal(t);
     e->span = t.span;
     e->node = n;
     base = std::move(e);
@@ -971,10 +948,16 @@ ExprPtr Parser::parse_primary() {
   } else if (match(TokenKind::LParen)) {
     base = parse_expr();
     expect(TokenKind::RParen, "`)`");
-  } else if (match(TokenKind::Ident)) {
-    const Token& ident = t;
+  } else if (at(TokenKind::Ident)) {
+    std::optional<Type> interface_type;
+    if (starts_requirement_call()) {
+      interface_type = parse_type();
+      expect(TokenKind::Dot, "`.`");
+    }
+    const Token& ident = expect(TokenKind::Ident, "function or requirement name");
 
-    if (match(TokenKind::LParen)) {
+    if (interface_type || at(TokenKind::LParen)) {
+      expect(TokenKind::LParen, "`(`");
       std::vector<ExprPtr> args = parse_call_args();
       const Token& rp = expect(TokenKind::RParen, "`)`");
       auto e = std::make_unique<Expr>();
@@ -982,11 +965,12 @@ ExprPtr Parser::parse_primary() {
       c.callee = ident.lexeme;
       c.callee_span = ident.span;
       c.args = std::move(args);
-      e->span = make_span(ident.span.start, rp.span.end, ident.span.source_path);
+      c.interface_type = std::move(interface_type);
+      e->span = parser_values::make_span(t.span.start, rp.span.end, t.span.source_path);
       e->node = std::move(c);
       base = std::move(e);
     } else {
-      base = make_var_name_expr(ident);
+      base = parser_values::make_var_name_expr(ident);
     }
   } else {
     throw ParseError("expected expression", t.span);
@@ -1004,11 +988,11 @@ ExprPtr Parser::parse_primary() {
         c.method = member.lexeme;
         c.method_span = member.span;
         c.args = std::move(args);
-        e->span = make_span(c.base->span.start, rp.span.end, c.base->span.source_path);
+        e->span = parser_values::make_span(c.base->span.start, rp.span.end, c.base->span.source_path);
         e->node = std::move(c);
         base = std::move(e);
       } else {
-        base = make_field_expr(std::move(base), member);
+        base = parser_values::make_field_expr(std::move(base), member);
       }
       continue;
     }
@@ -1017,7 +1001,7 @@ ExprPtr Parser::parse_primary() {
       auto e = std::make_unique<Expr>();
       Expr::Try tr;
       tr.inner = std::move(base);
-      e->span = make_span(tr.inner->span.start, q.span.end, tr.inner->span.source_path);
+      e->span = parser_values::make_span(tr.inner->span.start, q.span.end, tr.inner->span.source_path);
       e->node = std::move(tr);
       base = std::move(e);
       continue;

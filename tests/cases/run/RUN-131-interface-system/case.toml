@@ -1,0 +1,7 @@
+id = "RUN-131-interface-system"
+suite = "run"
+description = "Multiple requirements, two type parameters and a mutable argument in the system profile"
+command = "run"
+source = "fixtures/interface_system.nb"
+args = ["--target", "system", "--no-std"]
+expect_rc = 42

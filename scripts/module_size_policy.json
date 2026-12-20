@@ -106,7 +106,7 @@
     },
     {
       "path": "cli/tooling.cpp",
-      "maximum_logical_lines": 5996
+      "maximum_logical_lines": 5911
     },
     {
       "path": "cli/verified_executable_lease.cpp",
@@ -222,11 +222,11 @@
     },
     {
       "path": "frontend/parser.cpp",
-      "maximum_logical_lines": 925
+      "maximum_logical_lines": 914
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 3315
+      "maximum_logical_lines": 3285
     },
     {
       "path": "nir/cfg_ir.cpp",

@@ -1,0 +1,33 @@
+interface Eq<T> {
+  fn eq(left: T, right: T) -> Bool
+}
+
+impl Eq<Int> {}
+impl Eq<Float> {
+  fn eq(left: Float, right: Float) -> Int { return 1 }
+}
+impl Eq<Bool> {
+  @unsafe fn eq(left: Bool, right: Bool) -> Bool { return true }
+}
+impl Eq<String> {
+  fn eq(ref left: String, right: String) -> Bool { return true }
+}
+impl Eq<Int> {
+  fn eq(left: Int, right: Int) -> Bool { return left == right }
+}
+impl Eq<Int, Int> {}
+impl Missing<Int> {}
+fn bad<T>(input: T) -> T where T: Eq<Int> { return input }
+fn absent<T>(input: T) -> T where T: Absent<T> { return input }
+fn arity<T>(input: T) -> T where T: Eq<T, T> { return input }
+fn value(input: Eq<Int>) -> Void {}
+@export @abi_c
+fn invalid_export<T>(input: T) -> T where T: Eq<T> { return input }
+interface Invalid<T> {
+  fn default_impl(input: T) -> T { return input }
+}
+interface Duplicate<T> {
+  fn item(input: T) -> T
+  fn item(input: T) -> T
+}
+impl Eq<Int<String>> {}

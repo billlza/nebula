@@ -1,0 +1,46 @@
+id = "CHK-261-interface-constraints"
+suite = "check"
+command = "check"
+source = "fixtures/interface_constraints.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T157"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T155"
+severity = "error"
+line = 17
+
+[[expect_diag]]
+code = "NBL-T157"
+severity = "error"
+line = 23
+
+[[expect_diag]]
+code = "NBL-T064"
+severity = "error"
+line = 26
+
+[[expect_diag]]
+code = "NBL-T155"
+severity = "error"
+line = 29
+
+[[expect_diag]]
+code = "NBL-T157"
+severity = "error"
+line = 30
+
+[[expect_diag]]
+code = "NBL-T157"
+severity = "error"
+line = 31
+
+[[expect_diag]]
+code = "NBL-T150"
+severity = "error"
+line = 32

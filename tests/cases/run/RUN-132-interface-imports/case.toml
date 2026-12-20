@@ -1,0 +1,43 @@
+id = "RUN-132-interface-imports"
+suite = "run"
+description = "Keep declaration and implementation modules separate and share recursive instances"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/api.nb <<'NB'
+module api
+interface Value<T> { fn read(item: T) -> Int }
+interface Cost<T> { fn read(item: T) -> Int }
+
+fn sum<T>(x: T, count: Int) -> Int where T: Value<T>, T: Cost<T> {
+  if count > 0 { return sum(x, count - 1) }
+  return Value<T>.read(x) + Cost<T>.read(x)
+}
+NB
+cat >work/model.nb <<'NB'
+module model
+import api
+struct Wrapper<A> { data: A }
+impl Value<Wrapper<Int>> {
+  fn read(w: Wrapper<Int>) -> Int { return w.data }
+}
+impl Cost<Wrapper<Int>> {
+  fn read(w: Wrapper<Int>) -> Int { return 2 }
+}
+NB
+cat >work/main.nb <<'NB'
+module main
+import api
+import model
+fn main() -> Int { return sum(Wrapper(40), 3) }
+NB
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/main.nb"
+expect_rc = 42

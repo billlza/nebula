@@ -1,0 +1,54 @@
+id = "CHK-264-interface-coherence"
+suite = "check"
+source = "work/main.nb"
+args = ["--diag-format", "json"]
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+echo 'module api
+interface Eq<T> { fn eq(left: T, right: T) -> Bool }' >work/api.nb
+for name in first second; do
+  echo "module $name
+import api
+impl Eq<Int> { fn eq(x: Int, y: Int) -> Bool { return x == y } }" >"work/$name.nb"
+done
+echo 'module main
+import first
+import second
+fn main() -> Int { return 0 }' >work/main.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T154"
+severity = "error"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+echo 'module other
+interface Eq<T> { fn eq(left: T, right: T) -> Bool }' >work/other.nb
+echo 'module main
+import api
+import other
+fn same<T>(x: T) -> T where T: Eq<T> { return x }' >work/main.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+expect_rc = 1
+expect_stdout_contains = ["ambiguous interface: Eq"]
+
+[[steps.expect_diag]]
+code = "NBL-T150"
+severity = "error"

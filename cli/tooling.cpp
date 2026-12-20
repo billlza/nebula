@@ -3,7 +3,9 @@
 #include "cli/format_alignment.hpp"
 #include "cli/host_process.hpp"
 #include "cli/lsp_edits.hpp"
+#include "cli/lsp_interfaces.hpp"
 #include "cli/lsp_positions.hpp"
+#include "cli/lsp_requests.hpp"
 #include "cli/lsp_reference_sites.hpp"
 #include "cli/lsp_symbols.hpp"
 #include "cli/project.hpp"
@@ -40,6 +42,21 @@ namespace {
 
 using nebula::cli::lsp::decode_utf8_scalar;
 using nebula::cli::lsp::DocumentSymbols;
+using nebula::cli::lsp::lsp_request_character;
+using nebula::cli::lsp::lsp_request_code_action_only;
+using nebula::cli::lsp::lsp_request_content_changes;
+using nebula::cli::lsp::lsp_request_id;
+using nebula::cli::lsp::lsp_request_line;
+using nebula::cli::lsp::lsp_request_new_name;
+using nebula::cli::lsp::lsp_request_open_text;
+using nebula::cli::lsp::lsp_request_query;
+using nebula::cli::lsp::lsp_request_range;
+using nebula::cli::lsp::lsp_request_uri;
+using nebula::cli::lsp::parse_lsp_request;
+using nebula::cli::lsp::LspRequest;
+using nebula::cli::lsp::LspRequestParseResult;
+using nebula::cli::lsp::LspRequestedRange;
+using nebula::cli::lsp::LspTextChange;
 using nebula::cli::lsp::OutlineCursor;
 using nebula::cli::lsp::Utf16Columns;
 using nebula::cli::lsp::utf16_units_for_codepoint;
@@ -61,6 +78,8 @@ using nebula::frontend::Diagnostic;
 using nebula::frontend::Enum;
 using nebula::frontend::Expr;
 using nebula::frontend::Function;
+using nebula::frontend::Implementation;
+using nebula::frontend::Interface;
 using nebula::frontend::Item;
 using nebula::frontend::Lexer;
 using nebula::frontend::Parser;
@@ -722,57 +741,6 @@ void lsp_write(const std::string& body) {
   std::cout.flush();
 }
 
-struct LspRequest {
-  cli_json::Value root;
-  std::string method;
-};
-
-struct LspRequestParseResult {
-  std::optional<LspRequest> request;
-  int error_code = 0;
-  std::string error_message;
-  std::string id_json = "null";
-};
-
-struct LspTextChange {
-  bool full_document = true;
-  int start_line = 0;
-  int start_character = 0;
-  int end_line = 0;
-  int end_character = 0;
-  std::string text;
-};
-
-LspRequestParseResult parse_lsp_request(const std::string& body) {
-  cli_json::ParseError error;
-  auto root = cli_json::parse(body, &error);
-  if (!root.has_value()) {
-    return {std::nullopt, -32700, "parse error: " + error.message, "null"};
-  }
-  if (!root->is_object()) {
-    return {std::nullopt, -32600, "invalid request: root must be a JSON object", "null"};
-  }
-
-  LspRequest request;
-  request.root = std::move(*root);
-  const auto version = cli_json::string_at(request.root, {"jsonrpc"});
-  const cli_json::Value* id = cli_json::object_get(request.root, "id");
-  const std::string id_json = id != nullptr ? cli_json::render_compact(*id) : "null";
-  if (!version.has_value() || *version != "2.0") {
-    return {std::nullopt, -32600, "invalid request: jsonrpc must be \"2.0\"", id_json};
-  }
-  const auto method = cli_json::string_at(request.root, {"method"});
-  if (!method.has_value()) {
-    return {std::nullopt, -32600, "invalid request: method must be a JSON string", id_json};
-  }
-  request.method = *method;
-  return {std::move(request), 0, {}, id_json};
-}
-
-const cli_json::Value* lsp_request_id(const LspRequest& request) {
-  return cli_json::object_get(request.root, "id");
-}
-
 cli_json::Value json_i64(std::int64_t value) {
   return cli_json::Value(value);
 }
@@ -843,129 +811,6 @@ void lsp_write_response(std::string_view id_json, const cli_json::Value& result)
 
 void lsp_write_notification(std::string_view method, const cli_json::Value& params) {
   lsp_write(lsp_render_notification(method, params));
-}
-
-std::optional<std::string> lsp_request_uri(const LspRequest& request) {
-  auto uri = cli_json::string_at(request.root, {"params", "textDocument", "uri"});
-  if (uri.has_value()) return uri;
-  return cli_json::string_at(request.root, {"params", "uri"});
-}
-
-std::optional<std::string> lsp_request_open_text(const LspRequest& request) {
-  auto text = cli_json::string_at(request.root, {"params", "textDocument", "text"});
-  if (text.has_value()) return text;
-  return cli_json::string_at(request.root, {"params", "text"});
-}
-
-std::vector<LspTextChange> lsp_request_content_changes(const LspRequest& request) {
-  std::vector<LspTextChange> out;
-  const cli_json::Value* changes = cli_json::value_at(request.root, {"params", "contentChanges"});
-  if (changes == nullptr || !changes->is_array()) {
-    if (auto text = cli_json::string_at(request.root, {"params", "text"}); text.has_value()) {
-      out.push_back(LspTextChange{true, 0, 0, 0, 0, *text});
-    }
-    return out;
-  }
-
-  for (const auto& change : *changes->as_array()) {
-    if (!change.is_object()) return {};
-    const auto text = cli_json::string_at(change, {"text"});
-    if (!text.has_value()) return {};
-    const auto start_line = cli_json::int_at(change, {"range", "start", "line"});
-    const auto start_character = cli_json::int_at(change, {"range", "start", "character"});
-    const auto end_line = cli_json::int_at(change, {"range", "end", "line"});
-    const auto end_character = cli_json::int_at(change, {"range", "end", "character"});
-    if (start_line.has_value() || start_character.has_value() || end_line.has_value() || end_character.has_value()) {
-      if (!start_line.has_value() || !start_character.has_value() || !end_line.has_value() ||
-          !end_character.has_value()) {
-        return {};
-      }
-      if (*start_line < std::numeric_limits<int>::min() || *start_line > std::numeric_limits<int>::max() ||
-          *start_character < std::numeric_limits<int>::min() ||
-          *start_character > std::numeric_limits<int>::max() ||
-          *end_line < std::numeric_limits<int>::min() || *end_line > std::numeric_limits<int>::max() ||
-          *end_character < std::numeric_limits<int>::min() ||
-          *end_character > std::numeric_limits<int>::max()) {
-        return {};
-      }
-      out.push_back(LspTextChange{false,
-                                  static_cast<int>(*start_line),
-                                  static_cast<int>(*start_character),
-                                  static_cast<int>(*end_line),
-                                  static_cast<int>(*end_character),
-                                  *text});
-      continue;
-    }
-    out.push_back(LspTextChange{true, 0, 0, 0, 0, *text});
-  }
-  return out;
-}
-
-std::optional<int> lsp_request_line(const LspRequest& request) {
-  auto line = cli_json::int_at(request.root, {"params", "position", "line"});
-  if (!line.has_value()) return std::nullopt;
-  if (*line < std::numeric_limits<int>::min() || *line > std::numeric_limits<int>::max()) {
-    return std::nullopt;
-  }
-  return static_cast<int>(*line);
-}
-
-std::optional<int> lsp_request_character(const LspRequest& request) {
-  auto character = cli_json::int_at(request.root, {"params", "position", "character"});
-  if (!character.has_value()) return std::nullopt;
-  if (*character < std::numeric_limits<int>::min() || *character > std::numeric_limits<int>::max()) {
-    return std::nullopt;
-  }
-  return static_cast<int>(*character);
-}
-
-struct LspRequestedRange {
-  int start_line = 0;
-  int start_character = 0;
-  int end_line = 0;
-  int end_character = 0;
-};
-
-std::optional<LspRequestedRange> lsp_request_range(const LspRequest& request) {
-  const auto start_line = cli_json::int_at(request.root, {"params", "range", "start", "line"});
-  const auto start_character =
-      cli_json::int_at(request.root, {"params", "range", "start", "character"});
-  const auto end_line = cli_json::int_at(request.root, {"params", "range", "end", "line"});
-  const auto end_character =
-      cli_json::int_at(request.root, {"params", "range", "end", "character"});
-  if (!start_line.has_value() && !start_character.has_value() && !end_line.has_value() &&
-      !end_character.has_value()) {
-    return std::nullopt;
-  }
-  if (!start_line.has_value() || !start_character.has_value() || !end_line.has_value() ||
-      !end_character.has_value()) {
-    return std::nullopt;
-  }
-  return LspRequestedRange{
-      static_cast<int>(*start_line),
-      static_cast<int>(*start_character),
-      static_cast<int>(*end_line),
-      static_cast<int>(*end_character),
-  };
-}
-
-std::vector<std::string> lsp_request_code_action_only(const LspRequest& request) {
-  std::vector<std::string> out;
-  const auto* only = cli_json::value_at(request.root, {"params", "context", "only"});
-  if (only == nullptr || !only->is_array()) return out;
-  for (const auto& item : *only->as_array()) {
-    if (!item.is_string()) continue;
-    out.push_back(*item.as_string());
-  }
-  return out;
-}
-
-std::optional<std::string> lsp_request_query(const LspRequest& request) {
-  return cli_json::string_at(request.root, {"params", "query"});
-}
-
-std::optional<std::string> lsp_request_new_name(const LspRequest& request) {
-  return cli_json::string_at(request.root, {"params", "newName"});
 }
 
 struct LspHeaderBlock {
@@ -1393,6 +1238,10 @@ std::string function_symbol_detail(const Function& fn) {
   }
   sig << ")";
   if (fn.return_type.has_value()) sig << " -> " << render_source_type(*fn.return_type);
+  for (std::size_t i = 0; i < fn.constraints.size(); ++i) {
+    const auto& bound = fn.constraints[i];
+    sig << (i ? ", " : " where ") << bound.parameter << ": " << render_source_type(bound.interface_type);
+  }
   return sig.str();
 }
 
@@ -1582,6 +1431,24 @@ void append_program_symbol_definitions(const Program& program,
                                 fn_visibility);
             }
             if (n.body.has_value()) collect_block_symbols(*n.body, out);
+          } else if constexpr (std::is_same_v<N, Interface>) {
+            const auto title = nebula::cli::lsp::interface_title(n);
+            out.push_back({n.name, title, source.package_name, source.module_name, n.span, n.span,
+                           SymbolKind::Interface, qualify_symbol(source, n.name), std::nullopt,
+                           std::nullopt, false});
+            nebula::cli::lsp::append_interface_members(
+                source, title, n.requirements, out, function_symbol_detail);
+          } else if constexpr (std::is_same_v<N, Implementation>) {
+            nebula::cli::lsp::append_interface_members(
+                source, "impl " + render_source_type(n.interface_type), n.methods, out, function_symbol_detail);
+            if (scope == SymbolScope::Globals) return;
+            for (const auto& method : n.methods) {
+              if (!method.body) continue;
+              for (const auto& param : method.params) {
+                push_local_symbol(out, param.name, "param " + param.name, param.span, method.body->span);
+              }
+              collect_block_symbols(*method.body, out);
+            }
           } else if constexpr (std::is_same_v<N, Struct>) {
             const QualifiedName qname = qualify_symbol(source, n.name);
             out.push_back({n.name,
@@ -3330,6 +3197,10 @@ const SymbolDefinition* resolve_semantic_symbol_definition(
     if (lsp_position_matches(variant.name_span, line_zero_based, char_zero_based))
       return named_symbols(symbols, ident).variant(variant.owner, variant.index);
   }
+  if (const auto* method = nebula::cli::lsp::interface_method_at(
+          typed_program, symbols, [&](const auto& token) {
+            return lsp_position_matches(token, line_zero_based, char_zero_based);
+          })) return method;
   ReferenceSite best;
   visit_reference_sites(parsed_program, [&](std::string_view name, ReferenceSite::Kind kind,
                                              const auto& token, const auto& expression) {
@@ -4258,7 +4129,11 @@ std::optional<cli_json::Value> semantic_tokens_result_json(
         append_semantic_token(entries, columns, token.span, LspSemanticTokenType::EnumMember);
         break;
       case SymbolKind::Ui:
+      case SymbolKind::Interface:
         append_semantic_token(entries, columns, token.span, LspSemanticTokenType::Type);
+        break;
+      case SymbolKind::InterfaceMethod:
+        append_semantic_token(entries, columns, token.span, LspSemanticTokenType::Method);
         break;
       case SymbolKind::Local:
         append_semantic_token(entries,
@@ -4308,6 +4183,8 @@ std::int64_t lsp_document_symbol_kind(SymbolKind kind) {
   case SymbolKind::Enum: return 10;
   case SymbolKind::EnumVariant: return 22;
   case SymbolKind::Ui: return 5;
+  case SymbolKind::Interface: return 11;
+  case SymbolKind::InterfaceMethod: return 6;
   case SymbolKind::Local: return 13;
   }
   return 13;
@@ -4320,6 +4197,8 @@ std::int64_t lsp_completion_kind(SymbolKind kind) {
   case SymbolKind::Enum: return 13;
   case SymbolKind::EnumVariant: return 20;
   case SymbolKind::Ui: return 7;
+  case SymbolKind::Interface: return 8;
+  case SymbolKind::InterfaceMethod: return 2;
   case SymbolKind::Local: return 6;
   }
   return 1;
@@ -4398,6 +4277,7 @@ std::optional<cli_json::Value> completion_result_json(
   const std::string requested_path = normalized_path_string(path);
   const auto* current_source = find_source_by_path(sources, path);
   for (const auto& symbol : symbols) {
+    if (symbol.kind == SymbolKind::InterfaceMethod) continue;
     if (symbol.local) {
       if (normalized_path_string(symbol.span.source_path.str()) != requested_path) continue;
       if (!lsp_position_matches(symbol.visibility, line_zero_based, char_zero_based)) continue;
@@ -4434,7 +4314,8 @@ cli_json::Value json_document_symbol(OutlineCursor& cursor,
                                      const nebula::frontend::Span& range,
                                      const nebula::frontend::Span& declaration,
                                      const std::string& detail,
-                                     std::span<const Variant> variants = {}) {
+                                     std::span<const Variant> variants = {},
+                                     std::span<const Function> methods = {}) {
   const auto& selection = cursor.identifier(declaration, name, kind);
   const int start = cursor.columns.advance_to(range.start);
   const int name_start = cursor.columns.advance_to(selection.start);
@@ -4454,6 +4335,15 @@ cli_json::Value json_document_symbol(OutlineCursor& cursor,
       children.push_back(json_document_symbol(
           cursor, variant.name, SymbolKind::EnumVariant, variant.span, variant.span,
           enum_variant_detail(name, variant)));
+    }
+    item["children"] = cli_json::Value(std::move(children));
+  }
+  if (!methods.empty()) {
+    cli_json::Value::Array children;
+    for (const auto& method : methods) {
+      children.push_back(json_document_symbol(
+          cursor, method.name, SymbolKind::InterfaceMethod, method.span, method.span,
+          function_symbol_detail(method)));
     }
     item["children"] = cli_json::Value(std::move(children));
   }
@@ -4495,6 +4385,14 @@ cli_json::Value document_symbols_result_json(const std::string& path, const std:
       if constexpr (std::is_same_v<N, Function>) {
         out.push_back(json_document_symbol(
             cursor, node.name, SymbolKind::Function, item.span, node.span, function_symbol_detail(node)));
+      } else if constexpr (std::is_same_v<N, Interface>) {
+        out.push_back(json_document_symbol(
+            cursor, node.name, SymbolKind::Interface, item.span, node.span,
+            nebula::cli::lsp::interface_title(node), {}, node.requirements));
+      } else if constexpr (std::is_same_v<N, Implementation>) {
+        out.push_back(json_document_symbol(
+            cursor, node.interface_type.name, SymbolKind::Interface, item.span, node.span,
+            "impl " + render_source_type(node.interface_type), {}, node.methods));
       } else if constexpr (std::is_same_v<N, Struct>) {
         out.push_back(json_document_symbol(
             cursor, node.name, SymbolKind::Struct, item.span, node.span, "struct " + node.name));

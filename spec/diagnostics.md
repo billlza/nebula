@@ -204,6 +204,7 @@ Example: a warning can still be high-risk.
 - `NBL-T132`: `await` is only valid inside async functions
 - `NBL-T133`: `await` operand must have type `Future<T>` or `Task<T>`
 - `NBL-T134`: phase-1 async functions reject suspension with `ref` parameters
+- `NBL-T150` through `NBL-T159` cover [interface declarations, conformance and specialization](interfaces.md#diagnostics-and-verification).
 - `NBL-CLI-SYSTEM-STD`: system/no-std project loading rejects bundled `std::...` imports
 - `NBL-CLI-SYSTEM-NATIVE`: system/no-std project loading rejects reachable `host_cxx` or
   `[native]` sources because they target the hosted bridge/toolchain profile

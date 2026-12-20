@@ -1,0 +1,16 @@
+interface Edit<T> {
+  fn change(ref left: T, ref right: T)
+  @unsafe fn raw(value: T)
+}
+
+fn alias<T>(ref x: T) where T: Edit<T> {
+  Edit<T>.change(x, x)
+}
+
+fn bad<T>(x: T) where T: Edit<T> {
+  Edit<T>.raw(x)
+}
+
+fn permitted<T>(x: T) where T: Edit<T> {
+  unsafe { Edit<T>.raw(x) }
+}

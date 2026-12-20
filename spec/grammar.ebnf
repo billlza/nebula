@@ -14,9 +14,15 @@ ImportPath      ::= Ident [ "::" Ident ] { "." Ident }
 AnnotatedItem   ::= { Annotation } Item
 Annotation      ::= "@" Ident
 
-Item            ::= Function | ExternFunction | Struct | Enum | Ui
+Item            ::= Function | ExternFunction | Struct | Enum | Ui | Interface | Implementation
 
-Function        ::= "fn" Ident TypeParamList? "(" ParamList? ")" ReturnType? Block
+Function        ::= "fn" Ident TypeParamList? "(" ParamList? ")" ReturnType? WhereClause? Block
+Interface       ::= "interface" Ident TypeParamList "{" Requirement { Requirement } "}"
+Requirement     ::= [ "@unsafe" ] "fn" Ident "(" ParamList? ")" ReturnType?
+Implementation  ::= "impl" InterfaceType "{" { { Annotation } Function } "}"
+InterfaceType   ::= Ident "<" Type { "," Type } ">"
+WhereClause     ::= "where" Bound { "," Bound }
+Bound           ::= Ident ":" InterfaceType
 ExternFunction  ::= "extern" "fn" Ident TypeParamList? "(" ParamList? ")" ReturnType?
 
 ParamList       ::= Param { "," Param }
@@ -99,7 +105,7 @@ PostfixBase     ::= Ident
 PostfixSuffix   ::= "." Ident
                   | "." Ident "(" ArgList? ")"
                   | "?"
-Call            ::= Ident "(" ArgList? ")"
+Call            ::= [ InterfaceType "." ] Ident "(" ArgList? ")"
 ArgList         ::= Expr { "," Expr }
 
 Binary          ::= Expr Op Expr

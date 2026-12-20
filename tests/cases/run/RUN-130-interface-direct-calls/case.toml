@@ -1,0 +1,33 @@
+id = "RUN-130-interface-direct-calls"
+suite = "run"
+description = "Specialize forwarded constraints before lowering and preserve direct implementation calls"
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/interface_eq.nb"
+args = ["--emit-cpp", "--out-dir", "work/out"]
+expect_rc = 0
+expect_stdout_contains = ["interface-eq-ok"]
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+import re
+from pathlib import Path
+
+cpp = Path("work/out/interface_eq.cpp").read_text(encoding="utf-8")
+targets = re.findall(r"return (__nebula_fn_[0-9a-f]+_\w*Eq_\w+__eq)\(left, right\);", cpp)
+if len(targets) != 2 or len(set(targets)) != 2:
+    raise AssertionError(f"expected distinct concrete direct calls, got {targets}")
+for name in targets:
+    if not re.search(r"auto " + name + r"\([^)]*\) -> bool \{", cpp):
+        raise AssertionError(f"missing implementation definition for {name}")
+if "virtual " in cpp or "template <" in cpp or "typeid(" in cpp:
+    raise AssertionError("interface call was left for backend resolution")
+print("interface-direct-calls-ok")
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["interface-direct-calls-ok"]

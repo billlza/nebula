@@ -1,0 +1,12 @@
+id = "CHK-263-interface-region"
+suite = "check"
+command = "check"
+source = "fixtures/interface_region.nb"
+args = ["--diag-format", "json", "--profile", "system"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 23
+machine_subreason = "cross-function-return-path"
