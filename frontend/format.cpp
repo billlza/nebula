@@ -36,6 +36,47 @@ std::string render_source_type(const Type& ty) {
   return out;
 }
 
+std::string render_function_signature(const Function& fn) {
+  std::ostringstream sig;
+  if (fn.is_extern) sig << "extern ";
+  if (fn.is_async) sig << "async ";
+  sig << (fn.name.empty() ? "fn" : "fn ") << fn.name;
+  if (!fn.lifetimes.empty() || !fn.type_params.empty()) {
+    sig << "<";
+    bool first = true;
+    for (const auto& name : fn.lifetimes) {
+      if (!first) sig << ", ";
+      sig << "'" << name;
+      first = false;
+    }
+    for (const auto& name : fn.type_params) {
+      if (!first) sig << ", ";
+      sig << name;
+      first = false;
+    }
+    sig << ">";
+  }
+  sig << "(";
+  for (std::size_t i = 0; i < fn.params.size(); ++i) {
+    if (i) sig << ", ";
+    if (fn.params[i].is_ref) sig << "ref ";
+    if (!fn.params[i].lifetime.empty()) sig << "'" << fn.params[i].lifetime << " ";
+    sig << fn.params[i].name << ": " << render_source_type(fn.params[i].type);
+  }
+  sig << ")";
+  if (fn.return_type) {
+    sig << " -> ";
+    if (fn.returns_ref) sig << "ref ";
+    if (!fn.result_lifetime.empty()) sig << "'" << fn.result_lifetime << " ";
+    sig << render_source_type(*fn.return_type);
+  }
+  for (std::size_t i = 0; i < fn.constraints.size(); ++i) {
+    const auto& bound = fn.constraints[i];
+    sig << (i ? ", " : " where ") << bound.parameter << ": " << render_source_type(bound.interface_type);
+  }
+  return sig.str();
+}
+
 namespace {
 
 struct Formatter {
@@ -231,7 +272,7 @@ struct Formatter {
         [&](auto&& n) {
           using N = std::decay_t<decltype(n)>;
           if constexpr (std::is_same_v<N, Stmt::Let>) {
-            line("let " + n.name + " = " + statement_value(*n.value));
+            line((n.is_ref ? "let ref " : "let ") + n.name + " = " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::LetStruct>) {
             std::ostringstream binding;
             binding << "let { ";
@@ -303,26 +344,12 @@ struct Formatter {
 
   void format_function(const Function& fn) {
     for (const auto& ann : fn.annotations) line("@" + ann);
-    std::ostringstream sig;
-    if (fn.is_extern) sig << "extern ";
-    if (fn.is_async) sig << "async ";
-    sig << (fn.name.empty() ? "fn" : "fn ") << fn.name << format_parameters(fn.type_params) << "(";
-    for (std::size_t i = 0; i < fn.params.size(); ++i) {
-      if (i) sig << ", ";
-      if (fn.params[i].is_ref) sig << "ref ";
-      sig << fn.params[i].name << ": " << render_source_type(fn.params[i].type);
-    }
-    sig << ")";
-    if (fn.return_type) sig << " -> " << render_source_type(*fn.return_type);
-    for (std::size_t i = 0; i < fn.constraints.size(); ++i) {
-      const auto& bound = fn.constraints[i];
-      sig << (i ? ", " : " where ") << bound.parameter << ": " << render_source_type(bound.interface_type);
-    }
+    const auto sig = render_function_signature(fn);
     if (fn.body) {
-      line(sig.str() + " ");
+      line(sig + " ");
       format_block(*fn.body);
     } else {
-      line(sig.str());
+      line(sig);
     }
   }
 

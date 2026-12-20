@@ -1,0 +1,66 @@
+id = "CHK-282-lifetime-invalid"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/lifetime_invalid.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T165"
+severity = "error"
+line = 12
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/lifetime_invalid.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T165"
+severity = "error"
+line = 12

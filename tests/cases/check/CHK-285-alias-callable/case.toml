@@ -1,0 +1,16 @@
+id = "CHK-285-alias-callable"
+suite = "check"
+command = "check"
+source = "fixtures/alias_callable.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T141"
+severity = "error"
+line = 5
+
+[[expect_diag]]
+code = "NBL-T160"
+severity = "error"
+line = 6

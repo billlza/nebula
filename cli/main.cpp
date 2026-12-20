@@ -3452,7 +3452,7 @@ analyze_sources(const std::vector<nebula::frontend::SourceFile> &sources,
     ropt.warnings_as_errors = opt.warnings_as_errors;
     auto rep_owner = nebula::passes::run_rep_owner_infer(nir_prog, escape, ropt, &call_resolution);
     append_diags(result.diags, rep_owner.diags, opt.stage);
-    auto borrow_xstmt = nebula::passes::run_borrow_xstmt(nir_prog, escape, call_resolution);
+    auto borrow_xstmt = nebula::passes::run_borrow_xstmt(nir_prog, escape, call_resolution, rep_owner);
     append_diags(result.diags, borrow_xstmt.diags, opt.stage);
 
     summarize_diag_levels(result);

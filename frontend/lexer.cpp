@@ -358,6 +358,7 @@ Token Lexer::lex_punct() {
   bump();
 
   switch (c) {
+  case '\'': return Token{TokenKind::Apostrophe, span_from(start), "'"};
   case '@': return Token{TokenKind::At, span_from(start), "@"};
   case '(': return Token{TokenKind::LParen, span_from(start), "("};
   case ')': return Token{TokenKind::RParen, span_from(start), ")"};

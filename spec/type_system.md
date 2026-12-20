@@ -13,6 +13,7 @@ Implemented:
 - inferred generic function instantiation
 - callable types: `Fn(...) -> T` and `UnsafeFn(...) -> T`
 - `ref` parameters as exclusive mutable borrow surfaces
+- [named input lifetimes, borrowed returns and local references](lifetimes.md)
 - std-provided `Result<T, E>`, `Future<T>`, `Task<T>`, and `Bytes` where imported
 
 Preview:
@@ -30,7 +31,7 @@ Not yet implemented:
 - explicit call-site generic specialization
 - async closures and explicit capture lists
 - a language-level collection hierarchy
-- lifetime parameters
+- lifetime parameters on stored types or callback types
 
 ## Type Names And Resolution
 
@@ -145,7 +146,7 @@ Traits/protocols:
 
 Lifetimes:
 
-- whether explicit lifetime parameters are needed beyond lexical regions
+- whether lifetime bounds should support outlives relations between distinct parameters
 - how lifetime names would interact with region names and strict-region diagnostics
 - whether lifetime errors should remain separate from `NBL-R001` promotion diagnostics
 

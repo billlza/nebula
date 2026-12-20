@@ -1,0 +1,29 @@
+struct Item { x: Int y: Int }
+fn overlap() -> Int {
+  let pair = Item(1, 2)
+  let ref a = pair.x
+  pair.x = 5
+  return a
+}
+fn backedge() -> Void {
+  let n = 1
+  let ref a = n
+  for i in 0..4 {
+    a = a + i
+    n = 0
+  }
+}
+fn parent() -> Int {
+  let n = 1
+  let ref a = n
+  let ref b = a
+  n = 2
+  return b
+}
+fn ancestor() -> Int {
+  let n = 1
+  let ref a = n
+  let ref b = a
+  a = 2
+  return b
+}

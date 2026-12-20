@@ -206,6 +206,7 @@ Example: a warning can still be high-risk.
 - `NBL-T134`: phase-1 async functions reject suspension with `ref` parameters
 - `NBL-T140` through `NBL-T143` cover [closure context, capture and native callback restrictions](closures.md#diagnostics).
 - `NBL-T150` through `NBL-T159` cover [interface declarations, conformance and specialization](interfaces.md#diagnostics-and-verification).
+- `NBL-T160` through `NBL-T171` cover [lifetime contracts and local loans](lifetimes.md#diagnostics).
 - `NBL-CLI-SYSTEM-STD`: system/no-std project loading rejects bundled `std::...` imports
 - `NBL-CLI-SYSTEM-NATIVE`: system/no-std project loading rejects reachable `host_cxx` or
   `[native]` sources because they target the hosted bridge/toolchain profile

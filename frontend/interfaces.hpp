@@ -306,11 +306,12 @@ private:
   }
 
   static bool valid_method(const Function& fn) {
-    if (fn.is_async || !fn.type_params.empty() || !fn.constraints.empty() ||
+    if (fn.is_async || fn.returns_ref || !fn.lifetimes.empty() ||
+        !fn.type_params.empty() || !fn.constraints.empty() ||
         (!fn.annotations.empty() && fn.annotations != std::vector<std::string>{"unsafe"})) return false;
     std::unordered_set<std::string> names;
     for (const auto& p : fn.params)
-      if (!names.insert(p.name).second || p.type.name == "Void") return false;
+      if (!p.lifetime.empty() || !names.insert(p.name).second || p.type.name == "Void") return false;
     return true;
   }
 

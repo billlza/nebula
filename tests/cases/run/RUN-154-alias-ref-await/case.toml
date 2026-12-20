@@ -1,0 +1,7 @@
+id = "RUN-154-alias-ref-await"
+suite = "run"
+command = "run"
+source = "fixtures/alias_ref_await.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["loan-before-await-ok"]

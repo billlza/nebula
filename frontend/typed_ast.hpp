@@ -1,5 +1,7 @@
 #pragma once
 
+#include "frontend/borrow_contract.hpp"
+
 #include "frontend/ast.hpp"
 #include "frontend/match_test.hpp"
 #include "frontend/types.hpp"
@@ -157,6 +159,7 @@ struct TStmt {
     Ty ty = Ty::Unknown();
     TExprPtr value;
     LocalBindingId binding_id = kInvalidLocalBindingId;
+    bool is_ref = false;
   };
   struct Return {
     TExprPtr value;
@@ -227,6 +230,7 @@ struct TVariant {
 };
 
 struct TFunctionSig {
+  BorrowContract borrows;
   std::string name;
   QualifiedName qualified_name;
   std::vector<std::string> type_params;
@@ -248,6 +252,7 @@ struct TParam {
 };
 
 struct TFunction {
+  BorrowContract borrows;
   Span span{};
   std::vector<std::string> annotations;
   std::string name;

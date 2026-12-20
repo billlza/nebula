@@ -1,0 +1,7 @@
+id = "RUN-151-alias-paths"
+suite = "run"
+command = "run"
+source = "fixtures/alias_paths.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["local-loans-ok"]

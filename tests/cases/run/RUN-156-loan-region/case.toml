@@ -1,0 +1,7 @@
+id = "RUN-156-loan-region"
+suite = "run"
+command = "run"
+source = "fixtures/loan_region.nb"
+args = ["--strict-region", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["borrow-in-region-ok"]

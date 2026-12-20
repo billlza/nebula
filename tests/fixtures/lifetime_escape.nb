@@ -1,0 +1,9 @@
+extern fn store(ref x: Int) -> Void
+fn held<'a>(ref 'a x: Int) -> Void {
+  store(x)
+}
+fn main() -> Void {
+  let a = 1
+  let ref borrowed = a
+  store(borrowed)
+}

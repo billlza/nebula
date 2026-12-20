@@ -2,6 +2,7 @@
 
 #include "frontend/external_contract.hpp"
 #include "nir/visit.hpp"
+#include "passes/escape_target.hpp"
 #include "passes/forward_dataflow.hpp"
 #include "passes/param_dependencies.hpp"
 
@@ -97,14 +98,6 @@ static EscapeState summary_param_state(const InternalFuncSummary& s, std::size_t
   return s.param_escape[index];
 }
 
-static std::optional<std::string> resolve_call_target(const Expr::Call& call,
-                                                      const FunctionCallTargetResolution& resolution) {
-  if (call.kind == nebula::nir::CallKind::Direct) return nebula::nir::call_target_identity(call);
-  const auto resolved = resolution.resolve(&call);
-  if (!resolved.is_known()) return std::nullopt;
-  return resolved.callee;
-}
-
 // Payload bindings are arm-local. Read through the subject without mutating
 // the CFG environment or allowing dependencies to leak into sibling arms.
 struct ArmScope {
@@ -183,7 +176,7 @@ static DepSet eval_expr(const Expr& e,
           arg_deps.reserve(n.args.size());
           for (const auto& arg : n.args) arg_deps.push_back(evaluate(*arg));
 
-          const auto target = resolve_call_target(n, call_resolution);
+          const auto target = detail::resolve_call_target(n, call_resolution);
           const auto sit = target.has_value() ? summaries.find(*target) : summaries.end();
           const bool summary_known = sit != summaries.end();
 
@@ -283,7 +276,11 @@ static InternalFuncSummary analyze_function(
             // Scalar results copy out of their source. Keep provenance during
             // evaluation: a nested call can still retain the original storage,
             // and aggregate construction and field writes need the full flow.
-            if (!frontend::is_copy_scalar(st.value->ty)) {
+            if (f.borrows.returns_ref()) {
+              // Checked by LocalLoans. Returning a loan does not retain it
+              // in the callee, even when the pointee is a scalar.
+              for (auto index : f.borrows.result_sources) return_deps.set(index);
+            } else if (!frontend::is_copy_scalar(st.value->ty)) {
               return_deps.join(d);
               mark_state_from_dep(d, escaped_states, EscapeState::KnownMayEscape);
             }
@@ -336,7 +333,7 @@ static CallGraph build_call_graph(const nebula::nir::Program& p,
     if (graph.funcs[i].fn->body.has_value()) {
       nir::walk_block_exprs(*graph.funcs[i].fn->body, [&](const Expr&, const auto& node) {
         if constexpr (std::is_same_v<std::decay_t<decltype(node)>, Expr::Call>) {
-          const auto target = resolve_call_target(node, *graph.funcs[i].resolution);
+          const auto target = detail::resolve_call_target(node, *graph.funcs[i].resolution);
           if (!target) return;
           const auto found = graph.index_by_name.find(*target);
           if (found == graph.index_by_name.end()) return;
@@ -617,23 +614,21 @@ EscapeAnalysisResult run_escape_analysis(const nebula::nir::Program& p,
   EscapeAnalysisResult out;
   out.by_function.reserve(internal.size());
   for (auto& [name, summary] : internal) {
-    out.by_function.insert({name, export_summary(summary)});
+    auto published = export_summary(summary);
+    if (auto it = graph.index_by_name.find(name); it != graph.index_by_name.end())
+      published.returns_ref = graph.funcs[it->second].fn->borrows.returns_ref();
+    out.by_function.emplace(name, std::move(published));
   }
   return out;
 }
 
 EscapeAnalysisResult run_escape_analysis(const nebula::nir::Program& p,
                                          const CallTargetResolution& resolution) {
-  EscapeAnalysisOptions options;
-  options.profile = EscapeAnalysisProfile::Fast;
-  return run_escape_analysis(p, resolution, options);
+  return run_escape_analysis(p, resolution, {});
 }
 
 EscapeAnalysisResult run_escape_analysis(const nebula::nir::Program& p) {
-  const auto resolution = run_call_target_resolver(p);
-  EscapeAnalysisOptions options;
-  options.profile = EscapeAnalysisProfile::Fast;
-  return run_escape_analysis(p, resolution, options);
+  return run_escape_analysis(p, run_call_target_resolver(p));
 }
 
 } // namespace nebula::passes

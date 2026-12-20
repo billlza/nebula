@@ -35,6 +35,7 @@ struct Type {
 struct Param {
   Span span{};
   bool is_ref = false;
+  std::string lifetime;
   std::string name;
   Type type;
 };
@@ -189,6 +190,7 @@ struct Stmt {
   struct Let {
     std::string name;
     ExprPtr value;
+    bool is_ref = false;
   };
   struct LetStruct {
     std::vector<StructBindingField> fields;
@@ -273,6 +275,9 @@ struct Function {
   std::vector<Param> params;
   std::optional<Type> return_type;
   std::vector<Constraint> constraints;
+  std::vector<std::string> lifetimes;
+  bool returns_ref = false;
+  std::string result_lifetime;
   bool is_async = false;
   bool is_extern = false;
   std::optional<Block> body;

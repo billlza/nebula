@@ -1,5 +1,7 @@
 #pragma once
 
+#include "frontend/borrow_contract.hpp"
+
 #include "frontend/source.hpp"
 #include "frontend/match_test.hpp"
 #include "frontend/types.hpp"
@@ -172,6 +174,7 @@ struct Stmt {
     std::string name;
     Ty ty = Ty::Unknown();
     ExprPtr value;
+    bool is_ref = false;
   };
   struct Return {
     ExprPtr value;
@@ -249,6 +252,8 @@ struct Variant {
 };
 
 struct Function {
+  frontend::BorrowContract borrows;
+  bool has_local_refs = false;
   Span span{};
   std::vector<std::string> annotations;
   std::string name;

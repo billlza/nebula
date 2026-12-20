@@ -46,7 +46,7 @@ struct Syntax {
            a.callable_params_ref == b.callable_params_ref && same(a.callable_ret, b.callable_ret);
   }
   static bool same(const Param &a, const Param &b) {
-    return a.name == b.name && a.is_ref == b.is_ref && same(a.type, b.type);
+    return a.name == b.name && a.is_ref == b.is_ref && a.lifetime == b.lifetime && same(a.type, b.type);
   }
   static bool same(const Field &a, const Field &b) {
     return a.name == b.name && same(a.type, b.type);
@@ -136,7 +136,7 @@ struct Syntax {
     return a.annotations == b.annotations && same(a.node, b.node);
   }
   static bool same(const Stmt::Let &a, const Stmt::Let &b) {
-    return a.name == b.name && same(a.value, b.value);
+    return a.is_ref == b.is_ref && a.name == b.name && same(a.value, b.value);
   }
   static bool same(const Stmt::LetStruct &a, const Stmt::LetStruct &b) {
     return same(a.fields, b.fields) && same(a.value, b.value);
@@ -203,6 +203,8 @@ struct Syntax {
   static bool same(const Function &a, const Function &b) {
     return a.annotations == b.annotations && a.name == b.name &&
            a.type_params == b.type_params && a.is_async == b.is_async &&
+           a.lifetimes == b.lifetimes && a.result_lifetime == b.result_lifetime &&
+           a.returns_ref == b.returns_ref &&
            a.is_extern == b.is_extern && same(a.params, b.params) &&
            same(a.return_type, b.return_type) && same(a.constraints, b.constraints) && same(a.body, b.body);
   }

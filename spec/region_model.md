@@ -87,7 +87,7 @@ Traits/protocols:
 
 Lifetimes:
 
-- whether explicit lifetime names should supplement lexical region names
+- how [named input lifetimes](lifetimes.md) could express relations between lexical regions
 - how lifetime inference would interact with current `NBL-R001` promotion metadata
 
 Collections:

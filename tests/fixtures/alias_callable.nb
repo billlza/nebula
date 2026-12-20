@@ -1,0 +1,7 @@
+fn passthrough(ref n: Int) -> ref Int { return n }
+fn main() -> Void {
+  let x = 42
+  let ref y = x
+  let keep = fn() -> Int { return y }
+  let f = passthrough
+}

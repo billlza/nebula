@@ -1,0 +1,33 @@
+struct Item { x: Int y: Int }
+
+fn modify(ref a: Int, ref b: Int) { a = 1 b = 2 }
+extern fn hold(ref x: Int) -> Void
+
+fn same_call() -> Void {
+  let a = shared Item(1, 2)
+  let b = a
+  modify(a.x, b.x)
+}
+fn later() -> Int {
+  let a = shared Item(1, 2)
+  let b = a
+  hold(b.x)
+  return a.x
+}
+fn join(flag: Bool) -> Int {
+  let a = shared Item(0, 1)
+  let b = shared Item(2, 3)
+  if flag { b = a }
+  let ref loan = b.x
+  a.x = 4
+  return loan
+}
+fn in_region() -> Void {
+  region R {
+    let a = Item(1, 2)
+    let b = a
+    let ref x = b.x
+    expect_eq(a.x, 1)
+    expect_eq(x, 2)
+  }
+}

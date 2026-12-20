@@ -1,0 +1,25 @@
+struct Pair {
+  left: Int
+  right: Int
+}
+
+fn identity<'a, T>(ref 'a x: T) -> ref 'a T { return x }
+fn field(ref p: Pair) -> ref Int { return p.left }
+fn forward<'a>(ref 'a p: Pair) -> ref 'a Int { return field(p) }
+fn choose<'a>(ref 'a a: Int, ref 'a b: Int, flag: Bool) -> ref 'a Int {
+  if flag { return a }
+  return b
+}
+
+fn main() -> Void {
+  let pair = Pair(1, 2)
+  let ref a = forward(pair)
+  a = 40
+  let ref b = identity(pair.right)
+  b = b + 2
+  expect_eq(pair.left, 40)
+  let ref picked = choose(pair.left, pair.right, false)
+  picked = 42
+  expect_eq(pair.right, 42)
+  print("borrowed-values-ok")
+}

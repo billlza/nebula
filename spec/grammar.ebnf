@@ -16,7 +16,9 @@ Annotation      ::= "@" Ident
 
 Item            ::= Function | ExternFunction | Struct | Enum | Ui | Interface | Implementation
 
-Function        ::= "fn" Ident TypeParamList? "(" ParamList? ")" ReturnType? WhereClause? Block
+Function        ::= "fn" Ident FunctionParams? "(" ParamList? ")" ReturnType? WhereClause? Block
+FunctionParams  ::= TypeParamList | "<" Lifetime { "," Lifetime } { "," Ident } ">"
+Lifetime        ::= "'" Ident
 Interface       ::= "interface" Ident TypeParamList "{" Requirement { Requirement } "}"
 Requirement     ::= [ "@unsafe" ] "fn" Ident "(" ParamList? ")" ReturnType?
 Implementation  ::= "impl" InterfaceType "{" { { Annotation } Function } "}"
@@ -26,8 +28,8 @@ Bound           ::= Ident ":" InterfaceType
 ExternFunction  ::= "extern" "fn" Ident TypeParamList? "(" ParamList? ")" ReturnType?
 
 ParamList       ::= Param { "," Param }
-Param           ::= ("ref")? Ident ":" Type
-ReturnType      ::= "->" Type
+Param           ::= [ "ref" Lifetime? ] Ident ":" Type
+ReturnType      ::= "->" [ "ref" Lifetime? ] Type
 
 Struct          ::= "struct" Ident TypeParamList? "{" { Field } "}"
 Field           ::= Ident ":" Type
@@ -49,7 +51,7 @@ AnnotatedStmt   ::= { Annotation } Stmt
 
 Stmt            ::= LetStmt | AssignStmt | ExprStmt | ReturnStmt | RegionStmt | UnsafeStmt | IfStmt | MatchStmt | ForStmt | WhileStmt | BreakStmt | ContinueStmt
 
-LetStmt         ::= "let" Ident "=" Expr
+LetStmt         ::= "let" [ "ref" ] Ident "=" Expr
                   | "let" "{" StructBindingFieldList? "}" "=" Expr
 StructBindingFieldList ::= StructBindingField { "," StructBindingField }
 StructBindingField ::= Ident [ ":" (Ident | "_") ]

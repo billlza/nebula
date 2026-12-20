@@ -1190,36 +1190,7 @@ std::optional<LspIdentifier> identifier_at_position(const std::string& path,
 }
 
 std::string function_symbol_detail(const Function& fn) {
-  std::ostringstream sig;
-  if (fn.is_extern) {
-    sig << "extern fn ";
-  } else if (fn.is_async) {
-    sig << "async fn ";
-  } else {
-    sig << "fn ";
-  }
-  sig << fn.name;
-  if (!fn.type_params.empty()) {
-    sig << "<";
-    for (std::size_t i = 0; i < fn.type_params.size(); ++i) {
-      if (i) sig << ", ";
-      sig << fn.type_params[i];
-    }
-    sig << ">";
-  }
-  sig << "(";
-  for (std::size_t i = 0; i < fn.params.size(); ++i) {
-    if (i) sig << ", ";
-    if (fn.params[i].is_ref) sig << "ref ";
-    sig << fn.params[i].name << ": " << render_source_type(fn.params[i].type);
-  }
-  sig << ")";
-  if (fn.return_type.has_value()) sig << " -> " << render_source_type(*fn.return_type);
-  for (std::size_t i = 0; i < fn.constraints.size(); ++i) {
-    const auto& bound = fn.constraints[i];
-    sig << (i ? ", " : " where ") << bound.parameter << ": " << render_source_type(bound.interface_type);
-  }
-  return sig.str();
+  return render_function_signature(fn);
 }
 
 std::string enum_variant_detail(const std::string& enum_name, const Variant& variant) {

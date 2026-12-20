@@ -1,0 +1,10 @@
+struct Pair { left: Int right: Int }
+struct Container { nested: Pair }
+fn borrow(ref input: Container) -> ref Pair { return input.nested }
+fn main() -> Void {
+  let container = Container(Pair(1, 2))
+  let ref row = borrow(container)
+  let ref field = row.left
+  container.nested.left = 9
+  expect_eq(field, 9)
+}

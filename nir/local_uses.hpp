@@ -158,8 +158,9 @@ private:
             if constexpr (std::is_same_v<S, Stmt::Declare>) {
               uses_[node.var].declared_in = &block;
             } else if constexpr (std::is_same_v<S, Stmt::Let>) {
-              uses_[node.var].declared_in = &block;
-              visit_local_reads(*node.value, read);
+              // Moving a reference would consume its owner's storage.
+              if (!node.is_ref) uses_[node.var].declared_in = &block;
+              visit_local_reads(*node.value, read, node.is_ref ? ReadKind::ByReference : ReadKind::Value);
             } else if constexpr (std::is_same_v<S, Stmt::Return>) {
               visit_local_reads(*node.value, read);
             } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {

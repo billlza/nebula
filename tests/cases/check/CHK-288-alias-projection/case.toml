@@ -1,0 +1,11 @@
+id = "CHK-288-alias-projection"
+suite = "check"
+command = "check"
+source = "fixtures/alias_projection.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8

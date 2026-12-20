@@ -1,6 +1,6 @@
 #include "passes/borrow_xstmt.hpp"
 
-#include "frontend/borrow_path.hpp"
+#include "passes/local_loans.hpp"
 #include "nir/visit.hpp"
 
 #include <algorithm>
@@ -39,14 +39,7 @@ enum class BorrowOriginKind : std::uint8_t {
 
 enum class AccessKind : std::uint8_t { Read, Write, RefBorrow };
 
-struct AliasKey {
-  VarId base_var{};
-  nebula::frontend::BorrowPath path;
-
-  bool overlaps(const AliasKey& other) const {
-    return base_var != 0 && base_var == other.base_var && path.overlaps(other.path);
-  }
-};
+using AliasKey = detail::BorrowPlace;
 
 struct VarOrigin {
   std::unordered_set<BorrowTokenId> token_ids;
@@ -102,10 +95,24 @@ public:
   FunctionAnalyzer(const Function& fn,
                    const EscapeAnalysisResult& escape,
                    const std::unordered_map<std::string, const Function*>& functions,
-                   const CallTargetResolution& resolution)
-      : fn_(fn), escape_(escape), functions_(functions), resolution_(resolution) {}
+                   const CallTargetResolution& resolution, const FuncRepOwner* storage)
+      : fn_(fn), escape_(escape), functions_(functions), resolution_(resolution), aliases_(fn, storage) {}
 
   std::vector<Diagnostic> run() {
+    if (!fn_.borrows.bounded.empty()) {
+      const auto summary = ResolvedTargetState::known(nir::function_identity(fn_));
+      for (auto index : fn_.borrows.bounded) {
+        if (classify_ref(summary, index).persist) {
+          detail::lifetime_error(diags_, "NBL-T170", "cannot prove bounded ref is not retained: " +
+                                 fn_.params[index].name, fn_.params[index].span, fn_.span);
+        }
+      }
+    }
+    if (fn_.has_local_refs || fn_.borrows.returns_ref()) {
+      detail::LocalLoans(fn_, functions_, aliases_, diags_).check([&](const Expr::Call& call, std::size_t i) {
+        return classify_ref(resolve_call_target(call), i).persist;
+      });
+    }
     if (fn_.body.has_value()) analyze_block(*fn_.body, false);
     return std::move(diags_);
   }
@@ -115,6 +122,7 @@ private:
   const EscapeAnalysisResult& escape_;
   const std::unordered_map<std::string, const Function*>& functions_;
   const CallTargetResolution& resolution_;
+  detail::StorageAliases aliases_;
 
   std::vector<Diagnostic> diags_;
   std::unordered_map<VarId, VarOrigin> var_origins_;
@@ -146,33 +154,6 @@ private:
     auto it = var_origins_.find(var);
     if (it == var_origins_.end()) return {};
     return it->second;
-  }
-
-  std::optional<AliasKey> alias_for_var(VarId var, const std::string& name) const {
-    if (var == 0) return std::nullopt;
-    return AliasKey{var, {name, std::nullopt}};
-  }
-
-  std::optional<AliasKey> alias_for_field(VarId base_var,
-                                          const std::string& base_name,
-                                          const std::string& field) const {
-    if (base_var == 0) return std::nullopt;
-    return AliasKey{base_var, {base_name, field}};
-  }
-
-  std::optional<AliasKey> alias_from_expr(const Expr& e) const {
-    return std::visit(
-        [&](auto&& n) -> std::optional<AliasKey> {
-          using N = std::decay_t<decltype(n)>;
-          if constexpr (std::is_same_v<N, Expr::VarRef>) {
-            return alias_for_var(n.var, n.name);
-          } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
-            return alias_for_field(n.base_var, n.base_name, n.field);
-          } else {
-            return std::nullopt;
-          }
-        },
-        e.node);
   }
 
   VarOrigin origin_from_expr(const Expr& e) const {
@@ -223,7 +204,7 @@ private:
 
   AccessRef access_from_expr(const Expr& e) const {
     AccessRef out;
-    out.alias = alias_from_expr(e);
+    out.alias = aliases_.place(e);
     if (out.alias.has_value()) {
       if (!out.alias->path.field) {
         out.origin = origin_for_var(out.alias->base_var);
@@ -395,7 +376,7 @@ private:
       if (!call.args_ref[i]) continue;
       const auto persist = classify_ref(resolved_target, i);
       if (!persist.persist) continue;
-      auto alias = alias_from_expr(*call.args[i]);
+      auto alias = aliases_.place(*call.args[i]);
       if (!alias.has_value()) continue;
 
       ActiveBorrow borrow;
@@ -426,6 +407,10 @@ private:
   }
 
   void analyze_stmt(const Stmt& s) {
+    aliases_.check_statement(s, [&](const auto& first, const auto& use) {
+      detail::lifetime_error(diags_, "NBL-T171", "ref overlaps another handle to the same storage",
+                             use, first);
+    });
     std::vector<ActiveBorrow> pending;
 
     std::visit(
@@ -439,14 +424,14 @@ private:
           } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
             analyze_expr(*st.value, pending);
             AccessRef lhs;
-            lhs.alias = alias_for_var(st.var, st.name);
+            lhs.alias = aliases_.write(s, {st.var, {st.name, std::nullopt}});
             lhs.origin = origin_for_var(st.var);
             (void)check_conflict(AccessKind::Write, lhs, s.span);
             var_origins_[st.var] = origin_for_assignment_rhs(*st.value);
           } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
             analyze_expr(*st.value, pending);
             AccessRef lhs;
-            lhs.alias = alias_for_field(st.base_var, st.base_name, st.field);
+            lhs.alias = aliases_.write(s, {st.base_var, {st.base_name, st.field}});
             lhs.origin = origin_for_var(st.base_var);
             (void)check_conflict(AccessKind::Write, lhs, s.span);
           } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
@@ -493,7 +478,8 @@ private:
 
 BorrowXStmtResult run_borrow_xstmt(const nebula::nir::Program& p,
                                    const EscapeAnalysisResult& escape,
-                                   const CallTargetResolution& resolution) {
+                                   const CallTargetResolution& resolution,
+                                   const RepOwnerResult& ownership) {
   std::unordered_map<std::string, const Function*> functions;
   for (const auto& item : p.items) {
     if (!std::holds_alternative<Function>(item.node)) continue;
@@ -505,7 +491,7 @@ BorrowXStmtResult run_borrow_xstmt(const nebula::nir::Program& p,
   for (const auto& item : p.items) {
     if (!std::holds_alternative<Function>(item.node)) continue;
     const auto& fn = std::get<Function>(item.node);
-    FunctionAnalyzer analyzer(fn, escape, functions, resolution);
+    FunctionAnalyzer analyzer(fn, escape, functions, resolution, ownership.find(nir::function_identity(fn)));
     auto diags = analyzer.run();
     out.diags.insert(out.diags.end(),
                      std::make_move_iterator(diags.begin()),
@@ -517,7 +503,8 @@ BorrowXStmtResult run_borrow_xstmt(const nebula::nir::Program& p,
 BorrowXStmtResult run_borrow_xstmt(const nebula::nir::Program& p,
                                    const EscapeAnalysisResult& escape) {
   const auto resolution = run_call_target_resolver(p);
-  return run_borrow_xstmt(p, escape, resolution);
+  const auto ownership = run_rep_owner_infer(p, escape, {}, &resolution);
+  return run_borrow_xstmt(p, escape, resolution, ownership);
 }
 
 } // namespace nebula::passes

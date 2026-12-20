@@ -159,22 +159,16 @@ Function Parser::parse_function(std::vector<std::string> annotations, FunctionFo
   Function fn;
   if (!anonymous) {
     fn.name = expect(TokenKind::Ident, "function name").lexeme;
-    fn.type_params = parse_type_param_names();
+    fn.type_params = parse_type_param_names(&fn.lifetimes);
   }
 
-  expect(TokenKind::LParen, "`(`");
-  std::vector<Param> params;
-  if (!at(TokenKind::RParen)) {
-    params.push_back(parse_param());
-    while (match(TokenKind::Comma)) {
-      if (at(TokenKind::RParen)) break;
-      params.push_back(parse_param());
-    }
-  }
-  const Token& rp = expect(TokenKind::RParen, "`)`");
+  auto params = parse_parameters(true);
+  const Token& rp = toks_[i_ - 1];
 
   std::optional<Type> ret;
   if (match(TokenKind::Arrow)) {
+    fn.returns_ref = match(TokenKind::KwRef);
+    if (fn.returns_ref) fn.result_lifetime = parse_lifetime();
     ret = parse_type();
   }
 
@@ -304,16 +298,7 @@ Ui Parser::parse_ui(std::vector<std::string> annotations) {
   const Token& kw = expect(TokenKind::Ident, "`ui`");
   if (kw.lexeme != "ui") throw ParseError("expected `ui`", kw.span);
   const Token& name = expect(TokenKind::Ident, "UI name");
-  expect(TokenKind::LParen, "`(`");
-  std::vector<Param> params;
-  if (!at(TokenKind::RParen)) {
-    params.push_back(parse_param());
-    while (match(TokenKind::Comma)) {
-      if (at(TokenKind::RParen)) break;
-      params.push_back(parse_param());
-    }
-  }
-  expect(TokenKind::RParen, "`)`");
+  auto params = parse_parameters(false);
   auto body = parse_ui_node_list();
 
   Ui ui;
@@ -325,31 +310,41 @@ Ui Parser::parse_ui(std::vector<std::string> annotations) {
   return ui;
 }
 
-std::vector<std::string> Parser::parse_type_param_names() {
+std::string Parser::parse_lifetime() {
+  if (!match(TokenKind::Apostrophe)) return {};
+  return expect(TokenKind::Ident, "lifetime name").lexeme;
+}
+
+std::vector<std::string> Parser::parse_type_param_names(std::vector<std::string>* lifetimes) {
   std::vector<std::string> out;
   if (!match(TokenKind::Less)) return out;
-  const Token& first = expect(TokenKind::Ident, "type parameter");
-  out.push_back(first.lexeme);
-  while (match(TokenKind::Comma)) {
-    const Token& next = expect(TokenKind::Ident, "type parameter");
-    out.push_back(next.lexeme);
-  }
-  expect(TokenKind::Greater, "`>`");
+  do {
+    if (lifetimes && out.empty() && at(TokenKind::Apostrophe))
+      lifetimes->push_back(parse_lifetime());
+    else
+      out.push_back(expect(TokenKind::Ident, "type parameter").lexeme);
+  } while (match(TokenKind::Comma));
+  expect(TokenKind::Greater, "expected closing angle bracket");
   return out;
 }
 
-Param Parser::parse_param() {
-  const Token& start = peek();
-  bool is_ref = match(TokenKind::KwRef);
-  const Token& name = expect(TokenKind::Ident, "param name");
-  expect(TokenKind::Colon, "`:`");
-  Type ty = parse_type();
-  Param p;
-  p.is_ref = is_ref;
-  p.name = name.lexeme;
-  p.type = std::move(ty);
-  p.span = parser_values::make_span(start.span.start, p.type.span.end, start.span.source_path);
-  return p;
+std::vector<Param> Parser::parse_parameters(bool allow_lifetimes) {
+  expect(TokenKind::LParen, "left parenthesis");
+  std::vector<Param> params;
+  while (!at(TokenKind::RParen)) {
+    const auto& start = peek();
+    Param p;
+    p.is_ref = match(TokenKind::KwRef);
+    if (p.is_ref && allow_lifetimes) p.lifetime = parse_lifetime();
+    p.name = expect(TokenKind::Ident, "param name").lexeme;
+    expect(TokenKind::Colon, "colon");
+    p.type = parse_type();
+    p.span = parser_values::make_span(start.span.start, p.type.span.end, start.span.source_path);
+    params.push_back(std::move(p));
+    if (!match(TokenKind::Comma)) break;
+  }
+  expect(TokenKind::RParen, "right parenthesis");
+  return params;
 }
 
 Type Parser::parse_type() {
@@ -573,10 +568,12 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
       return s;
     }
 
+    const bool by_ref = match(TokenKind::KwRef);
     const Token& name = expect(TokenKind::Ident, "binding name");
     expect(TokenKind::Equal, "`=`");
     ExprPtr value = parse_expr();
     Stmt::Let n;
+    n.is_ref = by_ref;
     n.name = name.lexeme;
     n.value = std::move(value);
     s.node = std::move(n);

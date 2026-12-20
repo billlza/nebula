@@ -1,0 +1,7 @@
+fn duplicate<'a, 'a>(ref 'a x: Int) -> ref 'a Int { return x }
+fn missing(ref 'z x: Int) -> Int { return x }
+fn unused<'z>(ref x: Int) -> Int { return x }
+fn ambiguous(ref a: Int, ref b: Int) -> ref Int { return b }
+fn wrong<'q>(ref 'q x: Int) -> ref 'r Int { return x }
+fn empty() -> ref Int { return 0 }
+extern fn opaque<'a>(ref 'a x: Int) -> ref 'a Int

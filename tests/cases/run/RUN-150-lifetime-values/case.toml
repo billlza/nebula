@@ -1,0 +1,7 @@
+id = "RUN-150-lifetime-values"
+suite = "run"
+command = "run"
+source = "fixtures/lifetime_values.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["borrowed-values-ok"]

@@ -1,0 +1,7 @@
+id = "RUN-153-shared-alias-ok"
+suite = "run"
+command = "run"
+source = "fixtures/shared_alias_ok.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["alias-separation-ok"]

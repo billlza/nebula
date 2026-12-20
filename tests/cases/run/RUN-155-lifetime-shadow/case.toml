@@ -1,0 +1,6 @@
+id = "RUN-155-lifetime-shadow"
+suite = "run"
+command = "run"
+source = "fixtures/lifetime_shadow.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0

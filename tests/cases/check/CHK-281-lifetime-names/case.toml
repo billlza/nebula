@@ -1,0 +1,41 @@
+id = "CHK-281-lifetime-names"
+suite = "check"
+command = "check"
+source = "fixtures/lifetime_names.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T161"
+severity = "error"
+line = 1
+
+[[expect_diag]]
+code = "NBL-T162"
+severity = "error"
+line = 2
+
+[[expect_diag]]
+code = "NBL-T163"
+severity = "error"
+line = 3
+
+[[expect_diag]]
+code = "NBL-T164"
+severity = "error"
+line = 4
+
+[[expect_diag]]
+code = "NBL-T162"
+severity = "error"
+line = 5
+
+[[expect_diag]]
+code = "NBL-T164"
+severity = "error"
+line = 6
+
+[[expect_diag]]
+code = "NBL-T160"
+severity = "error"
+line = 7

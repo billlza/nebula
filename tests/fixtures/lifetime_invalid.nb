@@ -1,0 +1,13 @@
+fn wrong<'a, 'b>(ref 'a left: Int, ref 'b right: Int) -> ref 'a Int { return right }
+fn local(ref x: Int) -> ref Int {
+  let temp = x
+  return temp
+}
+fn constant(ref x: Int) -> ref Int { return 42 }
+fn badalias(ref x: Int) -> ref Int {
+  let local = 0
+  let ref alias = local
+  return alias
+}
+fn badtemp() -> Void { let ref handle = owned() }
+fn owned() -> Int { return 42 }

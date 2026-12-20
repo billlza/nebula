@@ -13,6 +13,7 @@ Goal-mode work.
 - `spec/generics_policy.md`: current generics policy
 - [Static interfaces and constrained functions](../spec/interfaces.md)
 - [Nested enum and Boolean patterns](../spec/nested_patterns.md)
+- [Function lifetimes, local loan inference and shared handles](../spec/lifetimes.md)
 - [Closures, callback types and capture rules](../spec/closures.md)
 - `spec/region_model.md`: current region model
 - `spec/region_semantics.md`: existing region semantics contract

@@ -1,0 +1,21 @@
+struct Item { x: Int y: Int }
+fn set(ref a: Int, ref b: Int) { a = 40 b = 2 }
+
+fn main() -> Void {
+  let first = shared Item(1, 2)
+  let second = first
+  set(first.x, second.y)
+  let ref left = second.x
+  first.y = 2
+  expect_eq(left + first.y, 42)
+  second = shared Item(5, 6)
+  let ref fresh = second.x
+  first.x = 10
+  expect_eq(fresh, 5)
+  let copy = Item(0, 1)
+  let other = copy
+  let ref old = other.y
+  copy.y = 5
+  expect_eq(old, 1)
+  print("alias-separation-ok")
+}

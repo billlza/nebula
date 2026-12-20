@@ -48,7 +48,7 @@ void visit_storage_statements(const nir::Block& block, bool in_region, const Vis
 
 inline StorageDecision local_return_storage(const nir::Function& fn, const FuncRepOwner* locals) {
   StorageDecision result;
-  if (!fn.body || fn.is_async || !can_have_owner(fn.ret)) return result;
+  if (!fn.body || fn.borrows.returns_ref() || fn.is_async || !can_have_owner(fn.ret)) return result;
   visit_storage_statements(*fn.body, false, [&](const nir::Stmt& stmt, bool in_region) {
     const auto* ret = std::get_if<nir::Stmt::Return>(&stmt.node);
     if (!ret || !ret->value) return;
@@ -113,11 +113,11 @@ inline void propagate_return_storage(const nir::Program& program, RepOwnerResult
           if (const auto* target = result.find(nir::varref_target_identity(*ref))) {
             uses[&target->returned].push_back(&storage.direct_results[let->var]);
           }
-        } else if (can_have_owner(let->ty)) {
+        } else if (!let->is_ref && can_have_owner(let->ty)) {
           forward(*let->value, storage.vars.at(let->var));
         }
       } else if (const auto* ret = std::get_if<nir::Stmt::Return>(&stmt.node);
-                 ret && ret->value && !fn->is_async) {
+                 ret && ret->value && !fn->is_async && !fn->borrows.returns_ref()) {
         forward(*ret->value, storage.returned);
       }
     });

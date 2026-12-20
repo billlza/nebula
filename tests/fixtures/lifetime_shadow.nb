@@ -1,0 +1,8 @@
+fn main() -> Void {
+  let original = 0
+  if true {
+    let ref original = original
+    original = 42
+  }
+  expect_eq(original, 42)
+}

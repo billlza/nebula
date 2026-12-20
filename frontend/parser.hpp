@@ -71,8 +71,9 @@ private:
   UiNode parse_ui_for_node();
   UiProp parse_ui_prop();
 
-  Param parse_param();
-  std::vector<std::string> parse_type_param_names();
+  std::vector<Param> parse_parameters(bool allow_lifetimes);
+  std::vector<std::string> parse_type_param_names(std::vector<std::string>* lifetimes = nullptr);
+  std::string parse_lifetime();
   Type parse_type();
   Pattern parse_pattern();
   StructBindingField parse_struct_binding_field();

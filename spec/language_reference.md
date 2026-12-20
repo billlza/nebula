@@ -77,6 +77,8 @@ Implemented:
 - functions use `fn name(params) -> ReturnType { ... }`
 - omitted return type means `Void`
 - parameters may use `ref` for exclusive mutable borrow checks
+- [lifetime contracts](lifetimes.md) connect a `ref` result to named input lifetimes.
+  A single `ref` input supplies an omitted result lifetime. Use `let ref` for a mutable alias.
 - `main` may return `Void` or `Int`; `Int` maps to the host process exit code
 - method sugar `value.method(args)` resolves to mapped functions with `self` in slot 0
 - function types are `Fn(...) -> T` and `UnsafeFn(...) -> T`

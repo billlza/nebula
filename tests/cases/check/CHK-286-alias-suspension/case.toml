@@ -1,0 +1,11 @@
+id = "CHK-286-alias-suspension"
+suite = "check"
+command = "check"
+source = "fixtures/alias_suspension.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T168"
+severity = "error"
+line = 7

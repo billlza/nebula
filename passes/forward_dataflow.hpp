@@ -29,6 +29,10 @@ public:
       }
       if (!node.stmt)
         continue;
+      // A field store reads the base handle even when no later expression
+      // reads that binding. Keep it across a join for storage alias checks.
+      if (const auto* store = std::get_if<nir::Stmt::AssignField>(&node.stmt->node))
+        last.insert_or_assign(store->base_var, node.id);
       nir::visit_statement_parts(
         *node.stmt,
         [&](const nir::Expr &expr) {

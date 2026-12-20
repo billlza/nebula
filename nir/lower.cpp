@@ -11,6 +11,7 @@ namespace {
 
 struct Ctx {
   VarId next_var = 1;
+  bool has_local_refs = false;
   std::vector<std::unordered_map<std::string, VarId>> scopes;
   std::unordered_map<nebula::frontend::LocalBindingId, VarId> local_bindings;
 
@@ -262,21 +263,13 @@ static Stmt lower_stmt(const nebula::frontend::TStmt& s, Ctx& ctx) {
         using N = std::decay_t<decltype(n)>;
         if constexpr (std::is_same_v<N, nebula::frontend::TStmt::Declare>) {
           const VarId id = ctx.declare(n.name, n.binding_id);
-          Stmt::Declare st;
-          st.var = id;
-          st.name = n.name;
-          st.ty = n.ty;
-          out.node = std::move(st);
+          out.node = Stmt::Declare{id, n.name, n.ty};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TStmt::Let>) {
           // Lower RHS before introducing the new binding.
           auto rhs = lower_expr(*n.value, ctx);
           const VarId id = ctx.declare(n.name, n.binding_id);
-          Stmt::Let st;
-          st.var = id;
-          st.name = n.name;
-          st.ty = n.ty;
-          st.value = std::move(rhs);
-          out.node = std::move(st);
+          ctx.has_local_refs |= n.is_ref;
+          out.node = Stmt::Let{id, n.name, n.ty, std::move(rhs), n.is_ref};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TStmt::Return>) {
           out.node = Stmt::Return{lower_expr(*n.value, ctx)};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TStmt::ExprStmt>) {
@@ -494,6 +487,7 @@ static void append_lowered_program_items(Program& out, const nebula::frontend::T
             f.name = n.name;
             f.qualified_name = n.qualified_name;
             f.type_params = n.type_params;
+            f.borrows = n.borrows;
             f.ret = n.ret;
             f.is_async = n.is_async;
             f.is_extern = n.is_extern;
@@ -509,6 +503,7 @@ static void append_lowered_program_items(Program& out, const nebula::frontend::T
             }
             if (!n.is_extern && n.body.has_value()) {
               f.body = lower_block(*n.body, ctx);
+              f.has_local_refs = ctx.has_local_refs;
             }
             item.node = std::move(f);
           } else if constexpr (std::is_same_v<N, nebula::frontend::TStruct>) {

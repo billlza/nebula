@@ -28,6 +28,7 @@ using nebula::nir::VarId;
 
 struct VarMeta {
   nebula::frontend::Span span{};
+  bool borrowed = false;
   bool is_region_alloc_site = false; // Construct inside region with no explicit heap/shared/unique/prefix
 };
 
@@ -73,9 +74,6 @@ static const FuncEscapeSummary* lookup_summary(const FuncCtx& ctx, const std::st
 static std::uint8_t classify_unknown_source(const FuncCtx& ctx, const Expr::Call& call,
                                             const std::string& resolved_target,
                                             bool resolved_known) {
-  if (call.kind == nebula::nir::CallKind::Indirect && !resolved_known) {
-    return unknown_source_bit(UnknownReturnPathSource::IndirectUnresolved);
-  }
   if (resolved_known) {
     if (ctx.local_functions && ctx.local_functions->count(resolved_target) == 0) {
       return unknown_source_bit(UnknownReturnPathSource::ExternalOpaque);
@@ -280,17 +278,20 @@ static Severity apply_warnings_as_errors(const FuncCtx& ctx, Severity sev) {
 // value, string buffer, or refcounted heap box — so the base object does NOT
 // escape through the read. Unknown stays conservative (treated as escaping).
 static bool is_value_copy_field_ty(const Ty& ty) {
-  switch (ty.kind) {
-    case Ty::Kind::Int:
-    case Ty::Kind::Float:
-    case Ty::Kind::Bool:
-    case Ty::Kind::String:
-    case Ty::Kind::Struct:
-    case Ty::Kind::Enum:
-      return true;
-    default:
-      return false;
+  return frontend::is_copy_scalar(ty) || ty.kind == Ty::Kind::Struct || ty.kind == Ty::Kind::Enum;
+}
+
+static bool copies_borrowed_scalar(const FuncCtx& ctx, const Expr& expr) {
+  if (ctx.out.returns_ref || !frontend::is_copy_scalar(expr.ty)) return false;
+  if (const auto* var = std::get_if<Expr::VarRef>(&expr.node)) {
+    auto it = ctx.meta.find(var->var);
+    return it != ctx.meta.end() && it->second.borrowed;
   }
+  if (const auto* call = std::get_if<Expr::Call>(&expr.node)) {
+    const auto* summary = lookup_summary_for_call(ctx, *call, nullptr);
+    return summary && summary->returns_ref;
+  }
+  return false;
 }
 
 // A match subject chooses an arm. Only the arm value contributes to the
@@ -388,8 +389,13 @@ static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& 
           // Dependencies of RHS
           std::unordered_set<VarId> refs;
           collect_var_refs(*st.value, refs);
-          ctx.deps[st.var] = refs;
+          ctx.deps[st.var] = std::move(refs);
           ctx.meta[st.var].span = s.span;
+          if (st.is_ref) {
+            ctx.meta[st.var].borrowed = true;
+            ctx.out.vars.try_emplace(st.var);
+            return;
+          }
 
           // Determine alloc-site marker (Construct in region w/out explicit override).
           std::vector<PrefixKind> chain;
@@ -563,7 +569,7 @@ static void gather_escape_seeds_in_stmt(FuncCtx& ctx, const Stmt& s,
         } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
           scan_expr_for_calls_in_region(ctx, *st.expr, seeds);
         } else if constexpr (std::is_same_v<S, Stmt::Return>) {
-          if (!ctx.region_stack.empty()) {
+          if (!ctx.region_stack.empty() && !copies_borrowed_scalar(ctx, *st.value)) {
             // Any vars referenced by return inside region are escaping that region —
             // except a scalar field read, which leaks only a copied value, not the
             // base object (field-sensitive escape).
@@ -708,10 +714,8 @@ RepOwnerResult run_rep_owner_infer(const nebula::nir::Program& p, const EscapeAn
   std::unordered_set<std::string> local_functions;
   local_functions.reserve(p.items.size());
   for (const auto& item : p.items) {
-    if (!std::holds_alternative<nebula::nir::Function>(item.node)) continue;
-    const auto& fn = std::get<nebula::nir::Function>(item.node);
-    if (fn.is_extern) continue;
-    local_functions.insert(nebula::nir::function_identity(fn));
+    const auto* fn = std::get_if<nebula::nir::Function>(&item.node);
+    if (fn && !fn->is_extern) local_functions.insert(nebula::nir::function_identity(*fn));
   }
 
   // For each function, compute initial decisions + region escape policy.
@@ -725,6 +729,7 @@ RepOwnerResult run_rep_owner_infer(const nebula::nir::Program& p, const EscapeAn
     ctx.local_functions = &local_functions;
     ctx.opt = opt;
     ctx.function_name = nebula::nir::function_identity(fn);
+    ctx.out.returns_ref = fn.borrows.returns_ref();
 
     // Variable ids are unique within a function. All bindings, including
     // delayed match results, share the same declaration table.
@@ -734,18 +739,13 @@ RepOwnerResult run_rep_owner_infer(const nebula::nir::Program& p, const EscapeAn
     }
 
     // First pass: gather deps/meta and initial decisions.
-    ctx.region_stack.clear();
-    if (fn.body.has_value()) {
-      gather_meta_and_initial_decisions_in_block(ctx, *fn.body);
-    }
+    if (fn.body) gather_meta_and_initial_decisions_in_block(ctx, *fn.body);
 
     // Second pass: detect region escapes (return/call escapes inside region), compute closure,
     // then warn/error and auto-promote.
     std::unordered_map<VarId, EscapeSeedInfo> seeds;
     ctx.region_stack.clear();
-    if (fn.body.has_value()) {
-      gather_escape_seeds(ctx, *fn.body, seeds);
-    }
+    if (fn.body) gather_escape_seeds(ctx, *fn.body, seeds);
 
     std::unordered_set<VarId> closure;
     for (const auto& [v, _] : seeds) compute_closure_from_seed(v, ctx.deps, closure);

@@ -121,7 +121,7 @@ Traits/protocols:
 
 Lifetimes:
 
-- whether explicit lifetime parameters should constrain `ref` or region-origin values
+- whether [function lifetime contracts](lifetimes.md) should also apply to stored views
 - whether lifetime diagnostics should be separate from region escape diagnostics
 
 Collections:

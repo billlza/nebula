@@ -1,0 +1,7 @@
+id = "RUN-152-lifetime-storage"
+suite = "run"
+command = "run"
+source = "fixtures/lifetime_storage.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["loan-storage-ok"]

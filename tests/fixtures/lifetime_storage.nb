@@ -1,0 +1,20 @@
+struct Pair { left: Int right: Int }
+fn relay<'a, T>(ref 'a x: T) -> ref 'a T {
+  let ref alias = x
+  return alias
+}
+fn read(ref p: Pair) -> ref Pair { return p }
+fn modify(ref x: Int) { x = x + 1 }
+fn main() -> Void {
+  let item = unique Pair(1, 2)
+  let ref value = relay(item)
+  value.left = 41
+  modify(value.left)
+  let snapshot = read(item)
+  item.left = 10
+  expect_eq(snapshot.left, 42)
+  let ref num = item.right
+  num = 42
+  expect_eq(item.right, 42)
+  print("loan-storage-ok")
+}

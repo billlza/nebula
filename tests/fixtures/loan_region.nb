@@ -1,0 +1,21 @@
+struct Box { n: Int }
+fn borrow(ref b: Box) -> ref Int { return b.n }
+fn direct() -> Int {
+  region R {
+    let b = Box(41)
+    return borrow(b)
+  }
+}
+fn local() -> Int {
+  region R {
+    let b = Box(40)
+    let ref a = b.n
+    a = 42
+    return a
+  }
+}
+fn main() -> Void {
+  expect_eq(direct(), 41)
+  expect_eq(local(), 42)
+  print("borrow-in-region-ok")
+}

@@ -3,6 +3,7 @@
 #include "codegen/cpp_bytes.hpp"
 #include "codegen/constant_returns.hpp"
 #include "codegen/cpp_literals.hpp"
+#include "codegen/cpp_operators.hpp"
 #include "codegen/cpp_storage.hpp"
 #include "codegen/hosted_externs.hpp"
 #include "codegen/runtime_types.hpp"
@@ -382,25 +383,6 @@ static std::string emitted_cpp_type_name_for(const nebula::nir::EnumDef& def) {
   return emitted_cpp_type_name_for(def.qualified_name, def.name);
 }
 
-static std::string op_to_cpp(nebula::nir::BinOp op) {
-  switch (op) {
-  case nebula::nir::BinOp::Add: return "+";
-  case nebula::nir::BinOp::Sub: return "-";
-  case nebula::nir::BinOp::Mul: return "*";
-  case nebula::nir::BinOp::Div: return "/";
-  case nebula::nir::BinOp::Mod: return "%";
-  case nebula::nir::BinOp::Eq: return "==";
-  case nebula::nir::BinOp::Ne: return "!=";
-  case nebula::nir::BinOp::Lt: return "<";
-  case nebula::nir::BinOp::Lte: return "<=";
-  case nebula::nir::BinOp::Gt: return ">";
-  case nebula::nir::BinOp::Gte: return ">=";
-  case nebula::nir::BinOp::And: return "&&";
-  case nebula::nir::BinOp::Or: return "||";
-  }
-  return "+";
-}
-
 struct EmitCtx {
   EmitCtx(const RepOwnerResult& ownership, const EmitOptions& options,
           const FunctionSymbolMap& symbols, const Function& fn, const BoxedPayloads& boxed,
@@ -611,6 +593,7 @@ static std::string emit_match_enum_payload(const EmitCtx& ctx, const std::string
 static std::string function_return_cpp_type(const EmitCtx& ctx) {
   const auto& fn = ctx.current_function;
   if (fn.is_async) return future_cpp_type(fn.ret);
+  if (fn.borrows.returns_ref()) return cpp_type(fn.ret) + "&";
   const auto value = cpp_type(fn.ret);
   switch (ctx.storage.returned.owner) {
   case OwnerKind::None: return value;
@@ -1070,6 +1053,10 @@ static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e) {
 static bool should_bind_let_by_const_ref(const EmitCtx& ctx, const Stmt::Let& st) {
   if (is_synthetic_try_name(st.name) || expr_is_synthetic_try_payload(*st.value)) return false;
   if (ctx.uses.assigned(st.var)) return false;
+  if (const auto* call = std::get_if<Expr::Call>(&st.value->node)) {
+    const auto* callee = ctx.owners.find(nir::call_target_identity(*call));
+    if (callee && callee->returns_ref) return false;
+  }
   if (const auto* input = std::get_if<Expr::VarRef>(&st.value->node)) {
     return ctx.uses.stable_input(input->var) &&
            (st.ty.kind == Ty::Kind::String || matches_std_type(st.ty, "bytes", "Bytes") ||
@@ -1135,6 +1122,13 @@ static std::string emit_owned_operand(const EmitCtx& ctx, const Expr& e, OwnerKi
 }
 
 static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
+  if (st.is_ref) {
+    // Evaluate before introducing the name, including a shadowing borrow.
+    const auto source = "__nebula_borrow_" + std::to_string(st.var);
+    out.line("auto& ", source, " = ", emit_value_operand(ctx, *st.value), ";");
+    out.line("auto& ", st.name, " = ", source, ";");
+    return;
+  }
   const StorageDecision* dec = ctx.storage.local(st.var);
   const RepKind rep = dec ? dec->rep : RepKind::Stack;
   const OwnerKind owner = dec ? dec->owner : OwnerKind::None;

@@ -1,0 +1,12 @@
+module main
+import std::task
+async fn two() -> Int { return 2 }
+
+async fn main() -> Void {
+  let n = 0
+  let ref value = n
+  value = 40
+  let amount = await two()
+  expect_eq(n + amount, 42)
+  print("loan-before-await-ok")
+}

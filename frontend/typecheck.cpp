@@ -7,6 +7,8 @@
 #include "frontend/generic_inference.hpp"
 #include "frontend/match_coverage.hpp"
 #include "frontend/interfaces.hpp"
+#include "frontend/lifetimes.hpp"
+#include "frontend/return_paths.hpp"
 #include "frontend/statement_borrows.hpp"
 #include "frontend/typed_builders.hpp"
 #include "frontend/types.hpp"
@@ -1310,6 +1312,9 @@ private:
       sig.params_ref.push_back(p.is_ref);
     }
     sig.body_ret = fn.return_type ? resolve_type(*fn.return_type, &params) : Ty::Void();
+    sig.borrows = resolve_lifetimes(fn, sig.body_ret, [&](auto code, auto message, auto span) {
+      error(code, std::move(message), span);
+    });
     sig.ret = sig.is_async ? future_ty(sig.body_ret) : sig.body_ret;
     sig.is_unsafe_callable = has_annotation(fn.annotations, "unsafe");
     return sig;
@@ -1737,7 +1742,7 @@ private:
     closure.target = name;
     for (auto& capture : params) {
       if (capture.is_ref) {
-        error("NBL-T141", "cannot capture ref parameter: " + capture.name, capture.span);
+        error("NBL-T141", "cannot capture ref binding: " + capture.name, capture.span);
       }
       if (!copies_.copyable(enclosing_function_, capture.ty, structs_, enums_)) {
         error("NBL-T142", "cannot copy a task or future into a closure: " + capture.name, capture.span);
@@ -1761,6 +1766,7 @@ private:
     out.span = fn.span;
     out.annotations = fn.annotations;
     out.name = sig.name;
+    out.borrows = sig.borrows;
     out.qualified_name = sig.qualified_name;
     out.type_params = sig.type_params;
     out.is_async = fn.is_async;
@@ -1839,34 +1845,6 @@ private:
     saw_return_ = previous_return;
     suppress_borrow_read_checks_ = previous_suppress;
     return out;
-  }
-
-  static bool stmt_guarantees_return(const TStmt& s) {
-    return std::visit(
-        [&](auto&& st) -> bool {
-          using S = std::decay_t<decltype(st)>;
-          if constexpr (std::is_same_v<S, TStmt::Return>) {
-            return true;
-          } else if constexpr (std::is_same_v<S, TStmt::If>) {
-            if (st.irrefutable_match) return block_guarantees_return(st.then_body);
-            if (!st.else_body.has_value()) return false;
-            return block_guarantees_return(st.then_body) && block_guarantees_return(*st.else_body);
-          } else if constexpr (std::is_same_v<S, TStmt::Region>) {
-            return block_guarantees_return(st.body);
-          } else if constexpr (std::is_same_v<S, TStmt::Unsafe>) {
-            return block_guarantees_return(st.body);
-          } else {
-            return false;
-          }
-        },
-        s.node);
-  }
-
-  static bool block_guarantees_return(const TBlock& b) {
-    for (const auto& st : b.stmts) {
-      if (stmt_guarantees_return(st)) return true;
-    }
-    return false;
   }
 
   // Blocks/statements
@@ -2448,7 +2426,14 @@ private:
             st.name = n.name;
             st.ty = v->ty;
             st.value = std::move(v);
-            st.binding_id = declare_var(st.name, st.ty, s.span);
+            st.is_ref = n.is_ref;
+            if (n.is_ref && ((!is_ref_lvalue(*st.value) &&
+                              !std::holds_alternative<TExpr::Call>(st.value->node)) ||
+                             st.ty.kind == Ty::Kind::Callable || st.ty.kind == Ty::Kind::Void ||
+                             is_future_ty(st.ty) || is_task_ty(st.ty))) {
+              error("NBL-T165", "this type cannot be a local ref binding", s.span);
+            }
+            st.binding_id = declare_var(st.name, st.ty, s.span, kInvalidBindingId, n.is_ref);
             out.node = std::move(st);
           } else if constexpr (std::is_same_v<N, Stmt::Return>) {
             auto v = typecheck_expr_with_expected(
@@ -3012,6 +2997,9 @@ private:
                 return;
               }
               const auto& info = *fn_matches.front();
+              if (info.sig.borrows.returns_ref()) {
+                error("NBL-T160", "a borrowed return requires a direct call: " + n.ident, e.span);
+              }
               if (interfaces_.constrained(info.sig.qualified_name)) {
                 error("NBL-T157", "constrained functions require direct calls: " + n.ident, e.span);
               }

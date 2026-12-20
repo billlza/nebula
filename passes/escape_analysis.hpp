@@ -24,6 +24,7 @@ struct FuncEscapeSummary {
   std::vector<bool> return_depends_on_param; // size = #params
   std::vector<bool> param_may_escape;        // size = #params
   std::vector<bool> param_escape_unknown;    // size = #params; true => may_escape source precision unknown
+  bool returns_ref = false;
 };
 
 struct EscapeAnalysisResult {

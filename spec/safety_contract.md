@@ -157,6 +157,15 @@ Explicit external retention contracts apply even to scalar references.
 See [copying a field](../tests/fixtures/ref_copy_lifetime.nb) and
 [forwarding storage](../tests/fixtures/ref_scalar_contract.nb).
 
+## Local loans and returned references
+
+[Lifetime contracts](lifetimes.md) link a borrowed result to its legal inputs.
+A local `let ref` binding protects the original storage until its last reachable use.
+This analysis follows control-flow edges, including loops. Potential retention
+by a callee remains a separate check. Distinct bindings of the same shared
+or region-backed storage are checked for overlapping field paths after
+representation inference.
+
 ## Closure lifetimes
 
 A [closure](closures.md) reads each captured local when created. This access

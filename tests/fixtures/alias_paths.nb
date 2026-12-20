@@ -1,0 +1,26 @@
+struct Item { x: Int y: Int }
+
+fn branch(flag: Bool) -> Int {
+  let item = Item(1, 2)
+  let ref field = item.x
+  if flag {
+    field = 39
+    item.x = item.x + 1
+  } else {
+    item.x = 40
+  }
+  return item.x + item.y
+}
+
+fn main() -> Void {
+  let pair = Item(1, 2)
+  let ref part = pair.x
+  let ref sibling = pair.y
+  let ref nested = part
+  nested = 39
+  sibling = 3
+  expect_eq(part + pair.y, 42)
+  expect_eq(branch(false), 42)
+  expect_eq(branch(true), 42)
+  print("local-loans-ok")
+}
