@@ -1,0 +1,9 @@
+module main
+import std::task
+
+async fn tick() -> Int { return 42 }
+
+fn main() -> Void {
+  let pending = tick()
+  let stored = fn() -> Future<Int> { return pending }
+}

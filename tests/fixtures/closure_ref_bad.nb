@@ -1,0 +1,3 @@
+fn keep(ref value: Int) -> Fn() -> Int {
+  return fn() -> Int { return value }
+}

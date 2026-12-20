@@ -5,6 +5,7 @@
 #include "codegen/cpp_literals.hpp"
 #include "codegen/cpp_storage.hpp"
 #include "codegen/hosted_externs.hpp"
+#include "codegen/runtime_types.hpp"
 #include "codegen/symbol_names.hpp"
 
 #include "frontend/types.hpp"
@@ -127,74 +128,6 @@ static std::string cpp_decl(const Ty& t, const std::string& name, bool is_ref = 
 using BoxedPayloads = std::unordered_set<std::string>;
 static bool is_boxed_variant_payload(const BoxedPayloads& boxed, const std::string& enum_id,
                                      const std::string& variant);
-
-static bool matches_std_type(const Ty& t, std::string_view module_name, std::string_view local_name) {
-  return t.qualified_name.has_value() && t.qualified_name->package_name == "std" &&
-         t.qualified_name->module_name == module_name && t.qualified_name->local_name == local_name;
-}
-
-static bool is_nebula_crypto_bytes_backed_struct_name(const nebula::frontend::QualifiedName& name) {
-  if (name.package_name != "nebula-crypto") return false;
-  if (name.module_name == "aead") {
-    return name.local_name == "ChaCha20Poly1305Key";
-  }
-  if (name.module_name == "pqc.kem") {
-    return name.local_name == "MlKem768KeyPair" || name.local_name == "MlKem768PublicKey" ||
-           name.local_name == "MlKem768SecretKey" || name.local_name == "MlKem768Ciphertext" ||
-           name.local_name == "MlKem768SharedSecret" || name.local_name == "MlKem768Encapsulation";
-  }
-  if (name.module_name == "pqc.sign") {
-    return name.local_name == "MlDsa65KeyPair" || name.local_name == "MlDsa65PublicKey" ||
-           name.local_name == "MlDsa65SecretKey" || name.local_name == "MlDsa65Signature";
-  }
-  return false;
-}
-
-static bool matches_nebula_crypto_bytes_backed_type(const Ty& t) {
-  return t.qualified_name.has_value() && is_nebula_crypto_bytes_backed_struct_name(*t.qualified_name);
-}
-
-static bool is_nebula_tls_handle_struct_name(const nebula::frontend::QualifiedName& name) {
-  if (name.package_name == "nebula-tls") {
-    if (name.module_name != "client") return false;
-    return name.local_name == "TlsTrustStore" || name.local_name == "TlsServerName" ||
-           name.local_name == "TlsClientIdentity" || name.local_name == "TlsVersionPolicy" ||
-           name.local_name == "TlsAlpnPolicy" || name.local_name == "ClientConfig" ||
-           name.local_name == "TlsClientStream";
-  }
-  if (name.package_name == "nebula-tls-server") {
-    if (name.module_name != "server") return false;
-    return name.local_name == "ServerIdentity" || name.local_name == "ServerConfig" ||
-           name.local_name == "TlsListener" || name.local_name == "TlsServerStream";
-  }
-  return false;
-}
-
-static bool matches_nebula_tls_handle_type(const Ty& t) {
-  return t.qualified_name.has_value() && is_nebula_tls_handle_struct_name(*t.qualified_name);
-}
-
-static bool is_nebula_db_sqlite_handle_struct_name(const nebula::frontend::QualifiedName& name) {
-  if (name.package_name != "nebula-db-sqlite") return false;
-  if (name.module_name != "sqlite") return false;
-  return name.local_name == "Connection" || name.local_name == "Transaction" ||
-         name.local_name == "ResultSet" || name.local_name == "Row";
-}
-
-static bool matches_nebula_db_sqlite_handle_type(const Ty& t) {
-  return t.qualified_name.has_value() && is_nebula_db_sqlite_handle_struct_name(*t.qualified_name);
-}
-
-static bool is_nebula_db_postgres_handle_struct_name(const nebula::frontend::QualifiedName& name) {
-  if (name.package_name != "nebula-db-postgres") return false;
-  if (name.module_name != "postgres") return false;
-  return name.local_name == "Connection" || name.local_name == "Transaction" ||
-         name.local_name == "ResultSet" || name.local_name == "Row";
-}
-
-static bool matches_nebula_db_postgres_handle_type(const Ty& t) {
-  return t.qualified_name.has_value() && is_nebula_db_postgres_handle_struct_name(*t.qualified_name);
-}
 
 static std::string future_cpp_type(const Ty& inner) {
   return "nebula::rt::Future<" + cpp_type(inner) + ">";
@@ -346,19 +279,17 @@ static std::string cpp_decl(const Ty& t, const std::string& name, bool is_ref) {
     return type;
   }
 
-  // A function pointer wraps its name. If it returns another callback, the
-  // whole declarator must occupy the name slot of the returned pointer.
   std::ostringstream os;
-  os << "(*";
-  if (is_ref) os << "&";
-  os << name << ")(";
+  os << "__nebula_callable<" << (t.callable_ret ? cpp_type(*t.callable_ret) : "void") << "(";
   for (std::size_t i = 0; i < t.callable_params.size(); ++i) {
     if (i) os << ", ";
     const bool by_ref = i < t.callable_params_ref.size() && t.callable_params_ref[i];
     os << cpp_decl(t.callable_params[i], "", by_ref);
   }
-  os << ")";
-  return t.callable_ret ? cpp_decl(*t.callable_ret, os.str()) : "void " + os.str();
+  os << ")>";
+  if (is_ref) os << "&";
+  if (!name.empty()) os << " " << name;
+  return os.str();
 }
 
 static bool is_string_or_aggregate(const Ty& t) {
@@ -474,9 +405,10 @@ struct EmitCtx {
   EmitCtx(const RepOwnerResult& ownership, const EmitOptions& options,
           const FunctionSymbolMap& symbols, const Function& fn, const BoxedPayloads& boxed,
           const std::string& identity)
-      : opt(options), function_symbols(symbols), current_function(fn), boxed_payloads(boxed),
+      : owners(ownership), opt(options), function_symbols(symbols), current_function(fn), boxed_payloads(boxed),
         storage(ownership, fn, identity), uses(fn) {}
 
+  const RepOwnerResult& owners;
   const EmitOptions& opt;
   const FunctionSymbolMap& function_symbols;
   const Function& current_function;
@@ -744,6 +676,51 @@ static std::string emit_construct_call(const EmitCtx& ctx, const Ty& constructed
   return call;
 }
 
+static std::string callback_result(std::string call, OwnerKind owner) {
+  if (owner == OwnerKind::Unique) return "std::move(*" + call + ")";
+  if (owner == OwnerKind::Shared) return "*" + call;
+  return call;
+}
+
+// The helper takes references to the lambda's private copies, never to its
+// creator's stack. Copying the callable also copies the captured state.
+static std::string emit_closure(const EmitCtx& ctx, const Ty& ty, const Expr::Closure& closure) {
+  const auto identity = closure.target.display_name();
+  auto target = "::" + ctx.function_symbols.at(identity).name;
+  const auto& types = ctx.current_function.type_params;
+  if (!types.empty()) {
+    target += "<";
+    for (const auto& t : types) {
+      if (target.back() != '<') target += ", ";
+      target += t;
+    }
+    target += ">";
+  }
+
+  std::string captures, params, args;
+  for (std::size_t i = 0; i < ty.callable_params.size(); ++i) {
+    const auto name = "__nb_param_" + std::to_string(i);
+    const auto& param = ty.callable_params[i];
+    const bool ref = ty.callable_params_ref.at(i);
+    if (i) params += ", ";
+    params += cpp_decl(param, name, ref);
+    if (!args.empty()) args += ", ";
+    args += ref ? name : forward_owned_value(param, name);
+  }
+  for (std::size_t i = 0; i < closure.captures.size(); ++i) {
+    const auto name = "__nb_capture_" + std::to_string(i);
+    if (i) captures += ", ";
+    captures += name + " = " + emit_value_operand(ctx, *closure.captures[i]);
+    if (!args.empty()) args += ", ";
+    args += name;
+  }
+  const auto* ownership = ctx.owners.find(identity);
+  const auto owner = ownership ? ownership->returned.owner : OwnerKind::None;
+  const auto result = callback_result(target + "(" + args + ")", owner);
+  return cpp_type(ty) + "{[" + captures + "](" + params + ") mutable -> " +
+         cpp_type(*ty.callable_ret) + " { return " + result + "; }}";
+}
+
 static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
   return std::visit(
       [&](auto&& n) -> std::string {
@@ -762,7 +739,9 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           if (n.var == 0) {
             const std::string target = nebula::nir::varref_target_identity(n);
             const auto it = ctx.function_symbols.find(target);
-            return it != ctx.function_symbols.end() ? it->second.value_name() : n.name;
+            const auto name = it != ctx.function_symbols.end() ? it->second.value_name() : n.name;
+            if (e.ty.kind == Ty::Kind::Callable) return cpp_type(e.ty) + "{" + name + "}";
+            return name;
           }
           return ctx.storage.read(n.var, n.name);
         } else if constexpr (std::is_same_v<N, Expr::FieldRef>) {
@@ -905,6 +884,8 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           }
           call += ")";
           return call;
+        } else if constexpr (std::is_same_v<N, Expr::Closure>) {
+          return emit_closure(ctx, e.ty, n);
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           // Bare construct used as expression (stack default outside region).
           if (!ctx.region_stack.empty()) {
@@ -1679,6 +1660,8 @@ static std::vector<const Function*> topo_sort_functions(
         if (node.kind == nebula::nir::CallKind::Direct) {
           calls.insert(nebula::nir::call_target_identity(node));
         }
+      } else if constexpr (std::is_same_v<N, Expr::Closure>) {
+        calls.insert(node.target.display_name());
       } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
         if (node.var == 0) callbacks.insert(nebula::nir::varref_target_identity(node));
       }
@@ -1748,8 +1731,7 @@ static void emit_callback_entry(Cpp& out, const Function& fn, const detail::Func
     args += p.is_ref ? p.name : forward_owned_value(p.ty, p.name);
   }
   auto call = "::" + symbol.name + "(" + args + ")";
-  if (owner == OwnerKind::Unique) call = "std::move(*" + call + ")";
-  if (owner == OwnerKind::Shared) call = "*" + call;
+  call = callback_result(std::move(call), owner);
   out.line("inline auto " + symbol.value_name() + "(" + params + ") { return " + call + "; }");
 }
 
@@ -1967,6 +1949,14 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
 
   for (const std::string_view include : hosted_cpp_translation_unit_includes())
     out.line(std::string(include));
+  // Keep the native function-pointer representation in units without closures.
+  const bool closures = std::ranges::any_of(p.items, [](const auto& item) {
+    const auto* fn = std::get_if<Function>(&item.node);
+    return fn && fn->name.starts_with("$closure");
+  });
+  if (closures) out.line("#include <functional>");
+  out.line(closures ? "template<class S> using __nebula_callable = std::function<S>;"
+                    : "template<class S> using __nebula_callable = S*;");
   // Nebula identifiers may use the CRT stream names, including field accesses.
   out.line("#if defined(_WIN32)");
   for (const char* name : {"stdin", "stdout", "stderr"})

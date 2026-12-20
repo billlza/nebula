@@ -63,6 +63,10 @@ struct Expr {
     std::string name;
     std::optional<frontend::QualifiedName> top_level_symbol;
   };
+  struct Closure {
+    frontend::QualifiedName target;
+    std::vector<ExprPtr> captures;
+  };
   struct Call {
     std::string callee;
     std::optional<frontend::QualifiedName> resolved_callee;
@@ -140,7 +144,7 @@ struct Expr {
 
   Span span{};
   Ty ty = Ty::Unknown();
-  std::variant<IntLit, BoolLit, FloatLit, StringLit, VarRef, Call, FieldRef, TempFieldRef,
+  std::variant<IntLit, BoolLit, FloatLit, StringLit, VarRef, Closure, Call, FieldRef, TempFieldRef,
                EnumIsVariant, EnumPayload, Construct, Binary, Unary, Prefix, Await, Match>
       node;
 

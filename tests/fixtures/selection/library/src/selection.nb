@@ -1,0 +1,27 @@
+module selection
+import std::result
+
+enum Slot<T> {
+  Full(T)
+  Empty(Void)
+}
+
+interface Ranked<T> {
+  fn score(item: T) -> Int
+}
+
+fn at_least<T>(baseline: T) -> Fn(T) -> Bool where T: Ranked<T> {
+  return fn(item: T) -> Bool {
+    return Ranked<T>.score(item) >= Ranked<T>.score(baseline)
+  }
+}
+
+fn filter_map<T, U>(item: Slot<T>, keep: Fn(T) -> Bool, transform: Fn(T) -> U) -> Slot<U> {
+  match item {
+    Full(value) => {
+      if keep(value) { return Full(transform(value)) }
+      return Empty
+    }
+    Empty => { return Empty }
+  }
+}

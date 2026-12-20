@@ -1,0 +1,14 @@
+@param0_may_escape
+extern fn retain(ref x: Int) -> Void
+
+fn main() -> Int {
+  let extra = 1
+  let store = fn(ref x: Int) {
+    x = x + extra
+    retain(x)
+  }
+  let alias = store
+  let x = 1
+  alias(x)
+  return x
+}

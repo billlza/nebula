@@ -13,8 +13,9 @@ Borrow/exclusivity checks are **not** the language identity. They are a conserva
 Normative grammar: `spec/grammar.ebnf`.
 
 Core item kinds:
-- `fn`, `struct`, `enum`
-- item-level generics on `fn`, `struct`, and `enum`
+- `fn`, `struct`, `enum`, `interface`, `impl`
+- item-level generics on `fn`, `struct`, `enum`, and `interface`
+- [explicit implementations and static constraints](interfaces.md) on generic functions
 
 Core statement kinds:
 - `let`, assignment, expression statement, `return`, `region`, `unsafe`, `if`, `for`, `while`, `break`, `continue`, statement-form and expression-form `match`
@@ -86,6 +87,8 @@ Unsafe boundary contract:
 Function type surface:
 - `Fn(...) -> T`
 - `UnsafeFn(...) -> T`
+- `ref` in callable parameter types, for example `Fn(ref Int) -> Void`
+- [synchronous function literals](closures.md) with private value captures
 
 ## 3. Region model
 

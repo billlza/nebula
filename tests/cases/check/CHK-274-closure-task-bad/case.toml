@@ -1,0 +1,11 @@
+id = "CHK-274-closure-task-bad"
+suite = "check"
+command = "check"
+source = "fixtures/closure_task_bad.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T142"
+severity = "error"
+line = 8

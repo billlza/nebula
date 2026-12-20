@@ -1,0 +1,11 @@
+id = "CHK-270-closure-ref-bad"
+suite = "check"
+command = "check"
+source = "fixtures/closure_ref_bad.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T141"
+severity = "error"
+line = 2

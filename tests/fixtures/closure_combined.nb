@@ -1,0 +1,42 @@
+module main
+import std::result
+
+enum Option<T> {
+  Some(T)
+  None(Void)
+}
+
+interface Eq<T> {
+  fn eq(a: T, b: T) -> Bool
+}
+
+impl Eq<Int> {
+  fn eq(a: Int, b: Int) -> Bool { return a == b }
+}
+
+fn equals<T>(target: T) -> Fn(T) -> Bool where T: Eq<T> {
+  return fn(value: T) -> Bool { return Eq<T>.eq(target, value) }
+}
+
+fn unpack(input: Option<Result<Int, String>>) -> Fn(Int) -> Bool {
+  return match input {
+    Some(Ok(x)) => equals(x),
+    Some(Err(_)) => fn(x: Int) -> Bool { return x < 0 },
+    None => equals(0),
+  }
+}
+
+fn get() -> Option<Result<Int, String>> { return Some(Ok(42)) }
+fn failed() -> Option<Result<Int, String>> { return Some(Err("failed")) }
+
+fn main() -> Int {
+  let ok = unpack(get())
+  if !ok(42) { return 1 }
+  if ok(13) { return 2 }
+  let absent = unpack(None)
+  if !absent(0) { return 3 }
+  let negative = unpack(failed())
+  if !negative(-1) { return 4 }
+  print("combined-ok")
+  return 0
+}

@@ -1,0 +1,11 @@
+id = "CHK-276-closure-escaping-ref-bad"
+suite = "check"
+command = "check"
+source = "fixtures/closure_escaping_ref_bad.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 13

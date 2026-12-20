@@ -1,0 +1,9 @@
+struct Box { value: Int }
+
+fn main() -> Int {
+  let amount = 2
+  let update = fn(ref box: Box) { box.value = box.value + amount }
+  let box = Box(40)
+  update(box)
+  return box.value
+}

@@ -1,0 +1,53 @@
+struct Pair {
+  a: Int
+  b: Int
+}
+
+fn make_adder(base: Int) -> Fn(Int) -> Int {
+  return fn(x: Int) -> Int {
+    return base + x
+  }
+}
+
+fn apply<T>(f: Fn(T) -> T, value: T) -> T {
+  return f(value)
+}
+
+fn inc(x: Int) -> Int {
+  return x + 1
+}
+
+fn snapshots() -> Void {
+  let base = 40
+  let add = fn(x: Int) -> Int { return base + x }
+  base = 7
+  expect_eq(add(2), 42)
+  expect_eq(apply(add, 3), 43)
+  let first = make_adder(20)
+  let second = make_adder(21)
+  expect_eq(first(2) + second(1), 44)
+  let pair = Pair(40, 2)
+  let sum = fn() -> Int { return pair.a + pair.b }
+  pair.b = 100
+  expect_eq(sum(), 42)
+}
+
+fn main() -> Void {
+  snapshots()
+  let base = 7
+  let add = make_adder(40)
+  let nested = fn(a: Int) -> Fn(Int) -> Int {
+    return fn(b: Int) -> Int { return a + b + base }
+  }
+  let inner = nested(30)
+  expect_eq(inner(5), 42)
+  let over = fn(base: Int) -> Int { return base }
+  expect_eq(over(2), 2)
+  expect_eq(apply(inc, 41), 42)
+  let callback = inc
+  callback = add
+  expect_eq(callback(2), 42)
+  let forward = fn(x: Int) -> Int { return callback(x) }
+  expect_eq(forward(2), 42)
+  print("closure-values-ok")
+}

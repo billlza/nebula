@@ -1,0 +1,11 @@
+id = "CHK-278-closure-ref-rebind"
+suite = "check"
+command = "check"
+source = "fixtures/closure_ref_rebind.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 13

@@ -1,0 +1,16 @@
+@unsafe
+fn restricted() -> Int { return 42 }
+
+@unsafe
+fn make() -> Fn() -> Int {
+  return fn() -> Int { return restricted() }
+}
+
+fn missing() -> Fn() -> Int {
+  return fn() -> Int { print("no return") }
+}
+
+fn main() -> Void {
+  let f = fn(x: Int) -> Int { return x }
+  let wrong = f(false)
+}

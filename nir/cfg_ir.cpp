@@ -167,19 +167,20 @@ struct Builder {
             if constexpr (std::is_same_v<N, nir::Expr::Await>) o.node = Op::Await{inner};
             else o.node = Op::Unary{n.op, inner};
             return emit(std::move(o), e.ty, e.span);
-          } else if constexpr (std::is_same_v<N, nir::Expr::Call>) {
+          } else if constexpr (std::is_same_v<N, nir::Expr::Call> ||
+                               std::is_same_v<N, nir::Expr::Closure> ||
+                               std::is_same_v<N, nir::Expr::Construct>) {
+            const auto& operands = [&]() -> const auto& {
+              if constexpr (std::is_same_v<N, nir::Expr::Closure>) return n.captures;
+              else return n.args;
+            }();
             std::vector<ValueId> args;
-            args.reserve(n.args.size());
-            for (const auto& a : n.args) args.push_back(lower_expr(*a));
+            args.reserve(operands.size());
+            for (const auto& a : operands) args.push_back(lower_expr(*a));
             Op o;
-            o.node = Op::Call{n.callee, std::move(args)};
-            return emit(std::move(o), e.ty, e.span);
-          } else if constexpr (std::is_same_v<N, nir::Expr::Construct>) {
-            std::vector<ValueId> args;
-            args.reserve(n.args.size());
-            for (const auto& a : n.args) args.push_back(lower_expr(*a));
-            Op o;
-            o.node = Op::Construct{n.type_name, std::move(args)};
+            if constexpr (std::is_same_v<N, nir::Expr::Call>) o.node = Op::Call{n.callee, std::move(args)};
+            if constexpr (std::is_same_v<N, nir::Expr::Closure>) o.node = Op::Closure{n.target.display_name(), std::move(args)};
+            if constexpr (std::is_same_v<N, nir::Expr::Construct>) o.node = Op::Construct{n.type_name, std::move(args)};
             return emit(std::move(o), e.ty, e.span);
           } else if constexpr (std::is_same_v<N, nir::Expr::Prefix>) {
             // v0.1: typecheck enforces prefix applies to constructor and forbids chains.
@@ -604,6 +605,7 @@ static std::string op_name(const Op& op) {
         if constexpr (std::is_same_v<N, Op::Await>) return "await";
         if constexpr (std::is_same_v<N, Op::CmpLt>) return "cmp_lt";
         if constexpr (std::is_same_v<N, Op::Call>) return "call";
+        if constexpr (std::is_same_v<N, Op::Closure>) return "closure";
         if constexpr (std::is_same_v<N, Op::LoadField>) return "load_field";
         if constexpr (std::is_same_v<N, Op::EnumIsVariant>) return "enum_is_variant";
         if constexpr (std::is_same_v<N, Op::EnumPayload>) return "enum_payload";
@@ -739,8 +741,11 @@ std::string dump_cfg_ir(const FunctionCFG& f) {
               os << "%" << n.future;
             } else if constexpr (std::is_same_v<N, Op::CmpLt>) {
               os << "%" << n.lhs << " < %" << n.rhs;
-            } else if constexpr (std::is_same_v<N, Op::Call>) {
-              os << n.callee << "(";
+            } else if constexpr (std::is_same_v<N, Op::Call> || std::is_same_v<N, Op::Closure> ||
+                                 std::is_same_v<N, Op::Construct>) {
+              if constexpr (std::is_same_v<N, Op::Construct>) os << n.type_name;
+              else os << n.callee;
+              os << "(";
               for (std::size_t i = 0; i < n.args.size(); ++i) {
                 if (i) os << ", ";
                 os << "%" << n.args[i];
@@ -754,13 +759,6 @@ std::string dump_cfg_ir(const FunctionCFG& f) {
               os << "%" << n.subject << " payload " << n.variant_name << "#" << n.variant_index;
             } else if constexpr (std::is_same_v<N, Op::StoreField>) {
               os << "%" << n.base << "." << n.field << " = %" << n.value;
-            } else if constexpr (std::is_same_v<N, Op::Construct>) {
-              os << n.type_name << "(";
-              for (std::size_t i = 0; i < n.args.size(); ++i) {
-                if (i) os << ", ";
-                os << "%" << n.args[i];
-              }
-              os << ")";
             } else if constexpr (std::is_same_v<N, Op::AllocHint>) {
               os << "hint ";
               switch (n.kind) {

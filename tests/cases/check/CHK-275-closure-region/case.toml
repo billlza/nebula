@@ -1,0 +1,12 @@
+id = "CHK-275-closure-region"
+suite = "check"
+command = "check"
+source = "fixtures/closure_region.nb"
+args = ["--diag-format", "json", "--profile", "system"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 5
+machine_subreason = "direct-return"

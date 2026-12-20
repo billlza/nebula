@@ -43,7 +43,7 @@ struct Syntax {
   static bool same(const Type &a, const Type &b) {
     return a.name == b.name && a.is_unsafe_callable == b.is_unsafe_callable &&
            same(a.args, b.args) && same(a.callable_params, b.callable_params) &&
-           same(a.callable_ret, b.callable_ret);
+           a.callable_params_ref == b.callable_params_ref && same(a.callable_ret, b.callable_ret);
   }
   static bool same(const Param &a, const Param &b) {
     return a.name == b.name && a.is_ref == b.is_ref && same(a.type, b.type);
@@ -69,6 +69,9 @@ struct Syntax {
     return a.value == b.value;
   }
   static bool same(const Expr::Name &a, const Expr::Name &b) { return a.ident == b.ident; }
+  static bool same(const Expr::Closure &a, const Expr::Closure &b) {
+    return same(a.function, b.function);
+  }
   static bool same(const Expr::Call &a, const Expr::Call &b) {
     return a.callee == b.callee && same(a.interface_type, b.interface_type) && same(a.args, b.args);
   }

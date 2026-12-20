@@ -1,0 +1,22 @@
+id = "RUN-144-closure-selection-packages"
+suite = "run"
+description = "Run a library predicate specialized by an application implementation over nested results"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/selection work/selection"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/selection/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/selection/app"
+args = ["--mode", "release", "--warnings-as-errors", "--profile", "deep"]
+expect_rc = 0
+expect_stdout_contains = ["selection-ok"]

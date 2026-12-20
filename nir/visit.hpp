@@ -18,6 +18,8 @@ void for_each_expr_child(const Node &node, const Visit &visit) {
   if constexpr (std::is_same_v<Node, Expr::Call> || std::is_same_v<Node, Expr::Construct>) {
     for (const auto &arg : node.args)
       child(arg);
+  } else if constexpr (std::is_same_v<Node, Expr::Closure>) {
+    for (const auto& capture : node.captures) child(capture);
   } else if constexpr (std::is_same_v<Node, Expr::TempFieldRef>) {
     child(node.base);
   } else if constexpr (std::is_same_v<Node, Expr::Binary>) {

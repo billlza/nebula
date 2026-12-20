@@ -1,0 +1,21 @@
+id = "CHK-272-closure-context-bad"
+suite = "check"
+command = "check"
+source = "fixtures/closure_context_bad.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-U001"
+severity = "error"
+line = 6
+
+[[expect_diag]]
+code = "NBL-T030"
+severity = "error"
+line = 10
+
+[[expect_diag]]
+code = "NBL-T067"
+severity = "error"
+line = 15

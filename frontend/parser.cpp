@@ -94,10 +94,10 @@ Item Parser::parse_item_with_annotations() {
   switch (t.kind) {
   case TokenKind::KwAsync:
     bump();
-    it.node = parse_function(std::move(annotations), false, true);
+    it.node = parse_function(std::move(annotations), FunctionForm::Named, true);
     break;
   case TokenKind::KwFn: it.node = parse_function(std::move(annotations)); break;
-  case TokenKind::KwExtern: it.node = parse_function(std::move(annotations), true); break;
+  case TokenKind::KwExtern: it.node = parse_function(std::move(annotations), FunctionForm::Extern); break;
   case TokenKind::KwStruct: it.node = parse_struct(std::move(annotations)); break;
   case TokenKind::KwEnum: it.node = parse_enum(std::move(annotations)); break;
   case TokenKind::Ident:
@@ -143,18 +143,24 @@ std::vector<Function> Parser::parse_interface_members(bool requirements) {
   while (!at(TokenKind::RBrace)) {
     auto annotations = parse_annotations();
     const bool is_async = match(TokenKind::KwAsync);
-    members.push_back(parse_function(std::move(annotations), false, is_async, requirements));
+    const auto form = requirements ? FunctionForm::Requirement : FunctionForm::Named;
+    members.push_back(parse_function(std::move(annotations), form, is_async));
   }
   bump();
   return members;
 }
 
-Function Parser::parse_function(std::vector<std::string> annotations, bool is_extern, bool is_async,
-                                bool requirement) {
+Function Parser::parse_function(std::vector<std::string> annotations, FunctionForm form,
+                                bool is_async) {
+  const bool is_extern = form == FunctionForm::Extern;
+  const bool anonymous = form == FunctionForm::Closure;
   const Token& kw = is_extern ? expect(TokenKind::KwExtern, "`extern`") : expect(TokenKind::KwFn, "`fn`");
   if (is_extern) expect(TokenKind::KwFn, "`fn`");
-  const Token& name = expect(TokenKind::Ident, "function name");
-  const std::vector<std::string> type_params = parse_type_param_names();
+  Function fn;
+  if (!anonymous) {
+    fn.name = expect(TokenKind::Ident, "function name").lexeme;
+    fn.type_params = parse_type_param_names();
+  }
 
   expect(TokenKind::LParen, "`(`");
   std::vector<Param> params;
@@ -172,15 +178,12 @@ Function Parser::parse_function(std::vector<std::string> annotations, bool is_ex
     ret = parse_type();
   }
 
-  Function fn;
   fn.annotations = std::move(annotations);
-  fn.name = name.lexeme;
-  fn.type_params = type_params;
   fn.params = std::move(params);
   fn.return_type = std::move(ret);
   fn.is_async = is_async;
   fn.is_extern = is_extern;
-  if (at(TokenKind::Ident) && peek().lexeme == "where") {
+  if (!anonymous && at(TokenKind::Ident) && peek().lexeme == "where") {
     bump();
     do {
       const auto& parameter = expect(TokenKind::Ident, "constrained type parameter");
@@ -190,7 +193,7 @@ Function Parser::parse_function(std::vector<std::string> annotations, bool is_ex
       fn.constraints.push_back(Constraint{span, parameter.lexeme, std::move(type)});
     } while (match(TokenKind::Comma));
   }
-  if (is_extern || (requirement && !at(TokenKind::LBrace))) {
+  if (is_extern || (form == FunctionForm::Requirement && !at(TokenKind::LBrace))) {
     const auto end = !fn.constraints.empty() ? fn.constraints.back().span.end :
                      fn.return_type ? fn.return_type->span.end : rp.span.end;
     fn.span = parser_values::make_span(kw.span.start, end, kw.span.source_path);
@@ -359,12 +362,10 @@ Type Parser::parse_type() {
   if ((t.name == "Fn" || t.name == "UnsafeFn") && at(TokenKind::LParen)) {
     t.is_unsafe_callable = (t.name == "UnsafeFn");
     expect(TokenKind::LParen, "`(`");
-    if (!at(TokenKind::RParen)) {
+    while (!at(TokenKind::RParen)) {
+      t.callable_params_ref.push_back(match(TokenKind::KwRef));
       t.callable_params.push_back(parse_type());
-      while (match(TokenKind::Comma)) {
-        if (at(TokenKind::RParen)) break;
-        t.callable_params.push_back(parse_type());
-      }
+      if (!match(TokenKind::Comma)) break;
     }
     expect(TokenKind::RParen, "`)`");
     expect(TokenKind::Arrow, "`->`");
@@ -763,25 +764,6 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
   return s;
 }
 
-std::optional<Expr::BinOp> Parser::binop(TokenKind op) {
-  switch (op) {
-  case TokenKind::Plus: return Expr::BinOp::Add;
-  case TokenKind::Minus: return Expr::BinOp::Sub;
-  case TokenKind::Star: return Expr::BinOp::Mul;
-  case TokenKind::Slash: return Expr::BinOp::Div;
-  case TokenKind::Percent: return Expr::BinOp::Mod;
-  case TokenKind::EqualEqual: return Expr::BinOp::Eq;
-  case TokenKind::BangEqual: return Expr::BinOp::Ne;
-  case TokenKind::Less: return Expr::BinOp::Lt;
-  case TokenKind::LessEqual: return Expr::BinOp::Lte;
-  case TokenKind::Greater: return Expr::BinOp::Gt;
-  case TokenKind::GreaterEqual: return Expr::BinOp::Gte;
-  case TokenKind::AmpAmp: return Expr::BinOp::And;
-  case TokenKind::PipePipe: return Expr::BinOp::Or;
-  default: return std::nullopt;
-  }
-}
-
 Parser::RecursionGuard::RecursionGuard(Parser& parser) : parser_(parser) {
   if (parser_.depth_ >= Parser::kMaxRecursionDepth) {
     throw ParseError("nesting too deep; exceeds " +
@@ -797,7 +779,7 @@ ExprPtr Parser::parse_expr(int min_prec) {
   RecursionGuard guard(*this);
   ExprPtr lhs = parse_prefix();
 
-  while (const auto op = binop(peek().kind)) {
+  while (const auto op = parser_values::binop(peek().kind)) {
     const int prec = binary_syntax(*op).precedence;
     if (prec < min_prec) break;
 
@@ -892,7 +874,12 @@ ExprPtr Parser::parse_primary() {
   };
 
   ExprPtr base;
-  if (match(TokenKind::KwMatch)) {
+  if (at(TokenKind::KwFn)) {
+    auto fn = std::make_unique<Function>(parse_function({}, FunctionForm::Closure));
+    base = std::make_unique<Expr>();
+    base->span = fn->span;
+    base->node = Expr::Closure{std::move(fn)};
+  } else if (match(TokenKind::KwMatch)) {
     ExprPtr subject = parse_expr();
     const Token& lb = expect(TokenKind::LBrace, "`{`");
     std::vector<MatchExprArmPtr> arms;

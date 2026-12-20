@@ -1,0 +1,11 @@
+id = "CHK-277-closure-field-conflict"
+suite = "check"
+command = "check"
+source = "fixtures/closure_field_conflict.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 8

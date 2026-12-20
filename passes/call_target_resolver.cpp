@@ -60,7 +60,11 @@ static ResolvedTargetState callable_state_from_expr(const Expr& e,
   return std::visit(
       [&](auto&& n) -> ResolvedTargetState {
         using N = std::decay_t<decltype(n)>;
-        if constexpr (std::is_same_v<N, Expr::VarRef>) {
+        if constexpr (std::is_same_v<N, Expr::Closure>) {
+          const auto name = n.target.display_name();
+          if (known_functions.contains(name)) return ResolvedTargetState::known(name);
+          return ResolvedTargetState::unknown();
+        } else if constexpr (std::is_same_v<N, Expr::VarRef>) {
           if (n.var != 0) return env_get(env, n.var);
           const std::string target = nebula::nir::varref_target_identity(n);
           if (known_functions.find(target) != known_functions.end()) {
@@ -83,6 +87,11 @@ static void transfer_stmt(const Stmt& stmt, Env& env,
       if constexpr (std::is_same_v<std::decay_t<decltype(node)>, Expr::Call>) {
         if (node.kind == CallKind::Indirect) {
           record_call_resolution(out, &node, env_get(env, node.callee_var));
+        }
+        // A callee can replace a callable passed by mutable reference.
+        for (std::size_t i = 0; i < node.args.size() && i < node.args_ref.size(); ++i) {
+          if (!node.args_ref[i]) continue;
+          if (const auto* var = std::get_if<Expr::VarRef>(&node.args[i]->node)) env.erase(var->var);
         }
       }
     });

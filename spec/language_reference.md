@@ -80,10 +80,12 @@ Implemented:
 - `main` may return `Void` or `Int`; `Int` maps to the host process exit code
 - method sugar `value.method(args)` resolves to mapped functions with `self` in slot 0
 - function types are `Fn(...) -> T` and `UnsafeFn(...) -> T`
+- [closures](closures.md) use `fn(x: Int) -> Int { return x + base }`.
+  A callback taking a mutable reference can be written as `Fn(ref Int) -> Void`.
 
 Current restrictions:
 
-- closures are not yet implemented
+- closures use value capture and synchronous bodies. Async literals and explicit capture lists are unavailable.
 - explicit call-site generic specialization, such as `foo<Int>(x)`, is not implemented
 - method declarations are not a separate item kind; current method syntax is call sugar
 

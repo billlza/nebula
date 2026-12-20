@@ -1,0 +1,13 @@
+id = "RUN-143-closure-region"
+suite = "run"
+command = "run"
+source = "fixtures/closure_region.nb"
+args = ["--diag-format", "json", "--run-gate", "none", "--profile", "deep"]
+expect_rc = 0
+expect_stdout_contains = ["region-capture-ok"]
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "warning"
+stage = "preflight"
+line = 5

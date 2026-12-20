@@ -127,6 +127,8 @@ void collect_expr_facts(const Expr& expr, AsyncFunctionFacts& facts) {
         } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant> ||
                              std::is_same_v<N, Expr::EnumPayload>) {
           collect_expr_facts(*node.subject, facts);
+        } else if constexpr (std::is_same_v<N, Expr::Closure>) {
+          for (const auto& capture : node.captures) collect_expr_facts(*capture, facts);
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           for (const auto& arg : node.args) collect_expr_facts(*arg, facts);
         } else if constexpr (std::is_same_v<N, Expr::Binary>) {

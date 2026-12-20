@@ -157,6 +157,15 @@ Explicit external retention contracts apply even to scalar references.
 See [copying a field](../tests/fixtures/ref_copy_lifetime.nb) and
 [forwarding storage](../tests/fixtures/ref_scalar_contract.nb).
 
+## Closure lifetimes
+
+A [closure](closures.md) reads each captured local when created. This access
+participates in the enclosing statement's borrow checks. Its body has its
+own statement windows and unsafe scope. A `ref` parameter cannot become a
+capture. A closure may declare its own `ref` parameters and calls use the
+same escape summaries and overlap checks as other callables. Passing a
+callable itself by mutable reference invalidates any known target.
+
 ## IR and lowering
 
 - AST/TAST/NIR preserve `Unsafe` statement nodes through analysis passes.

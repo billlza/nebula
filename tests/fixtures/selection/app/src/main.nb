@@ -1,0 +1,39 @@
+module main
+import lib::selection
+import std::result
+
+struct Reading {
+  value: Int
+}
+
+impl Ranked<Reading> {
+  fn score(r: Reading) -> Int { return r.value }
+}
+
+fn peek(ref reading: Reading) -> Int { return reading.value }
+
+fn process(n: Int) -> Int {
+  let limit = Reading(40)
+  let baseline = peek(limit)
+  let accept = at_least(limit)
+  limit.value = 100
+  let offset = 2
+  let convert = fn(r: Reading) -> Result<Int, String> {
+    if r.value > 90 { return Err("out of range") }
+    return Ok(r.value + offset)
+  }
+  let answer = filter_map(Full(Reading(n)), accept, convert)
+  return match answer {
+    Full(Ok(x)) => x,
+    Full(Err(_)) => -1,
+    Empty => baseline - 40,
+  }
+}
+
+fn main() -> Int {
+  expect_eq(process(40), 42)
+  expect_eq(process(39), 0)
+  expect_eq(process(99), -1)
+  print("selection-ok")
+  return 0
+}

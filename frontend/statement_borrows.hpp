@@ -45,6 +45,26 @@ public:
   // arguments are available, with both argument spans.
   using CallBorrows = std::vector<Alias>;
 
+  // A function literal is evaluated now, but its body runs on invocation.
+  // Keep its statement windows independent of those around the literal.
+  class NestedBody {
+    StatementBorrows& checker_;
+    bool active_;
+    std::vector<Entry> outer_;
+
+  public:
+    explicit NestedBody(StatementBorrows& checker)
+        : checker_(checker), active_(std::exchange(checker.active_, false)) {
+      outer_.swap(checker_.entries_);
+    }
+    NestedBody(const NestedBody&) = delete;
+    NestedBody& operator=(const NestedBody&) = delete;
+    ~NestedBody() {
+      checker_.active_ = active_;
+      outer_.swap(checker_.entries_);
+    }
+  };
+
   void begin_statement() {
     active_ = true;
     entries_.clear();

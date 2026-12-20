@@ -1189,29 +1189,6 @@ std::optional<LspIdentifier> identifier_at_position(const std::string& path,
   return std::nullopt;
 }
 
-std::string render_source_type(const Type& ty) {
-  if (ty.callable_ret) {
-    std::ostringstream s;
-    s << (ty.is_unsafe_callable ? "UnsafeFn(" : "Fn(");
-    for (std::size_t i = 0; i < ty.callable_params.size(); ++i) {
-      if (i) s << ", ";
-      s << render_source_type(ty.callable_params[i]);
-    }
-    s << ") -> " << render_source_type(*ty.callable_ret);
-    return s.str();
-  }
-  std::string out = ty.name;
-  if (!ty.args.empty()) {
-    out += "<";
-    for (std::size_t i = 0; i < ty.args.size(); ++i) {
-      if (i) out += ", ";
-      out += render_source_type(ty.args[i]);
-    }
-    out += ">";
-  }
-  return out;
-}
-
 std::string function_symbol_detail(const Function& fn) {
   std::ostringstream sig;
   if (fn.is_extern) {
@@ -2208,9 +2185,8 @@ void visit_typed_exprs(const TExpr& expr, Fn&& fn) {
   std::visit(
       [&](auto&& node) {
         using N = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<N, TExpr::Call>) {
-          for (const auto& arg : node.args) visit_typed_exprs(*arg, fn);
-        } else if constexpr (std::is_same_v<N, TExpr::FieldRef>) {
+        if constexpr (std::is_same_v<N, TExpr::Closure>) {
+          for (const auto& capture : node.captures) visit_typed_exprs(*capture, fn);
         } else if constexpr (std::is_same_v<N, TExpr::TempFieldRef>) {
           visit_typed_exprs(*node.base, fn);
         } else if constexpr (std::is_same_v<N, TExpr::EnumIsVariant> ||
@@ -2221,7 +2197,7 @@ void visit_typed_exprs(const TExpr& expr, Fn&& fn) {
                              std::is_same_v<N, TExpr::Try> ||
                              std::is_same_v<N, TExpr::Await>) {
           visit_typed_exprs(*node.inner, fn);
-        } else if constexpr (std::is_same_v<N, TExpr::Construct>) {
+        } else if constexpr (std::is_same_v<N, TExpr::Construct> || std::is_same_v<N, TExpr::Call>) {
           for (const auto& arg : node.args) visit_typed_exprs(*arg, fn);
         } else if constexpr (std::is_same_v<N, TExpr::Binary>) {
           visit_typed_exprs(*node.lhs, fn);

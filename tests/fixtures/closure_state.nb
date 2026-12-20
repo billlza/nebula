@@ -1,0 +1,37 @@
+struct Box {
+  value: Int
+}
+
+fn counter(start: Int) -> Fn() -> Int {
+  return fn() -> Int {
+    start = start + 1
+    return start
+  }
+}
+
+fn constant<T>(value: T) -> Fn() -> T {
+  return fn() -> T { return value }
+}
+
+fn main() -> Void {
+  let next = counter(39)
+  expect_eq(next(), 40)
+  let copy = next
+  expect_eq(next(), 41)
+  expect_eq(next(), 42)
+  expect_eq(copy(), 41)
+
+  let amount = 2
+  let update = fn(ref n: Int) { n = n + amount }
+  let box = Box(40)
+  update(box.value)
+  expect_eq(box.value, 42)
+  let original = constant(box)
+  box.value = 1
+  let snapshot = original()
+  expect_eq(snapshot.value, 42)
+  let owned = fn(x: Int) -> Box { return Box(x + amount) }
+  let answer = owned(40)
+  expect_eq(answer.value, 42)
+  print("closure-state-ok")
+}

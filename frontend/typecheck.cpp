@@ -1,12 +1,14 @@
 #include "frontend/typecheck.hpp"
 
 #include "frontend/builtin_types.hpp"
+#include "frontend/closure_captures.hpp"
 #include "frontend/errors.hpp"
 #include "frontend/external_contract.hpp"
 #include "frontend/generic_inference.hpp"
 #include "frontend/match_coverage.hpp"
 #include "frontend/interfaces.hpp"
 #include "frontend/statement_borrows.hpp"
+#include "frontend/typed_builders.hpp"
 #include "frontend/types.hpp"
 
 #include <algorithm>
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -176,6 +179,19 @@ private:
         committed_.nested_variants.clear();
       }
       current_unit_ = nullptr;
+      copies_.validate(structs_, enums_, [&](const auto& name, const auto& span) {
+        error("NBL-T142", "cannot copy a task or future into a closure in " + name.local_name, span);
+      });
+      if (emits_closures_) {
+        for (const auto& program : result.programs) {
+          for (const auto& item : program.items) {
+            const auto* fn = std::get_if<TFunction>(&item.node);
+            if (fn && fn->is_extern && contains_callable(*fn, structs_, enums_)) {
+              error("NBL-T143", "native callback ABI cannot carry closure values: " + fn->name, fn->span);
+            }
+          }
+        }
+      }
     }
 
     result.diags = std::move(committed_.diags);
@@ -210,6 +226,7 @@ private:
   struct BindingInfo {
     Ty ty = Ty::Unknown();
     BindingId binding_id = kInvalidBindingId;
+    bool by_ref = false;
   };
 
   // Nested expression checks can push scopes while holding an outer binding.
@@ -816,7 +833,7 @@ private:
         [&](auto&& n) -> TExprPtr {
           using N = std::decay_t<decltype(n)>;
           if constexpr (std::is_same_v<N, Expr::Name>) {
-            if (lookup_binding(n.ident)) return typecheck_expr(e);
+            if (lookup_binding(n.ident, e.span)) return typecheck_expr(e);
             if (!visible_function_candidates(n.ident).empty()) return typecheck_expr(e);
             if (builtins_.find(n.ident) != builtins_.end()) return typecheck_expr(e);
             auto matched = try_resolve_expected_zero_payload_variant(n.ident, *expected);
@@ -1184,16 +1201,11 @@ private:
   Ty resolve_type(const Type& syn, const std::vector<std::string>* type_params) {
     if (syn.callable_ret) {
       std::vector<Ty> params;
-      std::vector<bool> params_ref;
       params.reserve(syn.callable_params.size());
-      params_ref.reserve(syn.callable_params.size());
-      for (const auto& p : syn.callable_params) {
-        params.push_back(resolve_type(p, type_params));
-        params_ref.push_back(false);
-      }
+      for (const auto& p : syn.callable_params) params.push_back(resolve_type(p, type_params));
       Ty ret = resolve_type(*syn.callable_ret, type_params);
       return Ty::Callable(std::move(params), std::move(ret), syn.is_unsafe_callable,
-                          std::move(params_ref));
+                          syn.callable_params_ref);
     }
 
     // builtins
@@ -1505,7 +1517,7 @@ private:
   BindingId declare_var(const std::string& name,
                         Ty ty,
                         Span span,
-                        BindingId preferred_binding_id = kInvalidBindingId) {
+                        BindingId preferred_binding_id = kInvalidBindingId, bool by_ref = false) {
     if (scopes_.empty()) push_scope();
     auto& m = scopes_.back();
     if (m.count(name)) {
@@ -1518,14 +1530,17 @@ private:
     } else if (binding_id >= effects().next_binding_id) {
       effects().next_binding_id = binding_id + 1;
     }
-    m.emplace(name, BindingInfo{std::move(ty), binding_id});
+    m.emplace(name, BindingInfo{std::move(ty), binding_id, by_ref});
     return binding_id;
   }
 
-  const BindingInfo* lookup_binding(const std::string& name) const {
+  const BindingInfo* lookup_binding(const std::string& name, const Span& span = {}) {
     for (auto it = scopes_.rbegin(); it != scopes_.rend(); ++it) {
       auto jt = it->find(name);
-      if (jt != it->end()) return &jt->second;
+      if (jt == it->end()) continue;
+      const auto& binding = jt->second;
+      if (!probe_) captures_.observe(name, binding.ty, binding.binding_id, binding.by_ref, span);
+      return &binding;
     }
     return nullptr;
   }
@@ -1675,6 +1690,73 @@ private:
   TFunction typecheck_function(const Function& fn, const TFunctionSig& sig, TProgram& program,
                                const Interfaces::Instance* instance = nullptr) {
     interfaces_.enter(instance ? qualify(*current_unit_, fn.name) : sig.qualified_name, instance, program);
+    enclosing_function_ = sig.qualified_name;
+    const auto* previous_params = current_type_params_;
+    current_type_params_ = &sig.type_params;
+    auto out = check_function_body(fn, sig, false);
+    current_type_params_ = previous_params;
+    if (fn.constraints.empty() || instance) {
+      for (auto& lifted : lifted_functions_) {
+        emits_closures_ = true;
+        program.items.push_back(TItem{lifted.span, std::move(lifted)});
+      }
+    }
+    lifted_functions_.clear();
+    interfaces_.leave();
+    return out;
+  }
+
+  ClosureCaptures captures_;
+  ClosureCopies copies_;
+  QualifiedName enclosing_function_;
+  const std::vector<std::string>* current_type_params_ = nullptr;
+  std::vector<TFunction> lifted_functions_;
+  std::size_t closure_count_ = 0;
+  bool emits_closures_ = false;
+
+  TExprPtr typecheck_closure(const Function& fn) {
+    auto result = std::make_unique<TExpr>();
+    result->span = fn.span;
+    if (!current_type_params_) {
+      error("NBL-T140", "a closure requires an enclosing function", fn.span);
+      return result;
+    }
+    // '$' is outside the source identifier grammar.
+    const auto name = qualify(*current_unit_, "$closure" + std::to_string(closure_count_));
+    const auto sig = interfaces_.closure_signature(fn, name, *current_type_params_);
+    result->ty = Ty::Callable(sig.params, sig.ret, false, sig.params_ref);
+    if (probe_) return result; // Only the signature contributes to type inference.
+    ++closure_count_;
+    captures_.enter(effects().next_binding_id);
+    auto body = [&] {
+      StatementBorrows::NestedBody window(effects().borrows);
+      return check_function_body(fn, sig, true);
+    }();
+    auto params = captures_.leave();
+    TExpr::Closure closure;
+    closure.target = name;
+    for (auto& capture : params) {
+      if (capture.is_ref) {
+        error("NBL-T141", "cannot capture ref parameter: " + capture.name, capture.span);
+      }
+      if (!copies_.copyable(enclosing_function_, capture.ty, structs_, enums_)) {
+        error("NBL-T142", "cannot copy a task or future into a closure: " + capture.name, capture.span);
+      }
+      auto snapshot = make_var_ref_expr(capture.name, capture.ty, capture.span, capture.binding_id);
+      effects().borrows.read(*snapshot, capture.span);
+      closure.captures.push_back(std::move(snapshot));
+      capture.is_ref = true; // Reference the closure's private copy at invocation.
+    }
+    // Keep public arguments first, so indirect calls index the same borrow
+    // and escape summaries as direct calls. The private environment follows.
+    body.params.insert(body.params.end(), std::make_move_iterator(params.begin()),
+                       std::make_move_iterator(params.end()));
+    lifted_functions_.push_back(std::move(body));
+    result->node = std::move(closure);
+    return result;
+  }
+
+  TFunction check_function_body(const Function& fn, const TFunctionSig& sig, bool closure) {
     TFunction out;
     out.span = fn.span;
     out.annotations = fn.annotations;
@@ -1696,7 +1778,9 @@ private:
       out.params.push_back(std::move(tp));
     }
 
-    // Function body typecheck
+    auto previous_ret = std::move(current_ret_);
+    const bool previous_return = saw_return_;
+    const bool previous_suppress = std::exchange(suppress_borrow_read_checks_, false);
     const bool prev_in_unsafe_fn = in_unsafe_fn_;
     const int prev_unsafe_depth = unsafe_depth_;
     const int prev_loop_depth = loop_depth_;
@@ -1722,12 +1806,14 @@ private:
     }
     current_ret_ = out.ret;
     saw_return_ = false;
-    scopes_.clear();
-    argument_types_.clear();
-    committed_.next_binding_id = 1;
+    if (!closure) {
+      scopes_.clear();
+      argument_types_.clear();
+      committed_.next_binding_id = 1;
+    }
     push_scope();
     for (auto& p : out.params) {
-      p.binding_id = declare_var(p.name, p.ty, p.span);
+      p.binding_id = declare_var(p.name, p.ty, p.span, kInvalidBindingId, p.is_ref);
     }
     if (!fn.is_extern && fn.body.has_value()) {
       out.body = typecheck_block(*fn.body);
@@ -1737,7 +1823,8 @@ private:
 
     if (!fn.is_extern && current_ret_.kind != Ty::Kind::Void &&
         (!out.body.has_value() || !block_guarantees_return(*out.body))) {
-      error("NBL-T030", "missing return in non-void function: " + fn.name, fn.span);
+      error("NBL-T030", closure ? "missing return in non-void closure"
+                                : "missing return in non-void function: " + fn.name, fn.span);
     }
 
     in_unsafe_fn_ = prev_in_unsafe_fn;
@@ -1748,7 +1835,9 @@ private:
     in_async_context_ = prev_in_async_context;
     current_async_fn_ = prev_current_async_fn;
     current_fn_has_ref_param_ = prev_current_fn_has_ref_param;
-    interfaces_.leave();
+    current_ret_ = std::move(previous_ret);
+    saw_return_ = previous_return;
+    suppress_borrow_read_checks_ = previous_suppress;
     return out;
   }
 
@@ -2378,7 +2467,7 @@ private:
             auto e = typecheck_expr(*n.expr);
             out.node = TStmt::ExprStmt{std::move(e)};
           } else if constexpr (std::is_same_v<N, Stmt::AssignVar>) {
-            const auto* dst = lookup_binding(n.name);
+            const auto* dst = lookup_binding(n.name, s.span);
             auto v = typecheck_expr_with_expected(*n.value, dst ? &dst->ty : nullptr);
             TStmt::AssignVar st;
             st.name = n.name;
@@ -2402,7 +2491,7 @@ private:
             }
             out.node = std::move(st);
           } else if constexpr (std::is_same_v<N, Stmt::AssignField>) {
-            const auto* base_binding = lookup_binding(n.base);
+            const auto* base_binding = lookup_binding(n.base, s.span);
             TStmt::AssignField st;
             st.base = n.base;
             st.field = n.field;
@@ -2529,129 +2618,6 @@ private:
     return out;
   }
 
-  TExprPtr make_bool_lit_expr(bool value, Span span) {
-    auto out = std::make_unique<TExpr>();
-    out->span = span;
-    out->ty = Ty::Bool();
-    out->node = TExpr::BoolLit{value};
-    return out;
-  }
-
-  TExprPtr make_int_lit_texpr(std::int64_t value, Span span) {
-    auto out = std::make_unique<TExpr>();
-    out->span = span;
-    out->ty = Ty::Int();
-    out->node = TExpr::IntLit{value};
-    return out;
-  }
-
-  TExprPtr make_binary_expr(TExprPtr lhs,
-                            Expr::BinOp op,
-                            TExprPtr rhs,
-                            Ty ty,
-                            Span span) {
-    auto out = std::make_unique<TExpr>();
-    out->span = span;
-    out->ty = std::move(ty);
-    TExpr::Binary binary;
-    binary.op = op;
-    binary.lhs = std::move(lhs);
-    binary.rhs = std::move(rhs);
-    out->node = std::move(binary);
-    return out;
-  }
-
-  TExprPtr make_construct_expr(const Ty& ty,
-                               std::string variant_name,
-                               std::uint32_t variant_index,
-                               std::vector<TExprPtr> args,
-                               Span span) {
-    auto out = std::make_unique<TExpr>();
-    out->span = span;
-    out->ty = ty;
-    out->node = TExpr::Construct{
-        ty.name, ty.qualified_name, std::move(variant_name), variant_index, std::move(args)};
-    return out;
-  }
-
-  TStmt make_let_stmt(std::string name,
-                     Ty ty,
-                     TExprPtr value,
-                     Span span,
-                     BindingId binding_id = kInvalidBindingId) {
-    TStmt stmt;
-    stmt.span = span;
-    TStmt::Let let_stmt;
-    let_stmt.name = std::move(name);
-    let_stmt.ty = std::move(ty);
-    let_stmt.value = std::move(value);
-    let_stmt.binding_id = binding_id;
-    stmt.node = std::move(let_stmt);
-    return stmt;
-  }
-
-  TStmt make_declare_stmt(std::string name,
-                         Ty ty,
-                         Span span,
-                         BindingId binding_id = kInvalidBindingId) {
-    TStmt stmt;
-    stmt.span = span;
-    TStmt::Declare declare;
-    declare.name = std::move(name);
-    declare.ty = std::move(ty);
-    declare.binding_id = binding_id;
-    stmt.node = std::move(declare);
-    return stmt;
-  }
-
-  TStmt make_assign_var_stmt(std::string name,
-                             Ty ty,
-                             TExprPtr value,
-                             Span span,
-                             BindingId binding_id = kInvalidBindingId) {
-    TStmt stmt;
-    stmt.span = span;
-    TStmt::AssignVar assign;
-    assign.name = std::move(name);
-    assign.ty = std::move(ty);
-    assign.value = std::move(value);
-    assign.binding_id = binding_id;
-    stmt.node = std::move(assign);
-    return stmt;
-  }
-
-  TStmt make_return_stmt(TExprPtr value, Span span) {
-    TStmt stmt;
-    stmt.span = span;
-    stmt.node = TStmt::Return{std::move(value)};
-    return stmt;
-  }
-
-  TStmt make_if_stmt(TExprPtr cond,
-                     TBlock then_body,
-                     std::optional<TBlock> else_body,
-                     Span span) {
-    TStmt stmt;
-    stmt.span = span;
-    TStmt::If if_stmt;
-    if_stmt.cond = std::move(cond);
-    if_stmt.then_body = std::move(then_body);
-    if_stmt.else_body = std::move(else_body);
-    stmt.node = std::move(if_stmt);
-    return stmt;
-  }
-
-  TStmt make_break_stmt(Span span) {
-    TStmt stmt;
-    stmt.span = span;
-    stmt.node = TStmt::Break{};
-    return stmt;
-  }
-
-  void append_stmt_vector(std::vector<TStmt>& dst, std::vector<TStmt>&& src) {
-    for (auto& stmt : src) dst.push_back(std::move(stmt));
-  }
-
   struct LoweredExpr {
     std::vector<TStmt> prefix;
     TExprPtr value;
@@ -2667,7 +2633,8 @@ private:
           using N = std::decay_t<decltype(n)>;
           if constexpr (std::is_same_v<N, TExpr::IntLit> || std::is_same_v<N, TExpr::FloatLit> ||
                         std::is_same_v<N, TExpr::BoolLit> || std::is_same_v<N, TExpr::StringLit> ||
-                        std::is_same_v<N, TExpr::VarRef> || std::is_same_v<N, TExpr::FieldRef>) {
+                        std::is_same_v<N, TExpr::VarRef> || std::is_same_v<N, TExpr::FieldRef> ||
+                        std::is_same_v<N, TExpr::Closure>) {
             result.value = std::move(expr);
           } else if constexpr (std::is_same_v<N, TExpr::TempFieldRef>) {
             auto base = lower_expr_effects(std::move(n.base));
@@ -3026,8 +2993,10 @@ private:
           } else if constexpr (std::is_same_v<N, Expr::StringLit>) {
             out->ty = Ty::String();
             out->node = TExpr::StringLit{n.value};
+          } else if constexpr (std::is_same_v<N, Expr::Closure>) {
+            out = typecheck_closure(*n.function);
           } else if constexpr (std::is_same_v<N, Expr::Name>) {
-            if (const auto* binding = lookup_binding(n.ident)) {
+            if (const auto* binding = lookup_binding(n.ident, e.span)) {
               out->ty = binding->ty;
               out->node = TExpr::VarRef{n.ident, std::nullopt, binding->binding_id};
               if (!suppress_borrow_read_checks_) effects().borrows.read(*out, e.span);
@@ -3196,7 +3165,7 @@ private:
               out->node = std::move(call);
               return;
             }
-            if (const auto* callee_binding = lookup_binding(n.callee)) {
+            if (const auto* callee_binding = lookup_binding(n.callee, e.span)) {
               const Ty& var_ty = callee_binding->ty;
               if (var_ty.kind != Ty::Kind::Callable) {
                 std::vector<TExprPtr> args;
@@ -3495,6 +3464,9 @@ private:
               out->ty = sig.ret;
             } else {
               out->ty = generics::substitute_type_params(sig.ret, inferred);
+            }
+            if (!probe_ && resolved_callee && !inferred.empty()) {
+              copies_.record_call(enclosing_function_, *resolved_callee, std::move(inferred), e.span);
             }
             TExpr::Call direct_call;
             direct_call.callee = n.callee;

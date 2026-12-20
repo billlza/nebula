@@ -1,0 +1,7 @@
+id = "RUN-142-closure-combined"
+suite = "run"
+command = "run"
+source = "fixtures/closure_combined.nb"
+args = ["--run-gate", "none", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["combined-ok"]

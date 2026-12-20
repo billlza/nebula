@@ -84,6 +84,7 @@ BreakStmt       ::= "break"
 ContinueStmt    ::= "continue"
 
 Expr            ::= Literal
+                  | Closure
                   | MatchExpr
                   | Ident
                   | Call
@@ -95,6 +96,7 @@ Expr            ::= Literal
                   | Heap
                   | Promote
 
+Closure         ::= "fn" "(" ParamList? ")" ReturnType? Block
 MatchExpr       ::= "match" Expr "{" { MatchExprArm } "}"
 MatchExprArm    ::= Pattern "=>" Expr [ "," ]
 
@@ -137,8 +139,9 @@ Type            ::= Ident
 
 TypeParamList   ::= "<" Ident { "," Ident } ">"
 
-FnType          ::= "Fn" "(" TypeList? ")" "->" Type
-UnsafeFnType    ::= "UnsafeFn" "(" TypeList? ")" "->" Type
+FnType          ::= "Fn" "(" CallbackParams? ")" "->" Type
+UnsafeFnType    ::= "UnsafeFn" "(" CallbackParams? ")" "->" Type
+CallbackParams  ::= [ "ref" ] Type { "," [ "ref" ] Type }
 TypeList        ::= Type { "," Type }
 
 Literal         ::= Int | Float | String

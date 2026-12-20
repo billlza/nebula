@@ -133,5 +133,4 @@ Collections:
 Closure capture:
 
 - explicit capture-by-move versus capture-by-reference syntax
-- ownership of captured region-origin values
-- interaction between closure escape and `NBL-R001`
+- whether [value captures](closures.md) can avoid conservative promotion for individual fields

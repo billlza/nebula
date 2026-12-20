@@ -12,6 +12,25 @@
 
 namespace nebula::frontend::parser_values {
 
+inline std::optional<Expr::BinOp> binop(TokenKind op) {
+  switch (op) {
+  case TokenKind::Plus: return Expr::BinOp::Add;
+  case TokenKind::Minus: return Expr::BinOp::Sub;
+  case TokenKind::Star: return Expr::BinOp::Mul;
+  case TokenKind::Slash: return Expr::BinOp::Div;
+  case TokenKind::Percent: return Expr::BinOp::Mod;
+  case TokenKind::EqualEqual: return Expr::BinOp::Eq;
+  case TokenKind::BangEqual: return Expr::BinOp::Ne;
+  case TokenKind::Less: return Expr::BinOp::Lt;
+  case TokenKind::LessEqual: return Expr::BinOp::Lte;
+  case TokenKind::Greater: return Expr::BinOp::Gt;
+  case TokenKind::GreaterEqual: return Expr::BinOp::Gte;
+  case TokenKind::AmpAmp: return Expr::BinOp::And;
+  case TokenKind::PipePipe: return Expr::BinOp::Or;
+  default: return std::nullopt;
+  }
+}
+
 inline std::optional<Expr::BinOp> compound_to_binop(TokenKind kind) {
   switch (kind) {
   case TokenKind::PlusEqual: return Expr::BinOp::Add;

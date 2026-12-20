@@ -7,6 +7,9 @@
 
 namespace nebula::frontend {
 
+// Shared by the source formatter and language server signature display.
+[[nodiscard]] std::string render_source_type(const Type &ty);
+
 // Render a parsed program before the CLI reattaches comments. Literal spans
 // refer to the original source, including its exact escapes and float spelling.
 [[nodiscard]] std::string render_program(const Program &program, std::string_view source);

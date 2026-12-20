@@ -86,6 +86,10 @@ struct Op {
     std::string field;
     ValueId value{};
   };
+  struct Closure {
+    std::string callee;
+    std::vector<ValueId> args;
+  };
   struct Construct {
     std::string type_name;
     std::vector<ValueId> args;
@@ -97,7 +101,7 @@ struct Op {
   };
   struct Undef {};
 
-  std::variant<Param, ConstInt, ConstBool, ConstFloat, ConstString, Bin, Unary, Await, CmpLt, Call,
+  std::variant<Param, ConstInt, ConstBool, ConstFloat, ConstString, Bin, Unary, Await, CmpLt, Call, Closure,
                LoadField, EnumIsVariant, EnumPayload, StoreField, Construct, AllocHint, Undef>
       node;
 

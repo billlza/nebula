@@ -1,0 +1,7 @@
+id = "RUN-140-closure-values"
+suite = "run"
+command = "run"
+source = "fixtures/closure_values.nb"
+args = ["--run-gate", "none", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["closure-values-ok"]

@@ -1,0 +1,22 @@
+module main
+import std::task
+
+struct Pending { item: Future<Int> }
+
+async fn tick() -> Int { return 42 }
+
+fn retain_pending(p: Pending) -> Fn() -> Void {
+  return fn() { let value = p }
+}
+
+fn main() -> Void {
+  let stored = forward(tick())
+}
+
+fn forward<U>(input: U) -> Fn() -> U {
+  return remember(input)
+}
+
+fn remember<T>(value: T) -> Fn() -> T {
+  return fn() -> T { return value }
+}

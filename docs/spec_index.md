@@ -11,6 +11,9 @@ Goal-mode work.
 - `spec/grammar.ebnf`: grammar surface
 - `spec/type_system.md`: current type-system behavior
 - `spec/generics_policy.md`: current generics policy
+- [Static interfaces and constrained functions](../spec/interfaces.md)
+- [Nested enum and Boolean patterns](../spec/nested_patterns.md)
+- [Closures, callback types and capture rules](../spec/closures.md)
 - `spec/region_model.md`: current region model
 - `spec/region_semantics.md`: existing region semantics contract
 - `spec/ownership_model.md`: current ownership and promotion model

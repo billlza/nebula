@@ -1,0 +1,14 @@
+@param0_may_escape
+extern fn retain(ref x: Int) -> Void
+
+fn replace(ref cb: Fn(ref Int) -> Void) -> Void {
+  cb = fn(ref x: Int) { retain(x) }
+}
+
+fn main() -> Int {
+  let cb = fn(ref x: Int) { x = x + 1 }
+  replace(cb)
+  let x = 0
+  cb(x)
+  return x
+}

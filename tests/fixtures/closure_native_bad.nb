@@ -1,0 +1,7 @@
+struct Handler { handler: Fn() -> Int }
+extern fn host(input: Handler) -> Int
+
+fn main() -> Int {
+  let answer = 42
+  return host(Handler(fn() -> Int { return answer }))
+}

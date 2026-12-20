@@ -155,9 +155,10 @@ static DepSet eval_expr(const Expr& e,
         } else if constexpr (std::is_same_v<N, Expr::EnumIsVariant> ||
                              std::is_same_v<N, Expr::EnumPayload>) {
           return evaluate(*n.subject);
-        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
+        } else if constexpr (std::is_same_v<N, Expr::Construct> ||
+                             std::is_same_v<N, Expr::Closure>) {
           DepSet out = dep_none(nparams);
-          for (const auto& a : n.args) out.join(evaluate(*a));
+          nir::for_each_expr_child(n, [&](const Expr& child) { out.join(evaluate(child)); });
           return out;
         } else if constexpr (std::is_same_v<N, Expr::Binary>) {
           DepSet out = evaluate(*n.lhs);
@@ -186,6 +187,12 @@ static DepSet eval_expr(const Expr& e,
           const auto sit = target.has_value() ? summaries.find(*target) : summaries.end();
           const bool summary_known = sit != summaries.end();
 
+          // A lifted closure's trailing parameters refer to its environment.
+          // An indirect call only has the aggregate provenance of that value.
+          if (n.callee_var != 0) {
+            const auto arity = summary_known ? sit->second.param_escape.size() : arg_deps.size() + 1;
+            if (arity > arg_deps.size()) arg_deps.resize(arity, lookup(n.callee_var));
+          }
           if (!summary_known) {
             for (const auto& d : arg_deps) {
               mark_state_from_dep(d, escaped_params, EscapeState::Unknown);
@@ -530,17 +537,11 @@ static FuncEscapeSummary export_summary(const InternalFuncSummary& in) {
   return out;
 }
 
-static EscapeAnalysisOptions normalize_options(const EscapeAnalysisOptions& options) {
-  EscapeAnalysisOptions normalized = options;
-  return normalized;
-}
-
 } // namespace
 
 EscapeAnalysisResult run_escape_analysis(const nebula::nir::Program& p,
                                          const CallTargetResolution& resolution,
                                          const EscapeAnalysisOptions& options) {
-  const EscapeAnalysisOptions normalized = normalize_options(options);
   const CallGraph graph = build_call_graph(p, resolution);
   const SccResult scc = compute_scc(graph);
 
@@ -572,7 +573,7 @@ EscapeAnalysisResult run_escape_analysis(const nebula::nir::Program& p,
     const auto& comp = scc.components[comp_id];
     const bool nontrivial = is_nontrivial_component(graph, comp);
 
-    if (normalized.profile == EscapeAnalysisProfile::Fast && nontrivial) {
+    if (options.profile == EscapeAnalysisProfile::Fast && nontrivial) {
       for (std::size_t fn_index : comp) {
         internal[graph.names[fn_index]] =
             make_unknown_summary(graph.funcs[fn_index].fn->params.size());
@@ -580,7 +581,7 @@ EscapeAnalysisResult run_escape_analysis(const nebula::nir::Program& p,
       continue;
     }
 
-    if (normalized.profile == EscapeAnalysisProfile::Deep && nontrivial) {
+    if (options.profile == EscapeAnalysisProfile::Deep && nontrivial) {
       bool stabilized = false;
       for (std::size_t iter = 0; iter < 64; ++iter) {
         bool changed = false;

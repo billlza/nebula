@@ -28,7 +28,7 @@ Not yet implemented:
 
 - existential types or dynamic dispatch through interface values
 - explicit call-site generic specialization
-- closures
+- async closures and explicit capture lists
 - a language-level collection hierarchy
 - lifetime parameters
 
@@ -98,6 +98,10 @@ Callable values use:
 - `Fn(...) -> T`
 - `UnsafeFn(...) -> T`
 
+A [closure](closures.md) has type `Fn` with the declared parameter and result types.
+Reference positions are part of the type. For example, `Fn(ref Int) -> Void`
+and `Fn(Int) -> Void` cannot substitute for one another.
+
 Unsafe callable invocation requires an unsafe context as defined in `spec/safety_contract.md`.
 Representative unsafe-boundary diagnostics include `NBL-U001`, `NBL-U002`, and `NBL-U003`.
 
@@ -105,7 +109,7 @@ Representative unsafe-boundary diagnostics include `NBL-U001`, `NBL-U002`, and `
 
 Current generics are monomorphized:
 
-- type parameters belong to `fn`, `struct`, or `enum` items
+- type parameters belong to `fn`, `struct`, `enum`, or `interface` items
 - generic type use supplies explicit type arguments
 - generic function calls infer type arguments from values and expected result context
 - generic `extern fn` declarations are rejected
@@ -153,6 +157,6 @@ Collections:
 
 Closure capture:
 
-- capture modes and ownership transfer rules
+- whether to add explicit capture modes beyond value snapshots
 - whether async closures need distinct suspension restrictions
-- how closure values interact with `Fn` and `UnsafeFn`
+- whether anonymous functions should allow an explicit unsafe signature

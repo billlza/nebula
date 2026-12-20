@@ -44,6 +44,10 @@ struct TExpr {
     std::optional<QualifiedName> top_level_symbol;
     LocalBindingId binding_id = kInvalidLocalBindingId;
   };
+  struct Closure {
+    QualifiedName target;
+    std::vector<TExprPtr> captures;
+  };
   struct Call {
     std::string callee;
     std::optional<QualifiedName> resolved_callee;
@@ -125,7 +129,7 @@ struct TExpr {
 
   Span span{};
   Ty ty = Ty::Unknown();
-  std::variant<IntLit, FloatLit, BoolLit, StringLit, VarRef, Call, FieldRef, TempFieldRef,
+  std::variant<IntLit, FloatLit, BoolLit, StringLit, VarRef, Closure, Call, FieldRef, TempFieldRef,
                EnumIsVariant, EnumPayload, Construct, Binary, Unary, Prefix, Try, Await, Match>
       node;
 

@@ -1,5 +1,7 @@
 #include "nir/lower.hpp"
 
+#include "nir/lower_operators.hpp"
+
 #include <unordered_map>
 #include <utility>
 
@@ -41,50 +43,6 @@ struct Ctx {
 };
 
 } // namespace
-
-static PrefixKind lower_prefix(nebula::frontend::Expr::PrefixKind k) {
-  switch (k) {
-  case nebula::frontend::Expr::PrefixKind::Shared: return PrefixKind::Shared;
-  case nebula::frontend::Expr::PrefixKind::Unique: return PrefixKind::Unique;
-  case nebula::frontend::Expr::PrefixKind::Heap: return PrefixKind::Heap;
-  case nebula::frontend::Expr::PrefixKind::Promote: return PrefixKind::Promote;
-  }
-  return PrefixKind::Heap;
-}
-
-static BinOp lower_binop(nebula::frontend::Expr::BinOp op) {
-  switch (op) {
-  case nebula::frontend::Expr::BinOp::Add: return BinOp::Add;
-  case nebula::frontend::Expr::BinOp::Sub: return BinOp::Sub;
-  case nebula::frontend::Expr::BinOp::Mul: return BinOp::Mul;
-  case nebula::frontend::Expr::BinOp::Div: return BinOp::Div;
-  case nebula::frontend::Expr::BinOp::Mod: return BinOp::Mod;
-  case nebula::frontend::Expr::BinOp::Eq: return BinOp::Eq;
-  case nebula::frontend::Expr::BinOp::Ne: return BinOp::Ne;
-  case nebula::frontend::Expr::BinOp::Lt: return BinOp::Lt;
-  case nebula::frontend::Expr::BinOp::Lte: return BinOp::Lte;
-  case nebula::frontend::Expr::BinOp::Gt: return BinOp::Gt;
-  case nebula::frontend::Expr::BinOp::Gte: return BinOp::Gte;
-  case nebula::frontend::Expr::BinOp::And: return BinOp::And;
-  case nebula::frontend::Expr::BinOp::Or: return BinOp::Or;
-  }
-  return BinOp::Add;
-}
-
-static UnaryOp lower_unary_op(nebula::frontend::Expr::UnaryOp op) {
-  switch (op) {
-  case nebula::frontend::Expr::UnaryOp::Not: return UnaryOp::Not;
-  }
-  return UnaryOp::Not;
-}
-
-static CallKind lower_call_kind(nebula::frontend::TExpr::CallKind kind) {
-  switch (kind) {
-  case nebula::frontend::TExpr::CallKind::Direct: return CallKind::Direct;
-  case nebula::frontend::TExpr::CallKind::Indirect: return CallKind::Indirect;
-  }
-  return CallKind::Direct;
-}
 
 static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx);
 static void append_lowered_program_items(Program& out, const nebula::frontend::TProgram& t);
@@ -177,6 +135,8 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
         } else if constexpr (std::is_same_v<N, nebula::frontend::TExpr::VarRef>) {
           const VarId id = ctx.lookup(n.name, n.binding_id);
           out->node = Expr::VarRef{id, n.name, n.top_level_symbol};
+        } else if constexpr (std::is_same_v<N, nebula::frontend::TExpr::Closure>) {
+          out->node = Expr::Closure{n.target, lower_args(n.captures, ctx)};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TExpr::Call>) {
           Expr::Call c;
           c.callee = n.callee;

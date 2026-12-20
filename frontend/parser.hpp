@@ -56,10 +56,9 @@ private:
   std::vector<std::string> parse_annotations();
   std::string parse_module_path(bool allow_package_qualifier = false);
   Item parse_item_with_annotations();
+  enum class FunctionForm { Named, Extern, Requirement, Closure };
   Function parse_function(std::vector<std::string> annotations,
-                          bool is_extern = false,
-                          bool is_async = false,
-                          bool requirement = false);
+                          FunctionForm form = FunctionForm::Named, bool is_async = false);
   std::vector<Function> parse_interface_members(bool requirements);
   bool starts_requirement_call() const;
   Struct parse_struct(std::vector<std::string> annotations);
@@ -88,7 +87,6 @@ private:
   ExprPtr parse_prefix();
   ExprPtr parse_primary();
 
-  static std::optional<Expr::BinOp> binop(TokenKind op);
 };
 
 } // namespace nebula::frontend

@@ -1,0 +1,8 @@
+fn call(ref value: Int, f: Fn() -> Int) -> Int {
+  return f() + value
+}
+
+fn main() -> Void {
+  let x = 1
+  let y = call(x, fn() -> Int { return x })
+}

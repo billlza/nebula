@@ -1,0 +1,14 @@
+struct Box { value: Int }
+
+fn read() -> Fn() -> Int {
+  region R {
+    let box = Box(42)
+    return fn() -> Int { return box.value }
+  }
+}
+
+fn main() -> Void {
+  let f = read()
+  expect_eq(f(), 42)
+  print("region-capture-ok")
+}

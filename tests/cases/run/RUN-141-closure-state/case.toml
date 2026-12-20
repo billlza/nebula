@@ -1,0 +1,7 @@
+id = "RUN-141-closure-state"
+suite = "run"
+command = "run"
+source = "fixtures/closure_state.nb"
+args = ["--run-gate", "none", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["closure-state-ok"]

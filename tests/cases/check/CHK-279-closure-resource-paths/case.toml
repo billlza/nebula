@@ -1,0 +1,16 @@
+id = "CHK-279-closure-resource-paths"
+suite = "check"
+command = "check"
+source = "fixtures/closure_resource_paths.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T142"
+severity = "error"
+line = 9
+
+[[expect_diag]]
+code = "NBL-T142"
+severity = "error"
+line = 13

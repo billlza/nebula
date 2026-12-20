@@ -24,12 +24,19 @@ using frontend::Pattern;
 using frontend::Span;
 using frontend::Stmt;
 
+using PatternVisitor = std::function<void(const Pattern &, const Span &)>;
+
+template <typename Fn>
+void visit_source_block_exprs(const Block &block, Fn &&fn, const PatternVisitor &pattern = {});
+
 template <typename Fn> void visit_source_exprs(const Expr &expr, Fn &&fn) {
   fn(expr);
   std::visit(
     [&](auto &&node) {
       using N = std::decay_t<decltype(node)>;
-      if constexpr (std::is_same_v<N, Expr::Call>) {
+      if constexpr (std::is_same_v<N, Expr::Closure>) {
+        if (node.function->body) visit_source_block_exprs(*node.function->body, fn);
+      } else if constexpr (std::is_same_v<N, Expr::Call>) {
         for (const auto &arg : node.args)
           visit_source_exprs(*arg, fn);
       } else if constexpr (std::is_same_v<N, Expr::Field>) {
@@ -68,10 +75,8 @@ template <typename Fn> void visit_pattern_bindings(const Pattern &pattern, Fn &&
   }
 }
 
-using PatternVisitor = std::function<void(const Pattern &, const Span &)>;
-
 template <typename Fn>
-void visit_source_block_exprs(const Block &block, Fn &&fn, const PatternVisitor &pattern = {}) {
+void visit_source_block_exprs(const Block &block, Fn &&fn, const PatternVisitor &pattern) {
   for (const auto &statement : block.stmts) {
     std::visit(
       [&](const auto &node) {

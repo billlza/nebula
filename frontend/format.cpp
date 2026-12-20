@@ -11,6 +11,31 @@
 #include <vector>
 
 namespace nebula::frontend {
+
+std::string render_source_type(const Type& ty) {
+  if (ty.callable_ret) {
+    std::ostringstream s;
+    s << (ty.is_unsafe_callable ? "UnsafeFn(" : "Fn(");
+    for (std::size_t i = 0; i < ty.callable_params.size(); ++i) {
+      if (i) s << ", ";
+      if (ty.callable_params_ref.at(i)) s << "ref ";
+      s << render_source_type(ty.callable_params[i]);
+    }
+    s << ") -> " << render_source_type(*ty.callable_ret);
+    return s.str();
+  }
+  std::string out = ty.name;
+  if (!ty.args.empty()) {
+    out += "<";
+    for (std::size_t i = 0; i < ty.args.size(); ++i) {
+      if (i) out += ", ";
+      out += render_source_type(ty.args[i]);
+    }
+    out += ">";
+  }
+  return out;
+}
+
 namespace {
 
 struct Formatter {
@@ -22,29 +47,6 @@ struct Formatter {
   void line(const std::string& text = {}) {
     for (int i = 0; i < indent; ++i) out << "  ";
     out << text << "\n";
-  }
-
-  std::string format_type(const Type& ty) {
-    if (ty.callable_ret) {
-      std::ostringstream s;
-      s << (ty.is_unsafe_callable ? "UnsafeFn(" : "Fn(");
-      for (std::size_t i = 0; i < ty.callable_params.size(); ++i) {
-        if (i) s << ", ";
-        s << format_type(ty.callable_params[i]);
-      }
-      s << ") -> " << format_type(*ty.callable_ret);
-      return s.str();
-    }
-    std::string out_ty = ty.name;
-    if (!ty.args.empty()) {
-      out_ty += "<";
-      for (std::size_t i = 0; i < ty.args.size(); ++i) {
-        if (i) out_ty += ", ";
-        out_ty += format_type(ty.args[i]);
-      }
-      out_ty += ">";
-    }
-    return out_ty;
   }
 
   std::string postfix_operand(const Expr& expr) {
@@ -106,8 +108,15 @@ struct Formatter {
             return n.ident;
           } else if constexpr (std::is_same_v<N, Expr::Field>) {
             return postfix_operand(*n.base) + "." + n.field;
+          } else if constexpr (std::is_same_v<N, Expr::Closure>) {
+            Formatter body(source);
+            body.indent = indent;
+            body.format_function(*n.function);
+            auto rendered = body.out.str();
+            rendered.pop_back(); // format_function terminates its last line.
+            return rendered.substr(static_cast<std::size_t>(indent) * 2);
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
-            auto name = n.interface_type ? format_type(*n.interface_type) + "." + n.callee : n.callee;
+            auto name = n.interface_type ? render_source_type(*n.interface_type) + "." + n.callee : n.callee;
             return format_call(std::move(name), n.args);
           } else if constexpr (std::is_same_v<N, Expr::MethodCall>) {
             return format_call(postfix_operand(*n.base) + "." + n.method, n.args);
@@ -204,7 +213,7 @@ struct Formatter {
     for (std::size_t i = 0; i < ui.params.size(); ++i) {
       if (i) sig << ", ";
       if (ui.params[i].is_ref) sig << "ref ";
-      sig << ui.params[i].name << ": " << format_type(ui.params[i].type);
+      sig << ui.params[i].name << ": " << render_source_type(ui.params[i].type);
     }
     sig << ")";
     line(sig.str() + " ");
@@ -297,17 +306,17 @@ struct Formatter {
     std::ostringstream sig;
     if (fn.is_extern) sig << "extern ";
     if (fn.is_async) sig << "async ";
-    sig << "fn " << fn.name << format_parameters(fn.type_params) << "(";
+    sig << (fn.name.empty() ? "fn" : "fn ") << fn.name << format_parameters(fn.type_params) << "(";
     for (std::size_t i = 0; i < fn.params.size(); ++i) {
       if (i) sig << ", ";
       if (fn.params[i].is_ref) sig << "ref ";
-      sig << fn.params[i].name << ": " << format_type(fn.params[i].type);
+      sig << fn.params[i].name << ": " << render_source_type(fn.params[i].type);
     }
     sig << ")";
-    if (fn.return_type) sig << " -> " << format_type(*fn.return_type);
+    if (fn.return_type) sig << " -> " << render_source_type(*fn.return_type);
     for (std::size_t i = 0; i < fn.constraints.size(); ++i) {
       const auto& bound = fn.constraints[i];
-      sig << (i ? ", " : " where ") << bound.parameter << ": " << format_type(bound.interface_type);
+      sig << (i ? ", " : " where ") << bound.parameter << ": " << render_source_type(bound.interface_type);
     }
     if (fn.body) {
       line(sig.str() + " ");
@@ -330,7 +339,7 @@ struct Formatter {
               ++indent;
               for (const auto& fn : n.requirements) format_function(fn);
             } else {
-              line("impl " + format_type(n.interface_type) + " {");
+              line("impl " + render_source_type(n.interface_type) + " {");
               ++indent;
               for (const auto& fn : n.methods) format_function(fn);
             }
@@ -342,10 +351,10 @@ struct Formatter {
             line(keyword + n.name + format_parameters(n.type_params) + " {");
             indent += 1;
             if constexpr (std::is_same_v<N, Struct>) {
-              for (const auto& field : n.fields) line(field.name + ": " + format_type(field.type));
+              for (const auto& field : n.fields) line(field.name + ": " + render_source_type(field.type));
             } else {
               for (const auto& variant : n.variants)
-                line(variant.name + "(" + format_type(variant.payload) + ")");
+                line(variant.name + "(" + render_source_type(variant.payload) + ")");
             }
             indent -= 1;
             line("}");

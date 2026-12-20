@@ -44,6 +44,8 @@ void visit_local_reads(const nir::Expr& expr, const Visit& visit, ReadKind kind 
                                      : (parse ? ReadKind::ParseText : ReadKind::Value);
             visit_local_reads(*node.args[i], visit, mode);
           }
+        } else if constexpr (std::is_same_v<N, Expr::Closure>) {
+          for (const auto& capture : node.captures) visit_local_reads(*capture, visit);
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           for (const auto& arg : node.args) visit_local_reads(*arg, visit);
         } else if constexpr (std::is_same_v<N, Expr::Match>) {

@@ -97,6 +97,5 @@ Collections:
 
 Closure capture:
 
-- whether closures can capture region-origin values
-- how closure escape would be diagnosed
+- whether to refine [capture diagnostics](closures.md) for field-level snapshots
 - whether async closure suspension would be allowed for region-origin captures

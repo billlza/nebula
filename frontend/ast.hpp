@@ -14,6 +14,7 @@ namespace nebula::frontend {
 
 struct Type;
 struct Expr;
+struct Function;
 struct Stmt;
 struct MatchExprArm;
 
@@ -26,6 +27,7 @@ struct Type {
   std::string name;
   std::vector<Type> args;
   std::vector<Type> callable_params;
+  std::vector<bool> callable_params_ref;
   TypePtr callable_ret;
   bool is_unsafe_callable = false;
 };
@@ -71,6 +73,9 @@ struct Expr {
   struct Name {
     std::string ident;
   };
+  struct Closure {
+    std::unique_ptr<Function> function;
+  };
   struct Call {
     std::string callee;
     Span callee_span{};
@@ -113,7 +118,7 @@ struct Expr {
   };
 
   Span span{};
-  std::variant<IntLit, FloatLit, BoolLit, StringLit, Name, Call, Field, MethodCall, Binary, Unary,
+  std::variant<IntLit, FloatLit, BoolLit, StringLit, Name, Closure, Call, Field, MethodCall, Binary, Unary,
                Prefix, Try, Await, Match>
       node;
 
@@ -173,9 +178,6 @@ struct MatchExprArm {
   Pattern pattern;
   ExprPtr value;
 };
-
-// Construct the variant after the owned MatchExprArm is complete.
-inline Expr::Expr() : node(IntLit{}) {}
 
 struct MatchArm {
   Span span{};
@@ -275,6 +277,10 @@ struct Function {
   bool is_extern = false;
   std::optional<Block> body;
 };
+
+// Both MatchExprArm and Function must be complete before variant cleanup
+// can instantiate their unique_ptr destructors.
+inline Expr::Expr() : node(IntLit{}) {}
 
 struct Interface {
   Span span{};

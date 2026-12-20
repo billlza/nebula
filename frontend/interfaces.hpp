@@ -59,6 +59,7 @@ public:
     std::size_t unit;
     TFunctionSig signature;
     std::vector<const Conformance*> evidence;
+    Bindings bindings;
   };
 
   Interfaces(Error error, Visible visible, Resolve resolve, Signature signature)
@@ -194,6 +195,14 @@ public:
     instance_ = instance;
     sites_ = &program.interface_sites;
   }
+  // A literal inside a specialization still spells parameters using the
+  // abstract function's names. Apply the same substitution to its signature.
+  TFunctionSig closure_signature(const Function& fn, const QualifiedName& name,
+                                 const std::vector<std::string>& params) const {
+    if (!instance_) return signature_(fn, name, params);
+    return substitute(signature_(fn, name, instance_->fn->type_params), instance_->bindings);
+  }
+
   void leave() {
     current_ = nullptr;
     instance_ = nullptr;
@@ -268,7 +277,8 @@ public:
       specialized.qualified_name = target;
       specialized.name = target.local_name;
       queued_.insert(target);
-      instances_.push_back({definition.fn, definition.unit, std::move(specialized), std::move(evidence)});
+      instances_.push_back({definition.fn, definition.unit, std::move(specialized),
+                            std::move(evidence), std::move(concrete)});
     }
     return target;
   }
