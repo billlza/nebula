@@ -1,0 +1,10 @@
+struct Pair { x: Int y: Int }
+struct Leaf<'a> { ref 'a item: Int }
+struct Mixed<'a> { ref 'a x: Int tail: Leaf<'a> }
+fn project(ref p: Pair) -> Mixed { return Mixed(p.x, Leaf(p.y)) }
+fn main() -> Void {
+  let p = Pair(1, 2)
+  let v = project(p)
+  p.y = 0
+  expect_eq(v.tail.item, 2)
+}

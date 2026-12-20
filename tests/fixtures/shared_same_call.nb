@@ -1,0 +1,8 @@
+struct Mixed<'a> { ref shared 'a x: Int ref 'a y: Int }
+struct Pair { x: Int y: Int }
+fn both(ref shared a: Int, ref b: Int) -> Int { b = a return b }
+fn test() -> Void {
+  let n = 42
+  let v = Mixed(n, n)
+  both(n, n)
+}

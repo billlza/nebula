@@ -1,0 +1,2 @@
+struct Leaf<'a> { ref 'a item: Int }
+struct Invalid<'a, 'b> { ref 'a link: Leaf<'b> }

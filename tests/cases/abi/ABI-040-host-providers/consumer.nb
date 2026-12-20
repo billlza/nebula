@@ -1,0 +1,46 @@
+@host_interface
+interface Pricing<T> {
+  fn charge(value: T, amount: Int) -> Int
+  fn enabled(value: T) -> Bool
+  fn adjust(value: T, rate: Float, active: Bool)
+  fn quota(value: T) -> Float
+}
+
+struct Quote { rules: dyn<Pricing> }
+
+struct Line<'a> { ref shared 'a cost: Int }
+struct Costs<'a, 'b> { first: Line<'a> second: Line<'b> }
+
+fn costs<'x, 'y>(ref shared 'x a: Int, ref shared 'y b: Int) -> Costs<'x, 'y> {
+  return Costs(Line(a), Line(b))
+}
+
+fn subtotal(ref shared lines: Costs) -> Int {
+  let ref shared first = lines.first
+  return first.cost + lines.second.cost
+}
+
+fn apply(copy: Quote, amount: Int) -> Int {
+  if copy.rules.enabled() { return copy.rules.charge(amount) }
+  return 0
+}
+
+@host_export
+fn total(rules: dyn<Pricing>, amount: Int, rate: Float, active: Bool) -> Int {
+  let copy = Quote(rules)
+  rules.adjust(rate, active)
+  let first = apply(copy, amount)
+  let second = rules.charge(amount + 1)
+  let lines = costs(first, second)
+  return subtotal(lines)
+}
+
+@host_export
+fn reset(rules: dyn<Pricing>) { rules.adjust(1.0, true) }
+
+@host_export
+fn rejected(rules: dyn<Pricing>) -> Int {
+  let cost = rules.charge(7)
+  if cost > 0 { panic("rejected by the consumer") }
+  return cost
+}

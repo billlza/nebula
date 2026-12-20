@@ -1,0 +1,66 @@
+id = "CHK-424-invalid-labels"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/invalid_labels.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T173"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T161"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T180"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T180"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T162"
+severity = "error"
+line = 6
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/invalid_labels.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T173"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T161"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T180"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T180"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T162"
+severity = "error"
+line = 6

@@ -1,0 +1,18 @@
+struct Split<'a, 'b, T> { ref 'a left: T ref 'b right: T }
+fn pair<'a, 'b, T>(ref 'a left: T, ref 'b right: T) -> Split<'a, 'b, T> {
+  return Split(left, right)
+}
+fn flip<'x, 'y>(ref input: Split<'x, 'y, Int>) -> Split<'y, 'x, Int> {
+  return pair(input.right, input.left)
+}
+fn main() -> Void {
+  let x = 0
+  let y = 0
+  let view = pair(x, y)
+  let reversed = flip(view)
+  reversed.right = 40
+  x = x + 1
+  reversed.left = 1
+  expect_eq(x + y, 42)
+  print("multi-borrow-ok")
+}

@@ -1,0 +1,15 @@
+module main
+import lib::reading
+import relay
+
+fn main() -> Void {
+  let a = 20
+  let b = 22
+  let view = swap(a, b)
+  let ref shared n = read_right(view)
+  b = 2
+  expect_eq(n + a + b, 42)
+  a = 40
+  expect_eq(a + b, 42)
+  print("reading-ok")
+}

@@ -8,6 +8,7 @@
 #include "codegen/cpp_operators.hpp"
 #include "codegen/cpp_storage.hpp"
 #include "codegen/hosted_externs.hpp"
+#include "codegen/host_dispatch.hpp"
 #include "codegen/runtime_types.hpp"
 #include "codegen/symbol_names.hpp"
 
@@ -303,7 +304,7 @@ static bool can_borrow_value(const Param& p) {
 }
 
 static std::string cpp_param_decl(const Param& p, bool borrowed) {
-  if (borrowed) return "const " + cpp_type(p.ty) + "& " + p.name;
+  if (borrowed || p.shared) return "const " + cpp_type(p.ty) + "& " + p.name;
   return cpp_decl(p.ty, p.name, p.is_ref);
 }
 
@@ -349,10 +350,6 @@ static std::string emitted_cpp_name_for_identity(const FunctionSymbolMap& symbol
 
 static std::string emitted_cpp_type_name_for(const StructDef& def) {
   return emitted_cpp_type_name_for(def.qualified_name, def.name);
-}
-
-static bool is_c_abi_annotation_set(const std::vector<std::string>& ann) {
-  return has_annotation(ann, "export") && has_annotation(ann, "abi_c");
 }
 
 static std::string emitted_cpp_type_name_for(const nebula::nir::EnumDef& def) {
@@ -551,7 +548,7 @@ static std::string emit_match_enum_payload(const EmitCtx& ctx, const std::string
 static std::string function_return_cpp_type(const EmitCtx& ctx) {
   const auto& fn = ctx.current_function;
   if (fn.is_async) return future_cpp_type(fn.ret);
-  if (fn.borrows.returns_ref()) return cpp_type(fn.ret) + "&";
+  if (fn.borrows.returns_ref()) return (fn.borrows.shared_result ? "const " : "") + cpp_type(fn.ret) + "&";
   const auto value = cpp_type(fn.ret);
   switch (ctx.storage.returned.owner) {
   case OwnerKind::None: return value;
@@ -1084,7 +1081,7 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
     // Bind the initializer before introducing a shadowing name. The
     // backing local owns the record itself, never its reference targets.
     const auto source = "__nebula_borrow_" + std::to_string(st.var);
-    out.line(st.is_ref ? "auto& " : "auto ", source, " = ", emit_value_operand(ctx, *st.value), ";");
+    out.line(st.shared ? "const auto& " : st.is_ref ? "auto& " : "auto ", source, " = ", emit_value_operand(ctx, *st.value), ";");
     out.line("auto& ", st.name, " = ", source, ";");
     return;
   }
@@ -1326,16 +1323,16 @@ static void emit_struct_def(Cpp& out, const StructDef& s) {
        s.qualified_name.local_name == "ProcessOutput")) {
     return;
   }
-  const std::string cpp_name = emitted_cpp_type_name_for(s);
+  const auto cpp_name = emitted_cpp_type_name_for(s);
+  if (host_dispatch::is_receiver(s)) return host_dispatch::emit_receiver(out, s, cpp_name);
   if (!s.type_params.empty()) out.line(template_head(s.type_params));
   out.line("struct " + cpp_name + " {");
   out.indent++;
   for (const auto& f : s.fields) {
-    out.line(cpp_decl(f.ty, f.name, f.is_ref), ";");
+    out.line(f.shared ? "const " : "", cpp_decl(f.ty, f.name, f.is_ref), ";");
   }
-  if (s.fields.empty()) {
-    out.line(cpp_name + "() = default;");
-  } else if (std::ranges::none_of(s.fields, &nir::Field::is_ref)) {
+  if (s.fields.empty()) out.line(cpp_name + "() = default;");
+  else if (std::ranges::none_of(s.fields, &nir::Field::is_ref)) {
     // A by-value constructor adds a transfer for each owned argument. With
     // parenthesized aggregate initialization, the same call sites initialize
     // the members directly, including make_unique, make_shared and Region::make.
@@ -1661,7 +1658,7 @@ static void emit_callback_entry(Cpp& out, const Function& fn, const detail::Func
       params += ", ";
       args += ", ";
     }
-    params += cpp_decl(p.ty, p.name, p.is_ref);
+    params += cpp_param_decl(p, false);
     args += p.is_ref ? p.name : forward_owned_value(p.ty, p.name);
   }
   auto call = "::" + symbol.name + "(" + args + ")";
@@ -1749,12 +1746,14 @@ static std::vector<CAbiFunction> collect_c_abi_functions_impl(
     std::optional<std::string_view> package_name) {
   std::vector<CAbiFunction> out;
   for (const auto& it : p.items) {
-    if (!std::holds_alternative<Function>(it.node)) continue;
-    const auto& fn = std::get<Function>(it.node);
-    if (fn.is_extern || !is_c_abi_annotation_set(fn.annotations)) continue;
-    if (package_name.has_value() && fn.qualified_name.package_name != *package_name) continue;
-    out.push_back(CAbiFunction{
-        c_abi_export_name_for(fn), fn.qualified_name, fn.name, fn.params, fn.ret});
+    const auto* fn = std::get_if<Function>(&it.node);
+    if (!fn || fn->is_extern || (package_name && fn->qualified_name.package_name != *package_name)) continue;
+    const bool host = has_annotation(fn->annotations, "host_export");
+    if (!host && !(has_annotation(fn->annotations, "export") && has_annotation(fn->annotations, "abi_c")))
+      continue;
+    CAbiFunction entry{c_abi_export_name_for(*fn), fn->qualified_name, fn->name, fn->params, fn->ret};
+    if (host) host_dispatch::describe(entry, p);
+    out.push_back(std::move(entry));
   }
   return out;
 }
@@ -1833,7 +1832,7 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   // Keep the native function-pointer representation in units without closures.
   const bool closures = std::ranges::any_of(p.items, [](const auto& item) {
     const auto* fn = std::get_if<Function>(&item.node);
-    return fn && fn->name.starts_with("$closure");
+    return (fn && fn->name.starts_with("$closure")) || host_dispatch::is_receiver(item);
   });
   if (closures) out.line("#include <functional>");
   if (opt.emit_c_abi_wrappers) out.line("#include <string_view>");
@@ -1915,8 +1914,9 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   }
 
   if (opt.emit_c_abi_wrappers) {
-    c_abi::emit_wrappers(out, collect_c_abi_functions_impl(p, opt.c_abi_export_package),
-                         function_symbols);
+    const auto exports = collect_c_abi_functions_impl(p, opt.c_abi_export_package);
+    c_abi::emit_wrappers(out, exports, function_symbols);
+    host_dispatch::emit_adapters(out, exports, function_symbols, cpp_type, opt.panic_policy);
   }
 
   // Main harness
@@ -2145,11 +2145,10 @@ std::vector<CAbiFunction> collect_c_abi_functions(const Program& p,
   return collect_c_abi_functions_impl(p, package_name);
 }
 
-std::string emit_c_abi_header(const Program& p,
+std::string emit_c_abi_header(const Program&,
                               const std::vector<CAbiFunction>& exports,
                               std::string_view header_stem) {
-  (void)p;
-  return c_abi::header(exports, header_stem);
+  return c_abi::header(exports, header_stem, host_dispatch::declarations(exports));
 }
 
 namespace {

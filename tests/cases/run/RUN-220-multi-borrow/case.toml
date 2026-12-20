@@ -1,0 +1,7 @@
+id = "RUN-220-multi-borrow"
+suite = "run"
+command = "run"
+source = "fixtures/multi_borrow.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["multi-borrow-ok"]

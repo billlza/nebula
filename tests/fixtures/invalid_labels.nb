@@ -1,0 +1,6 @@
+struct Duo<'a, 'b> { ref 'a x: Int ref 'b y: Int }
+struct Miss<'a, 'b> { ref 'a value: Int }
+struct Same<'a, 'a> { ref 'a n: Int }
+struct NoSlot<'x> { slot: Duo<'x> }
+fn wrong<'s>(ref 's x: Int) -> Duo<'s> { return Duo(x, x) }
+fn undeclared<'x>(ref d: Duo<'x, 'y>) -> ref 'x Int { return d.x }

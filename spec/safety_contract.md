@@ -166,9 +166,12 @@ by a callee remains a separate check. Distinct bindings of the same shared
 or region-backed storage are checked for overlapping field paths after
 representation inference.
 
-A [borrowed record](lifetimes.md#borrowed-records) holds exclusive references
-directly in named fields. Its inputs remain protected while the record or a
-reborrow is live. The compiler checks direct calls across the loaded package
+A [borrowed record](lifetimes.md#borrowed-records) can mix independent
+exclusive and shared references. A shared loan permits reads and blocks
+overlapping writes, including implicit moves of the owner. A shared view
+of an enclosing record also restricts access through mutable members.
+Each leaf protects its possible inputs until the last use of that leaf or
+a reborrow. Access to the whole record uses all its leaves. The compiler checks direct calls across the loaded package
 graph by qualified identity. Only a unique, proved field path can narrow
 the protected input. Copying a scalar through a bounded parameter does not
 by itself retain that parameter. Nested calls are still checked for retention.

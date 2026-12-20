@@ -1,0 +1,4 @@
+fn capture(ref shared v: Int) -> Int {
+  let f = fn() -> Int { return v }
+  return f()
+}

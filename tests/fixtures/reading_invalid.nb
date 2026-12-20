@@ -1,0 +1,18 @@
+module main
+import lib::reading
+import relay
+
+fn wrong<'x, 'y>(ref shared p: Pair<'x, 'y>) -> ref shared 'x Int {
+  return read_right(p)
+}
+
+fn main() -> Void {
+  let a = 20
+  let b = 22
+  let view = swap(a, b)
+  let ref shared n = read_right(view)
+  a = 1
+  expect_eq(n, 20)
+  let ref changed = read_right(view)
+  changed = 0
+}

@@ -1,0 +1,27 @@
+id = "ABI-030-frozen-v1"
+suite = "abi"
+description = "Bind frozen and current C11 and C++20 hosts across independent hosted v1 libraries"
+
+[[steps]]
+kind = "shell"
+timeout = 300
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/abi/ABI-030-frozen-v1/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = [
+  "frozen-c11 historical bound",
+  "frozen-c11 sharedlib bound",
+  "static-c11 staticlib bound",
+  "current-c11 sharedlib bound",
+  "current-c11 historical bound",
+  "extended-c11 sharedlib bound",
+  "extended-c11 historical rejected",
+  "frozen-c++20 historical bound",
+  "frozen-c++20 sharedlib bound",
+  "static-c++20 staticlib bound",
+  "current-c++20 sharedlib bound",
+  "current-c++20 historical bound",
+  "extended-c++20 sharedlib bound",
+  "extended-c++20 historical rejected",
+]

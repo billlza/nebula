@@ -1,0 +1,14 @@
+struct Stats { source: Int }
+struct Item<'x> { ref shared 'x v: Int }
+fn main() -> Void {
+  region memory {
+    let a = Stats(21)
+    let view = Item(a.source)
+    let ref shared n = view.v
+    expect_eq(a.source + n, 42)
+    let ref update = a
+    update.source = 42
+    expect_eq(a.source, 42)
+  }
+  print("shared-scope-ok")
+}

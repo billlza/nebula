@@ -1,0 +1,4 @@
+fn read(ref shared v: Int) -> Int { return v }
+fn erase() {
+  let consumer = read
+}

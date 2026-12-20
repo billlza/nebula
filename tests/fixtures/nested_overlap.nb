@@ -1,0 +1,11 @@
+struct Watch<'a> { ref shared 'a n: Int }
+struct Write<'a> { ref 'a n: Int }
+struct Two<'a> { first: Watch<'a> second: Write<'a> }
+fn bad(ref n: Int) -> Two { return Two(Watch(n), Write(n)) }
+fn edit(ref n: Int) -> Write { return Write(n) }
+fn main() -> Void {
+  let n = 0
+  let t = Two(Watch(n), edit(n))
+  t.second.n = 1
+  expect_eq(t.first.n, 0)
+}

@@ -1,0 +1,15 @@
+struct Pair<'a, 'b> { ref shared 'a first: Int ref shared 'b last: Int }
+fn ordered<'a, 'b, 'c>(ref shared 'a x: Int, ref shared 'b y: Int, ref shared 'c z: Int)
+  -> Pair<'a, 'c> where 'a: 'b, 'b: 'c {
+  return Pair(x, x)
+}
+fn check() -> Int {
+  let x = 21
+  let y = 5
+  let z = 1
+  let p = ordered(x, y, z)
+  x = 22
+  y = 1
+  z = 0
+  return p.last
+}

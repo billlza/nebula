@@ -902,7 +902,7 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
                              nebula::frontend::DiagnosticRisk::High,
                              "C ABI library output needs an explicit exported function surface",
                              "generated library would not expose a supported public ABI",
-                             {"mark at least one function with @export and @abi_c",
+                             {"mark a scalar function with @export and @abi_c or a host adapter with @host_export",
                               "or build the project as an executable"});
       emit_diagnostics({d}, opt, std::cerr);
       return {1, 0};

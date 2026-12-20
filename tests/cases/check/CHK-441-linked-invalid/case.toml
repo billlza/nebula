@@ -1,0 +1,86 @@
+id = "CHK-441-linked-invalid"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/linked_invalid.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 11
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 13
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 18
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 20
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 21
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 22
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/linked_invalid.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 11
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 13
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 18
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 20
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 21
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 22

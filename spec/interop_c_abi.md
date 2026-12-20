@@ -1,5 +1,10 @@
 # C ABI Interop
 
+The [compatibility matrix](abi_compatibility.md) exercises this scalar API
+with a pinned historical header and implementation in both directions.
+[Host dispatch](host_dispatch.md) provides a separate versioned entry for
+external interface providers. A scalar v1 table has no provider entries.
+
 Nebula's first interop priority is a narrow, explicit C ABI surface for mixed-language systems.
 
 ## Current contract

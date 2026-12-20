@@ -28,12 +28,13 @@ Bound           ::= Ident ":" InterfaceType | Lifetime ":" Lifetime
 ExternFunction  ::= "extern" "fn" Ident TypeParamList? "(" ParamList? ")" ReturnType?
 
 ParamList       ::= Param { "," Param }
-Param           ::= [ "ref" Lifetime? ] Ident ":" Type
-ReturnType      ::= "->" [ "ref" Lifetime? ] Type
+Borrow          ::= "ref" [ "shared" ]
+Param           ::= [ Borrow Lifetime? ] Ident ":" Type
+ReturnType      ::= "->" [ Borrow Lifetime? ] Type
 
 Struct          ::= "struct" Ident RecordParams? "{" { Field } "}"
-RecordParams    ::= TypeParamList | "<" Lifetime { "," Ident } ">"
-Field           ::= [ "ref" Lifetime ] Ident ":" Type
+RecordParams    ::= TypeParamList | "<" Lifetime { "," Lifetime } { "," Ident } ">"
+Field           ::= [ Borrow Lifetime ] Ident ":" Type
 
 Enum            ::= "enum" Ident TypeParamList? "{" Variant { Variant } "}"
 Variant         ::= Ident "(" Type ")"
@@ -52,7 +53,7 @@ AnnotatedStmt   ::= { Annotation } Stmt
 
 Stmt            ::= LetStmt | AssignStmt | ExprStmt | ReturnStmt | RegionStmt | UnsafeStmt | IfStmt | MatchStmt | ForStmt | WhileStmt | BreakStmt | ContinueStmt
 
-LetStmt         ::= "let" [ "ref" ] Ident "=" Expr
+LetStmt         ::= "let" [ Borrow ] Ident "=" Expr
                   | "let" LetPattern "=" Expr
 StructBindingFieldList ::= StructBindingField { "," StructBindingField }
 StructBindingField ::= Ident [ ":" (Ident | "_" | LetPattern) ]
@@ -135,7 +136,7 @@ Promote         ::= "promote" Expr
 
 Type            ::= Ident
                   | Ident "<" TypeList ">"
-                  | Ident "<" Lifetime { "," Type } ">"
+                  | Ident "<" Lifetime { "," Lifetime } { "," Type } ">"
                   | FnType
                   | UnsafeFnType
 

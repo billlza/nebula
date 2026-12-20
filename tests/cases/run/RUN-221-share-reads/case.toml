@@ -1,0 +1,7 @@
+id = "RUN-221-share-reads"
+suite = "run"
+command = "run"
+source = "fixtures/share_reads.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["shared-reads-ok"]

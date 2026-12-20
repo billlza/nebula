@@ -17,6 +17,7 @@ Core item kinds:
 - item-level generics on `fn`, `struct`, `enum`, and `interface`
 - [explicit implementations and static constraints](interfaces.md) on generic functions
 - [dynamic values](dynamic_interfaces.md) for eligible interfaces in hosted programs
+- [open dispatch](host_dispatch.md) via C providers on explicitly marked hosted interfaces
 
 Core statement kinds:
 - `let`, assignment, expression statement, `return`, `region`, `unsafe`, `if`, `for`, `while`, `break`, `continue`, statement-form and expression-form `match`
@@ -87,7 +88,7 @@ Unsafe boundary contract:
 - `@unsafe` on non-function items: `NBL-U002`
 
 Function type surface:
-- [named lifetimes, outlives relations, borrowed records and local references](lifetimes.md)
+- [named lifetimes, outlives relations, nested records and exclusive or shared references](lifetimes.md)
 - `Fn(...) -> T`
 - `UnsafeFn(...) -> T`
 - `ref` in callable parameter types, for example `Fn(ref Int) -> Void`

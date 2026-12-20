@@ -1,0 +1,18 @@
+struct Pair { x: Int y: Int }
+struct Watch<'a> { ref shared 'a item: Pair }
+fn set(ref x: Int) { x = 1 }
+fn modify(ref shared p: Pair) { p.x = 42 }
+fn modify_field(ref w: Watch) { w.item.x = 42 }
+fn upgrade(ref shared n: Int) -> ref Int { return n }
+fn read(ref shared x: Int) -> ref shared Int { return x }
+fn indirect(ref shared n: Int) -> ref Int { return read(n) }
+fn misuse() {
+  let a = 0
+  let ref shared b = a
+  b = 3
+  set(b)
+  let ref w = b
+  w = 2
+  let ref alias = read(a)
+  alias = 4
+}

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -23,31 +24,8 @@ inline bool invalid_record_field(const Ty& ty, bool by_ref) {
          is_task_ty(ty) || is_future_ty(ty);
 }
 
-inline std::shared_ptr<const BorrowedRecord> resolve_record_layout(const Struct& st,
-                                                                  const auto& error) {
-  const bool has_refs = std::ranges::any_of(st.fields, [](const auto& f) {
-    return !f.lifetime.empty();
-  });
-  if (!has_refs && st.lifetimes.empty()) return {};
-  if (!has_refs || st.lifetimes.size() != 1 || !st.annotations.empty()) {
-    error("NBL-T173", "a borrowed record requires one lifetime, ref fields and no annotations", st.span);
-    return {};
-  }
-  auto layout = std::make_shared<BorrowedRecord>();
-  std::unordered_set<std::string> names;
-  for (const auto& field : st.fields) {
-    if (!names.insert(field.name).second)
-      error("NBL-T173", "duplicate borrowed record field: " + field.name, field.span);
-    layout->by_ref.push_back(!field.lifetime.empty());
-    if (field.lifetime.empty()) layout->owned_fields.push_back(field.name);
-    else if (field.lifetime != st.lifetimes.front())
-      error("NBL-T162", "undeclared field lifetime: '" + field.lifetime, field.span);
-  }
-  return layout;
-}
-
 // 'long: 'short permits shortening a loan from 'long to 'short. Walk the
-// reverse graph once from the result, including equivalent names in cycles.
+// reverse graph once per distinct result lifetime, including equivalent names in cycles.
 // No transitive closure matrix or recursive chain traversal is needed.
 class LifetimeRelations {
   using Names = std::unordered_set<std::string>;
@@ -91,9 +69,8 @@ inline BorrowContract resolve_lifetimes(const Function& fn, const std::vector<Ty
   BorrowContract contract;
   if (fn.lifetimes.empty() && fn.outlives.empty() && !fn.returns_ref && !result.borrowed_record &&
       !has_record_parameter(params) &&
-      std::ranges::none_of(fn.params, [](const auto& p) { return !p.lifetime.empty(); })) {
+      std::ranges::none_of(fn.params, [](const auto& p) { return p.shared || !p.lifetime.empty(); }))
     return contract;
-  }
   if (fn.is_async || fn.is_extern || fn.name.empty() || fn.name == "main" ||
       !fn.annotations.empty() || !fn.constraints.empty()) {
     error("NBL-T160", "borrow contracts require an ordinary named synchronous function", fn.span);
@@ -101,40 +78,90 @@ inline BorrowContract resolve_lifetimes(const Function& fn, const std::vector<Ty
   }
   if (fn.returns_ref && invalid_record_field(result, true))
     error("NBL-T160", "this result type cannot be borrowed", fn.span);
+
   contract.record_result = result.borrowed_record != nullptr;
-  const bool returns = contract.record_result || fn.returns_ref;
-  const auto& output = contract.record_result ? fn.return_type->lifetime : fn.result_lifetime;
+  contract.shared_result = fn.returns_shared;
   LifetimeRelations relations(fn, error);
-  const auto sources = relations.sources(output);
-  std::unordered_set<std::string> used;
-  std::vector<std::size_t> inputs;
+  std::unordered_map<std::string, std::vector<LoanSource>> inputs;
+  std::vector<std::size_t> references;
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     const auto& p = fn.params[i];
-    if (params[i].borrowed_record && (!p.is_ref || (!p.lifetime.empty() && !p.type.lifetime.empty())))
-      error("NBL-T175", "pass a borrowed record by ref with at most one lifetime", p.span);
+    const auto* layout = params[i].borrowed_record.get();
+    if (layout && (!p.is_ref || (!p.lifetime.empty() && !p.type.lifetimes.empty())))
+      error("NBL-T175", "pass a borrowed record by ref without two sets of lifetimes", p.span);
     if (!p.is_ref) continue;
-    inputs.push_back(i);
-    const auto& name = p.lifetime.empty() ? p.type.lifetime : p.lifetime;
-    if (params[i].borrowed_record || !name.empty()) contract.bounded.push_back(i);
-    if (name.empty()) continue;
-    if (!relations.contains(name)) error("NBL-T162", "undeclared input lifetime: '" + name, p.span);
-    used.insert(name);
-    if (returns && sources.contains(name)) contract.result_sources.push_back(i);
+    references.push_back(i);
+    if (layout || p.shared || !p.lifetime.empty()) contract.bounded.push_back(i);
+    if (p.shared) {
+      contract.shared_inputs.resize(params.size());
+      contract.shared_inputs[i] = true;
+    }
+    const auto bind = [&](const std::string& name, const std::string& path) {
+      if (!relations.contains(name)) error("NBL-T162", "undeclared input lifetime: '" + name, p.span);
+      inputs[name].push_back({i, path});
+    };
+    if (!p.lifetime.empty()) bind(p.lifetime, {});
+    if (layout && p.type.lifetimes.size() == layout->arity) {
+      for (const auto& slot : layout->slots)
+        bind(p.type.lifetimes.at(slot.lifetime), slot.path);
+    }
   }
+
+  std::vector<std::string> outputs;
+  if (fn.returns_ref) outputs.push_back(fn.result_lifetime);
+  if (result.borrowed_record) {
+    const auto& names = fn.return_type->lifetimes;
+    if (result.borrowed_record->slots.empty() ||
+        (!names.empty() && names.size() != result.borrowed_record->arity)) return contract;
+    for (const auto& slot : result.borrowed_record->slots)
+      outputs.push_back(names.empty() ? std::string{} : names.at(slot.lifetime));
+  }
+  std::unordered_set<std::string> used(outputs.begin(), outputs.end());
   for (const auto& name : fn.lifetimes) {
-    if (!used.contains(name) && name != output)
+    if (!inputs.contains(name) && !used.contains(name))
       error("NBL-T163", "lifetime has no ref input: '" + name, fn.span);
   }
-  if (!returns) return contract;
-  if (output.empty()) {
-    if (inputs.size() != 1) {
-      error("NBL-T164", "a ref result needs one unambiguous ref input or a named lifetime", fn.span);
+  // Cache by lifetime rather than by field. Keep parameter indices in
+  // declaration order for the escape pass, including for permuted results.
+  std::unordered_map<std::string, std::size_t> groups;
+  std::vector<bool> suppliers(params.size());
+  // Limit fan-out across independent result groups. Repeated result
+  // fields with the same lifetime share one group and one traversal.
+  constexpr std::size_t max_sources = 65536;
+  std::size_t total = 0;
+  for (const auto& name : outputs) {
+    const auto [it, fresh] = groups.emplace(name, groups.size());
+    contract.output_groups.push_back(it->second);
+    if (!fresh) continue;
+    auto& sources = contract.groups.emplace_back();
+    if (name.empty()) {
+      if (references.size() != 1 || fn.params[references.front()].type.lifetimes.size() > 1) {
+        error("NBL-T164", "a ref result needs one unambiguous ref input or a named lifetime", fn.span);
+        continue;
+      }
+      sources.push_back({references.front(), {}});
+      if (contract.bounded.empty()) contract.bounded = references;
     } else {
-      contract.result_sources = inputs;
-      if (contract.bounded.empty()) contract.bounded = inputs;
+      for (const auto& parent : relations.sources(name)) {
+        if (const auto pos = inputs.find(parent); pos != inputs.end()) {
+          total += pos->second.size();
+          if (total > max_sources) {
+            error("NBL-T184", "borrow contract exceeds 65536 source entries", fn.span);
+            return {};
+          }
+          sources.insert(sources.end(), pos->second.begin(), pos->second.end());
+        }
+      }
+      if (!relations.contains(name) || sources.empty())
+        error("NBL-T162", "no ref input supplies return lifetime: '" + name, fn.span);
+      std::ranges::sort(sources, [](const auto& a, const auto& b) {
+        return std::tie(a.parameter, a.path) < std::tie(b.parameter, b.path);
+      });
     }
-  } else if (!relations.contains(output) || contract.result_sources.empty()) {
-    error("NBL-T162", "no ref input supplies return lifetime: '" + output, fn.span);
+    for (const auto& source : sources) suppliers[source.parameter] = true;
+  }
+  for (auto i : references) {
+    if (suppliers[i]) contract.result_sources.push_back(i);
   }
   return contract;
 }

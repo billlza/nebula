@@ -1,0 +1,28 @@
+struct Pair { x: Int y: Int }
+fn set(ref x: Int) { x = 1 }
+fn local() -> Int {
+  let a = 1
+  let ref shared reader = a
+  a = 3
+  return reader
+}
+fn call() -> Int {
+  let a = 1
+  let ref shared reader = a
+  set(a)
+  return reader
+}
+fn aliases() -> Int {
+  let p = shared Pair(1, 2)
+  let q = p
+  let ref shared view = p.x
+  q.x = 4
+  return view
+}
+fn reloan() -> Int {
+  let a = 1
+  let ref shared r = a
+  let ref w = a
+  w = 2
+  return r
+}

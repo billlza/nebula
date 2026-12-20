@@ -9,6 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
 from lsp_frames import frame, message, responses
 
 SOURCE = """struct Slot<'a,T>{ref 'a item:T}
+struct Split<'a,'b,T>{ref shared 'a first:T second:Slot<'b,T>}
+fn read<'a,'b>(ref shared p:Split<'a,'b,Int>)->ref shared 'a Int {
+  let ref shared value=p.first
+  return value
+}
 fn choose<'a,'b,T>(ref 'a x:T,ref 'b y:T)->Slot<'b,T> where 'a:'b {
   // Shorten the caller's first loan.
   return Slot(x)
@@ -16,6 +21,8 @@ fn choose<'a,'b,T>(ref 'a x:T,ref 'b y:T)->Slot<'b,T> where 'a:'b {
 """
 EXPECTED = [
     "struct Slot<'a, T>",
+    "struct Split<'a, 'b, T>",
+    "fn read<'a, 'b>(ref shared p: Split<'a, 'b, Int>) -> ref shared 'a Int",
     "fn choose<'a, 'b, T>(ref 'a x: T, ref 'b y: T) -> Slot<'b, T> where 'a: 'b",
 ]
 
@@ -30,7 +37,14 @@ def main() -> None:
     subprocess.run(command, check=True, timeout=30)
     if path.read_text(encoding="utf-8") != text:
         raise AssertionError("formatter changed its own output")
-    for marker in [*EXPECTED, "ref 'a item: T", "// Shorten the caller's first loan."]:
+    for marker in [
+        *EXPECTED,
+        "ref 'a item: T",
+        "ref shared 'a first: T",
+        "second: Slot<'b, T>",
+        "let ref shared value = p.first",
+        "// Shorten the caller's first loan.",
+    ]:
         if text.count(marker) != 1:
             raise AssertionError((marker, text))
     subprocess.run([binary, "check", path], check=True, timeout=30)
@@ -40,7 +54,12 @@ def main() -> None:
         message("initialized"),
         message(
             "textDocument/didOpen",
-            textDocument={**document, "version": 1, "languageId": "nebula", "text": text},
+            textDocument={
+                **document,
+                "version": 1,
+                "languageId": "nebula",
+                "text": text,
+            },
         ),
         message("textDocument/documentSymbol", 2, textDocument=document),
         message("shutdown", 3),

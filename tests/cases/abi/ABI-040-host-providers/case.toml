@@ -1,0 +1,17 @@
+id = "ABI-040-host-providers"
+suite = "abi"
+description = "A single C11 executable calls the same Nebula code with separately built providers"
+
+[[steps]]
+kind = "shell"
+timeout = 300
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/abi/ABI-040-host-providers/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = [
+  "addition 15 7",
+  "multiplication 27 12",
+  "stale rejected",
+  "same executable and archive",
+]

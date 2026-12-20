@@ -1,0 +1,7 @@
+id = "RUN-223-shared-mixed"
+suite = "run"
+command = "run"
+source = "fixtures/shared_mixed.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["shared-mixed-ok"]

@@ -64,7 +64,7 @@ public:
         }
       }
     }
-    if (fn_.has_local_refs || fn_.borrows.returns_loan()) {
+    if (fn_.has_local_refs || fn_.borrows.returns_loan() || !fn_.borrows.bounded.empty()) {
       detail::LocalLoans(fn_, functions_, aliases_, diags_).check([&](const Expr::Call& call, std::size_t i) {
         return classify_ref(resolve_call_target(call), i).persist;
       });
@@ -357,7 +357,7 @@ private:
   }
 
   bool analyze_stmt(const Stmt& s) {
-    aliases_.check_statement(s, [&](const auto& first, const auto& use) {
+    aliases_.check_statement(s, functions_, [&](const auto& first, const auto& use) {
       detail::lifetime_error(diags_, "NBL-T171", "ref overlaps another handle to the same storage",
                              use, first);
     });

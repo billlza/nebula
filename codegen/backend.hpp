@@ -52,6 +52,8 @@ struct CAbiFunction {
   std::string local_name;
   std::vector<nebula::nir::Param> params;
   nebula::frontend::Ty ret = nebula::frontend::Ty::Void();
+  // Only the separate host adapter protocol has a nonempty callback record.
+  std::vector<nebula::nir::Field> host_callbacks{};
 };
 
 class Backend {

@@ -76,9 +76,10 @@ Implemented:
 
 - functions use `fn name(params) -> ReturnType { ... }`
 - omitted return type means `Void`
-- parameters may use `ref` for exclusive mutable borrow checks
+- parameters may use `ref` for exclusive access or `ref shared` for read-only access
 - [lifetime contracts](lifetimes.md) connect a `ref` result to named input lifetimes.
-  A single `ref` input supplies an omitted result lifetime. Use `let ref` for a mutable alias.
+  Use `let ref` for a mutable alias and `let ref shared` to share a read.
+  Name result lifetimes explicitly when inputs offer multiple possible sources.
   A relation such as `where 'outer: 'inner` permits a longer loan to be shortened.
 - `main` may return `Void` or `Int`; `Int` maps to the host process exit code
 - method sugar `value.method(args)` resolves to mapped functions with `self` in slot 0
@@ -99,7 +100,7 @@ Implemented:
 - `struct Name { field: Type }`
 - `enum Name { Variant(Type) }`
 - generic `struct` and `enum` items
-- [borrowed records](lifetimes.md#borrowed-records) with a shared lifetime for their reference fields
+- [borrowed records](lifetimes.md#borrowed-records) with independent lifetimes for direct and nested fields
 - field read/write through rooted field chains such as `x.f` and `x.f.g`
 - rooted assignment targets such as `x.f = value`
 - recursive `let` destructuring with irrefutable field patterns
@@ -121,11 +122,12 @@ Implemented:
 - [static interfaces](interfaces.md) with explicit implementations, checked bounds
   such as `where T: Eq<T>`, and qualified calls such as `Eq<T>.eq(a, b)`
 - [hosted dynamic dispatch](dynamic_interfaces.md) through explicitly owned values such as
-  `dyn<Scale>.from(factor)`. The available implementations are fixed during compilation.
+  `dyn<Scale>.from(factor)`. Local implementations are fixed during compilation.
+- [host interfaces](host_dispatch.md) with separately compiled providers selected by a C host
 
 Not yet implemented:
 
-- open-world interface loading, default methods, or generic methods
+- automatic plugin discovery, default methods, or generic methods
 - variance rules
 - runtime generic dispatch
 - generic `extern fn` declarations
@@ -195,7 +197,10 @@ Implemented:
 - `nebula build --emit staticlib|sharedlib` emits a library and matching C header
 - [versioned v1 function tables](interop_c_abi.md) check exported names and signatures before binding
 
-Current C ABI restrictions:
+The [compatibility suite](abi_compatibility.md) builds old and new participants separately.
+[Host dispatch](host_dispatch.md) uses a separate versioned C adapter for `@host_export`.
+
+Current restrictions for scalar `@export @abi_c` functions
 
 - only top-level non-generic functions are exportable
 - `Int`, `Float` and `Bool` cross the C boundary by value. `Void` is a result only.

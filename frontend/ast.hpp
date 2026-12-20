@@ -26,7 +26,7 @@ struct Type {
   Span span{};
   std::string name;
   std::vector<Type> args;
-  std::string lifetime;
+  std::vector<std::string> lifetimes;
   std::vector<Type> callable_params;
   std::vector<bool> callable_params_ref;
   TypePtr callable_ret;
@@ -36,6 +36,7 @@ struct Type {
 struct Param {
   Span span{};
   bool is_ref = false;
+  bool shared = false;
   std::string lifetime;
   std::string name;
   Type type;
@@ -181,6 +182,7 @@ struct Stmt {
     std::string name;
     ExprPtr value;
     bool is_ref = false;
+    bool shared = false;
   };
   struct LetStruct {
     Pattern pattern;
@@ -241,6 +243,7 @@ struct Stmt {
 
 struct Field {
   Span span{};
+  bool shared = false;
   std::string lifetime;
   std::string name;
   Type type;
@@ -275,6 +278,7 @@ struct Function {
   std::vector<Outlives> outlives;
   std::vector<std::string> lifetimes;
   bool returns_ref = false;
+  bool returns_shared = false;
   std::string result_lifetime;
   bool is_async = false;
   bool is_extern = false;

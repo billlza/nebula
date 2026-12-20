@@ -1,0 +1,13 @@
+struct Data { value: Int }
+fn observe<'a>(ref shared 'a source: Data) -> ref shared 'a Int { return source.value }
+fn main() -> Void {
+  let n = Data(21)
+  let ref exclusive = n
+  let ref shared first = observe(exclusive)
+  let ref shared second = first
+  let ref shared third = exclusive.value
+  expect_eq(second + third, 42)
+  exclusive.value = 42
+  expect_eq(n.value, 42)
+  print("shared-reborrow-ok")
+}

@@ -12,8 +12,8 @@ Implemented:
 - type arguments on generic type names
 - inferred generic function instantiation
 - callable types: `Fn(...) -> T` and `UnsafeFn(...) -> T`
-- `ref` parameters as exclusive mutable borrow surfaces
-- [named input lifetimes, borrowed returns and local references](lifetimes.md)
+- `ref` for exclusive access and `ref shared` for read-only access
+- [lifetime relations, borrowed results and multi-lifetime records](lifetimes.md)
 - [owned dynamic interface values](dynamic_interfaces.md) for eligible hosted interfaces
 - std-provided `Result<T, E>`, `Future<T>`, `Task<T>`, and `Bytes` where imported
 
@@ -24,15 +24,16 @@ Preview:
 
 Experimental:
 
+- [host-selected dynamic providers](host_dispatch.md) behind a versioned C adapter
 - system-profile target policy; see `docs/system_profile.md`
 
 Not yet implemented:
 
-- borrowed interface objects or loading implementations at run time
+- borrowed interface objects or automatic runtime plugin discovery
 - explicit call-site generic specialization
 - explicit capture lists
 - a language-level collection hierarchy
-- lifetime parameters on stored types or callback types
+- lifetime parameters on enums or callback types
 
 ## Type Names And Resolution
 
@@ -148,7 +149,7 @@ Traits/protocols:
 
 Lifetimes:
 
-- whether lifetime bounds should support outlives relations between distinct parameters
+- how to generalize checked outlives relations to callback signatures
 - how lifetime names would interact with region names and strict-region diagnostics
 - whether lifetime errors should remain separate from `NBL-R001` promotion diagnostics
 

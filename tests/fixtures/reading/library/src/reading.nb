@@ -1,0 +1,12 @@
+module reading
+
+struct Read<'a, T> { ref shared 'a item: T }
+struct Pair<'a, 'b> { left: Read<'a, Int> right: Read<'b, Int> }
+
+fn pair<'a, 'b>(ref shared 'a x: Int, ref shared 'b y: Int) -> Pair<'a, 'b> {
+  return Pair(Read(x), Read(y))
+}
+
+fn item<'a, T>(ref shared input: Read<'a, T>) -> ref shared 'a T {
+  return input.item
+}

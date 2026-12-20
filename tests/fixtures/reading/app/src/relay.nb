@@ -1,0 +1,10 @@
+module relay
+import lib::reading
+
+fn read_right<'x, 'y>(ref shared p: Pair<'x, 'y>) -> ref shared 'y Int {
+  return item(p.right)
+}
+
+fn swap<'x, 'y>(ref shared 'x a: Int, ref shared 'y b: Int) -> Pair<'y, 'x> {
+  return pair(b, a)
+}

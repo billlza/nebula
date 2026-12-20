@@ -344,14 +344,12 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
       return s;
     }
 
-    const bool by_ref = match(TokenKind::KwRef);
-    const Token& name = expect(TokenKind::Ident, "binding name");
-    expect(TokenKind::Equal, "`=`");
-    ExprPtr value = parse_expr();
     Stmt::Let n;
-    n.is_ref = by_ref;
-    n.name = name.lexeme;
-    n.value = std::move(value);
+    n.is_ref = match(TokenKind::KwRef);
+    n.shared = n.is_ref && match(TokenKind::KwShared);
+    n.name = expect(TokenKind::Ident, "binding name").lexeme;
+    expect(TokenKind::Equal, "`=`");
+    n.value = parse_expr();
     s.node = std::move(n);
     s.span = parser_values::make_span(start.span.start, std::get<Stmt::Let>(s.node).value->span.end,
                        start.span.source_path);

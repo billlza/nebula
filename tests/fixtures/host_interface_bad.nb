@@ -1,0 +1,24 @@
+struct Loan<'a> { ref 'a number: Int }
+struct Packet { count: Int }
+
+@host_interface
+interface Wrong<T, U> { fn unused(x: T) -> Int }
+@host_interface
+interface Borrowed<T> { fn read(ref x: T) -> Int }
+@host_interface
+interface Signature<T> {
+  fn missing() -> Int
+  fn wrong(other: Int, self: T) -> Int
+  fn repeat(item: T, next: T) -> Int
+  fn copy(item: T) -> T
+  fn input(item: T, text: String)
+  fn output(item: T) -> Packet
+  fn opaque(item: T, f: Fn() -> Int)
+  fn change(item: T, ref number: Int)
+  fn lent(item: T, ref record: Loan)
+  @unsafe fn dangerous(item: T)
+}
+@host_interface
+struct Invalid { count: Int }
+@host_export
+enum Misplaced { Entry(Int) }

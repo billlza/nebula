@@ -258,7 +258,7 @@ static Stmt lower_stmt(const nebula::frontend::TStmt& s, Ctx& ctx) {
           auto rhs = lower_expr(*n.value, ctx);
           const VarId id = ctx.declare(n.name, n.binding_id);
           ctx.has_local_refs |= n.is_ref;
-          out.node = Stmt::Let{id, n.name, n.ty, std::move(rhs), n.is_ref};
+          out.node = Stmt::Let{id, n.name, n.ty, std::move(rhs), n.is_ref, n.shared};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TStmt::Return>) {
           out.node = Stmt::Return{lower_expr(*n.value, ctx)};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TStmt::ExprStmt>) {
@@ -478,13 +478,8 @@ static void append_lowered_program_items(Program& out, const nebula::frontend::T
             f.is_extern = n.is_extern;
             // Params are in scope for the function body.
             for (const auto& p : n.params) {
-              Param np;
-              np.span = p.span;
-              np.var = ctx.declare(p.name, p.binding_id);
-              np.is_ref = p.is_ref;
-              np.name = p.name;
-              np.ty = p.ty;
-              f.params.push_back(std::move(np));
+              f.params.push_back({p.span, ctx.declare(p.name, p.binding_id), p.is_ref,
+                                  p.name, p.ty, p.shared});
             }
             if (!n.is_extern && n.body.has_value()) {
               f.body = lower_block(*n.body, ctx);
@@ -500,7 +495,7 @@ static void append_lowered_program_items(Program& out, const nebula::frontend::T
             sdef.type_params = n.type_params;
             sdef.fields.reserve(n.fields.size());
             for (const auto& f : n.fields) {
-              sdef.fields.push_back({f.span, f.name, f.ty, f.is_ref});
+              sdef.fields.push_back({f.span, f.name, f.ty, f.is_ref, f.shared});
             }
             item.node = std::move(sdef);
           } else if constexpr (std::is_same_v<N, nebula::frontend::TEnum>) {

@@ -175,6 +175,7 @@ struct Stmt {
     Ty ty = Ty::Unknown();
     ExprPtr value;
     bool is_ref = false;
+    bool shared = false;
   };
   struct Return {
     ExprPtr value;
@@ -240,6 +241,7 @@ struct Param {
   bool is_ref = false;
   std::string name;
   Ty ty = Ty::Unknown();
+  bool shared = false;
 };
 
 struct Field {
@@ -247,6 +249,7 @@ struct Field {
   std::string name;
   Ty ty = Ty::Unknown();
   bool is_ref = false;
+  bool shared = false;
 };
 
 struct Variant {

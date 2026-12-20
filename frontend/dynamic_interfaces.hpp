@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frontend/builtin_types.hpp"
+#include "frontend/host_interface.hpp"
 #include "frontend/interfaces.hpp"
 #include "frontend/typed_builders.hpp"
 #include "frontend/value_layout.hpp"
@@ -12,13 +13,15 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace nebula::frontend {
 
-// A dynamic value is a closed sum of the reachable, copyable implementations.
+// A dynamic value holds a reachable, copyable implementation or, only for
+// @host_interface, a private record of callbacks sharing an owned receiver.
 // Keep the sum private: only the typed program receives a definition. Source
 // lookup must never expose a way to forge a tag or extract an erased payload.
 class DynamicInterfaces {
@@ -47,6 +50,38 @@ public:
   bool is_dynamic(const Ty& ty) const {
     return ty.kind == Ty::Kind::Enum && ty.qualified_name &&
            interfaces_.contains(*ty.qualified_name);
+  }
+
+  bool uses_host_callbacks() const {
+    return std::ranges::any_of(uses_, [](const Use& use) { return use.declaration->host; });
+  }
+
+  template <typename ItemType>
+  void validate_host_annotations(const ItemType& item, const auto& lookup) const {
+    const auto& tags = item.annotations;
+    if (std::ranges::find(tags, "host_interface") != tags.end()) {
+      if constexpr (!std::is_same_v<ItemType, Interface>) {
+        interfaces_.error_("NBL-T222", "@host_interface is only valid on interfaces", item.span);
+      } else if (no_std_) {
+        interfaces_.error_("NBL-T197", "host interfaces require the hosted runtime", item.span);
+      }
+    }
+    if (std::ranges::find(tags, "host_export") == tags.end()) return;
+    if constexpr (std::is_same_v<ItemType, Function>) {
+      const auto* info = lookup(item.name);
+      if (!info) return; // Registration diagnosed the invalid declaration.
+      const auto& sig = info->sig;
+      if (tags.size() == 1 && !item.is_extern && item.name != "main" &&
+          item.type_params.empty() && item.lifetimes.empty() && item.constraints.empty() &&
+          item.outlives.empty() && !item.returns_ref && host_interface::scalar_tail(sig) &&
+          is_dynamic(sig.params.front()) &&
+          interfaces_.declarations_.at(*sig.params.front().qualified_name).host) return;
+      interfaces_.error_("NBL-T221", "@host_export requires a defined, synchronous, non-generic "
+                         "non-entry function with a by-value dyn<HostInterface> first parameter, C scalar "
+                         "arguments and result and no other annotations", item.span);
+    } else {
+      interfaces_.error_("NBL-T222", "@host_export is only valid on functions", item.span);
+    }
   }
 
   Ty resolve(const Type& syntax, bool probe) {
@@ -81,7 +116,7 @@ public:
         return Ty::Unknown();
       }
     }
-    if (declaration.implementations.empty()) {
+    if (declaration.implementations.empty() && !declaration.host) {
       interfaces_.error_("NBL-T192", "no implementation of " + name->display_name(), syntax.span);
       return Ty::Unknown();
     }
@@ -128,7 +163,7 @@ public:
     }
     auto& use = uses_.at(indices_.at(*type.qualified_name));
     const auto& candidates = receivers(use, structs, enums);
-    if (candidates.empty()) return; // receivers() diagnosed the entire interface.
+    if (candidates.empty() && !declaration.host) return; // receivers() diagnosed the interface.
     const auto it = std::ranges::find(candidates, selected);
     if (it == candidates.end()) {
       interfaces_.error_("NBL-T193", "dynamic receiver must be an owned value without resources, "
@@ -186,7 +221,7 @@ public:
     }
     for (auto& use : uses_) {
       const auto& candidates = receivers(use, structs, enums);
-      if (candidates.empty()) continue;
+      if (candidates.empty() && !use.declaration->host) continue;
       auto& items = programs.at(use.declaration->unit).items;
       const auto& span = use.declaration->span;
       TEnum sum;
@@ -196,10 +231,20 @@ public:
       for (const auto* candidate : candidates) {
         sum.variants.push_back({span, tag(sum.variants.size()), candidate->arguments.front()});
       }
+      if (use.declaration->host) {
+        const auto type = host_interface::receiver(use.type);
+        items.push_back(TItem{span, host_interface::record(type, span, use.declaration->requirements)});
+        sum.variants.push_back({span, host_interface::variant, type});
+      }
       items.push_back(TItem{span, std::move(sum)});
       for (const auto& [name, sig] : use.methods) {
         const auto& site = use.declaration->requirements.at(name).span;
-        items.push_back(TItem{site, dispatcher(name, sig, site, candidates)});
+        std::optional<TFunction> host;
+        if (use.declaration->host)
+          host = host_interface::adapter(host_interface::receiver(use.type), name, site, sig);
+        auto dispatch = dispatcher(name, sig, site, candidates, host);
+        if (host) items.push_back(TItem{site, std::move(*host)});
+        items.push_back(TItem{site, std::move(dispatch)});
       }
     }
   }
@@ -253,14 +298,15 @@ private:
         result.push_back(&candidate);
       }
     }
-    if (result.empty()) {
+    if (result.empty() && !use.declaration->host) {
       interfaces_.error_("NBL-T193", "no owned implementation for " + use.type.name, use.site);
     }
     return result;
   }
 
   TFunction dispatcher(const std::string& name, const TFunctionSig& signature, Span span,
-                       const std::vector<const Conformance*>& candidates) const {
+                       const std::vector<const Conformance*>& candidates,
+                       const std::optional<TFunction>& host) const {
     TFunction result;
     result.span = span;
     result.name = signature.name;
@@ -277,19 +323,17 @@ private:
     TExpr::Match match;
     match.subject = read(result.params.front());
     match.exhaustive = true;
-    for (const auto* candidate : candidates) {
+    const auto add_arm = [&](const std::string& variant, const Ty& ty, const auto& target) {
       auto arm = std::make_unique<TMatchExprArm>();
       arm->span = span;
       const auto index = static_cast<std::uint32_t>(match.arms.size());
-      const auto& ty = candidate->arguments.front();
-      arm->steps.push_back({MatchTest::Kind::EnumVariant, 0, tag(index), index, ty, span});
+      arm->steps.push_back({MatchTest::Kind::EnumVariant, 0, variant, index, ty, span});
       arm->bindings.push_back({1, {"receiver", ty, span, next++}});
 
-      const auto& target = interfaces_.method(*candidate->methods.at(name));
       TExpr::Call call;
       call.callee = target.name;
       call.resolved_callee = target.qualified_name;
-      call.args_ref = target.params_ref;
+      call.args_ref = signature.params_ref;
       call.args.push_back(read(arm->bindings.front().binding));
       for (std::size_t i = 1; i < result.params.size(); ++i) {
         call.args.push_back(read(result.params[i]));
@@ -299,7 +343,12 @@ private:
       arm->value->ty = target.ret;
       arm->value->node = std::move(call);
       match.arms.push_back(std::move(arm));
+    };
+    for (const auto* candidate : candidates) {
+      add_arm(tag(match.arms.size()), candidate->arguments.front(),
+              interfaces_.method(*candidate->methods.at(name)));
     }
+    if (host) add_arm(host_interface::variant, host->params.front().ty, *host);
     auto value = std::make_unique<TExpr>();
     value->span = span;
     value->ty = result.ret;

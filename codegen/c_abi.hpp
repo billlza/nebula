@@ -72,6 +72,7 @@ using Table = std::vector<const CAbiFunction *>;
 inline std::map<std::string, Table> tables(const std::vector<CAbiFunction> &exports) {
   std::map<std::string, Table> result;
   for (const auto &fn : exports) {
+    if (!fn.host_callbacks.empty()) continue;
     result["nbl_abi_" + encode(fn.qualified_name.package_name)].push_back(&fn);
   }
   for (auto &entry : result) {
@@ -144,7 +145,7 @@ inline void emit_wrappers(auto &out, const std::vector<CAbiFunction> &exports,
   out.line("#endif");
   out.blank();
   for (const auto &fn : exports)
-    emit_wrapper(out, fn, symbols);
+    if (fn.host_callbacks.empty()) emit_wrapper(out, fn, symbols);
   for (const auto &[prefix, table] : tables(exports)) {
     out.line("extern \"C\" NEBULA_CABI_EXPORT const void* ", prefix, "_lookup(");
     out.line(
@@ -204,7 +205,8 @@ inline void emit_table(std::ostringstream &out, const std::string &prefix, const
       << "}\n";
 }
 
-inline std::string header(const std::vector<CAbiFunction> &exports, std::string_view stem) {
+inline std::string header(const std::vector<CAbiFunction> &exports, std::string_view stem,
+                          std::string_view host_declarations = {}) {
   std::ostringstream out;
   const auto groups = tables(exports);
   const auto guard =
@@ -214,11 +216,13 @@ inline std::string header(const std::vector<CAbiFunction> &exports, std::string_
       << "#if defined(__cplusplus)\nextern \"C\" {\n#endif\n\n"
       << "#define NEBULA_CABI_API\n\n";
   for (const auto &fn : exports) {
+    if (!fn.host_callbacks.empty()) continue;
     out << "NEBULA_CABI_API " << scalar(fn.ret).c << " " << fn.export_name << "("
         << parameters(fn, ParameterForm::Prototype) << ");\n";
   }
   for (const auto &[prefix, table] : groups)
     emit_table(out, prefix, table);
+  out << host_declarations;
   out << "\n#if defined(__cplusplus)\n}\n#endif\n\n#endif\n";
   return out.str();
 }

@@ -1,0 +1,77 @@
+id = "CHK-460-host-interface-boundary"
+suite = "check"
+description = "Require safe scalar host methods even when no consumer references them"
+command = "check"
+source = "fixtures/host_interface_bad.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 5
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 10
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 11
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 12
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 13
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 16
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 17
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 18
+
+[[expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 19
+
+[[expect_diag]]
+code = "NBL-T222"
+severity = "error"
+line = 22
+
+[[expect_diag]]
+code = "NBL-T222"
+severity = "error"
+line = 24

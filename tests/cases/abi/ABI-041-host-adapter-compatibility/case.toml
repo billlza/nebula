@@ -1,0 +1,46 @@
+id = "ABI-041-host-adapter-compatibility"
+suite = "abi"
+description = "An old C++ host rejects a changed adapter before calling into a provider while scalar v1 still binds"
+
+[[steps]]
+kind = "shell"
+timeout = 300
+run = '''
+set -eu
+root="$NEBULA_TESTS_ROOT/cases/abi/ABI-041-host-adapter-compatibility"
+for version in original reordered incompatible; do
+  mkdir -p "work/$version"
+  cp "$root/engine.nb" "work/$version/engine.nb"
+done
+python3 - <<'PY'
+from pathlib import Path
+order = Path("work/reordered/engine.nb")
+text = order.read_text(encoding="utf-8")
+first = "  fn valid(item: T) -> Bool"
+second = "  fn get_factor(item: T, active: Bool, scale: Float) -> Float"
+if first + "\n" + second not in text:
+    raise AssertionError("missing interface fixture")
+order.write_text(text.replace(first + "\n" + second, second + "\n" + first)
+                 .replace("item: T", "value: T"), encoding="utf-8")
+stale = Path("work/incompatible/engine.nb")
+stale.write_text(text.replace("input: dyn<Adjust>, enabled: Bool, amount: Float",
+                              "input: dyn<Adjust>, amount: Float, enabled: Bool")
+                 .replace("from(2), true, 4.0", "from(2), 4.0, true"), encoding="utf-8")
+PY
+for version in original reordered incompatible; do
+  dir="work/$version"
+  "$NEBULA_BINARY" build "$dir/engine.nb" --emit staticlib --warnings-as-errors --out-dir "$dir"
+  if test "$version" = original; then
+    "${CXX:-clang++}" -std=c++20 -Wall -Wextra -Werror -pedantic -I"$dir" \
+      -c "$root/host.cpp" -o work/host.o
+  fi
+  "${CXX:-clang++}" work/host.o "$dir/libengine.a" -o "$dir/host"
+  "$dir/host" "$version"
+done
+'''
+expect_rc = 0
+expect_stdout_contains = [
+  "original accepted",
+  "reordered accepted",
+  "incompatible refused",
+]

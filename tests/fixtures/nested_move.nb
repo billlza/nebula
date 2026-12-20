@@ -1,0 +1,13 @@
+struct Owned { text: String }
+struct Read<'a> { ref shared 'a value: String }
+struct Snapshot<'a> { child: Read<'a> }
+fn borrow(ref shared text: String) -> Snapshot { return Snapshot(Read(text)) }
+fn main() -> Void {
+  let text = "longer than the small string buffer"
+  let s = borrow(text)
+  let ref shared child = s.child
+  let ref shared second = child.value
+  let copy = Owned(text)
+  if copy.text != second { expect_eq(1, 0) }
+  print("nested-move-ok")
+}

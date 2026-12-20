@@ -1,0 +1,23 @@
+struct Record { id: Int }
+struct Read<'a, T> { ref shared 'a target: T }
+struct Pair<'a, 'b> { first: Read<'a, Record> second: Read<'b, Record> }
+fn watch<'a, T>(ref shared 'a x: T) -> Read<'a, T> { return Read(x) }
+fn views<'a, 'b>(ref shared 'a x: Record, ref shared 'b y: Record) -> Pair<'a, 'b> {
+  return Pair(watch(x), Read(y))
+}
+fn second<'a, 'b>(ref shared p: Pair<'a, 'b>) -> ref shared 'b Int {
+  return p.second.target.id
+}
+fn main() -> Void {
+  let a = Record(1)
+  let b = Record(42)
+  let v = views(a, b)
+  let ref shared n = second(v)
+  a.id = 7
+  expect_eq(n, 42)
+  let both = views(b, b)
+  expect_eq(both.first.target.id + both.second.target.id, 84)
+  b.id = 30
+  expect_eq(b.id, 30)
+  print("shared-path-ok")
+}

@@ -1,0 +1,6 @@
+@host_interface
+interface Lookup<T> { fn get(x: T) -> Int }
+@host_export
+fn read(op: dyn<Lookup>, ref shared n: Int) -> Int { return op.get() + n }
+@host_export
+fn lend<'a>(op: dyn<Lookup>, ref shared 'a n: Int) -> ref shared 'a Int { return n }

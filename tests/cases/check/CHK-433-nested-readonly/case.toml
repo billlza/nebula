@@ -1,0 +1,66 @@
+id = "CHK-433-nested-readonly"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/nested_readonly.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 11
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 12
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 18
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/nested_readonly.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 11
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 12
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 18

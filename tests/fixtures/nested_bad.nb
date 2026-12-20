@@ -1,0 +1,25 @@
+struct Leaf<'a> { ref 'a n: Int }
+struct Branch<'a, 'b> { first: Leaf<'a> next: Leaf<'b> }
+fn wrong<'a, 'b>(ref 'a x: Int, ref 'b y: Int) -> Branch<'a, 'b> {
+  return Branch(Leaf(y), Leaf(x))
+}
+fn escape(ref p: Int) -> Branch {
+  let temp = 3
+  return Branch(Leaf(p), Leaf(temp))
+}
+fn nested() -> Int {
+  let a = 3
+  let b = 4
+  let tree = Branch(Leaf(a), Leaf(b))
+  let ref w = tree.next.n
+  b = 0
+  return w
+}
+fn conflict() -> Int {
+  let a = 3
+  let b = 4
+  let tree = Branch(Leaf(a), Leaf(b))
+  let ref shared r = tree.first.n
+  tree.first.n = 5
+  return r
+}

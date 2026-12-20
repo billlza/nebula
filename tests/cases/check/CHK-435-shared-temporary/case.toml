@@ -1,0 +1,26 @@
+id = "CHK-435-shared-temporary"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/shared_temporary.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T178"
+severity = "error"
+line = 4
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/shared_temporary.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T178"
+severity = "error"
+line = 4

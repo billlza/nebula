@@ -1,0 +1,17 @@
+struct Pair<'a, 'b> { ref shared 'a first: Int ref shared 'b last: Int }
+fn ordered<'a, 'b, 'c>(ref shared 'a x: Int, ref shared 'b y: Int, ref shared 'c z: Int)
+  -> Pair<'a, 'c> where 'a: 'b, 'b: 'c {
+  if z > 0 { return Pair(x, x) }
+  return Pair(x, y)
+}
+fn main() -> Void {
+  let x = 21
+  let y = 5
+  let z = 1
+  let p = ordered(x, y, z)
+  expect_eq(p.first + p.last, 42)
+  y = 10
+  z = 11
+  expect_eq(p.first + y + z, 42)
+  print("shared-shortening-ok")
+}

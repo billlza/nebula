@@ -1,13 +1,29 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace nebula::frontend {
 
 // Named lifetimes are erased after checking. Parameter positions are stable
 // under generic substitution and across module boundaries.
+struct LoanSource {
+  std::size_t parameter;
+  std::string path; // Empty for the whole input.
+};
+
 struct BorrowContract {
+  // One set per reference leaf in declaration order. References that
+  // share a lifetime also share the same immutable source set.
+  std::vector<std::vector<LoanSource>> groups;
+  std::vector<std::size_t> output_groups;
+  std::vector<bool> shared_inputs;
+  bool shared_result = false;
+
+  bool reads(std::size_t i) const { return i < shared_inputs.size() && shared_inputs[i]; }
+  const auto& origins(std::size_t output) const { return groups.at(output_groups.at(output)); }
+
   std::vector<std::size_t> bounded;
   std::vector<std::size_t> result_sources;
 

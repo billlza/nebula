@@ -1,0 +1,81 @@
+id = "ABI-042-host-package-scope"
+suite = "abi"
+description = "A root shared library can accept a dependency's interface without exporting the dependency's adapters"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cp -R fixtures/lending work/lending
+cat >>work/lending/library/src/lending.nb <<'NB'
+
+@host_interface
+interface Source<T> { fn amount(x: T) -> Int }
+
+@host_export
+fn internal(x: dyn<Source>) -> Int { return x.amount() }
+NB
+"$NEBULA_BINARY" fetch work/lending/app
+"$NEBULA_BINARY" build work/lending/app --emit sharedlib --out-dir work/out --diag-format json
+'''
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-CLI-CABI-NOEXPORT"
+severity = "error"
+stage = "build"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >>work/lending/app/src/main.nb <<'NB'
+
+@host_export
+fn read(x: dyn<Source>) -> Int {
+  let saved = fn() -> Int { return internal(x) }
+  return saved() + x.amount()
+}
+NB
+"$NEBULA_BINARY" update work/lending/app
+"$NEBULA_BINARY" build work/lending/app --emit sharedlib --out-dir work/out --warnings-as-errors
+if grep -F 'nbl_dispatch_lending_lending_internal' work/out/lending-example.h; then exit 1; fi
+cat >work/host.c <<'C'
+#include "lending-example.h"
+#include <stdio.h>
+
+typedef struct Counter { int references; int calls; } Counter;
+static bool retain(void *ptr) {
+  Counter *c = ptr;
+  return ++c->references == 1;
+}
+static void release(void *ptr) { --((Counter *)ptr)->references; }
+static int64_t amount(void *ptr) {
+  Counter *c = ptr;
+  ++c->calls;
+  return c->references == 1 ? 21 : -1;
+}
+
+int main(void) {
+  Counter c = {0};
+  const nbl_host_lending_lending_Source_v1 table = {retain, release, amount};
+  const nbl_host_provider_v1 provider = nbl_host_lending_lending_Source_provide_v1(&c, &table);
+  int64_t result = -1;
+  if (nbl_dispatch_lendingZ2dexample_main_read_v1(&provider, &result) != NBL_HOST_OK) return 1;
+  if (c.calls != 2 || c.references || result != 42) return 2;
+  puts("root-adapter-only 42");
+  return 0;
+}
+C
+"${CC:-clang}" -std=c11 -Wall -Wextra -Werror -Wstrict-prototypes -pedantic -Iwork/out \
+  -c work/host.c -o work/host.o
+if test -f work/out/liblending-example.dll.a; then
+  "${CXX:-clang++}" work/host.o work/out/liblending-example.dll.a -o work/out/host.exe
+  work/out/host.exe
+else
+  "${CXX:-clang++}" work/host.o -Lwork/out -llending-example -Wl,-rpath,"$PWD/work/out" -o work/out/host
+  work/out/host
+fi
+'''
+expect_rc = 0
+expect_stdout_contains = ["root-adapter-only 42"]

@@ -1,0 +1,14 @@
+struct Pair { x: Int y: Int }
+fn read(ref shared a: Int, ref shared b: Int) -> Int { return a + b }
+fn project<'a>(ref shared 'a pair: Pair) -> ref shared 'a Int { return pair.x }
+fn main() -> Void {
+  let p = Pair(21, 0)
+  let ref shared a = project(p)
+  let ref shared b = p.x
+  p.y = read(a, b)
+  expect_eq(read(p.x, p.x), 42)
+  expect_eq(p.x + a, 42)
+  p.x = p.y
+  expect_eq(p.x, 42)
+  print("shared-reads-ok")
+}

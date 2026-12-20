@@ -1,0 +1,24 @@
+struct Cell<'a> { ref shared 'a item: Int id: Int }
+struct Link<'a> { ref 'a view: Cell<'a> }
+struct Read<'a> { ref shared 'a link: Link<'a> }
+fn local(ref n: Int) -> Link {
+  let cell = Cell(n, 1)
+  return Link(cell)
+}
+fn local_scalar(ref n: Int) -> ref Int {
+  let cell = Cell(n, 1)
+  let ref_alias = Link(cell)
+  return ref_alias.view.id
+}
+fn deny(ref l: Link) { l.view.item = 12 }
+fn main() -> Void {
+  let x = 20
+  let a = Cell(x, 1)
+  let left = Link(a)
+  left.view.item = 7
+  let r = Read(left)
+  r.link.view.id = 4
+  a.id = 10
+  x = 9
+  expect_eq(r.link.view.item, 20)
+}

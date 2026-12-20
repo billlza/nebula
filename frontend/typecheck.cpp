@@ -14,6 +14,8 @@
 #include "frontend/return_paths.hpp"
 #include "frontend/statement_borrows.hpp"
 #include "frontend/struct_cycles.hpp"
+#include "frontend/record_layout.hpp"
+#include "frontend/unit_names.hpp"
 #include "frontend/typed_builders.hpp"
 #include "frontend/types.hpp"
 
@@ -36,6 +38,12 @@ namespace nebula::frontend {
 
 namespace {
 
+using units::UnitInfo;
+using units::build_unit_info;
+using units::describe_symbol;
+using units::is_visible_in_unit;
+using units::qualify;
+
 struct StructInfo {
   Span span{};
   std::vector<std::string> type_params;
@@ -52,19 +60,6 @@ struct EnumInfo {
 struct FuncSigInfo {
   Span span{};
   TFunctionSig sig;
-};
-
-struct ImportRef {
-  std::string package_name;
-  std::string module_name;
-};
-
-struct UnitInfo {
-  const Program* ast = nullptr;
-  std::string package_name;
-  std::string module_name;
-  std::string source_path;
-  std::vector<ImportRef> imports;
 };
 
 enum class TypeDeclKind : std::uint8_t { Struct, Enum };
@@ -194,7 +189,7 @@ private:
       copies_.validate(structs_, enums_, [&](const auto& name, const auto& span) {
         error("NBL-T142", "cannot copy a task or future into a closure in " + name.local_name, span);
       });
-      if (emits_closures_) {
+      if (emits_closures_ || dynamic_.uses_host_callbacks()) {
         for (const auto& program : result.programs) {
           for (const auto& item : program.items) {
             const auto* fn = std::get_if<TFunction>(&item.node);
@@ -307,62 +302,6 @@ private:
 
   void warn(std::string code, std::string msg, Span span) {
     add_diag(Severity::Warning, std::move(code), std::move(msg), span);
-  }
-
-  static std::optional<ImportRef> parse_import_ref(std::string_view import_name,
-                                                   const std::string& default_package) {
-    const std::size_t sep = import_name.find("::");
-    if (sep == std::string::npos) {
-      if (import_name.empty()) return std::nullopt;
-      return ImportRef{default_package, std::string(import_name)};
-    }
-    const std::string package_name(import_name.substr(0, sep));
-    const std::string module_name(import_name.substr(sep + 2));
-    if (package_name.empty() || module_name.empty()) return std::nullopt;
-    return ImportRef{package_name, module_name};
-  }
-
-  static UnitInfo build_unit_info(const CompilationUnit& unit) {
-    UnitInfo info;
-    if (unit.program == nullptr) return info;
-    info.ast = unit.program;
-    info.package_name =
-        !unit.package_name.empty() ? unit.package_name : unit.program->package_name.value_or(std::string{});
-    info.module_name = unit.program->module_name.value_or(std::string{});
-    info.source_path = unit.source_path;
-
-    const auto& import_specs =
-        unit.resolved_imports.empty() ? unit.program->imports : unit.resolved_imports;
-    info.imports.reserve(import_specs.size());
-    for (const auto& import_name : import_specs) {
-      auto parsed = parse_import_ref(import_name, info.package_name);
-      if (parsed.has_value()) info.imports.push_back(std::move(*parsed));
-    }
-    return info;
-  }
-
-  static QualifiedName qualify(const UnitInfo& unit, std::string local_name) {
-    QualifiedName name;
-    name.package_name = unit.package_name;
-    name.module_name = unit.module_name;
-    name.local_name = std::move(local_name);
-    return name;
-  }
-
-  static QualifiedName qualify(const QualifiedName& base, std::string local_name) {
-    QualifiedName name = base;
-    name.local_name = std::move(local_name);
-    return name;
-  }
-
-  static std::string describe_symbol(const QualifiedName& name) { return name.display_name(); }
-
-  bool is_visible_in_unit(const UnitInfo& unit, const QualifiedName& name) const {
-    if (name.package_name == unit.package_name && name.module_name == unit.module_name) return true;
-    return std::any_of(unit.imports.begin(), unit.imports.end(), [&](const ImportRef& import_ref) {
-      return import_ref.package_name == name.package_name &&
-             import_ref.module_name == name.module_name;
-    });
   }
 
   std::vector<const FuncSigInfo*> visible_function_candidates(const std::string& name) const {
@@ -496,10 +435,6 @@ private:
   static bool has_annotation(const std::vector<std::string>& annotations,
                              const std::string& name) {
     return std::find(annotations.begin(), annotations.end(), name) != annotations.end();
-  }
-
-  static bool is_c_abi_safe_scalar_ty(const Ty& ty) {
-    return ty.kind == Ty::Kind::Int || ty.kind == Ty::Kind::Float || ty.kind == Ty::Kind::Bool;
   }
 
   bool in_unsafe_context() const { return in_unsafe_fn_ || unsafe_depth_ > 0; }
@@ -890,15 +825,18 @@ private:
     const std::vector<Ty>& params;
     const std::vector<bool>& params_ref;
     TExpr::CallKind kind;
+    const std::vector<bool>* shared = nullptr;
+
+    bool reads(std::size_t i) const { return shared && i < shared->size() && (*shared)[i]; }
   };
 
   void check_ref_argument(const TExpr& arg, Span borrow_span,
-                          StatementBorrows::CallBorrows& call) {
+                          StatementBorrows::CallBorrows& call, bool shared) {
     if (!is_ref_lvalue(arg)) {
       error("NBL-T063", "ref parameter requires an lvalue argument", arg.span);
       return;
     }
-    effects().borrows.borrow(arg, borrow_span, call);
+    effects().borrows.borrow(arg, borrow_span, call, shared);
   }
 
   // The receiver is already typed for method lookup. It participates in alias
@@ -914,7 +852,7 @@ private:
     args.reserve(source.size() + offset);
     if (receiver) {
       if (sig.params_ref.front()) {
-        check_ref_argument(*receiver, call_span, call);
+        check_ref_argument(*receiver, call_span, call, sig.reads(0));
       } else if (!suppress_borrow_read_checks_) {
         effects().borrows.read(*receiver, call_span);
       }
@@ -939,7 +877,7 @@ private:
                            : typecheck_expr_with_expected(*source[i], expected);
       // Check extra arguments for their own errors even after an arity mismatch.
       if (expected) {
-        if (wants_ref) check_ref_argument(*arg, arg->span, call);
+        if (wants_ref) check_ref_argument(*arg, arg->span, call, sig.reads(index));
         if (arg->ty.kind != Ty::Kind::Unknown && expected->kind != Ty::Kind::Unknown &&
             !ty_equal(arg->ty, *expected)) {
           const std::string prefix = indirect ? "callable argument type mismatch for "
@@ -952,7 +890,7 @@ private:
       }
       args.push_back(std::move(arg));
     }
-    effects().borrows.check_call(sig.callee, sig.params_ref, args, call_span);
+    effects().borrows.check_call(sig.callee, sig.params_ref, args, call_span, sig.shared);
     return args;
   }
 
@@ -1095,6 +1033,9 @@ private:
         std::visit(
             [&](auto&& n) {
               using N = std::decay_t<decltype(n)>;
+              dynamic_.validate_host_annotations(n, [&](const std::string& name) {
+                return lookup_function_info(qualify(unit, name));
+              });
               const bool wants_export = has_annotation(n.annotations, "export");
               const bool wants_abi_c = has_annotation(n.annotations, "abi_c");
               if (!wants_export && !wants_abi_c) return;
@@ -1160,6 +1101,8 @@ private:
   }
 
   void collect_type_decls() {
+    RecordLayouts layouts;
+    const auto report = [&](auto code, auto message, auto span) { error(code, std::move(message), span); };
     for (const auto& unit : units_) {
       for (const auto& it : unit.ast->items) {
         std::visit(
@@ -1172,9 +1115,7 @@ private:
                   error("NBL-T001", "duplicate type name: " + n.name, n.span);
                   return;
                 }
-                auto layout = resolve_record_layout(n, [&](auto code, auto message, auto span) {
-                  error(code, std::move(message), span);
-                });
+                auto layout = layouts.declare(n, report);
                 structs_.insert({qualified, StructInfo{n.span, n.type_params, {}, std::move(layout)}});
                 struct_names_[n.name].push_back(qualified);
               } else if constexpr (std::is_same_v<N, Enum>) {
@@ -1191,13 +1132,32 @@ private:
             it.node);
       }
     }
+    if (layouts.empty()) return;
+    for (const auto& unit : units_) {
+      current_unit_ = &unit;
+      for (const auto& item : unit.ast->items) {
+        const auto* st = std::get_if<Struct>(&item.node);
+        if (!st || st->lifetimes.empty()) continue;
+        const auto* info = lookup_struct_info(qualify(unit, st->name));
+        if (!info || !info->layout) continue;
+        layouts.link(*st, *info->layout, [&](const Type& field) -> const BorrowedRecord* {
+          auto matches = visible_type_candidates(field.name);
+          if (matches.size() != 1 || matches.front().kind != TypeDeclKind::Struct) return nullptr;
+          return structs_.at(matches.front().qualified_name).layout.get();
+        });
+      }
+    }
+    current_unit_ = nullptr;
+    layouts.finish(report);
   }
 
   Ty resolve_type(const Type& syn, const std::vector<std::string>* type_params,
                   bool signature = false) {
     auto ty = resolve_value_type(syn, type_params);
-    if (!syn.lifetime.empty() && !ty.borrowed_record)
+    if (!syn.lifetimes.empty() && !ty.borrowed_record)
       error("NBL-T174", "lifetime arguments require a record with ref fields", syn.span);
+    if (ty.borrowed_record && !syn.lifetimes.empty() && syn.lifetimes.size() != ty.borrowed_record->arity)
+      error("NBL-T180", "lifetime count mismatch for " + syn.name, syn.span);
     if (ty.borrowed_record && !signature)
       error("NBL-T175", "cannot embed a borrowed record in this type", syn.span);
     return ty;
@@ -1439,8 +1399,10 @@ private:
                   tf.span = f.span;
                   tf.name = f.name;
                   tf.is_ref = !f.lifetime.empty();
-                  tf.ty = resolve_type(f.type, &info.type_params);
-                  if (info.layout && invalid_record_field(tf.ty, tf.is_ref))
+                  tf.shared = f.shared;
+                  const bool nested = info.layout && !f.type.lifetimes.empty();
+                  tf.ty = resolve_type(f.type, &info.type_params, nested);
+                  if (info.layout && !nested && invalid_record_field(tf.ty, tf.is_ref))
                     error("NBL-T175", "unsupported field type in borrowed record: " + f.name, f.span);
                   info.fields.push_back(std::move(tf));
                 }
@@ -1730,6 +1692,7 @@ private:
       TParam tp;
       tp.span = p.span;
       tp.is_ref = p.is_ref;
+      tp.shared = p.shared;
       tp.name = p.name;
       tp.ty = sig.params.at(i);
       out.params.push_back(std::move(tp));
@@ -2265,6 +2228,7 @@ private:
             st.ty = v->ty;
             st.value = std::move(v);
             st.is_ref = n.is_ref;
+            st.shared = n.shared;
             if (n.is_ref && ((!is_ref_lvalue(*st.value) &&
                               !std::holds_alternative<TExpr::Call>(st.value->node)) ||
                              st.ty.kind == Ty::Kind::Callable || st.ty.kind == Ty::Kind::Void ||
@@ -2840,8 +2804,9 @@ private:
                 return;
               }
               const auto& info = *fn_matches.front();
-              if (info.sig.borrows.returns_loan() || has_record_parameter(info.sig.params)) {
-                error("NBL-T160", "a borrowed return requires a direct call: " + n.ident, e.span);
+              if (info.sig.borrows.returns_loan() || !info.sig.borrows.shared_inputs.empty() ||
+                  has_record_parameter(info.sig.params)) {
+                error("NBL-T160", "a borrow contract requires a direct call: " + n.ident, e.span);
               }
               if (interfaces_.constrained(info.sig.qualified_name)) {
                 error("NBL-T157", "constrained functions require direct calls: " + n.ident, e.span);
@@ -2980,7 +2945,7 @@ private:
             enforce_unsafe_call_context(mapped_callee, sig.is_unsafe_callable, e.span, fn_info.span);
             call.args_ref = sig.params_ref;
             call.args = typecheck_arguments(
-                {mapped_callee, sig.params, sig.params_ref, TExpr::CallKind::Direct},
+                {mapped_callee, sig.params, sig.params_ref, TExpr::CallKind::Direct, &sig.borrows.shared_inputs},
                 n.args, e.span, std::move(self));
             out->ty = sig.ret;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
@@ -3201,7 +3166,7 @@ private:
               for (std::size_t i = 0; i < n.args.size(); ++i) {
                 const bool borrow = i < fields.size() && fields[i].is_ref;
                 auto a = borrow ? typecheck_expr_for_ref_binding(*n.args[i]) : typecheck_expr(*n.args[i]);
-                if (borrow) check_ref_argument(*a, a->span, borrows);
+                if (borrow) check_ref_argument(*a, a->span, borrows, fields[i].shared);
                 if (i < fields.size()) {
                   (void)generics::infer_type_args(fields[i].ty, a->ty, type_param_set, inferred);
                 }
@@ -3210,7 +3175,7 @@ private:
 
               std::vector<Ty> instantiated_type_args;
               if (st_info.layout)
-                effects().borrows.check_call(n.callee, st_info.layout->by_ref, args, e.span);
+                effects().borrows.check_call(n.callee, st_info.layout->by_ref, args, e.span, &st_info.layout->shared);
               if (empty_constructor_type && empty_constructor_type->kind == Ty::Kind::Struct &&
                   empty_constructor_type->qualified_name == struct_matches.front().qualified_name) {
                 instantiated_type_args = empty_constructor_type->type_args;
@@ -3227,7 +3192,8 @@ private:
 
               for (std::size_t i = 0; i < args.size() && i < fields.size(); ++i) {
                 const Ty expected_field_ty = generics::substitute_type_params(fields[i].ty, inferred);
-                if (st_info.layout && invalid_record_field(args[i]->ty, fields[i].is_ref))
+                if (st_info.layout && !fields[i].ty.borrowed_record &&
+                    invalid_record_field(args[i]->ty, fields[i].is_ref))
                   error("NBL-T175", "invalid type for borrowed record field", args[i]->span);
                 if (!ty_equal(args[i]->ty, expected_field_ty) &&
                     args[i]->ty.kind != Ty::Kind::Unknown && expected_field_ty.kind != Ty::Kind::Unknown) {
@@ -3293,7 +3259,7 @@ private:
             const auto& instantiated_params = sig.type_params.empty() ? sig.params : substituted;
             enforce_unsafe_call_context(n.callee, sig.is_unsafe_callable, e.span, fn_info->span);
             auto args = typecheck_arguments(
-                {n.callee, instantiated_params, sig.params_ref, TExpr::CallKind::Direct},
+                {n.callee, instantiated_params, sig.params_ref, TExpr::CallKind::Direct, &sig.borrows.shared_inputs},
                 n.args, e.span);
             if (sig.type_params.empty()) {
               out->ty = sig.ret;

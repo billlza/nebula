@@ -1,0 +1,17 @@
+struct Split<'a, 'b> { ref 'a left: Int ref 'b right: Int }
+fn swapped<'a, 'b>(ref 'a a: Int, ref 'b b: Int) -> Split<'a, 'b> {
+  return Split(b, a)
+}
+fn wrong_field<'x, 'y>(ref view: Split<'x, 'y>) -> ref 'x Int {
+  return view.right
+}
+fn wrong_local<'x, 'y>(ref 'x x: Int, ref 'y y: Int) -> Split<'x, 'y> {
+  let result = Split(y, x)
+  return result
+}
+fn wrong_call<'x, 'y>(ref 'x a: Int, ref 'y b: Int) -> Split<'x, 'y> {
+  return valid(b, a)
+}
+fn valid<'a, 'b>(ref 'a a: Int, ref 'b b: Int) -> Split<'a, 'b> {
+  return Split(a, b)
+}

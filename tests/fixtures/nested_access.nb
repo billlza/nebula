@@ -1,0 +1,18 @@
+struct Entry<'v> { ref 'v n: Int stamp: Int }
+struct Book<'a, 'b> { left: Entry<'a> right: Entry<'b> }
+fn amount<'a>(ref shared e: Entry<'a>) -> ref shared 'a Int { return e.n }
+fn inc(ref e: Entry) { e.n = e.n + e.stamp }
+fn main() -> Void {
+  let a = 20
+  let b = 10
+  let p = Book(Entry(a, 1), Entry(b, 12))
+  let ref shared first = p.left
+  let ref shared n = amount(first)
+  inc(p.right)
+  expect_eq(n + p.right.n, 42)
+  expect_eq(first.stamp, 1)
+  inc(p.left)
+  expect_eq(a, 21)
+  expect_eq(b, 22)
+  print("nested-access-ok")
+}

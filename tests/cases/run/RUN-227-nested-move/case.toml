@@ -1,0 +1,7 @@
+id = "RUN-227-nested-move"
+suite = "run"
+command = "run"
+source = "fixtures/nested_move.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["nested-move-ok"]

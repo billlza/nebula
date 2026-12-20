@@ -39,7 +39,36 @@ interface, constrained-function, annotated-function or closure boundaries.
 A borrowed return cannot be converted to a plain `Fn` value. Local refs cannot
 be captured or passed to callees that may retain them. A loan may end before
 an `await` but cannot span a suspension or suspend during initialization.
-Shared read-only loans remain outside this syntax.
+
+## Read-only loans
+
+```nebula
+fn sum(ref shared a: Int, ref shared b: Int) -> Int { return a + b }
+
+fn main() -> Void {
+  let x = 21
+  let ref shared reader = x
+  let ref shared second = reader
+  expect_eq(sum(x, second), 42)
+  x = 42
+  expect_eq(x, 42)
+}
+```
+
+Use `ref shared` for a parameter, a result or a field and `let ref shared`
+for a local view. The word `shared` here grants read access. The separate
+`shared T(...)` expression chooses shared ownership of an allocation.
+A shared loan allows other readers, including reads through the original
+place. It excludes overlapping writes, moves and exclusive borrows until
+its last reachable use. An owning read makes a copy if a later alias still
+needs the original value. A read-only result cannot become mutable through
+inference, a return, an intermediate variable or a nested record.
+
+An exclusive borrower can lend a read-only view. It regains write access
+when the view expires. A shared view of a record makes all reachable
+fields read-only, including fields declared with an exclusive `ref`.
+A shared local view of a record requires an existing place. Bind a
+factory result to an ordinary local first.
 
 ## Outlives relations
 
@@ -78,9 +107,9 @@ fn main() -> Void {
 }
 ```
 
-A record declares one lifetime before its optional type parameters. Each
-`ref` field names that lifetime and takes an exclusive borrow of a rooted
-place at construction. The record can also own scalar fields. Updating
+Declare one or more lifetimes before optional type parameters. Every
+lifetime must be used. Each `ref` field names one of them and borrows a
+rooted place at construction. The record can also own scalar fields. Updating
 a reference field writes through to the caller's storage. References do
 not rebind. The compiler checks both duplicate places and overlapping
 shared or region-backed handles.
@@ -94,10 +123,53 @@ group. Returning a local record by value is allowed if all its references
 come from eligible inputs. Returning a reference to the local record's
 own scalar storage is rejected, including through a helper.
 
+### Independent lifetimes and nesting
+
+```nebula
+struct Read<'a> { ref shared 'a n: Int }
+struct Row<'x, 'y> { source: Read<'x> ref 'y output: Int }
+
+fn build<'a, 'b>(ref shared 'a x: Int, ref 'b y: Int) -> Row<'a, 'b> {
+  return Row(Read(x), y)
+}
+
+fn main() -> Void {
+  let a = 40
+  let b = 2
+  let r = build(a, b)
+  r.output = r.source.n + r.output
+  a = 0
+  expect_eq(r.output, 42)
+  expect_eq(b, 42)
+}
+```
+
+The first component of `Row<'a, 'b>` can borrow only from the group
+supplying `'a`, the second from the group supplying `'b`. Written order
+matters. A function may permute channels in the result. An outlives
+edge can add sources to one group without changing the others. If
+several fields name the same lifetime, callers protect the union of
+its possible sources. An unlabelled record parameter may be used for
+a whole-record loan. Use `ref r: Row<'a, 'b>` to distinguish inputs by
+field. A reference result with multiple explicit input channels needs
+an explicit lifetime. Without result arguments, a single unambiguous
+input supplies the whole result.
+
+Nested records can be constructed inline or supplied by a factory.
+A field like `source: Read<'x>` stores the inner wrapper by value and
+maps its fields onto the enclosing lifetimes. Passing `r.source` to
+a typed record parameter borrows that part. A field
+`ref shared 'x link: Read<'x>` borrows an existing wrapper, including
+its owned scalar fields. Every lifetime on that target must be shortened
+to the wrapper loan's lifetime. A callee cannot return a link to a
+local wrapper even when the wrapper refers to caller-owned data.
+[Linked views](../tests/fixtures/linked_views.nb) exercise both read-only
+and mutable links. [Cross-package projections](../tests/fixtures/reading/app/src/relay.nb)
+show a helper forwarding just one nested field.
+
 The current subset excludes whole-record copies or reassignments, capture,
-type erasure, independent lifetimes within one record, nested borrowed
-records, whole-record patterns, fields in other aggregates, heap or shared placement, suspending
-loans and external signatures. A reference field cannot target a callable,
+type erasure, whole-record patterns, embedding in non-borrowing aggregates,
+heap or shared placement, suspending loans and external signatures. A reference field cannot target a callable,
 task or future. These limits also apply when a generic call would hide the
 borrowed record. The hosted C++ emitter binds reference members directly
 to the original lvalues. Their layout is private to the compilation.
@@ -112,8 +184,8 @@ Use a field as the input to narrow the protected place. A call returning a
 reference conservatively protects every possible input in its result lifetime.
 
 Across source modules and path dependencies, direct calls use the qualified
-function identity. When there is one eligible input and all return sites
-prove the same projection, the checker protects just that path. For example,
+function identity. When there is one eligible input, one result leaf
+and all return sites prove the same projection, the checker protects just that path. For example,
 `open_debit(ledger)` may borrow `ledger.debit` while `ledger.credit` remains
 writable. A forwarding function can preserve the projection through another
 module. Multiple possible paths, recursive cycles without a proved source,
@@ -130,6 +202,12 @@ must respect the same field path rules. This analysis is conservative at
 joins and repeated allocation sites. Opaque callees, uncertain recursion
 summaries and explicit retention remain subject to [the existing escape
 policy](escape_analysis.md).
+
+The compiler builds layouts in dependency order. A layout can contain
+up to 4,096 reference fields across 128 levels, including nested links.
+Cyclic layouts are rejected. Each distinct output lifetime has one
+source set. A function can have up to 65,536 entries across these sets.
+The compiler diagnoses excess expansion before generating code.
 
 ## Diagnostics
 
@@ -154,6 +232,11 @@ policy](escape_analysis.md).
 | NBL-T176 | Reference field has no rooted storage in lowered code |
 | NBL-T177 | Destructuring or matching a borrowed record as a whole |
 | NBL-T178 | Illegal copy, rebinding, erasure or missing factory lifetime |
+| NBL-T180 | Wrong number of lifetime arguments |
+| NBL-T181 | Write or exclusive access through a read-only path |
+| NBL-T182 | Upgrade of a read-only result or storage to a mutable borrow |
+| NBL-T183 | An inner lifetime differs from the loan of its enclosing wrapper |
+| NBL-T184 | Cyclic layout or analysis limit exceeded |
 
 `CHK-281` through `CHK-288` cover rejected signatures and lifetime conflicts.
 `RUN-150` through `RUN-156` cover value copies, aliases, control-flow paths,
@@ -163,3 +246,9 @@ owned storage, handle replacement, async boundaries, shadowing and strict region
 suspension, alias conflicts, qualified calls and the language server.
 `RUN-190` through `RUN-196` exercise mutation, transitive shortening,
 cross-package projections, region-local reborrows, shadowing and string snapshots.
+
+`CHK-420` through `CHK-443` cover independent sources, permissions, nested
+layouts, cross-package forwarding and escape checks. `RUN-220` through
+`RUN-232` cover shared reads, controlled mutation, storage preservation,
+nested loans, regions and path dependencies. `ABI-040` exercises these
+loans inside a host adapter without passing a reference through the ABI.

@@ -119,19 +119,22 @@ public:
 
   // The front end checks identical bindings. Only the representation pass
   // knows that distinct source names can carry the same mutable handle.
-  void check_statement(const Stmt& stmt, const auto& conflict) const {
+  void check_statement(const Stmt& stmt, const auto& targets, const auto& conflict) const {
     if (reads_.empty()) return;
     std::vector<const Expr*> refs, accesses;
     nir::visit_statement_parts(stmt, [&](const Expr& root) {
       nir::walk_expr(root, [&](const Expr& expr, const auto& part) {
         using N = std::decay_t<decltype(part)>;
         if constexpr (std::is_same_v<N, Expr::Call>) {
-          for (std::size_t i = 0; i < part.args_ref.size(); ++i)
-            if (part.args_ref[i] && reads_.contains(part.args[i].get())) refs.push_back(part.args[i].get());
+          const auto* target = targets.resolve(part);
+          for (std::size_t i = 0; i < part.args_ref.size(); ++i) {
+            if (!part.args_ref[i] || (target && target->borrows.reads(i))) continue;
+            if (reads_.contains(part.args[i].get())) refs.push_back(part.args[i].get());
+          }
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           if (!expr.ty.borrowed_record) return;
           for (std::size_t i = 0; i < part.args.size(); ++i)
-            if (expr.ty.borrowed_record->by_ref.at(i) && reads_.contains(part.args[i].get()))
+            if (expr.ty.borrowed_record->mutable_field(i) && reads_.contains(part.args[i].get()))
               refs.push_back(part.args[i].get());
         } else if constexpr (std::is_same_v<N, Expr::VarRef> || std::is_same_v<N, Expr::FieldRef>) {
           if (reads_.contains(&expr)) accesses.push_back(&expr);

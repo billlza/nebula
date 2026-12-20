@@ -1,0 +1,56 @@
+id = "CHK-429-nested-cycle"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/nested_cycle.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T184"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-S101"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-T184"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-S101"
+severity = "error"
+line = 2
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/nested_cycle.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T184"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-S101"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-T184"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-S101"
+severity = "error"
+line = 2

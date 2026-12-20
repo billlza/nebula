@@ -1,0 +1,1 @@
+async fn task(ref shared v: Int) -> Int { return v }

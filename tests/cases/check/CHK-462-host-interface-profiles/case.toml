@@ -1,0 +1,94 @@
+id = "CHK-462-host-interface-profiles"
+suite = "check"
+description = "Hosted dispatch never grants native ABI access, fabricates an impl or runs on system targets"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/profile.nb <<'NB'
+@host_interface
+interface Read<T> { fn get(x: T) -> Int }
+NB
+cp work/profile.nb work/pack.nb
+cat >>work/pack.nb <<'NB'
+fn mistake() -> dyn<Read> { return dyn<Read>.from(1) }
+NB
+cp work/profile.nb work/native.nb
+cat >>work/native.nb <<'NB'
+extern fn native(x: dyn<Read>)
+extern fn native_callback(f: Fn(Int) -> Int)
+NB
+cp work/profile.nb work/callback.nb
+cat >>work/callback.nb <<'NB'
+struct Stored { invoke: Fn() -> Int }
+impl Read<Stored> { fn get(x: Stored) -> Int { return 1 } }
+fn pack(x: Stored) -> dyn<Read> { return dyn<Read>.from(x) }
+NB
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/profile.nb"
+args = ["--diag-format", "json", "--profile", "system"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T197"
+severity = "error"
+line = 2
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/profile.nb"
+args = ["--diag-format", "json", "--no-std"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T197"
+severity = "error"
+line = 2
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/pack.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T192"
+severity = "error"
+line = 3
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/native.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T196"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T143"
+severity = "error"
+line = 4
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/callback.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T193"
+severity = "error"
+line = 5

@@ -25,13 +25,15 @@ std::string render_source_type(const Type& ty) {
     return s.str();
   }
   std::string out = ty.name;
-  if (!ty.args.empty() || !ty.lifetime.empty()) {
-    out += "<";
-    if (!ty.lifetime.empty()) out += "'" + ty.lifetime;
-    for (std::size_t i = 0; i < ty.args.size(); ++i) {
-      if (i || !ty.lifetime.empty()) out += ", ";
-      out += render_source_type(ty.args[i]);
-    }
+  if (!ty.args.empty() || !ty.lifetimes.empty()) {
+    bool first = true;
+    const auto add = [&](const std::string& argument) {
+      out += first ? "<" : ", ";
+      first = false;
+      out += argument;
+    };
+    for (const auto& lifetime : ty.lifetimes) add("'" + lifetime);
+    for (const auto& arg : ty.args) add(render_source_type(arg));
     out += ">";
   }
   return out;
@@ -50,6 +52,8 @@ std::string render_struct_signature(const Struct& st) {
   return "struct " + st.name + format_parameters(st.type_params, st.lifetimes);
 }
 
+static const char* ref_prefix(bool shared) { return shared ? "ref shared " : "ref "; }
+
 std::string render_function_signature(const Function& fn) {
   std::ostringstream sig;
   if (fn.is_extern) sig << "extern ";
@@ -58,14 +62,14 @@ std::string render_function_signature(const Function& fn) {
   sig << format_parameters(fn.type_params, fn.lifetimes) << "(";
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     if (i) sig << ", ";
-    if (fn.params[i].is_ref) sig << "ref ";
+    if (fn.params[i].is_ref) sig << ref_prefix(fn.params[i].shared);
     if (!fn.params[i].lifetime.empty()) sig << "'" << fn.params[i].lifetime << " ";
     sig << fn.params[i].name << ": " << render_source_type(fn.params[i].type);
   }
   sig << ")";
   if (fn.return_type) {
     sig << " -> ";
-    if (fn.returns_ref) sig << "ref ";
+    if (fn.returns_ref) sig << ref_prefix(fn.returns_shared);
     if (!fn.result_lifetime.empty()) sig << "'" << fn.result_lifetime << " ";
     sig << render_source_type(*fn.return_type);
   }
@@ -283,7 +287,8 @@ struct Formatter {
         [&](auto&& n) {
           using N = std::decay_t<decltype(n)>;
           if constexpr (std::is_same_v<N, Stmt::Let>) {
-            line((n.is_ref ? "let ref " : "let ") + n.name + " = " + statement_value(*n.value));
+            line(std::string("let ") + (n.is_ref ? ref_prefix(n.shared) : "") + n.name + " = " +
+                 statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::LetStruct>) {
             line("let " + formatting::format_pattern(n.pattern) + " = " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::Return>) {
@@ -373,7 +378,8 @@ struct Formatter {
             indent += 1;
             if constexpr (std::is_same_v<N, Struct>) {
               for (const auto& field : n.fields) {
-                const auto prefix = field.lifetime.empty() ? "" : "ref '" + field.lifetime + " ";
+                const auto prefix = field.lifetime.empty() ? "" :
+                    ref_prefix(field.shared) + ("'" + field.lifetime + " ");
                 line(prefix + field.name + ": " + render_source_type(field.type));
               }
             } else {

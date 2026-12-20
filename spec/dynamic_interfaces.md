@@ -2,8 +2,9 @@
 
 The hosted C++23 compiler supports explicit dynamic dispatch for a subset of
 [static interfaces](interfaces.md). This is a source-language feature. The
-representation is private to one compilation. It has no stable binary layout,
-plugin protocol, freestanding target or system-profile support.
+representation stays private to one compilation. Hosted libraries can also
+accept [external providers](host_dispatch.md) through an opt-in C adapter.
+Neither form is available in the freestanding or system profile.
 
 ```nebula
 interface Scale<T> {
@@ -96,8 +97,13 @@ exhaustively and calls the already checked implementation in that arm. The NIR
 call graph therefore exposes every possible target to ownership and escape
 analysis. The backend orders concrete generic arguments before by-value uses.
 The current C++ representation uses `std::variant`. Its storage cost depends
-on the largest eligible receiver and a dispatch can test several tags. The set
-of targets is closed over the reachable compilation units.
+on the largest eligible receiver and a dispatch can test several tags. For ordinary
+interfaces all targets come from the reachable compilation units.
+
+A marked `@host_interface` can also have a host arm. It invokes the
+provider selected at the call boundary, even when the compilation
+contains no local implementation. Its callback signatures, ownership
+and failure behavior follow the [host protocol](host_dispatch.md).
 
 Static constraints keep their direct specialized calls. The compiler emits no
 dynamic union or dispatcher for an interface used only statically.

@@ -1,0 +1,7 @@
+id = "RUN-232-linked-views"
+suite = "run"
+command = "run"
+source = "fixtures/linked_views.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["linked-views-ok"]

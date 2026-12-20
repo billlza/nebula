@@ -1,0 +1,16 @@
+struct Cell<'a, T> { ref 'a item: T }
+struct Packet<'x, 'y> { head: Cell<'x, Int> tail: Cell<'y, Int> }
+fn wrap<'x, 'y>(ref 'x a: Int, ref 'y b: Int) -> Packet<'x, 'y> {
+  return Packet(Cell(a), Cell(b))
+}
+fn first<'x, 'y>(ref p: Packet<'x, 'y>) -> ref 'x Int { return p.head.item }
+fn main() -> Void {
+  let a = 40
+  let b = 1
+  let p = wrap(a, b)
+  let ref left = first(p)
+  b = b + 1
+  left = left + b
+  expect_eq(a, 42)
+  print("nested-views-ok")
+}

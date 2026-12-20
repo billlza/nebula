@@ -1,0 +1,7 @@
+schema_version = 1
+
+[package]
+name = "reading"
+version = "0.1.0"
+entry = "src/reading.nb"
+src_dir = "src"

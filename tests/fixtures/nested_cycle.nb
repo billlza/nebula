@@ -1,0 +1,2 @@
+struct First<'a> { item: Second<'a> }
+struct Second<'b> { item: First<'b> }

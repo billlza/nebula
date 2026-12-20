@@ -1,0 +1,97 @@
+id = "CHK-461-host-export-boundary"
+suite = "check"
+description = "Require one by-value host receiver and scalar inputs and outputs"
+command = "check"
+source = "fixtures/host_export_bad.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 8
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 9
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 10
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 11
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 12
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 13
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 16
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 17
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 18
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 19
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 20
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 21
+
+[[expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 23
+
+[[expect_diag]]
+code = "NBL-T131"
+severity = "error"
+line = 21
+
+[[expect_diag]]
+code = "NBL-T131"
+severity = "error"
+line = 22

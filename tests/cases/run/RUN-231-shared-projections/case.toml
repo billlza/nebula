@@ -1,0 +1,22 @@
+id = "RUN-231-shared-projections"
+suite = "run"
+description = "Trace read-only fields across a dependency and a forwarding module"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/reading work/reading"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/reading/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/reading/app"
+args = ["--mode", "release", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["reading-ok"]

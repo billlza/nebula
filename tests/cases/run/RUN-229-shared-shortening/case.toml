@@ -1,0 +1,7 @@
+id = "RUN-229-shared-shortening"
+suite = "run"
+command = "run"
+source = "fixtures/shared_shortening.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["shared-shortening-ok"]

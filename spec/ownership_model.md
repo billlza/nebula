@@ -116,12 +116,12 @@ metadata becomes relevant when a value is explicitly heap-allocated or promoted 
 
 Traits/protocols:
 
-- whether trait/protocol objects imply shared ownership, unique ownership, or borrowed views
-- how trait/protocol dispatch interacts with C ABI export restrictions
+- whether [owned dynamic values](dynamic_interfaces.md) should support borrowed views
+- how to extend [C host providers](host_dispatch.md) beyond scalar method signatures
 
 Lifetimes:
 
-- whether [function lifetime contracts](lifetimes.md) should also apply to stored views
+- how [borrowed records](lifetimes.md) should interact with enum payloads
 - whether lifetime diagnostics should be separate from region escape diagnostics
 
 Collections:

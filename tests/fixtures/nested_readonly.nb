@@ -1,0 +1,19 @@
+struct Entry<'v> { ref 'v n: Int stamp: Int }
+struct Book<'a, 'b> { left: Entry<'a> right: Entry<'b> }
+fn inc(ref e: Entry) { e.n = 0 }
+fn main() -> Void {
+  let a = 20
+  let b = 10
+  let p = Book(Entry(a, 1), Entry(b, 12))
+  let ref shared first = p.left
+  a = 12
+  p.left.stamp = 0
+  first.n = 0
+  inc(first)
+  expect_eq(first.n, 20)
+}
+fn leak(ref x: Int) -> ref shared Int {
+  let e = Entry(x, 1)
+  let ref shared r = e
+  return r.stamp
+}

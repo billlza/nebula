@@ -1,0 +1,56 @@
+id = "CHK-423-nested-bad"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/nested_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 15
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 23
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/nested_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 15
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 23

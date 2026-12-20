@@ -2,6 +2,7 @@
 
 #include "frontend/source.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -14,16 +15,22 @@ namespace nebula::frontend {
 // One immutable layout is shared by all instantiations of the declaration.
 // Lifetime names are erased before lowering. Field positions stay stable.
 struct BorrowedRecord {
+  struct Slot {
+    std::string path;
+    std::size_t lifetime;
+    bool shared;
+  };
+  std::size_t arity = 0;
   std::vector<bool> by_ref;
-  std::vector<std::string> owned_fields;
+  std::vector<bool> shared;
+  std::vector<Slot> slots;
+  // A reference to a record protects its whole target as one loan.
+  // Read-only fields inside it still restrict writes through that loan.
+  std::vector<std::string> readonly_paths;
+  std::size_t depth = 1;
+  std::size_t reference_count = 0;
 
-  bool owns_projection(const std::string& path) const {
-    const auto end = path.find('.');
-    for (const auto& field : owned_fields) {
-      if (path.compare(0, end, field) == 0) return true;
-    }
-    return false;
-  }
+  bool mutable_field(std::size_t i) const { return by_ref.at(i) && !shared.at(i); }
 };
 
 // Semantic type used by typecheck + later lowering.

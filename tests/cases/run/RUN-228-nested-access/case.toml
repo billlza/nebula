@@ -1,0 +1,7 @@
+id = "RUN-228-nested-access"
+suite = "run"
+command = "run"
+source = "fixtures/nested_access.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["nested-access-ok"]

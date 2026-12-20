@@ -1,0 +1,23 @@
+@host_interface
+interface Read<T> { fn get(x: T) -> Int }
+interface Local<T> { fn get(x: T) -> Int }
+impl Local<Int> { fn get(x: Int) -> Int { return x } }
+struct Loan<'a> { ref 'a number: Int }
+
+@host_export fn missing() -> Int { return 0 }
+@host_export fn plain(x: Int) -> Int { return x }
+@host_export fn closed(x: dyn<Local>) -> Int { return x.get() }
+@host_export fn alias(ref x: dyn<Read>) -> Int { return x.get() }
+@host_export fn another(x: dyn<Read>, y: dyn<Read>) -> Int { return y.get() }
+@host_export fn edit(x: dyn<Read>, ref y: Int) { y = x.get() }
+@host_export fn lend(x: dyn<Read>, ref y: Loan) -> Int { return x.get() }
+@host_export fn label(x: dyn<Read>) -> String { return "read" }
+@host_export fn callback(x: dyn<Read>, y: Fn() -> Int) -> Int { return y() }
+@host_export fn create(x: dyn<Read>) -> dyn<Read> { return x }
+@host_export fn generic<T>(x: dyn<Read>, y: T) -> T { return y }
+@host_export async fn deferred(x: dyn<Read>) -> Int { return x.get() }
+@host_export extern fn native(x: dyn<Read>) -> Int
+@host_export @unsafe fn unsafe_entry(x: dyn<Read>) -> Int { return x.get() }
+@host_export @export @abi_c fn both(x: dyn<Read>) -> Int { return x.get() }
+@export @abi_c fn ordinary(x: dyn<Read>) -> Int { return x.get() }
+@host_export fn identity<'a>(x: dyn<Read>, ref 'a y: Int) -> ref 'a Int { return y }

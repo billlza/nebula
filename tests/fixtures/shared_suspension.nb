@@ -1,0 +1,11 @@
+module main
+import std::task
+
+struct Entry<'a> { ref shared 'a n: Int }
+async fn run() -> Int {
+  let x = 0
+  let ref shared view = x
+  let e = Entry(view)
+  await yield_now()
+  return e.n
+}

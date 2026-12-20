@@ -1,0 +1,77 @@
+id = "CHK-443-borrow-expansion"
+suite = "check"
+description = "Check both sides of the layout depth and return-source limits"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+from pathlib import Path
+
+def chain(size):
+    lines = ["struct V1<'a> { ref shared 'a n: Int }"]
+    for index in range(2, size + 1):
+        lines.append(f"struct V{index}<'a> {{ sub: V{index - 1}<'a> }}")
+    return "\n".join(lines) + "\n"
+
+
+def fanout(count):
+    names = [f"'a{i}" for i in range(count)]
+    params = ", ".join(names)
+    members = " ".join(f"ref shared {name} v{i}: Int" for i, name in enumerate(names))
+    edges = ", ".join(f"{a}: {b}" for a, b in zip(names[:-1], names[1:], strict=True))
+    return (
+        f"struct V<{params}> {{ {members} }}\n"
+        f"fn echo<{params}>(ref shared value: V<{params}>) -> V<{params}> "
+        f"where {edges} {{ return value }}\n"
+    )
+
+
+for name, text in [
+    ("depth_ok", chain(128)),
+    ("depth_bad", chain(129)),
+    ("fanout_ok", fanout(361)),
+    ("fanout_bad", fanout(362)),
+]:
+    Path(f"work/{name}.nb").write_text(text, encoding="utf-8")
+PY
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/depth_ok.nb"
+args = ["--profile", "deep", "--diag-format", "json", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/fanout_ok.nb"
+args = ["--profile", "deep", "--diag-format", "json", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/depth_bad.nb"
+args = ["--profile", "deep", "--diag-format", "json", "--warnings-as-errors"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T184"
+severity = "error"
+line = 129
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/fanout_bad.nb"
+args = ["--profile", "deep", "--diag-format", "json", "--warnings-as-errors"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T184"
+severity = "error"
+line = 2

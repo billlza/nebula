@@ -1,0 +1,8 @@
+struct Box { text: String }
+fn main() -> Void {
+  let owned = "a long string remains intact even when an owning copy is the last direct use"
+  let ref shared view = owned
+  let copy = Box(owned)
+  if view != copy.text { expect_eq(0, 1) }
+  print("preserved-read-ok")
+}

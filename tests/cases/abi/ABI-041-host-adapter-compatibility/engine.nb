@@ -1,0 +1,27 @@
+module ops
+
+@host_interface
+interface Adjust<T> {
+  fn valid(item: T) -> Bool
+  fn get_factor(item: T, active: Bool, scale: Float) -> Float
+}
+
+impl Adjust<Int> {
+  fn valid(item: Int) -> Bool { return item > 0 }
+  fn get_factor(item: Int, active: Bool, scale: Float) -> Float {
+    if active { return scale + 1.0 }
+    return 0.0
+  }
+}
+
+@host_export
+fn eval(input: dyn<Adjust>, enabled: Bool, amount: Float) -> Float {
+  if input.valid() { return input.get_factor(enabled, amount) }
+  return -1.0
+}
+
+@host_export
+fn allowed(input: dyn<Adjust>) -> Bool { return input.valid() }
+
+@export @abi_c
+fn scalar() -> Float { return eval(dyn<Adjust>.from(2), true, 4.0) }

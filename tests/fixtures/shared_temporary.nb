@@ -1,0 +1,6 @@
+struct View<'a> { ref shared 'a n: Int }
+fn observe(ref shared n: Int) -> View { return View(n) }
+fn temporary(ref n: Int) -> Int {
+  let ref shared r = observe(n)
+  return r.n
+}

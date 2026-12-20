@@ -37,6 +37,7 @@ Function Parser::parse_function(std::vector<std::string> annotations, FunctionFo
   std::optional<Type> ret;
   if (match(TokenKind::Arrow)) {
     fn.returns_ref = match(TokenKind::KwRef);
+    fn.returns_shared = fn.returns_ref && match(TokenKind::KwShared);
     if (fn.returns_ref) fn.result_lifetime = parse_lifetime();
     ret = parse_type();
   }
@@ -101,6 +102,7 @@ std::vector<Param> Parser::parse_parameters(bool allow_lifetimes) {
     const auto& start = peek();
     Param p;
     p.is_ref = match(TokenKind::KwRef);
+    p.shared = p.is_ref && allow_lifetimes && match(TokenKind::KwShared);
     if (p.is_ref && allow_lifetimes) p.lifetime = parse_lifetime();
     p.name = expect(TokenKind::Ident, "param name").lexeme;
     expect(TokenKind::Colon, "colon");
@@ -136,12 +138,12 @@ Type Parser::parse_type() {
   }
 
   if (match(TokenKind::Less)) {
-    t.lifetime = parse_lifetime();
-    if (t.lifetime.empty() || match(TokenKind::Comma)) {
-      do {
+    do {
+      if (t.args.empty() && at(TokenKind::Apostrophe))
+        t.lifetimes.push_back(parse_lifetime());
+      else
         t.args.push_back(parse_type());
-      } while (match(TokenKind::Comma));
-    }
+    } while (match(TokenKind::Comma));
     const Token& gt = expect(TokenKind::Greater, "`>`");
     t.span.end = gt.span.end;
   }
@@ -160,6 +162,7 @@ Struct Parser::parse_struct(std::vector<std::string> annotations) {
     Field f;
     const auto& start = peek().span;
     if (match(TokenKind::KwRef)) {
+      f.shared = match(TokenKind::KwShared);
       f.lifetime = parse_lifetime();
       if (f.lifetime.empty()) throw ParseError("ref field requires a lifetime", peek().span);
     }

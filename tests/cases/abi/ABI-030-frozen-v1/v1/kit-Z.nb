@@ -1,0 +1,21 @@
+module io.v1
+
+@export @abi_c
+fn revision() -> Int { return 1 }
+
+@export @abi_c
+fn mix_Z(base: Int, scale: Float, enabled: Bool,
+         a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) -> Int {
+  if !enabled { return -1 }
+  if scale != 1.25 { return -2 }
+  return base + a - 2 * b + 3 * c - 4 * d + 5 * e - 6 * f + 7 * g
+}
+
+@export @abi_c
+fn half(x: Float) -> Float { return x / 2.0 }
+
+@export @abi_c
+fn flip(b: Bool) -> Bool { return !b }
+
+@export @abi_c
+fn ping() -> Void {}

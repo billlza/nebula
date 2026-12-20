@@ -1,0 +1,58 @@
+id = "CHK-440-shared-projections"
+suite = "check"
+description = "Trace read-only fields across a dependency and a forwarding module"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/reading work/reading && cp fixtures/reading_invalid.nb work/reading/app/src/main.nb"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/reading/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/reading/app"
+args = ["--profile", "fast", "--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 16
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/reading/app"
+args = ["--profile", "deep", "--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T166"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 16

@@ -31,6 +31,7 @@ class StatementBorrows {
   struct Entry {
     Alias alias;
     Span span;
+    bool shared;
   };
 
   enum class Access { Read, Write, RefBorrow };
@@ -104,12 +105,12 @@ public:
     if (!entries_.empty()) check_access({binding, std::move(path)}, span, Access::Write);
   }
 
-  void borrow(const TExpr& expr, Span span, CallBorrows& call) {
+  void borrow(const TExpr& expr, Span span, CallBorrows& call, bool shared) {
     if (!active_) return;
     auto alias = alias_of(expr);
     if (!alias) return;
     for (const auto& entry : entries_) {
-      if (!entry.alias.overlaps(*alias)) continue;
+      if ((entry.shared && shared) || !entry.alias.overlaps(*alias)) continue;
       const bool same_call = std::any_of(call.begin(), call.end(), [&](const Alias& local) {
         return local.overlaps(*alias);
       });
@@ -120,23 +121,27 @@ public:
       return;
     }
     call.push_back(*alias);
-    entries_.push_back({std::move(*alias), span});
+    entries_.push_back({std::move(*alias), span, shared});
   }
 
   void check_call(const std::string& callee, const std::vector<bool>& params_ref,
-                  const std::vector<TExprPtr>& args, Span call_span) {
+                  const std::vector<TExprPtr>& args, Span call_span,
+                  const std::vector<bool>* shared = nullptr) {
     const std::size_t count = std::min(params_ref.size(), args.size());
     if (count < 2 || std::find(params_ref.begin(), params_ref.end(), true) == params_ref.end()) {
       return;
     }
 
+    const auto exclusive = [&](std::size_t i) {
+      return params_ref[i] && !(shared && i < shared->size() && (*shared)[i]);
+    };
     std::vector<std::optional<Alias>> aliases;
     aliases.reserve(count);
     for (std::size_t i = 0; i < count; ++i) aliases.push_back(alias_of(*args[i]));
     for (std::size_t i = 0; i < count; ++i) {
       if (!aliases[i]) continue;
       for (std::size_t j = i + 1; j < count; ++j) {
-        if (!params_ref[i] && !params_ref[j]) continue;
+        if (!exclusive(i) && !exclusive(j)) continue;
         if (!aliases[j] || !aliases[i]->overlaps(*aliases[j])) continue;
         const auto overlap = aliases[i]->path.overlap_label(aliases[j]->path);
         emit_call_conflict(params_ref[i] && params_ref[j], callee, overlap, call_span,
@@ -163,6 +168,7 @@ private:
 
   void check_access(const Alias& alias, Span span, Access kind) {
     for (const auto& entry : entries_) {
+      if (entry.shared && kind == Access::Read) continue;
       if (!entry.alias.overlaps(alias)) continue;
       emit_statement_conflict(entry.alias.path.overlap_label(alias.path), entry.span, span, kind);
       return;
@@ -188,7 +194,7 @@ private:
                        "or split this logic into multiple statements"};
     } else if (access_kind == Access::Write) {
       d.message = "same-statement borrow conflict on `" + overlap + "` during write access";
-      d.cause = "value is written after being mutably borrowed by a ref parameter earlier in this statement";
+      d.cause = "value is written after being borrowed by a ref parameter earlier in this statement";
       d.impact = "exclusive mutable borrow is violated and may cause overlapping writes";
       d.suggestions = {"move the write before the ref-taking call",
                        "or split this logic into multiple statements"};
@@ -214,9 +220,9 @@ private:
     d.related_spans.push_back(lhs_span);
     d.related_spans.push_back(rhs_span);
     if (both_ref) {
-      d.message = "mutable ref alias conflict in call to " + callee + " on `" + overlap + "`";
-      d.cause = "multiple ref parameters overlap on the same mutable alias location in a single call";
-      d.impact = "exclusive mutable borrow is violated and may cause write-write aliasing";
+      d.message = "overlapping ref arguments in call to " + callee + " on `" + overlap + "`";
+      d.cause = "a mutable ref overlaps another ref argument of this call";
+      d.impact = "mutable access requires exclusive use of the borrowed storage";
       d.suggestions = {"pass distinct storage roots to each ref parameter",
                        "split the operation into separate calls to avoid overlapping mutable borrows"};
     } else {

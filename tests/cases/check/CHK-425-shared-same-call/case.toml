@@ -1,0 +1,36 @@
+id = "CHK-425-shared-same-call"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/shared_same_call.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 7
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/shared_same_call.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 7

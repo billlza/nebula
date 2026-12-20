@@ -1,0 +1,21 @@
+struct Report<'x, 'y> { ref shared 'x source: Int ref 'y destination: Int }
+struct Pair { x: Int y: Int }
+fn report<'a, 'b>(ref shared 'a value: Int, ref 'b total: Int) -> Report<'a, 'b> {
+  return Report(value, total)
+}
+fn update(ref r: Report) { r.destination = r.destination + r.source }
+fn observe(ref shared n: Int, ref shared other: Int) -> Int { return n + other }
+fn main() -> Void {
+  let a = shared Pair(20, 2)
+  let b = a
+  let r = report(a.x, b.y)
+  update(r)
+  let ref shared copy = r.source
+  let ref shared also = b.x
+  expect_eq(observe(copy, also), 40)
+  expect_eq(observe(a.x, b.x), 40)
+  a.x = 42
+  expect_eq(b.x, 42)
+  expect_eq(b.y, 22)
+  print("shared-mixed-ok")
+}

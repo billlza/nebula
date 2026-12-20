@@ -1,0 +1,7 @@
+id = "RUN-226-readonly-move"
+suite = "run"
+command = "run"
+source = "fixtures/readonly_move.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["preserved-read-ok"]

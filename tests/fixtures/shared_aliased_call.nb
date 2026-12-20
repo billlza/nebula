@@ -1,0 +1,7 @@
+struct Pair { x: Int y: Int }
+fn both(ref shared a: Int, ref b: Int) -> Int { b = a return b }
+fn test() -> Void {
+  let a = shared Pair(1, 2)
+  let b = a
+  both(a.x, b.x)
+}

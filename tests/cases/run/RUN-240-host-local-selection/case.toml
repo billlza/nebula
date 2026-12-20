@@ -1,0 +1,69 @@
+id = "RUN-240-host-local-selection"
+suite = "run"
+description = "A host-capable interface can still use direct specialization and local owned receivers"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/contract.nb <<'NB'
+module contract
+@host_interface
+interface Adjust<T> {
+  fn change(value: T, amount: Int) -> Int
+}
+
+fn dispatch(value: dyn<Adjust>, amount: Int) -> Int {
+  return value.change(amount)
+}
+
+fn direct<T>(value: T, amount: Int) -> Int where T: Adjust<T> {
+  return Adjust<T>.change(value, amount)
+}
+
+fn erase<T>(value: T) -> dyn<Adjust> where T: Adjust<T> {
+  return dyn<Adjust>.from(value)
+}
+NB
+cat >work/main.nb <<'NB'
+module main
+import contract
+
+struct Offset { number: Int }
+impl Adjust<Offset> {
+  fn change(value: Offset, amount: Int) -> Int { return amount + value.number }
+}
+impl Adjust<Int> {
+  fn change(value: Int, amount: Int) -> Int { return amount * value }
+}
+
+@host_export
+fn compute(value: dyn<Adjust>, amount: Int) -> Int {
+  return dispatch(value, amount)
+}
+
+fn main() -> Int {
+  let item = Offset(9)
+  let op = erase(item)
+  item.number = 18
+  let saved = fn(n: Int) -> Int { return compute(op, n) }
+  op = dyn<Adjust>.from(5)
+  if saved(4) != 13 || compute(op, 4) != 20 || direct(item, 4) != 22 { return 1 }
+  print("local-host-dispatch-ok")
+  return 0
+}
+NB
+"$NEBULA_BINARY" fmt work/contract.nb
+"$NEBULA_BINARY" fmt work/main.nb
+grep -F '@host_interface' work/contract.nb
+grep -F '@host_export' work/main.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/main.nb"
+args = ["--strict-region", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["local-host-dispatch-ok"]

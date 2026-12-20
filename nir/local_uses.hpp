@@ -6,7 +6,9 @@
 #include <cstddef>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <variant>
+#include <vector>
 
 namespace nebula::nir {
 
@@ -81,6 +83,15 @@ public:
     if (!fn.body) return;
     uses_.reserve(fn.body->stmts.size() + fn.params.size());
     collect(*fn.body);
+    // An ordinary read may coincide with a later shared read through a
+    // different name. Propagate last uses back along declaration edges,
+    // including nested reborrows, before deciding whether to move.
+    for (auto it = loans_.rbegin(); it != loans_.rend(); ++it) {
+      const auto& [child, parent] = *it;
+      const auto& use = uses_.at(child);
+      auto& through = uses_.at(parent).last_indirect;
+      through = std::max({through, use.last_direct, use.last_indirect});
+    }
 
     // A synchronous input outlives all of its local bindings. Keep snapshots
     // across suspension, explicit mutable inputs and any write or ref use.
@@ -130,6 +141,7 @@ public:
     if (it == uses_.end() || !block || !stmt) return false;
     const auto& use = it->second;
     return use.declared_in == block && use.last_read == stmt && !use.multiple_reads &&
+           use.last_direct > use.last_indirect &&
            !std::holds_alternative<nir::Stmt::While>(stmt->node) &&
            !std::holds_alternative<nir::Stmt::For>(stmt->node);
   }
@@ -138,6 +150,8 @@ private:
   struct Use {
     const nir::Block* declared_in = nullptr;
     const nir::Stmt* last_read = nullptr;
+    std::size_t last_direct = 0;
+    std::size_t last_indirect = 0;
     bool multiple_reads = false;
     bool assigned = false;
     bool needs_value = false;
@@ -146,14 +160,18 @@ private:
     bool stable_input = false;
   };
   std::unordered_map<nir::VarId, Use> uses_;
+  std::vector<std::pair<VarId, VarId>> loans_;
+  std::size_t position_ = 0;
 
   void collect(const nir::Block& block) {
     using nir::Stmt;
     for (const auto& stmt : block.stmts) {
+      ++position_;
       const auto read = [&](nir::VarId id, ReadKind kind) {
         auto& use = uses_[id];
         use.multiple_reads = use.last_read == &stmt;
         use.last_read = &stmt;
+        use.last_direct = position_;
         use.assigned |= kind == ReadKind::ByReference;
         use.needs_value |= kind != ReadKind::ParseText;
         use.whole_read |= kind != ReadKind::Field;
@@ -166,8 +184,16 @@ private:
               uses_[node.var].declared_in = &block;
             } else if constexpr (std::is_same_v<S, Stmt::Let>) {
               // Moving a reference would consume its owner's storage.
-              if (!node.is_ref) uses_[node.var].declared_in = &block;
-              visit_local_reads(*node.value, read, node.is_ref ? ReadKind::ByReference : ReadKind::Value);
+              auto& binding = uses_[node.var];
+              if (!node.is_ref) binding.declared_in = &block;
+              if (node.is_ref || node.ty.borrowed_record) {
+                visit_local_reads(*node.value, [&](VarId id, ReadKind kind) {
+                  read(id, kind);
+                  if (kind == ReadKind::ByReference) loans_.emplace_back(node.var, id);
+                }, node.is_ref ? ReadKind::ByReference : ReadKind::Value);
+              } else {
+                visit_local_reads(*node.value, read);
+              }
             } else if constexpr (std::is_same_v<S, Stmt::Return>) {
               visit_local_reads(*node.value, read);
             } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {

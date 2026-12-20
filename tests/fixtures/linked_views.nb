@@ -1,0 +1,19 @@
+struct Cell<'a> { ref 'a item: Int id: Int }
+struct Link<'a> { ref 'a view: Cell<'a> }
+struct Reading<'x, 'y> { ref shared 'x first: Link<'x> ref shared 'y second: Cell<'y> }
+fn link<'a>(ref 'a cell: Cell) -> Link<'a> { return Link(cell) }
+fn load(ref shared c: Cell) -> Int { return c.item + c.id }
+fn main() -> Void {
+  let x = 20
+  let y = 18
+  let a = Cell(x, 1)
+  let b = Cell(y, 3)
+  let left = link(a)
+  let r = Reading(left, b)
+  let ref shared first = r.first.view
+  expect_eq(load(first) + load(r.second), 42)
+  left.view.item = 40
+  y = 2
+  expect_eq(x + y, 42)
+  print("linked-views-ok")
+}

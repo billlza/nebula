@@ -1,0 +1,21 @@
+struct Read<'a> { ref shared 'a n: Int }
+struct Write<'a> { ref 'a n: Int }
+struct Views<'a, 'b> { left: Read<'a> right: Write<'b> }
+fn read(ref shared v: Views) -> Int { return v.right.n }
+fn set(ref v: Views) { v.right.n = 2 }
+fn invalid(ref shared v: Views) {
+  v.right.n = 2
+  set(v)
+}
+fn hidden<'a, 'b>(ref v: Views<'a, 'b>) -> ref 'a Int { return v.left.n }
+fn upgrade<'a, 'b>(ref shared v: Views<'a, 'b>) -> Write<'b> { return Write(v.right.n) }
+fn wrap(ref shared n: Int) -> Write { return Write(n) }
+fn main() -> Void {
+  let x = 2
+  let y = 3
+  let v = Views(Read(x), Write(y))
+  v.left.n = 5
+  let ref shared z = v.right.n
+  set(v)
+  expect_eq(z, 3)
+}

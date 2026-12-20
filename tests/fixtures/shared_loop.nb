@@ -1,0 +1,10 @@
+fn bad() -> Int {
+  let x = 0
+  let ref shared value = x
+  let total = 0
+  for i in 0..2 {
+    total = total + value
+    x = i
+  }
+  return total
+}

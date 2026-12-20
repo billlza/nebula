@@ -162,6 +162,7 @@ struct TStmt {
     TExprPtr value;
     LocalBindingId binding_id = kInvalidLocalBindingId;
     bool is_ref = false;
+    bool shared = false;
   };
   struct Return {
     TExprPtr value;
@@ -225,6 +226,7 @@ struct TField {
   std::string name;
   Ty ty = Ty::Unknown();
   bool is_ref = false;
+  bool shared = false;
 };
 
 struct TVariant {
@@ -253,6 +255,7 @@ struct TParam {
   std::string name;
   Ty ty = Ty::Unknown();
   LocalBindingId binding_id = kInvalidLocalBindingId;
+  bool shared = false;
 };
 
 struct TFunction {

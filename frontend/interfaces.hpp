@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frontend/generic_inference.hpp"
+#include "frontend/host_interface.hpp"
 #include "frontend/typed_ast.hpp"
 
 #include <algorithm>
@@ -51,6 +52,7 @@ class Interfaces {
   struct Declaration {
     std::size_t unit = 0;
     Span span{};
+    bool host = false;
     std::vector<std::string> parameters;
     std::map<std::string, Requirement> requirements;
     std::vector<Conformance> implementations;
@@ -79,13 +81,15 @@ public:
   const std::deque<Instance>& instances() const { return instances_; }
 
   void declare(const QualifiedName& name, const Interface& decl, std::size_t unit) {
-    if (!decl.annotations.empty() || decl.requirements.empty() || decl.type_params.empty() ||
+    const bool host = decl.annotations.size() == 1 && decl.annotations.front() == "host_interface";
+    if ((!decl.annotations.empty() && !host) || decl.requirements.empty() || decl.type_params.empty() ||
         !valid_parameters(decl.type_params) || !valid_parameters({decl.name})) {
       error_("NBL-T159", "interface requires distinct type parameters and at least one method, "
-             "without item annotations: " + decl.name, decl.span);
+             "optionally marked @host_interface: " + decl.name, decl.span);
       return;
     }
     auto& entry = declarations_[name];
+    entry.host = host;
     entry.unit = unit;
     entry.span = decl.span;
     entry.parameters = decl.type_params;
@@ -97,7 +101,13 @@ public:
       }
       auto local = name;
       local.local_name += "." + fn.name;
-      entry.requirements.emplace(fn.name, Requirement{fn.span, signature_(fn, local, entry.parameters)});
+      auto sig = signature_(fn, local, entry.parameters);
+      if (host && (entry.parameters.size() != 1 || !host_interface::scalar_tail(sig) ||
+                   !ty_equal(sig.params.front(), Ty::TypeParam(entry.parameters.front())))) {
+        error_("NBL-T220", "@host_interface requires one type parameter, a safe by-value receiver "
+               "and C scalar arguments and result: " + fn.name, fn.span);
+      }
+      entry.requirements.emplace(fn.name, Requirement{fn.span, std::move(sig)});
     }
   }
 
@@ -316,7 +326,7 @@ private:
         (!fn.annotations.empty() && fn.annotations != std::vector<std::string>{"unsafe"})) return false;
     std::unordered_set<std::string> names;
     for (const auto& p : fn.params)
-      if (!p.lifetime.empty() || !names.insert(p.name).second || p.type.name == "Void") return false;
+      if (p.shared || !p.lifetime.empty() || !names.insert(p.name).second || p.type.name == "Void") return false;
     return true;
   }
 

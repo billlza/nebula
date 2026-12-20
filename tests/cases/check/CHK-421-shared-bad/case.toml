@@ -1,0 +1,96 @@
+id = "CHK-421-shared-bad"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/shared_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 12
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 13
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 16
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/shared_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 12
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 13
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 16

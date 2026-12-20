@@ -1,0 +1,2 @@
+@host_interface
+interface Update<T> { fn get(x: T, ref shared value: Int) -> Int }

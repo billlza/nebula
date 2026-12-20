@@ -1,0 +1,14 @@
+struct L0<'a> { ref shared 'a n: Int }
+struct L1<'a> { left: L0<'a> right: L0<'a> }
+struct L2<'a> { left: L1<'a> right: L1<'a> }
+struct L3<'a> { left: L2<'a> right: L2<'a> }
+struct L4<'a> { left: L3<'a> right: L3<'a> }
+struct L5<'a> { left: L4<'a> right: L4<'a> }
+struct L6<'a> { left: L5<'a> right: L5<'a> }
+struct L7<'a> { left: L6<'a> right: L6<'a> }
+struct L8<'a> { left: L7<'a> right: L7<'a> }
+struct L9<'a> { left: L8<'a> right: L8<'a> }
+struct L10<'a> { left: L9<'a> right: L9<'a> }
+struct L11<'a> { left: L10<'a> right: L10<'a> }
+struct L12<'a> { left: L11<'a> right: L11<'a> }
+struct L13<'a> { left: L12<'a> right: L12<'a> }

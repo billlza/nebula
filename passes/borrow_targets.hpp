@@ -55,7 +55,10 @@ class BorrowTargets {
   }
 
   std::optional<Projection> common_projection(const Function& fn) const {
-    if (!fn.body || fn.borrows.result_sources.size() != 1) return std::nullopt;
+    // A single input can supply several independent projections. A
+    // path proved for one leaf must never narrow a sibling's borrow.
+    if (!fn.body || fn.borrows.result_sources.size() != 1 ||
+        fn.borrows.output_groups.size() != 1) return std::nullopt;
     const auto input = fn.params.at(fn.borrows.result_sources.front()).var;
     std::optional<Projection> path;
     std::vector<const nir::Block*> pending{&*fn.body};
