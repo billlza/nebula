@@ -1,0 +1,10 @@
+module main
+import std::task
+
+fn escape(ref value: Int) -> Fn() -> Future<Int> {
+  return async fn() -> Int { return value }
+}
+
+fn main() -> Void {
+  let f = async fn(ref n: Int) -> Int { return n }
+}

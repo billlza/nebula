@@ -98,7 +98,7 @@ Expr            ::= Literal
                   | Heap
                   | Promote
 
-Closure         ::= "fn" "(" ParamList? ")" ReturnType? Block
+Closure         ::= [ "async" ] "fn" "(" ParamList? ")" ReturnType? Block
 MatchExpr       ::= "match" Expr "{" { MatchExprArm } "}"
 MatchExprArm    ::= Pattern "=>" Expr [ "," ]
 

@@ -1,6 +1,6 @@
 # Closures and callback types
 
-A function literal creates a synchronous callable value. Declare parameter
+A function literal creates a callable value. Declare parameter
 types explicitly. An omitted result type means `Void`.
 
 ```nebula
@@ -25,14 +25,14 @@ fn main() -> Void {
 
 - Creating a literal copies the current value of each referenced outer local
   or value parameter. It reads the whole binding, including when only one field
-  is used. The body runs on invocation. Writes to a capture persist in that
+  is used. A synchronous body runs on invocation. Writes to a capture persist in that
   callable's private environment. Ordinary value copies get independent state.
 - A nested literal takes its snapshot when the inner literal is evaluated.
   Capture uses binding identity, so shadowing a name creates a distinct local.
   Named functions and other module symbols do not need an environment slot.
 - The body starts a fresh return, loop, borrow and unsafe context. An enclosing
   unsafe block cannot authorize an unsafe call inside a literal.
-- An outer `ref` parameter cannot be captured. A literal can accept its own
+- An outer `ref` parameter cannot be captured. A synchronous literal can accept its own
   mutable reference. For example, `fn(ref n: Int) { n = n + amount }` has type
   `Fn(ref Int) -> Void`. Calls use the usual exclusive borrow rules. A known
   target uses that body's escape summary, including any external call that
@@ -44,10 +44,53 @@ fn main() -> Void {
   futures in a captured type, its type arguments or its declared fields and
   payloads. This requirement propagates through forwarded generic parameters.
 
+## Asynchronous closures
+
+An `async fn` literal returns a future when called. The result type written
+after the arrow describes the eventual value. For example, this factory
+returns a callable of type `Fn(Int) -> Future<Int>`.
+
+```nebula
+module main
+import std::task
+
+fn make(base: Int) -> Fn(Int) -> Future<Int> {
+  return async fn(n: Int) -> Int {
+    await yield_now()
+    return base + n
+  }
+}
+
+async fn main() -> Void {
+  let f = make(40)
+  let pending = f(2)
+  f = make(0)
+  expect_eq(await pending, 42)
+}
+```
+
+There are two copies to consider. Creating the callable snapshots its
+captures. Calling it passes owned values to a separate coroutine frame
+before the initial suspension. A pending future survives replacement or
+destruction of the callable. Writes to a capture affect only that invocation.
+A later invocation starts from the stored snapshot.
+
+Named async functions and async literals reject `ref` parameters with
+`NBL-T134`. Even when the body contains no `await`, the future may start
+after the caller has returned. This tightens the previous rule that checked
+only explicit suspension sites. A [local loan](lifetimes.md) may end before
+suspension. Capturing a local loan or a task handle remains invalid.
+These rules do not provide cross-thread sharing or a new scheduler.
+
+`RUN-160` through `RUN-162` exercise delayed invocation, replacement, nested
+literals, task joining, generic captures and error propagation. `CHK-300`
+through `CHK-302` cover unsafe contexts, missing returns and forbidden borrows.
+
 ## Representation and scope
 
 The front end lifts each body into a function. Source arguments come first.
-Trailing references access the callable's private storage. NIR records the
+Trailing parameters access the synchronous callable's private storage
+by reference or provide owned snapshots for an async invocation. NIR records the
 creation and captured operands separately from a call. Static interface
 specialization also substitutes type names in nested literal signatures.
 
@@ -58,8 +101,8 @@ program combining closures with a native `extern fn` signature that includes
 a callable, including through an aggregate. This prevents changing a native
 callback's ABI silently.
 
-This scope covers typed synchronous literals inside functions. It excludes
-explicit capture lists, borrowing the creator's stack, async literals,
+This scope covers typed literals inside functions. It excludes
+explicit capture lists, borrowing the creator's stack,
 anonymous generic parameters and direct invocation of a literal expression.
 Bind the callable to a name before calling it. No new freestanding, C ABI
 or installed-release support is implied.

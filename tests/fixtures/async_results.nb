@@ -1,0 +1,35 @@
+module main
+import std::task
+import std::result
+
+interface Value<T> { fn read(input: T) -> Int }
+impl Value<Int> { fn read(input: Int) -> Int { return input } }
+
+fn positive(n: Int) -> Result<Int, String> {
+  if n < 0 { return Err("negative") }
+  return Ok(n)
+}
+
+fn offset<T>(base: T) -> Fn(Int) -> Future<Result<Int, String>> where T: Value<T> {
+  return async fn(n: Int) -> Result<Int, String> {
+    await yield_now()
+    let x = positive(n)?
+    return Ok(Value<T>.read(base) + x)
+  }
+}
+
+async fn main() -> Int {
+  let callback = offset(40)
+  let success = await callback(2)
+  let failure = await callback(-1)
+  match success {
+    Ok(x) => { expect_eq(x, 42) }
+    Err(_) => { return 1 }
+  }
+  match failure {
+    Ok(_) => { return 2 }
+    Err(why) => { if why != "negative" { return 3 } }
+  }
+  print("async-results-ok")
+  return 0
+}

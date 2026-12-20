@@ -32,6 +32,8 @@ bool preserves(std::string_view text) {
 int main() {
   constexpr std::pair<std::string_view, std::string_view> changes[] = {
       {"async fn f() {}", "fn f() {}"},
+      {"fn f() { let cb = async fn() -> Int { return n } }",
+       "fn f() { let cb = fn() -> Int { return n } }"},
       {"fn f() { return await x }", "fn f() { return x }"},
       {"async fn f() { return (await load())? }", "async fn f() { return await load()? }"},
       {"async fn f() { return (await load()).x }", "async fn f() { return await load().x }"},

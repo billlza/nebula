@@ -1,0 +1,7 @@
+id = "RUN-161-async-text"
+suite = "run"
+command = "run"
+source = "fixtures/async_text.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["async-generic-ok"]

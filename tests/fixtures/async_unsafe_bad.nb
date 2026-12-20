@@ -1,0 +1,16 @@
+module main
+import std::task
+@unsafe
+fn restricted() -> Int { return 42 }
+
+@unsafe
+fn build() -> Fn() -> Future<Int> {
+  return async fn() -> Int { return restricted() }
+}
+
+async fn main() -> Void {
+  let work = async fn() -> Int { return 42 }
+  let pending = work()
+  let capture = async fn() -> Int { return await pending }
+  let missing = async fn() -> Int { print("missing") }
+}

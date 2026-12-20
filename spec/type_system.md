@@ -29,7 +29,7 @@ Not yet implemented:
 
 - existential types or dynamic dispatch through interface values
 - explicit call-site generic specialization
-- async closures and explicit capture lists
+- explicit capture lists
 - a language-level collection hierarchy
 - lifetime parameters on stored types or callback types
 
@@ -99,7 +99,8 @@ Callable values use:
 - `Fn(...) -> T`
 - `UnsafeFn(...) -> T`
 
-A [closure](closures.md) has type `Fn` with the declared parameter and result types.
+A synchronous [closure](closures.md) has type `Fn` with the declared parameters
+and result. An async literal returning `T` has callable result `Future<T>`.
 Reference positions are part of the type. For example, `Fn(ref Int) -> Void`
 and `Fn(Int) -> Void` cannot substitute for one another.
 
@@ -132,7 +133,7 @@ Representative generic diagnostics include `NBL-T122`, `NBL-T123`, and `NBL-T124
 
 - `NBL-T132`: `await` outside async
 - `NBL-T133`: awaited expression must be `Future<T>` or `Task<T>`
-- `NBL-T134`: phase-1 async suspension rejects `ref` parameters
+- `NBL-T134` rejects reference parameters on async functions and literals
 
 The current async runtime is hosted. It is not a freestanding scheduler or kernel facility.
 
@@ -159,5 +160,5 @@ Collections:
 Closure capture:
 
 - whether to add explicit capture modes beyond value snapshots
-- whether async closures need distinct suspension restrictions
+- whether future borrowed captures could be tied to a structured task scope
 - whether anonymous functions should allow an explicit unsafe signature

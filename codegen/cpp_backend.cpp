@@ -294,12 +294,7 @@ static std::string cpp_decl(const Ty& t, const std::string& name, bool is_ref) {
 }
 
 static bool is_string_or_aggregate(const Ty& t) {
-  switch (t.kind) {
-  case Ty::Kind::String:
-  case Ty::Kind::Struct:
-  case Ty::Kind::Enum: return true;
-  default: return false;
-  }
+  return t.kind == Ty::Kind::String || t.kind == Ty::Kind::Struct || t.kind == Ty::Kind::Enum;
 }
 
 static bool can_borrow_value(const Param& p) {
@@ -665,8 +660,8 @@ static std::string callback_result(std::string call, OwnerKind owner) {
   return call;
 }
 
-// The helper takes references to the lambda's private copies, never to its
-// creator's stack. Copying the callable also copies the captured state.
+// The wrapper itself never suspends. Async helpers receive value parameters
+// before initial suspension, so no coroutine depends on a live lambda object.
 static std::string emit_closure(const EmitCtx& ctx, const Ty& ty, const Expr::Closure& closure) {
   const auto identity = closure.target.display_name();
   auto target = "::" + ctx.function_symbols.at(identity).name;
@@ -1053,6 +1048,7 @@ static std::string emit_construct_arg_expr(const EmitCtx& ctx, const Expr& e) {
 static bool should_bind_let_by_const_ref(const EmitCtx& ctx, const Stmt::Let& st) {
   if (is_synthetic_try_name(st.name) || expr_is_synthetic_try_payload(*st.value)) return false;
   if (ctx.uses.assigned(st.var)) return false;
+  if (matches_std_type(st.ty, "task", "Future") || matches_std_type(st.ty, "task", "Task")) return false;
   if (const auto* call = std::get_if<Expr::Call>(&st.value->node)) {
     const auto* callee = ctx.owners.find(nir::call_target_identity(*call));
     if (callee && callee->returns_ref) return false;

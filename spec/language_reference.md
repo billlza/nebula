@@ -87,7 +87,7 @@ Implemented:
 
 Current restrictions:
 
-- closures use value capture and synchronous bodies. Async literals and explicit capture lists are unavailable.
+- closures capture by value. Explicit capture lists are unavailable.
 - explicit call-site generic specialization, such as `foo<Int>(x)`, is not implemented
 - method declarations are not a separate item kind; current method syntax is call sugar
 
@@ -219,6 +219,7 @@ Not yet implemented:
 Implemented:
 
 - `async fn`
+- [asynchronous closures](closures.md#asynchronous-closures) with owned capture snapshots
 - prefix `await expr`
 - `spawn(fut)`
 - async `main`, `@test`, and `@bench` harness paths
@@ -228,7 +229,7 @@ Implemented:
 Current restrictions:
 
 - async blocks and async move blocks are not implemented
-- phase-1 async functions reject suspension with `ref` parameters
+- async functions and closures require owned parameters, including bodies without an explicit `await`
 - the current runtime is hosted; it is not a freestanding scheduler or kernel facility
 
 ## Match And Control Flow

@@ -1,0 +1,7 @@
+id = "RUN-160-async-values"
+suite = "run"
+command = "run"
+source = "fixtures/async_values.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["async-snapshots-ok"]

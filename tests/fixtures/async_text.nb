@@ -1,0 +1,28 @@
+module main
+import std::task
+
+fn constant<T>(value: T) -> Fn() -> Future<T> {
+  return async fn() -> T {
+    await yield_now()
+    return value
+  }
+}
+
+fn delayed() -> Future<String> {
+  let text = constant("snapshot survives")
+  return text()
+}
+
+async fn main() -> Void {
+  let consume = async fn() {
+    let result = await delayed()
+    print(result)
+  }
+  await consume()
+  let nested = async fn(n: Int) -> Int {
+    let twice = async fn() -> Int { return n + n }
+    return await twice()
+  }
+  expect_eq(await nested(21), 42)
+  print("async-generic-ok")
+}

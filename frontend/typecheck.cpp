@@ -246,8 +246,6 @@ private:
   bool mapped_method_self_is_ref_ = false;
   bool suppress_borrow_read_checks_ = false;
   bool in_async_context_ = false;
-  bool current_async_fn_ = false;
-  bool current_fn_has_ref_param_ = false;
 
   // Only a contextual check can commit an argument's effects. A speculative
   // check shares name resolution but owns its diagnostics, borrows and IDs.
@@ -804,12 +802,6 @@ private:
     if (!in_async_context_) {
       error("NBL-T132", "`await` is only valid inside async functions", e.span);
     }
-    if (current_async_fn_ && current_fn_has_ref_param_) {
-      error("NBL-T134",
-            "async functions with ref parameters cannot suspend across await in phase 1",
-            e.span);
-    }
-
     Ty value_ty = Ty::Unknown();
     if (auto future_inner = future_inner_ty(inner->ty); future_inner.has_value()) {
       value_ty = *future_inner;
@@ -1650,8 +1642,6 @@ private:
     const auto prev_current_surface_ret = current_surface_ret_;
     const bool prev_saw_return = saw_return_;
     const bool prev_in_async_context = in_async_context_;
-    const bool prev_current_async_fn = current_async_fn_;
-    const bool prev_current_fn_has_ref_param = current_fn_has_ref_param_;
     const bool prev_in_mapped_method_fn = in_mapped_method_fn_;
     const bool prev_mapped_method_self_is_ref = mapped_method_self_is_ref_;
 
@@ -1659,8 +1649,6 @@ private:
     current_surface_ret_ = Ty::Void();
     saw_return_ = false;
     in_async_context_ = false;
-    current_async_fn_ = false;
-    current_fn_has_ref_param_ = false;
     in_mapped_method_fn_ = false;
     mapped_method_self_is_ref_ = false;
     scopes_.clear();
@@ -1685,8 +1673,6 @@ private:
     current_surface_ret_ = prev_current_surface_ret;
     saw_return_ = prev_saw_return;
     in_async_context_ = prev_in_async_context;
-    current_async_fn_ = prev_current_async_fn;
-    current_fn_has_ref_param_ = prev_current_fn_has_ref_param;
     in_mapped_method_fn_ = prev_in_mapped_method_fn;
     mapped_method_self_is_ref_ = prev_mapped_method_self_is_ref;
     return out;
@@ -1750,7 +1736,9 @@ private:
       auto snapshot = make_var_ref_expr(capture.name, capture.ty, capture.span, capture.binding_id);
       effects().borrows.read(*snapshot, capture.span);
       closure.captures.push_back(std::move(snapshot));
-      capture.is_ref = true; // Reference the closure's private copy at invocation.
+      // An async invocation owns its snapshot in the coroutine frame.
+      // A synchronous invocation can mutate the stored environment.
+      capture.is_ref = !fn.is_async;
     }
     // Keep public arguments first, so indirect calls index the same borrow
     // and escape summaries as direct calls. The private environment follows.
@@ -1793,17 +1781,19 @@ private:
     const bool prev_in_mapped_method_fn = in_mapped_method_fn_;
     const bool prev_mapped_method_self_is_ref = mapped_method_self_is_ref_;
     const bool prev_in_async_context = in_async_context_;
-    const bool prev_current_async_fn = current_async_fn_;
-    const bool prev_current_fn_has_ref_param = current_fn_has_ref_param_;
     in_unsafe_fn_ = sig.is_unsafe_callable;
     unsafe_depth_ = 0;
     loop_depth_ = 0;
     in_mapped_method_fn_ = false;
     mapped_method_self_is_ref_ = false;
     in_async_context_ = fn.is_async;
-    current_async_fn_ = fn.is_async;
-    current_fn_has_ref_param_ =
-        std::any_of(fn.params.begin(), fn.params.end(), [](const Param& p) { return p.is_ref; });
+    // Futures suspend on creation. Even a body without an explicit await
+    // can start after the caller's frame has been destroyed.
+    if (fn.is_async) {
+      for (const auto& p : fn.params) {
+        if (p.is_ref) error("NBL-T134", "async parameters must own their values", p.span);
+      }
+    }
     const std::size_t us = fn.name.find('_');
     if (us != std::string::npos && us > 0 && us + 1 < fn.name.size() && !fn.params.empty() &&
         fn.params[0].name == "self") {
@@ -1839,8 +1829,6 @@ private:
     in_mapped_method_fn_ = prev_in_mapped_method_fn;
     mapped_method_self_is_ref_ = prev_mapped_method_self_is_ref;
     in_async_context_ = prev_in_async_context;
-    current_async_fn_ = prev_current_async_fn;
-    current_fn_has_ref_param_ = prev_current_fn_has_ref_param;
     current_ret_ = std::move(previous_ret);
     saw_return_ = previous_return;
     suppress_borrow_read_checks_ = previous_suppress;

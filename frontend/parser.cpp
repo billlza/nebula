@@ -860,19 +860,18 @@ ExprPtr Parser::parse_primary() {
   const Token& t = peek();
   auto parse_call_args = [&]() {
     std::vector<ExprPtr> args;
-    if (!at(TokenKind::RParen)) {
+    while (!at(TokenKind::RParen)) {
       args.push_back(parse_expr());
-      while (match(TokenKind::Comma)) {
-        if (at(TokenKind::RParen)) break;
-        args.push_back(parse_expr());
-      }
+      if (!match(TokenKind::Comma)) break;
     }
     return args;
   };
 
   ExprPtr base;
-  if (at(TokenKind::KwFn)) {
-    auto fn = std::make_unique<Function>(parse_function({}, FunctionForm::Closure));
+  if (at(TokenKind::KwFn) || at(TokenKind::KwAsync)) {
+    const bool async = match(TokenKind::KwAsync);
+    auto fn = std::make_unique<Function>(parse_function({}, FunctionForm::Closure, async));
+    fn->span.start = t.span.start;
     base = std::make_unique<Expr>();
     base->span = fn->span;
     base->node = Expr::Closure{std::move(fn)};

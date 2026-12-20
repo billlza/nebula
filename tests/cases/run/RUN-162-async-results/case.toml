@@ -1,0 +1,7 @@
+id = "RUN-162-async-results"
+suite = "run"
+command = "run"
+source = "fixtures/async_results.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["async-results-ok"]

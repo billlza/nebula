@@ -1,0 +1,8 @@
+module main
+import std::task
+
+async fn later(ref x: Int) -> Int { return x }
+fn escape() -> Future<Int> {
+  let n = 42
+  return later(n)
+}

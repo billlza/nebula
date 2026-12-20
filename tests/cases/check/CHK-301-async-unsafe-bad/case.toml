@@ -1,0 +1,21 @@
+id = "CHK-301-async-unsafe-bad"
+suite = "check"
+command = "check"
+source = "fixtures/async_unsafe_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-U001"
+severity = "error"
+line = 8
+
+[[expect_diag]]
+code = "NBL-T142"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T030"
+severity = "error"
+line = 15

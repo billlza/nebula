@@ -88,7 +88,7 @@ Function type surface:
 - `Fn(...) -> T`
 - `UnsafeFn(...) -> T`
 - `ref` in callable parameter types, for example `Fn(ref Int) -> Void`
-- [synchronous function literals](closures.md) with private value captures
+- [synchronous and asynchronous function literals](closures.md) with private value captures
 
 ## 3. Region model
 

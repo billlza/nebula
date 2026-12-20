@@ -1,0 +1,30 @@
+module main
+import std::task
+
+fn make(start: Int) -> Fn(Int) -> Future<Int> {
+  return async fn(step: Int) -> Int {
+    await yield_now()
+    start = start + step
+    return start
+  }
+}
+
+fn deferred(start: Int) -> Future<Int> {
+  let f = make(start)
+  return f(2)
+}
+
+async fn main() -> Void {
+  let value = 40
+  let f = make(value)
+  let pending = f(2)
+  value = 20
+  f = make(value)
+  expect_eq(await pending, 42)
+  expect_eq(await f(1), 21)
+  expect_eq(await f(2), 22)
+  expect_eq(await deferred(40), 42)
+  let job = spawn(f(22))
+  expect_eq(await join(job), 42)
+  print("async-snapshots-ok")
+}
