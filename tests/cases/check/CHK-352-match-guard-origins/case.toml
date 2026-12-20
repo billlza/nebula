@@ -1,0 +1,40 @@
+id = "CHK-352-match-guard-origins"
+suite = "check"
+description = "Start each branch from the same origins and merge the paths that can reach later code"
+command = "check"
+source = "fixtures/match_guard_origin_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 8
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 12
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 19
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 28
+
+[[expect_diag]]
+code = "NBL-T094"
+severity = "error"
+line = 29
+
+[[forbid_diag]]
+code = "NBL-T094"
+line = 10
+
+[[forbid_diag]]
+code = "NBL-T093"
+line = 22

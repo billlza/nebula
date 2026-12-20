@@ -1,4 +1,5 @@
 #include "frontend/typecheck.hpp"
+#include "frontend/expr_description.hpp"
 
 #include "frontend/builtin_types.hpp"
 #include "frontend/closure_captures.hpp"
@@ -7,6 +8,7 @@
 #include "frontend/external_contract.hpp"
 #include "frontend/generic_inference.hpp"
 #include "frontend/match_coverage.hpp"
+#include "frontend/match_decisions.hpp"
 #include "frontend/interfaces.hpp"
 #include "frontend/lifetimes.hpp"
 #include "frontend/return_paths.hpp"
@@ -621,46 +623,6 @@ private:
     if (!lhs.empty()) lhs.push_back('.');
     lhs += rhs;
     return lhs;
-  }
-
-  static std::string describe_expr_brief(const Expr& expr, int depth = 0) {
-    if (depth >= 3) return "<expr>";
-    return std::visit(
-        [&](auto&& node) -> std::string {
-          using N = std::decay_t<decltype(node)>;
-          if constexpr (std::is_same_v<N, Expr::IntLit>) {
-            return std::to_string(node.value);
-          } else if constexpr (std::is_same_v<N, Expr::FloatLit>) {
-            std::ostringstream out;
-            out << node.value;
-            return out.str();
-          } else if constexpr (std::is_same_v<N, Expr::BoolLit>) {
-            return node.value ? "true" : "false";
-          } else if constexpr (std::is_same_v<N, Expr::StringLit>) {
-            return "\"...\"";
-          } else if constexpr (std::is_same_v<N, Expr::Name>) {
-            return node.ident;
-          } else if constexpr (std::is_same_v<N, Expr::Call>) {
-            return node.callee + (node.args.empty() ? "()" : "(...)");
-          } else if constexpr (std::is_same_v<N, Expr::Field>) {
-            return describe_expr_brief(*node.base, depth + 1) + "." + node.field;
-          } else if constexpr (std::is_same_v<N, Expr::MethodCall>) {
-            return describe_expr_brief(*node.base, depth + 1) + "." + node.method +
-                   (node.args.empty() ? "()" : "(...)");
-          } else if constexpr (std::is_same_v<N, Expr::Binary>) {
-            return "(" + describe_expr_brief(*node.lhs, depth + 1) + " ...)";
-          } else if constexpr (std::is_same_v<N, Expr::Unary>) {
-            return "!" + describe_expr_brief(*node.inner, depth + 1);
-          } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
-            return describe_expr_brief(*node.inner, depth + 1);
-          } else if constexpr (std::is_same_v<N, Expr::Try>) {
-            return describe_expr_brief(*node.inner, depth + 1) + "?";
-          } else if constexpr (std::is_same_v<N, Expr::Await>) {
-            return "await " + describe_expr_brief(*node.inner, depth + 1);
-          }
-          return "<expr>";
-        },
-        expr.node);
   }
 
   // Rooted accesses collapse into one typed reference. A temporary base stays
@@ -2034,12 +1996,14 @@ private:
 
   struct MatchArmInput {
     const Pattern* pattern = nullptr;
+    const Expr* guard = nullptr;
     Span span{};
   };
 
   struct MatchAnalysis {
     TExpr::Match match;
     std::vector<std::vector<BindingDecl>> bindings;
+    std::size_t reachable_prefix = 0;
   };
 
   TExprPtr typecheck_expr_with_bindings(const Expr& e,
@@ -2054,9 +2018,10 @@ private:
     return result;
   }
 
-  bool analyze_match_arm(const Pattern& root, const Ty& subject_ty, TMatchExprArm& arm,
+  bool analyze_match_arm(const MatchArmInput& input, const Ty& subject_ty, TMatchExprArm& arm,
                          std::vector<BindingDecl>& bindings, MatchCoverage& coverage) {
     using Variant = Pattern::Variant;
+    const auto& root = *input.pattern;
     std::vector<MatchCoverage::Choice> path;
     Ty current_ty = subject_ty;
     bool valid = true;
@@ -2139,10 +2104,18 @@ private:
       break;
     }
 
-    if (valid && !coverage.insert(path)) {
+    if (valid && !(input.guard ? coverage.useful(path) : coverage.insert(path))) {
       const char* kind = std::holds_alternative<Pattern::Wildcard>(root.node) ? "wildcard" :
                          std::holds_alternative<Pattern::BoolLit>(root.node) ? "Bool" : "enum";
       error("NBL-T111", std::string("duplicate or unreachable ") + kind + " match arm", root.span);
+    }
+    if (input.guard) {
+      StatementBorrows::GuardCondition window(effects().borrows);
+      const Ty expected = Ty::Bool();
+      arm.guard = typecheck_expr_with_bindings(*input.guard, &expected, bindings);
+      if (arm.guard->ty.kind != Ty::Kind::Bool && arm.guard->ty.kind != Ty::Kind::Unknown) {
+        error("NBL-T210", "match guard must be Bool", input.guard->span);
+      }
     }
     return valid;
   }
@@ -2190,10 +2163,11 @@ private:
 
     MatchCoverage coverage;
     for (const auto& input : arm_inputs) {
+      if (!coverage.complete()) ++result.reachable_prefix;
       auto arm = std::make_unique<TMatchExprArm>();
       arm->span = input.span;
       auto& bindings = result.bindings.emplace_back();
-      if (!analyze_match_arm(*input.pattern, ty, *arm, bindings, coverage)) valid = false;
+      if (!analyze_match_arm(input, ty, *arm, bindings, coverage)) valid = false;
       match.arms.push_back(std::move(arm));
     }
 
@@ -2211,7 +2185,7 @@ private:
     std::vector<MatchArmInput> arm_inputs;
     arm_inputs.reserve(match_expr.arms.size());
     for (const auto& arm : match_expr.arms) {
-      arm_inputs.push_back(MatchArmInput{&arm->pattern, arm->span});
+      arm_inputs.push_back(MatchArmInput{&arm->pattern, arm->guard.get(), arm->span});
     }
 
     MatchAnalysis analysis =
@@ -2255,25 +2229,7 @@ private:
                                        test.variant_index, test.span);
     }
 
-    // Reuse the expression decision path for the statement predicate. In
-    // particular a failed outer tag must skip the inner payload even in CFG.
-    TExpr::Match predicate;
-    predicate.subject = std::move(ref);
-    predicate.exhaustive = true;
-    auto success = std::make_unique<TMatchExprArm>();
-    MatchTest& success_test = *success;
-    success_test = test;
-    success->value = make_bool_lit_expr(true, test.span);
-    predicate.arms.push_back(std::move(success));
-    auto failure = std::make_unique<TMatchExprArm>();
-    failure->span = test.span;
-    failure->value = make_bool_lit_expr(false, test.span);
-    predicate.arms.push_back(std::move(failure));
-    auto result = std::make_unique<TExpr>();
-    result->span = test.span;
-    result->ty = Ty::Bool();
-    result->node = std::move(predicate);
-    return result;
+    return nested_match_condition(test, std::move(ref));
   }
 
   TBlock bind_match_payload(const TMatchExprArm& arm, const BindingDecl& subject, TBlock body) {
@@ -2314,33 +2270,33 @@ private:
     return body;
   }
 
-  void append_match_decisions(std::vector<TStmt>& out, const TExpr::Match& match,
-                              const BindingDecl& subject, std::vector<TBlock> bodies,
+  void append_match_decisions(std::vector<TStmt>& out, TExpr::Match& match,
+                              const BindingDecl& subject, std::vector<MatchArmBody> bodies,
                               const std::vector<std::string>& annotations) {
-    // Statement matches and expression arms with effects such as '?' must
-    // project the same payloads, and evaluate only the selected arm's effects.
-    std::optional<TBlock> tail;
-    for (std::size_t i = match.arms.size(); i > 0; --i) {
-      const auto& arm = *match.arms[i - 1];
-      auto body = bind_match_payload(arm, subject, std::move(bodies[i - 1]));
-      const bool unconditional = arm.kind == MatchTest::Kind::Wildcard ||
-                                 (match.exhaustive && i == match.arms.size());
-      if (unconditional && i > 1) {
-        tail = std::move(body);
-        continue;
-      }
-      // The sole arm still has its own lexical scope: flattening it into the
-      // enclosing block would leak bindings or redeclare a shadowed local.
-      auto condition = unconditional ? make_bool_lit_expr(true, arm.span) : match_condition(arm, subject);
-      TStmt decision;
-      decision.span = arm.span;
-      decision.node = TStmt::If{std::move(condition), std::move(body), std::move(tail), unconditional};
-      if (i == 1) decision.annotations = annotations;
-      tail.emplace();
-      tail->span = arm.span;
-      tail->stmts.push_back(std::move(decision));
-    }
-    if (tail) append_stmt_vector(out, std::move(tail->stmts));
+    const auto test = [&](const MatchTest& arm) { return match_condition(arm, subject); };
+    const auto bind = [&](const TMatchExprArm& arm, TBlock body) {
+      return bind_match_payload(arm, subject, std::move(body));
+    };
+    const auto save_guard = [&](std::vector<TStmt>& stmts, TMatchExprArm& arm,
+                                MatchArmBody& body) -> TExprPtr {
+      if (block_guarantees_return(body.selected)) return nullptr;
+      auto flag = make_binding_decl(fresh_synthetic_name("__nebula_selected_"), Ty::Bool(), arm.span);
+      stmts.push_back(make_let_stmt(flag.name, flag.ty, make_bool_lit_expr(false, arm.span),
+                                    arm.span, flag.binding_id));
+      body.guard_prefix.push_back(make_assign_var_stmt(flag.name, flag.ty, std::move(arm.guard),
+                                                       arm.span, flag.binding_id));
+      arm.guard = make_var_ref_expr(flag.name, flag.ty, arm.span, flag.binding_id);
+      return make_not_expr(make_var_ref_expr(flag.name, flag.ty, arm.span, flag.binding_id), arm.span);
+    };
+    build_match_decisions(out, match, std::move(bodies), annotations, test, bind, save_guard);
+  }
+
+  void append_match_stmt(std::vector<TStmt>& out, TExpr::Match& match,
+                         std::vector<MatchArmBody> bodies, Span span,
+                         const std::vector<std::string>& annotations) {
+    auto temp = make_binding_decl(fresh_synthetic_name("__nebula_match_"), match.subject->ty, span);
+    out.push_back(make_let_stmt(temp.name, temp.ty, std::move(match.subject), span, temp.binding_id));
+    append_match_decisions(out, match, temp, std::move(bodies), annotations);
   }
 
   void append_typechecked_match_stmt(std::vector<TStmt>& out,
@@ -2349,21 +2305,21 @@ private:
     std::vector<MatchArmInput> arm_inputs;
     arm_inputs.reserve(match_stmt.arms.size());
     for (const auto& arm : match_stmt.arms) {
-      arm_inputs.push_back(MatchArmInput{&arm.pattern, arm.span});
+      arm_inputs.push_back(MatchArmInput{&arm.pattern, arm.guard.get(), arm.span});
     }
 
     MatchAnalysis analysis =
         analyze_match_patterns(typecheck_expr(*match_stmt.subject), arm_inputs, s.span);
-    std::vector<TBlock> typed_bodies;
+    std::vector<MatchArmBody> typed_bodies;
     typed_bodies.reserve(match_stmt.arms.size());
     for (std::size_t i = 0; i < match_stmt.arms.size(); ++i) {
-      typed_bodies.push_back(typecheck_block(match_stmt.arms[i].body, analysis.bindings[i]));
+      typed_bodies.push_back({typecheck_block(match_stmt.arms[i].body, analysis.bindings[i]), {}});
     }
 
-    auto& match = analysis.match;
-    auto temp = make_binding_decl(fresh_synthetic_name("__nebula_match_"), match.subject->ty, s.span);
-    out.push_back(make_let_stmt(temp.name, temp.ty, std::move(match.subject), s.span, temp.binding_id));
-    append_match_decisions(out, match, temp, std::move(typed_bodies), s.annotations);
+    // Typecheck unreachable source arms, but do not let a trailing guarded
+    // arm introduce a spurious fallthrough in return analysis.
+    analysis.match.arms.resize(analysis.reachable_prefix);
+    append_match_stmt(out, analysis.match, std::move(typed_bodies), s.span, s.annotations);
   }
 
   void append_typechecked_stmt(std::vector<TStmt>& out, const Stmt& s) {
@@ -2573,10 +2529,16 @@ private:
   struct LoweredExpr {
     std::vector<TStmt> prefix;
     TExprPtr value;
+    bool suspends = false;
   };
 
   LoweredExpr lower_expr_effects(TExprPtr expr) {
     LoweredExpr result;
+    const auto lower_child = [&](TExprPtr child) {
+      auto lowered = lower_expr_effects(std::move(child));
+      result.suspends |= lowered.suspends;
+      return lowered;
+    };
     const Span span = expr->span;
     const Ty ty = expr->ty;
 
@@ -2589,43 +2551,33 @@ private:
                         std::is_same_v<N, TExpr::Closure>) {
             result.value = std::move(expr);
           } else if constexpr (std::is_same_v<N, TExpr::TempFieldRef>) {
-            auto base = lower_expr_effects(std::move(n.base));
+            auto base = lower_child(std::move(n.base));
             append_stmt_vector(result.prefix, std::move(base.prefix));
             n.base = std::move(base.value);
             result.value = std::move(expr);
           } else if constexpr (std::is_same_v<N, TExpr::EnumIsVariant> ||
                                std::is_same_v<N, TExpr::EnumPayload>) {
-            auto subject = lower_expr_effects(std::move(n.subject));
+            auto subject = lower_child(std::move(n.subject));
             append_stmt_vector(result.prefix, std::move(subject.prefix));
             n.subject = std::move(subject.value);
             result.value = std::move(expr);
-          } else if constexpr (std::is_same_v<N, TExpr::Call>) {
+          } else if constexpr (std::is_same_v<N, TExpr::Call> ||
+                               std::is_same_v<N, TExpr::Construct>) {
             for (auto& arg : n.args) {
-              auto lowered = lower_expr_effects(std::move(arg));
+              auto lowered = lower_child(std::move(arg));
               append_stmt_vector(result.prefix, std::move(lowered.prefix));
               arg = std::move(lowered.value);
             }
             result.value = std::move(expr);
-          } else if constexpr (std::is_same_v<N, TExpr::Construct>) {
-            for (auto& arg : n.args) {
-              auto lowered = lower_expr_effects(std::move(arg));
-              append_stmt_vector(result.prefix, std::move(lowered.prefix));
-              arg = std::move(lowered.value);
-            }
-            result.value = std::move(expr);
-          } else if constexpr (std::is_same_v<N, TExpr::Unary>) {
-            auto inner = lower_expr_effects(std::move(n.inner));
-            append_stmt_vector(result.prefix, std::move(inner.prefix));
-            n.inner = std::move(inner.value);
-            result.value = std::move(expr);
-          } else if constexpr (std::is_same_v<N, TExpr::Prefix>) {
-            auto inner = lower_expr_effects(std::move(n.inner));
+          } else if constexpr (std::is_same_v<N, TExpr::Unary> ||
+                               std::is_same_v<N, TExpr::Prefix>) {
+            auto inner = lower_child(std::move(n.inner));
             append_stmt_vector(result.prefix, std::move(inner.prefix));
             n.inner = std::move(inner.value);
             result.value = std::move(expr);
           } else if constexpr (std::is_same_v<N, TExpr::Binary>) {
-            auto lhs = lower_expr_effects(std::move(n.lhs));
-            auto rhs = lower_expr_effects(std::move(n.rhs));
+            auto lhs = lower_child(std::move(n.lhs));
+            auto rhs = lower_child(std::move(n.rhs));
 
             if ((n.op == Expr::BinOp::And || n.op == Expr::BinOp::Or) && !rhs.prefix.empty()) {
               append_stmt_vector(result.prefix, std::move(lhs.prefix));
@@ -2637,6 +2589,7 @@ private:
 
               TBlock then_body;
               then_body.span = span;
+              then_body.shares_borrow_scope = true;
               append_stmt_vector(then_body.stmts, std::move(rhs.prefix));
               then_body.stmts.push_back(make_assign_var_stmt(
                   temp_name, ty, std::move(rhs.value), span, temp_binding_id));
@@ -2657,20 +2610,30 @@ private:
             n.rhs = std::move(rhs.value);
             result.value = std::move(expr);
           } else if constexpr (std::is_same_v<N, TExpr::Match>) {
-            auto subject = lower_expr_effects(std::move(n.subject));
+            auto subject = lower_child(std::move(n.subject));
             append_stmt_vector(result.prefix, std::move(subject.prefix));
             n.subject = std::move(subject.value);
 
-            std::vector<std::vector<TStmt>> arm_prefixes;
-            arm_prefixes.reserve(n.arms.size());
-            bool any_arm_prefix = false;
+            std::vector<MatchArmBody> bodies;
+            bodies.reserve(n.arms.size());
+            bool has_arm_prefix = false;
             for (auto& arm : n.arms) {
-              auto lowered_value = lower_expr_effects(std::move(arm->value));
-              any_arm_prefix = any_arm_prefix || !lowered_value.prefix.empty();
-              arm_prefixes.push_back(std::move(lowered_value.prefix));
+              auto& body = bodies.emplace_back();
+              body.selected.span = arm->span;
+              if (arm->guard) {
+                auto guard = lower_child(std::move(arm->guard));
+                has_arm_prefix |= !guard.prefix.empty();
+                body.guard_prefix = std::move(guard.prefix);
+                arm->guard = std::move(guard.value);
+              }
+              auto lowered_value = lower_child(std::move(arm->value));
+              has_arm_prefix |= !lowered_value.prefix.empty();
+              body.selected.stmts = std::move(lowered_value.prefix);
               arm->value = std::move(lowered_value.value);
             }
-            if (!any_arm_prefix) {
+            // A synchronous expression lambda cannot suspend. Lower just
+            // the matches whose subject, guard or result needs control flow.
+            if (!has_arm_prefix && !result.suspends) {
               result.value = std::move(expr);
               return;
             }
@@ -2681,26 +2644,15 @@ private:
             result.prefix.push_back(
                 make_let_stmt(subject_name, subject_ty, std::move(n.subject), span, subject_binding_id));
 
-            const std::string result_name = fresh_synthetic_name("__nebula_match_result_");
-            const BindingId result_binding_id = fresh_binding_id();
-            result.prefix.push_back(make_declare_stmt(result_name, ty, span, result_binding_id));
-
-            std::vector<TBlock> bodies;
-            bodies.reserve(n.arms.size());
-            for (std::size_t i = 0; i < n.arms.size(); ++i) {
-              auto& arm = *n.arms[i];
-              TBlock body{arm.span, std::move(arm_prefixes[i])};
-              body.stmts.push_back(
-                  make_assign_var_stmt(result_name, ty, std::move(arm.value), arm.span, result_binding_id));
-              bodies.push_back(std::move(body));
-            }
+            auto slot = make_binding_decl(fresh_synthetic_name("__nebula_match_result_"), ty, span);
+            result.prefix.push_back(make_declare_stmt(slot.name, slot.ty, span, slot.binding_id));
+            initialize_match_result(n, bodies, slot);
             append_match_decisions(result.prefix, n,
                                    BindingDecl{subject_name, subject_ty, span, subject_binding_id},
                                    std::move(bodies), {});
-
-            result.value = make_var_ref_expr(result_name, ty, span, result_binding_id);
+            result.value = make_var_ref_expr(slot.name, slot.ty, span, slot.binding_id);
           } else if constexpr (std::is_same_v<N, TExpr::Try>) {
-            auto inner = lower_expr_effects(std::move(n.inner));
+            auto inner = lower_child(std::move(n.inner));
             append_stmt_vector(result.prefix, std::move(inner.prefix));
 
             const auto operand_result = decompose_result_ty(inner.value->ty);
@@ -2758,8 +2710,9 @@ private:
                                                   operand_result->ok_variant_index,
                                                   span);
           } else if constexpr (std::is_same_v<N, TExpr::Await>) {
-            auto inner = lower_expr_effects(std::move(n.inner));
+            auto inner = lower_child(std::move(n.inner));
             append_stmt_vector(result.prefix, std::move(inner.prefix));
+            result.suspends = true;
             auto awaited = std::make_unique<TExpr>();
             awaited->span = span;
             awaited->ty = expr->ty;
@@ -2789,6 +2742,13 @@ private:
             n.value = std::move(lowered.value);
             out.push_back(std::move(stmt));
           } else if constexpr (std::is_same_v<N, TStmt::ExprStmt>) {
+            auto* match = std::get_if<TExpr::Match>(&n.expr->node);
+            if (match && n.expr->ty.kind == Ty::Kind::Void) {
+              std::vector<TStmt> decisions;
+              append_match_stmt(decisions, *match, discard_match_result(*match), stmt.span, stmt.annotations);
+              for (auto& decision : decisions) append_lowered_stmt(out, std::move(decision));
+              return;
+            }
             auto lowered = lower_expr_effects(std::move(n.expr));
             append_stmt_vector(out, std::move(lowered.prefix));
             n.expr = std::move(lowered.value);
@@ -2918,6 +2878,7 @@ private:
   TBlock lower_effectful_block(TBlock block) {
     TBlock out;
     out.span = block.span;
+    out.shares_borrow_scope = block.shares_borrow_scope;
     out.stmts.reserve(block.stmts.size());
     for (auto& stmt : block.stmts) {
       append_lowered_stmt(out.stmts, std::move(stmt));

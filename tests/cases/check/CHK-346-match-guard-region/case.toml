@@ -1,0 +1,24 @@
+id = "CHK-346-match-guard-region"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_region.nb"
+args = ["--diag-format", "json", "--profile", "deep", "--strict-region"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 9
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 10
+
+[[forbid_diag]]
+code = "NBL-R001"
+line = 20
+
+[[forbid_diag]]
+code = "NBL-R001"
+line = 21

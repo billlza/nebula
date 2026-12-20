@@ -1,0 +1,19 @@
+id = "CHK-347-match-guard-try-bad"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_try_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T125"
+severity = "error"
+line = 8
+
+[[expect_diag]]
+code = "NBL-T210"
+severity = "error"
+line = 15
+
+[[forbid_diag]]
+code = "NBL-T050"

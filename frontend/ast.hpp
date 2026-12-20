@@ -178,12 +178,14 @@ struct MatchExprArm {
   Span span{};
   Pattern pattern;
   ExprPtr value;
+  ExprPtr guard{};
 };
 
 struct MatchArm {
   Span span{};
   Pattern pattern;
   Block body;
+  ExprPtr guard{};
 };
 
 struct Stmt {

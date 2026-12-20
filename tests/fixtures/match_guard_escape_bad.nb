@@ -1,0 +1,18 @@
+@param0_may_escape
+extern fn retain(ref x: Int) -> Bool
+
+fn expression(flag: Bool, n: Int) -> Int {
+  return match flag {
+    _ if retain(n) => n,
+    _ if retain(n) => 2,
+    _ => 3,
+  }
+}
+
+fn statement(flag: Bool, n: Int) -> Int {
+  match flag {
+    true if retain(n) => { return n }
+    _ => {}
+  }
+  return n
+}

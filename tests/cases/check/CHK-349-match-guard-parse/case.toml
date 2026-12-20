@@ -1,0 +1,11 @@
+id = "CHK-349-match-guard-parse"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_parse.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-PAR900"
+severity = "error"
+line = 3

@@ -228,6 +228,7 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
               binding.field_span = plan.field_span;
               lowered_arm->payload_struct_bindings.push_back(std::move(binding));
             }
+            if (arm.guard) lowered_arm->guard = lower_expr(*arm.guard, ctx);
             lowered_arm->value = lower_expr(*arm.value, ctx);
             ctx.pop();
             match.arms.push_back(std::move(lowered_arm));
@@ -246,6 +247,7 @@ static Block lower_block(const nebula::frontend::TBlock& b, Ctx& ctx);
 static Block lower_block(const nebula::frontend::TBlock& b, Ctx& ctx) {
   Block out;
   out.span = b.span;
+  out.shares_borrow_scope = b.shares_borrow_scope;
   out.stmts.reserve(b.stmts.size());
   ctx.push();
   for (const auto& s : b.stmts) out.stmts.push_back(lower_stmt(s, ctx));
@@ -275,12 +277,8 @@ static Stmt lower_stmt(const nebula::frontend::TStmt& s, Ctx& ctx) {
         } else if constexpr (std::is_same_v<N, nebula::frontend::TStmt::ExprStmt>) {
           out.node = Stmt::ExprStmt{lower_expr(*n.expr, ctx)};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TStmt::AssignVar>) {
-          Stmt::AssignVar st;
-          st.var = ctx.lookup(n.name, n.binding_id);
-          st.name = n.name;
-          st.ty = n.ty;
-          st.value = lower_expr(*n.value, ctx);
-          out.node = std::move(st);
+          out.node = Stmt::AssignVar{ctx.lookup(n.name, n.binding_id), n.name, n.ty,
+                                     lower_expr(*n.value, ctx), n.initializes};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TStmt::AssignField>) {
           Stmt::AssignField st;
           st.base_var = ctx.lookup(n.base, n.base_binding_id);

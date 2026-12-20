@@ -1,4 +1,5 @@
 #include "passes/borrow_xstmt.hpp"
+#include "passes/borrow_diagnostics.hpp"
 
 #include "passes/local_loans.hpp"
 #include "nir/visit.hpp"
@@ -18,40 +19,21 @@ namespace nebula::passes {
 namespace {
 
 using nebula::frontend::Diagnostic;
-using nebula::frontend::DiagnosticRisk;
-using nebula::frontend::Severity;
+using detail::AccessKind;
+using detail::ActiveBorrow;
+using detail::AliasKey;
+using detail::BorrowOriginKind;
+using detail::BorrowTokenId;
+using detail::ConflictMatch;
 using nebula::nir::Block;
 using nebula::nir::Expr;
 using nebula::nir::Function;
 using nebula::nir::Stmt;
 using nebula::nir::VarId;
 
-using BorrowTokenId = std::uint32_t;
-
-enum class BorrowOriginKind : std::uint8_t {
-  KnownMayEscape,
-  UnknownUnsafeBoundary,
-  TargetUnknown,
-  UnknownExternal,
-  SummaryUnknown,
-  UnknownOrigin
-};
-
-enum class AccessKind : std::uint8_t { Read, Write, RefBorrow };
-
-using AliasKey = detail::BorrowPlace;
-
 struct VarOrigin {
   std::unordered_set<BorrowTokenId> token_ids;
   bool has_unknown_origin = false;
-};
-
-struct ActiveBorrow {
-  BorrowTokenId token_id = 0;
-  AliasKey key;
-  nebula::frontend::Span first_span{};
-  BorrowOriginKind origin_kind = BorrowOriginKind::SummaryUnknown;
-  std::string callee;
 };
 
 struct AccessRef {
@@ -59,36 +41,10 @@ struct AccessRef {
   VarOrigin origin;
 };
 
-struct ConflictMatch {
-  const ActiveBorrow* active = nullptr;
-  std::string overlap;
-  bool via_alias = false;
-  bool via_token = false;
-  bool via_unknown_origin = false;
-};
-
 struct DirectPersistDecision {
   bool persist = false;
   BorrowOriginKind origin_kind = BorrowOriginKind::KnownMayEscape;
 };
-
-static std::string origin_reason(BorrowOriginKind origin_kind) {
-  switch (origin_kind) {
-  case BorrowOriginKind::KnownMayEscape:
-    return "callee summary marks this ref parameter as MayEscape";
-  case BorrowOriginKind::UnknownUnsafeBoundary:
-    return "callee is @unsafe and treated conservatively";
-  case BorrowOriginKind::TargetUnknown:
-    return "call target cannot be resolved for this indirect callable";
-  case BorrowOriginKind::UnknownExternal:
-    return "callee summary is unavailable (external or unresolved)";
-  case BorrowOriginKind::SummaryUnknown:
-    return "callee escape precision is unknown";
-  case BorrowOriginKind::UnknownOrigin:
-    return "value origin chain cannot be fully resolved";
-  }
-  return "unknown borrow origin";
-}
 
 class FunctionAnalyzer {
 public:
@@ -132,6 +88,19 @@ private:
   void merge_origin(VarOrigin& dst, const VarOrigin& src) const {
     dst.has_unknown_origin = dst.has_unknown_origin || src.has_unknown_origin;
     dst.token_ids.insert(src.token_ids.begin(), src.token_ids.end());
+  }
+
+  // Branch snapshots only need bindings with provenance. Absence means
+  // a known independent value, while unknown sources must stay explicit.
+  void record_origin(VarId var, VarOrigin origin, bool initializes = false) {
+    if (!origin.has_unknown_origin && origin.token_ids.empty()) {
+      if (!initializes) var_origins_.erase(var);
+    } else if (initializes) {
+      // Alternative initializers of a deferred slot are mutually exclusive.
+      merge_origin(var_origins_[var], origin);
+    } else {
+      var_origins_.insert_or_assign(var, std::move(origin));
+    }
   }
 
   VarOrigin origin_for_assignment_rhs(const Expr& e) const {
@@ -258,59 +227,11 @@ private:
     return std::nullopt;
   }
 
-  std::string diag_code_for(AccessKind kind) const {
-    if (kind == AccessKind::Read) return "NBL-T093";
-    if (kind == AccessKind::Write) return "NBL-T094";
-    return "NBL-T095";
-  }
-
-  void emit_conflict_diag(AccessKind kind,
-                          const ConflictMatch& conflict,
-                          nebula::frontend::Span conflict_span) {
-    Diagnostic d;
-    d.severity = Severity::Error;
-    d.code = diag_code_for(kind);
-    d.span = conflict_span;
-    d.category = "typecheck";
-    d.risk = DiagnosticRisk::High;
-    d.related_spans.push_back(conflict.active->first_span);
-    d.related_spans.push_back(conflict_span);
-
-    if (kind == AccessKind::Read) {
-      d.message = "cross-statement borrow conflict on `" + conflict.overlap + "` during read access";
-      d.impact = "exclusive mutable borrow is violated across statement boundaries";
-      d.suggestions = {"move the read before the ref-taking call",
-                       "or isolate the ref-taking operation in a separate block"};
-    } else if (kind == AccessKind::Write) {
-      d.message = "cross-statement borrow conflict on `" + conflict.overlap + "` during write access";
-      d.impact = "exclusive mutable borrow is violated by overlapping writes";
-      d.suggestions = {"perform this write before the ref-taking call",
-                       "or end the borrow by splitting into separate blocks"};
-    } else {
-      d.message = "cross-statement borrow conflict on `" + conflict.overlap + "` during ref borrow";
-      d.impact = "exclusive mutable borrow is violated by overlapping borrow windows";
-      d.suggestions = {"end the earlier borrow before taking another ref borrow",
-                       "or borrow disjoint storage roots"};
-    }
-
-    if (conflict.via_alias) {
-      d.cause =
-          "later-statement access overlaps an active ref borrow from an earlier statement on the same alias location";
-    } else if (conflict.via_token) {
-      d.cause = "later-statement access derives from the same borrow token created by an earlier ref borrow";
-    } else {
-      d.cause = "analysis cannot prove origin is disjoint from an active ref borrow (" +
-                origin_reason(conflict.active->origin_kind) + ")";
-    }
-
-    diags_.push_back(std::move(d));
-  }
-
   bool check_conflict(AccessKind kind, const AccessRef& access, nebula::frontend::Span span) {
     const bool allow_unknown_origin = kind == AccessKind::RefBorrow;
     auto conflict = find_conflict(access, allow_unknown_origin);
     if (!conflict.has_value()) return false;
-    emit_conflict_diag(kind, *conflict, span);
+    diags_.push_back(detail::conflict_diagnostic(kind, *conflict, span));
     return true;
   }
 
@@ -399,6 +320,18 @@ private:
             (void)check_conflict(AccessKind::Read, access, e.span);
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
             analyze_call(n, pending);
+          } else if constexpr (std::is_same_v<N, Expr::Match>) {
+            analyze_expr(*n.subject, pending);
+            for (const auto& arm : n.arms) {
+              if (arm->guard) {
+                // A guard can retain a ref whether or not it accepts its arm.
+                // Check the selected value and later tests against that loan.
+                std::vector<ActiveBorrow> guard_borrows;
+                analyze_expr(*arm->guard, guard_borrows);
+                commit_pending(guard_borrows);
+              }
+              analyze_expr(*arm->value, pending);
+            }
           } else {
             nir::for_each_expr_child(n, [&](const Expr& child) { analyze_expr(child, pending); });
           }
@@ -406,12 +339,30 @@ private:
         e.node);
   }
 
-  void analyze_stmt(const Stmt& s) {
+  // Both alternatives start with the origins after the condition. A path
+  // returning from the function cannot contribute to a later access.
+  bool analyze_alternatives(const Stmt::If& branch) {
+    auto entry = var_origins_;
+    const bool then_returns = analyze_block(branch.then_body, false);
+    auto then_origins = std::exchange(var_origins_, std::move(entry));
+    const bool else_returns = branch.else_body && analyze_block(*branch.else_body, false);
+    if (!then_returns) {
+      if (else_returns) {
+        var_origins_ = std::move(then_origins);
+      } else {
+        for (const auto& [var, origin] : then_origins) merge_origin(var_origins_[var], origin);
+      }
+    }
+    return then_returns && else_returns;
+  }
+
+  bool analyze_stmt(const Stmt& s) {
     aliases_.check_statement(s, [&](const auto& first, const auto& use) {
       detail::lifetime_error(diags_, "NBL-T171", "ref overlaps another handle to the same storage",
                              use, first);
     });
     std::vector<ActiveBorrow> pending;
+    bool returns = false;
 
     std::visit(
         [&](auto&& st) {
@@ -420,14 +371,14 @@ private:
             var_origins_.erase(st.var);
           } else if constexpr (std::is_same_v<S, Stmt::Let>) {
             analyze_expr(*st.value, pending);
-            var_origins_[st.var] = origin_for_assignment_rhs(*st.value);
+            record_origin(st.var, origin_for_assignment_rhs(*st.value));
           } else if constexpr (std::is_same_v<S, Stmt::AssignVar>) {
             analyze_expr(*st.value, pending);
             AccessRef lhs;
             lhs.alias = aliases_.write(s, {st.var, {st.name, std::nullopt}});
-            lhs.origin = origin_for_var(st.var);
+            if (!st.initializes) lhs.origin = origin_for_var(st.var);
             (void)check_conflict(AccessKind::Write, lhs, s.span);
-            var_origins_[st.var] = origin_for_assignment_rhs(*st.value);
+            record_origin(st.var, origin_for_assignment_rhs(*st.value), st.initializes);
           } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
             analyze_expr(*st.value, pending);
             AccessRef lhs;
@@ -438,15 +389,15 @@ private:
             analyze_expr(*st.expr, pending);
           } else if constexpr (std::is_same_v<S, Stmt::Return>) {
             analyze_expr(*st.value, pending);
+            returns = true;
           } else if constexpr (std::is_same_v<S, Stmt::If>) {
             analyze_expr(*st.cond, pending);
             commit_pending(pending);
-            analyze_block(st.then_body, false);
-            if (st.else_body.has_value()) analyze_block(*st.else_body, false);
+            returns = analyze_alternatives(st);
           } else if constexpr (std::is_same_v<S, Stmt::Region>) {
-            analyze_block(st.body, false);
+            returns = analyze_block(st.body, false);
           } else if constexpr (std::is_same_v<S, Stmt::Unsafe>) {
-            analyze_block(st.body, false);
+            returns = analyze_block(st.body, false);
           } else if constexpr (std::is_same_v<S, Stmt::For>) {
             analyze_expr(*st.start, pending);
             analyze_expr(*st.end, pending);
@@ -465,12 +416,17 @@ private:
         s.node);
 
     commit_pending(pending);
+    return returns;
   }
 
-  void analyze_block(const Block& b, bool propagate_to_parent) {
+  bool analyze_block(const Block& b, bool propagate_to_parent) {
     push_frame();
-    for (const auto& s : b.stmts) analyze_stmt(s);
-    pop_frame(propagate_to_parent);
+    bool returns = false;
+    for (const auto& s : b.stmts) {
+      if (analyze_stmt(s)) returns = true;
+    }
+    pop_frame(propagate_to_parent || b.shares_borrow_scope);
+    return returns;
   }
 };
 

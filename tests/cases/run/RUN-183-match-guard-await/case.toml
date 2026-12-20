@@ -1,0 +1,17 @@
+id = "RUN-183-match-guard-await"
+suite = "run"
+description = "Suspend only in a selected pattern's guard and resume in the same function"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/match_guard_await.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/match_guard_await.nb"
+expect_rc = 0
+expect_stdout_contains = ["match-guard-await-ok"]

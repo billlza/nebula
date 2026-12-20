@@ -1,4 +1,5 @@
 #include "codegen/cpp_backend.hpp"
+#include "frontend/field_path.hpp"
 
 #include "codegen/cpp_bytes.hpp"
 #include "codegen/constant_returns.hpp"
@@ -430,18 +431,7 @@ static std::string emit_value_operand(const EmitCtx& ctx, const Expr& e) {
   return project_object(expression_storage(ctx, e).rep, emit_expr(ctx, e));
 }
 
-static std::vector<std::string> split_field_path(std::string_view path) {
-  std::vector<std::string> out;
-  std::size_t start = 0;
-  while (start < path.size()) {
-    const std::size_t dot = path.find('.', start);
-    const std::size_t end = (dot == std::string_view::npos) ? path.size() : dot;
-    if (end > start) out.push_back(std::string(path.substr(start, end - start)));
-    if (dot == std::string_view::npos) break;
-    start = dot + 1;
-  }
-  return out;
-}
+using frontend::split_field_path;
 
 static std::string emit_member_access(const EmitCtx& ctx, VarId base_var,
                                       const std::string& base_name,
@@ -914,14 +904,14 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
              << emit_expr(ctx, *n.subject) << "; ";
           for (std::size_t i = 0; i < n.arms.size(); ++i) {
             const auto& arm = *n.arms[i];
-            const bool unconditional =
+            const bool irrefutable_pattern =
                 arm.kind == Expr::Match::Arm::Kind::Wildcard ||
-                (n.exhaustive && i + 1 == n.arms.size());
+                (n.exhaustive && i + 1 == n.arms.size() && !arm.guard);
             std::string current = subject_name;
             const Ty* current_ty = &n.subject->ty;
             std::size_t guards = 0;
             auto test_variant = [&](const std::string& name) {
-              if (unconditional) return emit_match_enum_payload(ctx, current, *current_ty, name);
+              if (irrefutable_pattern) return emit_match_enum_payload(ctx, current, *current_ty, name);
               const auto ptr = "__nebula_variant_" + std::to_string(ctx.temp_counter++);
               os << "if (auto* " << ptr << " = "
                  << emit_match_enum_variant_ptr(current, *current_ty, name) << ") { ";
@@ -931,7 +921,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
             };
 
             const bool binds = arm.payload_binding || !arm.payload_struct_bindings.empty();
-            if (!unconditional || binds) {
+            if (!irrefutable_pattern || binds) {
               for (const auto& projection : arm.projections) {
                 const auto payload = test_variant(projection.variant_name);
                 current = "__nebula_payload_" + std::to_string(ctx.temp_counter++);
@@ -943,17 +933,26 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
                 ++guards;
               } else {
                 const auto value = test_variant(arm.variant_name);
+                // A mutable argument must refer to the arm's private binding,
+                // so a failed guard cannot modify the next arm's subject.
+                auto bind = [&](const Expr::Match::Binding& local, const std::string& source) {
+                  os << (ctx.uses.assigned(local.var) ? "auto " : "const auto& ")
+                     << local.name << " = " << source << "; ";
+                };
                 if (arm.payload_binding) {
-                  os << "const auto& " << arm.payload_binding->name << " = " << value << "; ";
+                  bind(*arm.payload_binding, value);
                 } else if (!arm.payload_struct_bindings.empty()) {
                   const auto payload = "__nebula_payload_" + std::to_string(ctx.temp_counter++);
                   os << "const auto& " << payload << " = " << value << "; ";
                   for (const auto& field : arm.payload_struct_bindings) {
-                    os << "const auto& " << field.binding.name << " = "
-                       << emit_value_field_chain(payload, field.field_name) << "; ";
+                    bind(field.binding, emit_value_field_chain(payload, field.field_name));
                   }
                 }
               }
+            }
+            if (arm.guard) {
+              os << "if (" << emit_expr(ctx, *arm.guard) << ") { ";
+              ++guards;
             }
             os << "return " << emit_value_operand(ctx, *arm.value) << "; ";
             for (std::size_t j = 0; j < guards; ++j) os << "} ";

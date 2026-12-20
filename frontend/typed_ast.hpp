@@ -122,6 +122,7 @@ struct TExpr {
       std::optional<Binding> payload_binding;
       std::vector<StructBinding> payload_struct_bindings;
       TExprPtr value;
+      TExprPtr guard{};
     };
 
     TExprPtr subject;
@@ -146,6 +147,9 @@ inline TExpr::TExpr() : node(IntLit{}) {}
 struct TBlock {
   Span span{};
   std::vector<TStmt> stmts;
+  // Synthesized decisions and short-circuit tests share the enclosing
+  // source block's lifetime for potentially escaping borrows.
+  bool shares_borrow_scope = false;
 };
 
 struct TStmt {
@@ -172,6 +176,7 @@ struct TStmt {
     Ty ty = Ty::Unknown();
     TExprPtr value;
     LocalBindingId binding_id = kInvalidLocalBindingId;
+    bool initializes = false;
   };
   struct AssignField {
     std::string base;

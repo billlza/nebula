@@ -1,0 +1,7 @@
+id = "RUN-184-guarded-dispatch"
+suite = "run"
+command = "run"
+source = "fixtures/guarded_dispatch.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["guarded-dispatch-ok"]

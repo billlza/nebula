@@ -1,0 +1,109 @@
+module main
+import std::result
+
+enum Box<T> {
+  Item(T)
+  Empty(Void)
+}
+
+fn test(ref calls: Int, value: Int) -> Result<Bool, String> {
+  calls = calls + 1
+  if value < 0 { return Err("guard") }
+  return Ok(value > 0)
+}
+
+fn increment(value: Int) -> Result<Int, String> {
+  if value == 5 { return Err("body") }
+  return Ok(value + 1)
+}
+
+fn expression(ref calls: Int, v: Box<Result<Int, String>>) -> Result<Int, String> {
+  return Ok(match v {
+    Item(Ok(x)) if test(calls, x)? => increment(x)?,
+    Item(Ok(x)) => x + 2,
+    _ => -4,
+  })
+}
+
+fn alternative(ref calls: Int, n: Int) -> Result<Int, String> {
+  return match n > 0 {
+    _ if n == 9 || test(calls, n)? => Ok(n),
+    _ if false && test(calls, -1)? => Ok(-3),
+    _ => Ok(0),
+  }
+}
+
+fn statement(ref calls: Int, v: Box<Result<Int, String>>) -> Result<Int, String> {
+  match v {
+    Item(Ok(x)) if test(calls, x)? => { return Ok(increment(x)?) }
+    Item(Ok(x)) => { return Ok(x + 2) }
+    _ => { return Ok(-4) }
+  }
+}
+
+fn decode(value: Result<Int, String>) -> Int {
+  return match value {
+    Ok(x) => x,
+    Err(msg) if msg == "guard" => -10,
+    Err(msg) if msg == "body" => -20,
+    Err(_) => -30,
+  }
+}
+
+fn check_expression() -> Void {
+  let calls = 0
+  expect_eq(decode(expression(calls, Item(Ok(41)))), 42)
+  expect_eq(calls, 1)
+  expect_eq(decode(expression(calls, Item(Ok(-1)))), -10)
+  expect_eq(calls, 2)
+  expect_eq(decode(expression(calls, Item(Ok(5)))), -20)
+  expect_eq(calls, 3)
+}
+
+fn check_fallback() -> Void {
+  let calls = 0
+  expect_eq(decode(expression(calls, Item(Ok(0)))), 2)
+  expect_eq(calls, 1)
+  expect_eq(decode(expression(calls, Item(Err("bad")))), -4)
+  expect_eq(decode(expression(calls, Empty)), -4)
+  expect_eq(calls, 1)
+}
+
+fn check_alternative() -> Void {
+  let calls = 0
+  expect_eq(decode(alternative(calls, 9)), 9)
+  expect_eq(calls, 0)
+  expect_eq(decode(alternative(calls, -1)), -10)
+  expect_eq(calls, 1)
+  expect_eq(decode(alternative(calls, 0)), 0)
+  expect_eq(calls, 2)
+}
+
+fn check_statement() -> Void {
+  let calls = 0
+  expect_eq(decode(statement(calls, Item(Ok(41)))), 42)
+  expect_eq(decode(statement(calls, Item(Ok(-1)))), -10)
+  expect_eq(decode(statement(calls, Item(Ok(5)))), -20)
+  expect_eq(decode(statement(calls, Item(Ok(0)))), 2)
+  expect_eq(decode(statement(calls, Empty)), -4)
+  expect_eq(calls, 4)
+}
+
+fn discarded(v: Bool) -> Result<Int, String> {
+  let calls = 0
+  (match v {
+    true if test(calls, 1)? => expect_eq(calls, 1),
+    _ => expect_eq(calls, 0),
+  })
+  return Ok(calls)
+}
+
+fn main() -> Void {
+  expect_eq(decode(discarded(false)), 0)
+  expect_eq(decode(discarded(true)), 1)
+  check_expression()
+  check_fallback()
+  check_alternative()
+  check_statement()
+  print("match-guard-try-ok")
+}

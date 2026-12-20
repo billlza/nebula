@@ -1,4 +1,5 @@
 #include "nir/cfg_ir.hpp"
+#include "frontend/field_path.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -11,18 +12,7 @@ namespace nebula::nir::cfgir {
 
 namespace {
 
-std::vector<std::string> split_field_path(std::string_view path) {
-  std::vector<std::string> out;
-  std::size_t start = 0;
-  while (start < path.size()) {
-    const std::size_t dot = path.find('.', start);
-    const std::size_t end = (dot == std::string_view::npos) ? path.size() : dot;
-    if (end > start) out.push_back(std::string(path.substr(start, end - start)));
-    if (dot == std::string_view::npos) break;
-    start = dot + 1;
-  }
-  return out;
-}
+using frontend::split_field_path;
 
 struct Builder {
   FunctionCFG out;
@@ -224,9 +214,10 @@ struct Builder {
 
             for (std::size_t i = 0; i < n.arms.size(); ++i) {
               const auto& arm = *n.arms[i];
-              const bool unconditional =
+              const bool irrefutable_pattern =
                   arm.kind == nir::Expr::Match::Arm::Kind::Wildcard ||
-                  (n.exhaustive && i + 1 == n.arms.size());
+                  (n.exhaustive && i + 1 == n.arms.size() && !arm.guard);
+              const bool unconditional = irrefutable_pattern && !arm.guard;
 
               cur = decision;
               const BlockId next_decision = unconditional ? decision : new_block();
@@ -247,9 +238,9 @@ struct Builder {
 
               // Every failing test goes to the next arm. The payload op is
               // emitted only in the block dominated by a successful tag test.
-              if (!unconditional || arm.payload_binding || !arm.payload_struct_bindings.empty()) {
+              if (!irrefutable_pattern || arm.payload_binding || !arm.payload_struct_bindings.empty()) {
                 for (const auto& projection : arm.projections) {
-                  if (!unconditional) {
+                  if (!irrefutable_pattern) {
                     guard_variant(projection.variant_name, projection.variant_index, projection.span);
                   }
                   Op payload;
@@ -257,7 +248,7 @@ struct Builder {
                   current = emit(std::move(payload), projection.payload_ty, projection.span);
                 }
               }
-              if (!unconditional) {
+              if (!irrefutable_pattern) {
                 if (arm.kind == nir::Expr::Match::Arm::Kind::Bool) {
                   if (!arm.bool_value) {
                     Op negate;
@@ -272,6 +263,7 @@ struct Builder {
 
               auto saved_env = env;
               emit_arm_bindings(arm, current);
+              if (arm.guard) guard(lower_expr(*arm.guard), arm.guard->span);
               if (!terminated(cur)) {
                 const ValueId arm_value = lower_expr(*arm.value);
                 incoming_values.push_back({cur, arm_value});

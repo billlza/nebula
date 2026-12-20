@@ -1,0 +1,27 @@
+enum Item { Value(Int) Missing(Void) }
+
+fn bump(ref x: Int) -> Bool {
+  x = x + 1
+  return true
+}
+
+fn combine(ref x: Int, n: Int) -> Int { return x + n }
+
+fn expression(v: Item) -> Int {
+  return match v {
+    Value(x) if bump(x) && x > 0 => x,
+    _ => 0,
+  }
+}
+
+fn statement(v: Item) -> Int {
+  match v {
+    Missing => { return 0 }
+    Value(x) if bump(x) && bump(x) => { return x }
+    _ => { return 1 }
+  }
+}
+
+fn outer(x: Int, flag: Bool) -> Int {
+  return combine(x, match flag { _ if x > 0 => 1, _ => 0 })
+}

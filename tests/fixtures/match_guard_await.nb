@@ -1,0 +1,29 @@
+module main
+import std::task
+
+enum Option<T> { Some(T) None(Void) }
+
+async fn positive(x: Int) -> Bool {
+  await yield_now()
+  return x > 0
+}
+
+async fn examine(v: Option<Int>) -> Int {
+  return match v {
+    Some(x) if await positive(x) => x + 1,
+    _ => 0,
+  }
+}
+
+async fn main() -> Void {
+  let success = await examine(Some(41))
+  let fallback = await examine(Some(-1))
+  let absent = await examine(None)
+  expect_eq(success, 42)
+  expect_eq(fallback, 0)
+  expect_eq(absent, 0)
+  match success > 0 {
+    true if await positive(success) => { print("match-guard-await-ok") }
+    _ => { print("missed") }
+  }
+}

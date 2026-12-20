@@ -8,6 +8,7 @@
 #include "cli/lsp_requests.hpp"
 #include "cli/lsp_reference_sites.hpp"
 #include "cli/lsp_symbols.hpp"
+#include "cli/lsp_typed_expressions.hpp"
 #include "cli/project.hpp"
 #include "cli/staged_file.hpp"
 #include "cli/tool_lookup.hpp"
@@ -61,6 +62,7 @@ using nebula::cli::lsp::OutlineCursor;
 using nebula::cli::lsp::Utf16Columns;
 using nebula::cli::lsp::utf16_units_for_codepoint;
 using nebula::cli::lsp::named_symbols;
+using nebula::cli::lsp::match_binding_scope;
 using nebula::cli::lsp::ReferenceSite;
 using nebula::cli::lsp::resolve_semantic_reference;
 using nebula::cli::lsp::SemanticTarget;
@@ -102,6 +104,8 @@ using nebula::frontend::Ui;
 using nebula::frontend::UiNode;
 using nebula::frontend::UiProp;
 using nebula::frontend::Variant;
+using nebula::cli::lsp::visit_typed_block_exprs;
+using nebula::cli::lsp::visit_typed_exprs;
 namespace cli_json = nebula::cli::json;
 
 std::string trim(std::string_view text) {
@@ -1254,8 +1258,10 @@ void collect_expr_local_symbols(const Expr& expr, std::vector<SymbolDefinition>&
           collect_expr_local_symbols(*node.subject, out);
           for (const auto& arm : node.arms) {
             visit_pattern_bindings(arm->pattern, [&](const auto& name, const auto& span) {
-              push_local_symbol(out, name, "match " + name, span, arm->value->span);
+              push_local_symbol(out, name, "match " + name, span,
+                                match_binding_scope(arm->guard, arm->value->span));
             });
+            if (arm->guard) collect_expr_local_symbols(*arm->guard, out);
             collect_expr_local_symbols(*arm->value, out);
           }
         }
@@ -1311,8 +1317,10 @@ void collect_block_symbols(const Block& block, std::vector<SymbolDefinition>& ou
             collect_expr_local_symbols(*node.subject, out);
             for (const auto& arm : node.arms) {
               visit_pattern_bindings(arm.pattern, [&](const auto& name, const auto& span) {
-                push_local_symbol(out, name, "match " + name, span, arm.body.span);
+                push_local_symbol(out, name, "match " + name, span,
+                                  match_binding_scope(arm.guard, arm.body.span));
               });
+              if (arm.guard) collect_expr_local_symbols(*arm.guard, out);
               collect_block_symbols(arm.body, out);
             }
           }
@@ -2150,81 +2158,6 @@ bool spans_equal(const nebula::frontend::Span& lhs, const nebula::frontend::Span
   return nebula::cli::lsp::span_key(lhs) == nebula::cli::lsp::span_key(rhs);
 }
 
-template <typename Fn>
-void visit_typed_exprs(const TExpr& expr, Fn&& fn) {
-  fn(expr);
-  std::visit(
-      [&](auto&& node) {
-        using N = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<N, TExpr::Closure>) {
-          for (const auto& capture : node.captures) visit_typed_exprs(*capture, fn);
-        } else if constexpr (std::is_same_v<N, TExpr::TempFieldRef>) {
-          visit_typed_exprs(*node.base, fn);
-        } else if constexpr (std::is_same_v<N, TExpr::EnumIsVariant> ||
-                             std::is_same_v<N, TExpr::EnumPayload>) {
-          visit_typed_exprs(*node.subject, fn);
-        } else if constexpr (std::is_same_v<N, TExpr::Unary> ||
-                             std::is_same_v<N, TExpr::Prefix> ||
-                             std::is_same_v<N, TExpr::Try> ||
-                             std::is_same_v<N, TExpr::Await>) {
-          visit_typed_exprs(*node.inner, fn);
-        } else if constexpr (std::is_same_v<N, TExpr::Construct> || std::is_same_v<N, TExpr::Call>) {
-          for (const auto& arg : node.args) visit_typed_exprs(*arg, fn);
-        } else if constexpr (std::is_same_v<N, TExpr::Binary>) {
-          visit_typed_exprs(*node.lhs, fn);
-          visit_typed_exprs(*node.rhs, fn);
-        } else if constexpr (std::is_same_v<N, TExpr::Match>) {
-          visit_typed_exprs(*node.subject, fn);
-          for (const auto& arm : node.arms) visit_typed_exprs(*arm->value, fn);
-        }
-      },
-      expr.node);
-}
-
-template <typename Fn>
-void visit_typed_block_exprs(const TBlock& block, Fn&& fn);
-
-template <typename Fn>
-void visit_typed_stmt_exprs(const TStmt& stmt, Fn&& fn) {
-  std::visit(
-      [&](auto&& node) {
-        using N = std::decay_t<decltype(node)>;
-        if constexpr (std::is_same_v<N, TStmt::Declare>) {
-        } else if constexpr (std::is_same_v<N, TStmt::Let>) {
-          visit_typed_exprs(*node.value, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::Return>) {
-          visit_typed_exprs(*node.value, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::ExprStmt>) {
-          visit_typed_exprs(*node.expr, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::AssignVar>) {
-          visit_typed_exprs(*node.value, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::AssignField>) {
-          visit_typed_exprs(*node.value, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::Region>) {
-          visit_typed_block_exprs(node.body, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::Unsafe>) {
-          visit_typed_block_exprs(node.body, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::If>) {
-          visit_typed_exprs(*node.cond, fn);
-          visit_typed_block_exprs(node.then_body, fn);
-          if (node.else_body.has_value()) visit_typed_block_exprs(*node.else_body, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::For>) {
-          visit_typed_exprs(*node.start, fn);
-          visit_typed_exprs(*node.end, fn);
-          visit_typed_block_exprs(node.body, fn);
-        } else if constexpr (std::is_same_v<N, TStmt::While>) {
-          visit_typed_exprs(*node.cond, fn);
-          visit_typed_block_exprs(node.body, fn);
-        }
-      },
-      stmt.node);
-}
-
-template <typename Fn>
-void visit_typed_block_exprs(const TBlock& block, Fn&& fn) {
-  for (const auto& stmt : block.stmts) visit_typed_stmt_exprs(stmt, fn);
-}
-
 std::optional<nebula::frontend::LocalBindingId> find_local_binding_id_in_expr(
     const TExpr& expr,
     const SymbolDefinition& symbol) {
@@ -2456,6 +2389,7 @@ void collect_async_block_facts(const Block& block, AsyncFunctionFacts& facts) {
               visit_pattern_bindings(arm.pattern, [&](const auto& name, const auto& span) {
                 facts.declarations.emplace_back(name, span);
               });
+              if (arm.guard) collect_async_expr_facts(*arm.guard, facts);
               collect_async_block_facts(arm.body, facts);
             }
           }
@@ -2494,6 +2428,7 @@ void collect_async_expr_facts(const Expr& expr, AsyncFunctionFacts& facts) {
             visit_pattern_bindings(arm->pattern, [&](const auto& name, const auto& span) {
               facts.declarations.emplace_back(name, span);
             });
+            if (arm->guard) collect_async_expr_facts(*arm->guard, facts);
             collect_async_expr_facts(*arm->value, facts);
           }
         }

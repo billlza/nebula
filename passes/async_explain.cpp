@@ -152,6 +152,7 @@ void collect_expr_facts(const Expr& expr, AsyncFunctionFacts& facts) {
             for (const auto& field : arm->payload_struct_bindings) {
               record_declaration(facts, field.binding.var, field.binding.name, field.binding.span);
             }
+            if (arm->guard) collect_expr_facts(*arm->guard, facts);
             collect_expr_facts(*arm->value, facts);
           }
         }

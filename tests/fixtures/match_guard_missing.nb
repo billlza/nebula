@@ -1,0 +1,17 @@
+enum Item { Value(Bool) Missing(Void) }
+
+fn expression(v: Item) -> Int {
+  return match v {
+    Value(true) if true => 1,
+    Value(false) => 2,
+    Missing => 3,
+  }
+}
+
+fn statement(flag: Bool) -> Int {
+  match flag {
+    _ if true => { return 1 }
+    true => { return 2 }
+  }
+  return 0
+}

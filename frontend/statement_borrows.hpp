@@ -45,6 +45,26 @@ public:
   // arguments are available, with both argument spans.
   using CallBorrows = std::vector<Alias>;
 
+  // A guard runs inside the enclosing evaluation, so it must respect any
+  // existing borrows. Its own temporary borrows end with the condition.
+  // The NIR pass retains those which the callee may let escape.
+  class GuardCondition {
+    StatementBorrows& checker_;
+    bool active_;
+    std::size_t prior_;
+
+  public:
+    explicit GuardCondition(StatementBorrows& checker)
+        : checker_(checker), active_(std::exchange(checker.active_, true)),
+          prior_(checker.entries_.size()) {}
+    GuardCondition(const GuardCondition&) = delete;
+    GuardCondition& operator=(const GuardCondition&) = delete;
+    ~GuardCondition() {
+      checker_.entries_.resize(prior_);
+      checker_.active_ = active_;
+    }
+  };
+
   // A function literal is evaluated now, but its body runs on invocation.
   // Keep its statement windows independent of those around the literal.
   class NestedBody {

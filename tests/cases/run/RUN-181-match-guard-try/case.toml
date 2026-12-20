@@ -1,0 +1,17 @@
+id = "RUN-181-match-guard-try"
+suite = "run"
+description = "Propagate guard and arm errors while preserving short-circuit evaluation"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/match_guard_try.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/match_guard_try.nb"
+expect_rc = 0
+expect_stdout_contains = ["match-guard-try-ok"]

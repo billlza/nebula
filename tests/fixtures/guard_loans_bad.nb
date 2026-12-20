@@ -1,0 +1,31 @@
+module main
+import std::task
+
+struct Item { x: Int y: Int }
+enum Data { Some(Int) Missing(Void) }
+
+fn select<'a>(ref 'a n: Int) -> ref 'a Int { return n }
+
+fn live_alias(v: Data) -> Int {
+  let a = shared Item(1, 2)
+  let b = a
+  let ref loan = select(b.x)
+  return match v {
+    Some(x) if a.x == x => loan,
+    _ => 0,
+  }
+}
+
+async fn delayed(v: Int) -> Bool {
+  await yield_now()
+  return v > 0
+}
+
+async fn suspend(v: Data) -> Int {
+  let a = 42
+  let ref loan = select(a)
+  return match v {
+    Some(x) if await delayed(x) => loan,
+    _ => 0,
+  }
+}

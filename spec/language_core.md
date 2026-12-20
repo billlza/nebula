@@ -31,6 +31,7 @@ Expression highlights:
 - ownership/representation directives: `shared`, `unique`, `heap`, `promote`
 
 Pattern/control-flow highlights:
+- [Boolean guards](nested_patterns.md) on statement and expression arms
 - statement-form and expression-form `match expr { ... }`
 - loop forms: `for`, `while`, `break`, `continue`
 - supported arm patterns in the current slice:
@@ -72,7 +73,7 @@ Current intentional restrictions:
 - async blocks / async move blocks are not in the shipped phase-1 executable slice yet
 - rooted and temporary-base postfix chains are supported for reads / method sugar
 - assignment targets still require a rooted base (`x.f = v`, not `foo().x = v`)
-- match guards, top-level struct arms and tests inside struct fields are unsupported
+- top-level struct arms and tests inside struct fields are unsupported
 - function calls do not yet expose explicit type-argument syntax such as `foo<Int>(x)`
 - generic `extern fn` is intentionally rejected until the host ABI contract is defined
 - first-generation C ABI export only supports top-level non-generic functions over `Int/Float/Bool/Void`
@@ -86,6 +87,7 @@ Unsafe boundary contract:
 - `@unsafe` on non-function items: `NBL-U002`
 
 Function type surface:
+- [named input lifetimes, borrowed results and local references](lifetimes.md)
 - `Fn(...) -> T`
 - `UnsafeFn(...) -> T`
 - `ref` in callable parameter types, for example `Fn(ref Int) -> Void`

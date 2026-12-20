@@ -50,7 +50,10 @@ void visit_local_reads(const nir::Expr& expr, const Visit& visit, ReadKind kind 
           for (const auto& arg : node.args) visit_local_reads(*arg, visit);
         } else if constexpr (std::is_same_v<N, Expr::Match>) {
           visit_local_reads(*node.subject, visit);
-          for (const auto& arm : node.arms) visit_local_reads(*arm->value, visit);
+          for (const auto& arm : node.arms) {
+            if (arm->guard) visit_local_reads(*arm->guard, visit);
+            visit_local_reads(*arm->value, visit);
+          }
         } else {
           static_assert(std::is_same_v<N, Expr::IntLit> || std::is_same_v<N, Expr::BoolLit> ||
                         std::is_same_v<N, Expr::FloatLit> || std::is_same_v<N, Expr::StringLit>);

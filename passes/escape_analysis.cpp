@@ -1,6 +1,6 @@
 #include "passes/escape_analysis.hpp"
 
-#include "frontend/external_contract.hpp"
+#include "passes/escape_summary.hpp"
 #include "nir/visit.hpp"
 #include "passes/escape_target.hpp"
 #include "passes/forward_dataflow.hpp"
@@ -22,24 +22,21 @@ namespace nebula::passes {
 
 namespace {
 
+using detail::EscapeState;
+using detail::InternalFuncSummary;
+using detail::export_summary;
+using detail::has_valid_extern_contract;
+using detail::join_escape;
+using detail::make_empty_summary;
+using detail::make_extern_summary;
+using detail::make_unknown_summary;
+using detail::merge_summary;
 using nebula::nir::Expr;
 using nebula::nir::Function;
 using nebula::nir::Stmt;
 using nebula::nir::VarId;
 
-enum class EscapeState : std::uint8_t { KnownNoEscape = 0, KnownMayEscape = 1, Unknown = 2 };
-
-static EscapeState join_escape(EscapeState lhs, EscapeState rhs) {
-  return static_cast<EscapeState>(
-      std::max(static_cast<std::uint8_t>(lhs), static_cast<std::uint8_t>(rhs)));
-}
-
 using DepSet = detail::ParamDependencies;
-
-struct InternalFuncSummary {
-  std::vector<char> return_depends_on_param;
-  std::vector<EscapeState> param_escape;
-};
 
 using Env = std::unordered_map<VarId, DepSet>;
 
@@ -167,6 +164,11 @@ static DepSet eval_expr(const Expr& e,
           DepSet out = dep_none(nparams);
           for (const auto& arm : n.arms) {
             const ArmScope nested{*arm, subject, scope};
+            // Guard calls may retain arguments. Their Bool is never the result.
+            if (arm->guard) {
+              (void)eval_expr(*arm->guard, env, summaries, call_resolution,
+                              escaped_params, nparams, &nested);
+            }
             out.join(eval_expr(*arm->value, env, summaries, call_resolution,
                                escaped_params, nparams, &nested));
           }
@@ -437,101 +439,6 @@ static bool is_nontrivial_component(const CallGraph& graph,
   if (component.size() > 1) return true;
   if (component.empty()) return false;
   return graph.self_edge[component.front()];
-}
-
-static InternalFuncSummary make_empty_summary(std::size_t nparams) {
-  InternalFuncSummary out;
-  out.return_depends_on_param.assign(nparams, 0);
-  out.param_escape.assign(nparams, EscapeState::KnownNoEscape);
-  return out;
-}
-
-static InternalFuncSummary make_unknown_summary(std::size_t nparams) {
-  InternalFuncSummary out;
-  out.return_depends_on_param.assign(nparams, 1);
-  out.param_escape.assign(nparams, EscapeState::Unknown);
-  return out;
-}
-
-static InternalFuncSummary make_extern_summary(const Function& fn) {
-  const std::size_t nparams = fn.params.size();
-  const auto contract = nebula::frontend::parse_external_escape_contract(fn.annotations, nparams);
-  if (!contract.has_annotations || !contract.errors.empty()) {
-    return make_unknown_summary(nparams);
-  }
-
-  InternalFuncSummary out = make_unknown_summary(nparams);
-  if (contract.has_return_contract) {
-    out.return_depends_on_param.assign(nparams, 0);
-    if (!contract.returns_fresh) {
-      for (std::size_t i = 0; i < contract.return_depends_on_param.size(); ++i) {
-        out.return_depends_on_param[i] = contract.return_depends_on_param[i] ? 1 : 0;
-      }
-    }
-  }
-
-  for (std::size_t i = 0; i < contract.param_states.size(); ++i) {
-    switch (contract.param_states[i]) {
-    case nebula::frontend::ExternalEscapeState::Unspecified:
-      break;
-    case nebula::frontend::ExternalEscapeState::NoEscape:
-      out.param_escape[i] = EscapeState::KnownNoEscape;
-      break;
-    case nebula::frontend::ExternalEscapeState::MayEscape:
-      out.param_escape[i] = EscapeState::KnownMayEscape;
-      break;
-    case nebula::frontend::ExternalEscapeState::Unknown:
-      out.param_escape[i] = EscapeState::Unknown;
-      break;
-    }
-  }
-  return out;
-}
-
-static bool has_valid_extern_contract(const Function& fn) {
-  if (!fn.is_extern) return false;
-  const auto contract = nebula::frontend::parse_external_escape_contract(fn.annotations, fn.params.size());
-  return contract.has_annotations && contract.errors.empty();
-}
-
-static bool merge_summary(InternalFuncSummary& dst, const InternalFuncSummary& src) {
-  bool changed = false;
-  const std::size_t nret = std::min(dst.return_depends_on_param.size(), src.return_depends_on_param.size());
-  for (std::size_t i = 0; i < nret; ++i) {
-    if (dst.return_depends_on_param[i] || !src.return_depends_on_param[i]) continue;
-    dst.return_depends_on_param[i] = 1;
-    changed = true;
-  }
-
-  const std::size_t nparam = std::min(dst.param_escape.size(), src.param_escape.size());
-  for (std::size_t i = 0; i < nparam; ++i) {
-    const EscapeState joined = join_escape(dst.param_escape[i], src.param_escape[i]);
-    if (joined == dst.param_escape[i]) continue;
-    dst.param_escape[i] = joined;
-    changed = true;
-  }
-  return changed;
-}
-
-static FuncEscapeSummary export_summary(const InternalFuncSummary& in) {
-  FuncEscapeSummary out;
-  out.return_depends_on_param.assign(in.return_depends_on_param.size(), false);
-  out.param_may_escape.assign(in.param_escape.size(), false);
-  out.param_escape_unknown.assign(in.param_escape.size(), false);
-
-  for (std::size_t i = 0; i < in.return_depends_on_param.size(); ++i) {
-    out.return_depends_on_param[i] = in.return_depends_on_param[i] != 0;
-  }
-
-  for (std::size_t i = 0; i < in.param_escape.size(); ++i) {
-    const EscapeState state = in.param_escape[i];
-    const bool unknown = state == EscapeState::Unknown;
-    const bool may_escape = state != EscapeState::KnownNoEscape;
-    out.param_escape_unknown[i] = unknown;
-    out.param_may_escape[i] = may_escape || unknown;
-  }
-
-  return out;
 }
 
 } // namespace

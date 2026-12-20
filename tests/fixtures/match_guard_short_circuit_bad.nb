@@ -1,0 +1,19 @@
+import std::result
+@param0_may_escape
+extern fn retain(ref x: Int) -> Result<Bool, String>
+
+fn first(flag: Bool, n: Int) -> Result<Int, String> {
+  match flag {
+    true if flag && retain(n)? => { return Ok(n) }
+    _ => {}
+  }
+  return Ok(n)
+}
+
+fn second(flag: Bool, n: Int) -> Result<Int, String> {
+  let a = match flag {
+    true if flag && retain(n)? => n,
+    _ => 1,
+  }
+  return Ok(a)
+}

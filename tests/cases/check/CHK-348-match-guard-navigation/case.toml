@@ -1,0 +1,11 @@
+id = "CHK-348-match-guard-navigation"
+suite = "check"
+description = "Resolve local references by arm and rename a function called in guards"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-348-match-guard-navigation/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["match-guard-navigation-ok"]

@@ -1,0 +1,11 @@
+id = "CHK-350-match-guard-flow"
+suite = "check"
+description = "Route failed tag and guard tests to a shared fallback without duplicating later arms"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-350-match-guard-flow/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["match-guard-flow-ok"]

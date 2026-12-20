@@ -1,0 +1,27 @@
+struct Box { value: Int }
+enum Item<T> { Value(T) }
+
+@param0_may_escape
+extern fn retain(value: Box) -> Bool
+
+fn escapes() -> Int {
+  region R {
+    let box = Box(42)
+    let wrapped = Value(Value(box))
+    return match wrapped {
+      Value(Value(x)) if retain(x) => 1,
+      _ => 0,
+    }
+  }
+}
+
+fn local() -> Int {
+  region R {
+    let box = Box(42)
+    let wrapped = Value(Value(box))
+    return match wrapped {
+      Value(Value(x)) if x.value > 0 => 1,
+      _ => 0,
+    }
+  }
+}

@@ -1,0 +1,36 @@
+id = "CHK-353-guard-loans-bad"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/guard_loans_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T168"
+severity = "error"
+line = 28
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/guard_loans_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T168"
+severity = "error"
+line = 28

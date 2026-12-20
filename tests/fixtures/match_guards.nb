@@ -1,0 +1,86 @@
+module main
+import std::result
+
+enum Option<T> {
+  Some(T)
+  None(Void)
+}
+
+fn load(ref calls: Int, value: Int) -> Option<Result<Int, String>> {
+  calls = calls + 1
+  if value < 0 { return None }
+  if value == 0 { return Some(Err("empty")) }
+  return Some(Ok(value))
+}
+
+fn record(ref trace: Int, digit: Int, accept: Bool) -> Bool {
+  trace = trace * 10 + digit
+  return accept
+}
+
+fn choose(ref calls: Int, ref trace: Int, value: Int) -> Int {
+  let x = 100
+  return match load(calls, value) {
+    Some(Err(msg)) if record(trace, 1, msg == "empty") => 0,
+    Some(Ok(x)) if record(trace, 2, x > 40) => x + 1,
+    Some(Ok(x)) if record(trace, 3, x > 20) => x + 2,
+    _ if record(trace, 4, value < 0) => -1,
+    Some(Ok(x)) => x + 3,
+    _ => x,
+  }
+}
+
+fn inspect(ref calls: Int, ref trace: Int, value: Int) -> Int {
+  let answer = 0
+  let x = 40
+  match load(calls, value) {
+    Some(Ok(x)) if record(trace, 1, x > 10) => { return x + 40 }
+    Some(Ok(x)) if record(trace, 2, x > 0) => { answer = x + 1 }
+    _ if record(trace, 3, value == 0) => { return 47 }
+    _ => { answer = x }
+  }
+  return answer + x
+}
+
+fn check_expression() -> Void {
+  let calls = 0
+  let trace = 0
+  expect_eq(choose(calls, trace, 41), 42)
+  expect_eq(trace, 2)
+  trace = 0
+  expect_eq(choose(calls, trace, 40), 42)
+  expect_eq(trace, 23)
+  trace = 0
+  expect_eq(choose(calls, trace, 5), 8)
+  expect_eq(trace, 234)
+  trace = 0
+  expect_eq(choose(calls, trace, 0), 0)
+  expect_eq(trace, 1)
+  trace = 0
+  expect_eq(choose(calls, trace, -1), -1)
+  expect_eq(trace, 4)
+  expect_eq(calls, 5)
+}
+
+fn check_statement() -> Void {
+  let calls = 0
+  let trace = 0
+  expect_eq(inspect(calls, trace, 1), 42)
+  expect_eq(trace, 12)
+  trace = 0
+  expect_eq(inspect(calls, trace, 11), 51)
+  expect_eq(trace, 1)
+  trace = 0
+  expect_eq(inspect(calls, trace, 0), 47)
+  expect_eq(trace, 3)
+  trace = 0
+  expect_eq(inspect(calls, trace, -1), 80)
+  expect_eq(trace, 3)
+  expect_eq(calls, 4)
+}
+
+fn main() -> Void {
+  check_expression()
+  check_statement()
+  print("match-guards-ok")
+}

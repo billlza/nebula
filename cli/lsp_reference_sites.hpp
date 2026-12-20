@@ -26,6 +26,11 @@ using frontend::Stmt;
 
 using PatternVisitor = std::function<void(const Pattern &, const Span &)>;
 
+inline Span match_binding_scope(const frontend::ExprPtr &guard, Span body) {
+  if (guard) body.start = guard->span.start;
+  return body;
+}
+
 template <typename Fn>
 void visit_source_block_exprs(const Block &block, Fn &&fn, const PatternVisitor &pattern = {});
 
@@ -53,8 +58,10 @@ template <typename Fn> void visit_source_exprs(const Expr &expr, Fn &&fn) {
         visit_source_exprs(*node.inner, fn);
       } else if constexpr (std::is_same_v<N, Expr::Match>) {
         visit_source_exprs(*node.subject, fn);
-        for (const auto &arm : node.arms)
+        for (const auto &arm : node.arms) {
+          if (arm->guard) visit_source_exprs(*arm->guard, fn);
           visit_source_exprs(*arm->value, fn);
+        }
       }
     },
     expr.node);
@@ -106,6 +113,7 @@ void visit_source_block_exprs(const Block &block, Fn &&fn, const PatternVisitor 
           for (const auto &arm : node.arms) {
             if (pattern)
               pattern(arm.pattern, node.subject->span);
+            if (arm.guard) visit_source_exprs(*arm.guard, fn);
             visit_source_block_exprs(arm.body, fn, pattern);
           }
         }

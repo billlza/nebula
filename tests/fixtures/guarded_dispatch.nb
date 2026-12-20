@@ -1,0 +1,64 @@
+module main
+import std::task
+import std::result
+
+enum Sample<T> {
+  Present(T)
+  Missing(Void)
+}
+
+interface Score<T> {
+  fn score(receiver: T, input: Int) -> Int
+}
+
+struct Scale { by: Int }
+
+impl Score<Scale> {
+  fn score(op: Scale, n: Int) -> Int { return op.by * n }
+}
+impl Score<Int> {
+  fn score(op: Int, n: Int) -> Int { return op + n }
+}
+
+fn pack<T>(op: T) -> dyn<Score> where T: Score<T> {
+  return dyn<Score>.from(op)
+}
+
+fn pick<'a>(ref 'a a: Int, ref 'a b: Int, left: Bool) -> ref 'a Int {
+  if left { return a }
+  return b
+}
+
+fn sample(n: Int) -> Sample<Result<Int, String>> {
+  if n < 0 { return Present(Err("bad")) }
+  if n == 0 { return Missing }
+  return Present(Ok(n))
+}
+
+fn evaluate(op: dyn<Score>) -> Fn(Int) -> Future<Int> {
+  return async fn(n: Int) -> Int {
+    await yield_now()
+    return match sample(n) {
+      Present(Ok(x)) if op.score(x) == 42 => 42,
+      Present(Ok(rest)) => rest,
+      Present(Err(msg)) if msg == "bad" => -1,
+      _ => 0,
+    }
+  }
+}
+
+async fn main() -> Void {
+  let a = 40
+  let b = 0
+  let ref target = pick(a, b, false)
+  target = 2
+  let f = evaluate(pack(Scale(b)))
+  let work = f(21)
+  f = evaluate(pack(a))
+  expect_eq(await work, 42)
+  expect_eq(await f(2), 42)
+  expect_eq(await f(21), 21)
+  expect_eq(await f(-1), -1)
+  expect_eq(await f(0), 0)
+  print("guarded-dispatch-ok")
+}

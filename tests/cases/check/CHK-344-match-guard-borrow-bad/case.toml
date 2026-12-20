@@ -1,0 +1,27 @@
+id = "CHK-344-match-guard-borrow-bad"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_borrow_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 12
+
+[[expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 20
+
+[[expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 26
+
+[[forbid_diag]]
+code = "NBL-T093"
+
+[[forbid_diag]]
+code = "NBL-T095"

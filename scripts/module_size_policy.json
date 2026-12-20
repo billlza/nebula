@@ -106,7 +106,7 @@
     },
     {
       "path": "cli/tooling.cpp",
-      "maximum_logical_lines": 5859
+      "maximum_logical_lines": 5798
     },
     {
       "path": "cli/verified_executable_lease.cpp",
@@ -114,7 +114,7 @@
     },
     {
       "path": "codegen/cpp_backend.cpp",
-      "maximum_logical_lines": 2096
+      "maximum_logical_lines": 2093
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
@@ -222,19 +222,19 @@
     },
     {
       "path": "frontend/parser.cpp",
-      "maximum_logical_lines": 897
+      "maximum_logical_lines": 894
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 3218
+      "maximum_logical_lines": 3183
     },
     {
       "path": "nir/cfg_ir.cpp",
-      "maximum_logical_lines": 546
+      "maximum_logical_lines": 538
     },
     {
       "path": "nir/lower.cpp",
-      "maximum_logical_lines": 527
+      "maximum_logical_lines": 525
     },
     {
       "path": "official/nebula-app-local/src/substrate.nb",
@@ -290,7 +290,7 @@
     },
     {
       "path": "passes/borrow_xstmt.cpp",
-      "maximum_logical_lines": 452
+      "maximum_logical_lines": 411
     },
     {
       "path": "passes/epistemic_lint.cpp",
@@ -298,7 +298,7 @@
     },
     {
       "path": "passes/escape_analysis.cpp",
-      "maximum_logical_lines": 541
+      "maximum_logical_lines": 462
     },
     {
       "path": "passes/rep_owner_infer.cpp",

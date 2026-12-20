@@ -1,0 +1,22 @@
+id = "CHK-340-match-guard-bool-bad"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_bool_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T210"
+severity = "error"
+line = 5
+
+[[expect_diag]]
+code = "NBL-T210"
+severity = "error"
+line = 12
+
+[[forbid_diag]]
+code = "NBL-T050"
+
+[[forbid_diag]]
+code = "NBL-T111"

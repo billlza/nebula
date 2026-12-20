@@ -1,0 +1,31 @@
+@param0_may_escape
+extern fn retain(ref x: Int) -> Bool
+
+fn merge(n: Int, flag: Bool) -> Int {
+  let other = 0
+  retain(n)
+  if flag {
+    other = n
+  } else {
+    other = 1
+  }
+  return other
+}
+
+fn early(n: Int, flag: Bool) -> Int {
+  let other = 0
+  retain(n)
+  if flag {
+    other = n
+    return 1
+  }
+  return other
+}
+
+fn write(n: Int, flag: Bool) -> Int {
+  let other = 0
+  retain(n)
+  if flag { other = n }
+  other = 2
+  return other
+}

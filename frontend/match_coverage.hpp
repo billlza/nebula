@@ -16,6 +16,15 @@ public:
     std::size_t alternatives;
   };
 
+  // Guards can fail. Check reachability without recording even a partial
+  // path, so missing-case diagnostics see only unconditional coverage.
+  bool useful(std::span<const Choice> path) const {
+    if (complete_) return false;
+    if (path.empty()) return true;
+    const auto* next = child(path.front().index);
+    return !next || next->useful(path.subspan(1));
+  }
+
   // A path is useful iff no earlier arm or union of sibling arms covers it.
   bool insert(std::span<const Choice> path) {
     if (complete_) return false;

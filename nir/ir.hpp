@@ -137,6 +137,7 @@ struct Expr {
       std::optional<Binding> payload_binding;
       std::vector<StructBinding> payload_struct_bindings;
       ExprPtr value;
+      ExprPtr guard{};
     };
 
     ExprPtr subject;
@@ -161,6 +162,7 @@ inline Expr::Expr() : node(IntLit{}) {}
 struct Block {
   Span span{};
   std::vector<Stmt> stmts;
+  bool shares_borrow_scope = false;
 };
 
 struct Stmt {
@@ -187,6 +189,9 @@ struct Stmt {
     std::string name;
     Ty ty = Ty::Unknown();
     ExprPtr value;
+    // Initializers of a deferred result are mutually exclusive. There is
+    // no previous value in the slot on any path reaching an initializer.
+    bool initializes = false;
   };
   struct AssignField {
     VarId base_var{};

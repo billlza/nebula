@@ -232,6 +232,22 @@ void check_match_dependencies() {
   append(*fn.body, Stmt::ExprStmt{expr(std::move(unpack))});
   append(*fn.body, Stmt::Return{expr(Expr::IntLit{1})});
 
+  auto &guarded = function(p, "guarded");
+  guarded.params.push_back(Param{{}, 1, false, "subject", Ty::Int()});
+  guarded.params.push_back(Param{{}, 2, false, "value", Ty::Int()});
+  Expr::Match test;
+  test.subject = var(1);
+  auto candidate = std::make_unique<MatchExprArm>();
+  candidate->kind = Expr::Match::Arm::Kind::EnumVariant;
+  candidate->payload_binding.emplace().var = 3;
+  Expr::Call predicate;
+  predicate.callee = "unresolved";
+  predicate.args.push_back(var(3));
+  candidate->guard = expr(std::move(predicate));
+  candidate->value = var(2);
+  test.arms.push_back(std::move(candidate));
+  append(*guarded.body, Stmt::Return{expr(std::move(test))});
+
   const auto targets = run_call_target_resolver(p);
   const auto result = run_escape_analysis(p, targets, {EscapeAnalysisProfile::Fast});
   require(result.by_function.at("recursive").param_escape_unknown == std::vector<bool>{true},
@@ -241,6 +257,10 @@ void check_match_dependencies() {
           "an unknown call in an arm must retain its payload origin");
   require(summary.return_depends_on_param == std::vector<bool>(2, false),
           "an unrelated return depends on the discarded match");
+  const auto &guard = result.by_function.at("guarded");
+  require(guard.param_escape_unknown == std::vector<bool>{true, false} &&
+              guard.return_depends_on_param == std::vector<bool>{false, true},
+          "a predicate may retain its argument without returning it");
 }
 
 void check_back_edge_uses() {

@@ -1,0 +1,18 @@
+import std::result
+
+fn check() -> Result<Bool, String> { return Ok(true) }
+fn number() -> Result<Int, String> { return Ok(1) }
+
+fn expression(v: Bool) -> Int {
+  return match v {
+    true if check()? => 1,
+    _ => 0,
+  }
+}
+
+fn statement(v: Bool) -> Result<Int, String> {
+  match v {
+    true if number()? => { return Ok(1) }
+    _ => { return Ok(0) }
+  }
+}

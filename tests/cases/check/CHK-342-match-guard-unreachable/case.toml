@@ -1,0 +1,30 @@
+id = "CHK-342-match-guard-unreachable"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_unreachable.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T111"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-T111"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-T111"
+severity = "error"
+line = 17
+
+[[forbid_diag]]
+code = "NBL-T030"
+
+[[forbid_diag]]
+code = "NBL-T050"
+
+[[forbid_diag]]
+code = "NBL-T114"

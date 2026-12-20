@@ -109,6 +109,26 @@ void check_type_and_block_spans() {
   check(branch.else_body.value().span, "if false { }");
 }
 
+void check_guard_spans() {
+  const std::string text = "fn inspect(v: Bool) { match v { true if v => {} } "
+                           "return match v { _ if !v => 0, _ => 1 } }";
+  const auto tree = Parser(Lexer(text, "guards.nb").lex_all()).parse_program();
+  const auto &stmts = std::get<Function>(tree.items.at(0).node).body.value().stmts;
+  const auto &statement = std::get<Stmt::Match>(stmts[0].node).arms[0];
+  const auto &arms = std::get<Expr::Match>(std::get<Stmt::Return>(stmts[1].node).value->node).arms;
+  const auto check = [&](const Span &span, std::string_view expected) {
+    require(span.source_path == "guards.nb" &&
+                std::string_view(text).substr(span.start.offset,
+                                              span.end.offset - span.start.offset) == expected,
+            "guard or arm range included a neighboring token");
+  };
+  require(statement.guard && arms[0]->guard && !arms[1]->guard, "guard attached to wrong arm");
+  check(statement.guard->span, "v");
+  check(statement.span, "true if v => {}");
+  check(arms[0]->guard->span, "!v");
+  check(arms[0]->span, "_ if !v => 0");
+}
+
 void check_numbers() {
   const auto tokens = Lexer("12_3.4_5e+6_7 2E-8", "numeric.nb").lex_all();
   require(tokens.size() == 3 && tokens[0].kind == TokenKind::FloatLit &&
@@ -236,6 +256,7 @@ int main() {
     check_qualified_names();
     check_shared_storage();
     check_type_and_block_spans();
+    check_guard_spans();
     check_numbers();
     check_assignment_spans();
     check_project_source_lifetime();

@@ -1,0 +1,6 @@
+fn statement(v: Bool) -> Int {
+  match v {
+    true if => { return 1 }
+    _ => { return 0 }
+  }
+}

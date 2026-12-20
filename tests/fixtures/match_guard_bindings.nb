@@ -1,0 +1,66 @@
+module main
+
+struct Pair { left: Int right: Int }
+enum Box<T> { Item(T) Empty(Void) }
+
+fn bump(ref x: Int) -> Bool {
+  x = x + 1
+  return x == 42
+}
+
+fn expression(v: Box<Box<Pair>>) -> Int {
+  let x = 5
+  return match v {
+    Item(Item({left: x, right})) if bump(x) => x + right,
+    Item(Item({left: n})) => x + n,
+    _ => x,
+  }
+}
+
+fn statement(v: Box<Int>) -> Int {
+  let x = 10
+  match v {
+    Item(x) if bump(x) => { return x }
+    Item(n) => { return x + n }
+    Empty => { return x }
+  }
+}
+
+fn check_loop() -> Void {
+  let result = 0
+  for i in 0..<7 {
+    match i > 0 {
+      true if i < 3 => { continue }
+      true if i == 5 => { break }
+      _ => { result = result + i }
+    }
+  }
+  expect_eq(result, 7)
+}
+
+fn nested(value: Box<Bool>) -> Int {
+  let yes = fn(v: Bool) -> Bool { return v }
+  return match value {
+    Item(v) if match v { true if yes(v) => true, _ => false } => 1,
+    Item(false) if !yes(false) => 2,
+    _ => 3,
+  }
+}
+
+fn check_bindings() -> Void {
+  expect_eq(expression(Item(Item(Pair(41, 3)))), 45)
+  expect_eq(expression(Item(Item(Pair(9, 3)))), 14)
+  expect_eq(expression(Empty), 5)
+  expect_eq(statement(Item(41)), 42)
+  expect_eq(statement(Item(8)), 18)
+  expect_eq(statement(Empty), 10)
+}
+
+fn main() -> Void {
+  check_bindings()
+  expect_eq(nested(Item(true)), 1)
+  expect_eq(nested(Item(false)), 2)
+  expect_eq(nested(Empty), 3)
+  check_loop()
+  print("match-guard-bindings-ok")
+}

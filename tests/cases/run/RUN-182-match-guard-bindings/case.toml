@@ -1,0 +1,17 @@
+id = "RUN-182-match-guard-bindings"
+suite = "run"
+description = "Keep guard mutations local to one arm, including nested field bindings and loop jumps"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/match_guard_bindings.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/match_guard_bindings.nb"
+expect_rc = 0
+expect_stdout_contains = ["match-guard-bindings-ok"]

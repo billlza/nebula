@@ -106,7 +106,6 @@ Implemented:
 
 Current restrictions:
 
-- match guards are not implemented
 - assignment to a temporary-base postfix chain, such as `foo().x = value`, is not implemented
 
 ## Generics
@@ -244,11 +243,11 @@ Implemented:
 - `break` and `continue`
 - statement-form `match`
 - expression-form `match`
-- Bool and enum exhaustiveness checks for supported patterns
+- [pattern guards](nested_patterns.md) evaluated after binding the payload
+- Bool and enum exhaustiveness checks using unguarded patterns
 
 Current restrictions:
 
-- pattern guards are not implemented
 - patterns inside individual struct fields are not implemented
 - top-level struct match arms are not implemented
 

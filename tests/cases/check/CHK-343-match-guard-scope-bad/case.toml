@@ -1,0 +1,24 @@
+id = "CHK-343-match-guard-scope-bad"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_scope_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T050"
+severity = "error"
+line = 6
+
+[[expect_diag]]
+code = "NBL-T020"
+severity = "error"
+line = 13
+
+[[expect_diag]]
+code = "NBL-T050"
+severity = "error"
+line = 16
+
+[[forbid_diag]]
+code = "NBL-T210"

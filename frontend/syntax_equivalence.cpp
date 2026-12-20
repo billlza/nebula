@@ -125,10 +125,10 @@ struct Syntax {
     return same(a.fields, b.fields);
   }
   static bool same(const MatchExprArm &a, const MatchExprArm &b) {
-    return same(a.pattern, b.pattern) && same(a.value, b.value);
+    return same(a.pattern, b.pattern) && same(a.guard, b.guard) && same(a.value, b.value);
   }
   static bool same(const MatchArm &a, const MatchArm &b) {
-    return same(a.pattern, b.pattern) && same(a.body, b.body);
+    return same(a.pattern, b.pattern) && same(a.guard, b.guard) && same(a.body, b.body);
   }
 
   static bool same(const Block &a, const Block &b) { return same(a.stmts, b.stmts); }

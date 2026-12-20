@@ -1,0 +1,22 @@
+enum Item { Value(Int) Empty(Void) }
+fn check(x: Int) -> Bool { return x > 0 }
+fn keep(x: Int) -> Int { return x }
+
+fn choose(v: Item) -> Int {
+  return match v {
+    Value(x) if check(x) => keep(x),
+    _ if check(0) => 1,
+    _ => 2,
+  }
+}
+
+fn statement(v: Item) -> Int {
+  let result = 0
+  match v {
+    Value(x) if check(x) => { return keep(x) }
+    Value(x) if check(x + 1) => { result = keep(x) }
+    Value(x) if check(x + 2) => { return keep(x) }
+    _ => { result = keep(10) }
+  }
+  return result
+}

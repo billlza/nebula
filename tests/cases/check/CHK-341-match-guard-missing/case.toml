@@ -1,0 +1,24 @@
+id = "CHK-341-match-guard-missing"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_missing.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T114"
+severity = "error"
+line = 4
+message = "non-exhaustive enum match on Item: missing Value(true)"
+
+[[expect_diag]]
+code = "NBL-T114"
+severity = "error"
+line = 12
+message = "non-exhaustive Bool match: missing false"
+
+[[forbid_diag]]
+code = "NBL-T111"
+
+[[forbid_diag]]
+code = "NBL-T210"

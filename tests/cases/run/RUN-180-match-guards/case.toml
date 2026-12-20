@@ -1,0 +1,17 @@
+id = "RUN-180-match-guards"
+suite = "run"
+description = "Evaluate the subject once and run successful patterns' guards in source order"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/match_guards.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/match_guards.nb"
+expect_rc = 0
+expect_stdout_contains = ["match-guards-ok"]

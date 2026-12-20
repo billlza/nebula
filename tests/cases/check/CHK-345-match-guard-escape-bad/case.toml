@@ -1,0 +1,29 @@
+id = "CHK-345-match-guard-escape-bad"
+suite = "check"
+command = "check"
+source = "fixtures/match_guard_escape_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 6
+
+[[expect_diag]]
+code = "NBL-T095"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 17
+
+[[forbid_diag]]
+code = "NBL-T092"

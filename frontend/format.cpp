@@ -133,6 +133,12 @@ struct Formatter {
     return callee;
   }
 
+  std::string format_match_head(const Pattern& pattern, const ExprPtr& guard) {
+    auto text = formatting::format_pattern(pattern);
+    if (guard) text += " if " + format_expr(*guard);
+    return text + " => ";
+  }
+
   std::string format_expr(const Expr& expr) {
     return std::visit(
         [&](auto&& n) -> std::string {
@@ -184,7 +190,8 @@ struct Formatter {
             s << "match " << format_expr(*n.subject) << " { ";
             for (std::size_t i = 0; i < n.arms.size(); ++i) {
               if (i) s << ", ";
-              s << formatting::format_pattern(n.arms[i]->pattern) << " => " << format_expr(*n.arms[i]->value);
+              const auto& arm = *n.arms[i];
+              s << format_match_head(arm.pattern, arm.guard) << format_expr(*arm.value);
             }
             s << " }";
             return s.str();
@@ -322,7 +329,7 @@ struct Formatter {
             line("match " + format_expr(*n.subject) + " {");
             indent += 1;
             for (const auto& arm : n.arms) {
-              line(formatting::format_pattern(arm.pattern) + " => ");
+              line(format_match_head(arm.pattern, arm.guard));
               format_block(arm.body);
             }
             indent -= 1;

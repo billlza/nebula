@@ -1,0 +1,39 @@
+id = "CHK-351-match-guard-short-circuit"
+suite = "check"
+description = "A fallible short-circuit guard may retain a ref after the compiler's internal branch"
+command = "check"
+source = "fixtures/match_guard_short_circuit_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 10
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-T093"
+severity = "error"
+line = 18
+
+[[forbid_diag]]
+code = "NBL-T092"
+
+[[forbid_diag]]
+code = "NBL-T094"
+line = 16

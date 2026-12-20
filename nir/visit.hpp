@@ -34,8 +34,10 @@ void for_each_expr_child(const Node &node, const Visit &visit) {
   } else if constexpr (std::is_same_v<Node, Expr::Match>) {
     child(node.subject);
     for (const auto &arm : node.arms) {
-      if (arm)
+      if (arm) {
+        child(arm->guard);
         child(arm->value);
+      }
     }
   } else {
     static_assert(std::is_same_v<Node, Expr::VarRef> || std::is_same_v<Node, Expr::FieldRef> ||

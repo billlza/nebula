@@ -370,10 +370,9 @@ Type Parser::parse_type() {
   }
 
   if (match(TokenKind::Less)) {
-    t.args.push_back(parse_type());
-    while (match(TokenKind::Comma)) {
+    do {
       t.args.push_back(parse_type());
-    }
+    } while (match(TokenKind::Comma));
     const Token& gt = expect(TokenKind::Greater, "`>`");
     t.span.end = gt.span.end;
   }
@@ -455,16 +454,12 @@ StructBindingField Parser::parse_struct_binding_field() {
 
 std::vector<StructBindingField> Parser::parse_struct_binding_fields() {
   std::vector<StructBindingField> fields;
-  if (!at(TokenKind::RBrace)) {
-    fields.push_back(parse_struct_binding_field());
-    while (match(TokenKind::Comma)) {
-      if (at(TokenKind::RBrace)) break;
-      fields.push_back(parse_struct_binding_field());
-    }
-  }
-  if (fields.empty()) {
+  if (at(TokenKind::RBrace)) {
     throw ParseError("struct destructuring requires at least one field", peek().span);
   }
+  do {
+    fields.push_back(parse_struct_binding_field());
+  } while (match(TokenKind::Comma) && !at(TokenKind::RBrace));
   return fields;
 }
 
@@ -645,6 +640,7 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
     while (!at(TokenKind::RBrace)) {
       MatchArm arm;
       arm.pattern = parse_pattern();
+      if (match(TokenKind::KwIf)) arm.guard = parse_expr();
       expect(TokenKind::FatArrow, "`=>`");
       arm.body = parse_block();
       arm.span = parser_values::make_span(arm.pattern.span.start, arm.body.span.end, arm.pattern.span.source_path);
@@ -882,6 +878,7 @@ ExprPtr Parser::parse_primary() {
     while (!at(TokenKind::RBrace)) {
       auto arm = std::make_unique<MatchExprArm>();
       arm->pattern = parse_pattern();
+      if (match(TokenKind::KwIf)) arm->guard = parse_expr();
       expect(TokenKind::FatArrow, "`=>`");
       arm->value = parse_expr();
       arm->span =

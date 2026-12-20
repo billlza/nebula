@@ -1,0 +1,17 @@
+enum Item { Value(Int) Missing(Void) }
+
+fn expression(v: Item) -> Int {
+  return match v {
+    Value(x) if x > 0 => x,
+    _ if x < 0 => -1,
+    _ => 0,
+  }
+}
+
+fn statement(v: Item) -> Int {
+  match v {
+    Value(x) if x > 0 => { let x = 1 }
+    _ => {}
+  }
+  return x
+}
