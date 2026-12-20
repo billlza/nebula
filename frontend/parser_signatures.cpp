@@ -31,6 +31,14 @@ Function Parser::parse_function(std::vector<std::string> annotations, FunctionFo
   if (!anonymous) {
     fn.name = expect(TokenKind::Ident, "function name").lexeme;
     fn.type_params = parse_type_param_names(&fn.lifetimes);
+  } else if (match(TokenKind::LBracket)) {
+    do {
+      expect(TokenKind::KwRef, "ref capture");
+      const bool shared = match(TokenKind::KwShared);
+      const auto& binding = expect(TokenKind::Ident, "captured binding");
+      fn.capture_loans.push_back({binding.span, binding.lexeme, shared});
+    } while (match(TokenKind::Comma));
+    expect(TokenKind::RBracket, "closing capture bracket");
   }
 
   auto params = parse_parameters(true);

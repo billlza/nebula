@@ -81,11 +81,13 @@ public:
   const std::deque<Instance>& instances() const { return instances_; }
 
   void declare(const QualifiedName& name, const Interface& decl, std::size_t unit) {
-    const bool host = decl.annotations.size() == 1 && decl.annotations.front() == "host_interface";
+    const auto protocol = host_interface::protocol(decl.annotations, "host_interface");
+    const bool host = protocol != host_interface::Protocol::Invalid;
     if ((!decl.annotations.empty() && !host) || decl.requirements.empty() || decl.type_params.empty() ||
         !valid_parameters(decl.type_params) || !valid_parameters({decl.name})) {
       error_("NBL-T159", "interface requires distinct type parameters and at least one method, "
-             "optionally marked @host_interface: " + decl.name, decl.span);
+             "with only @host_interface or @host_interface @host_utf8 allowed: " + decl.name,
+             decl.span);
       return;
     }
     auto& entry = declarations_[name];
@@ -102,10 +104,11 @@ public:
       auto local = name;
       local.local_name += "." + fn.name;
       auto sig = signature_(fn, local, entry.parameters);
-      if (host && (entry.parameters.size() != 1 || !host_interface::scalar_tail(sig) ||
+      if (host && (entry.parameters.size() != 1 || !host_interface::valid_tail(sig, protocol) ||
                    !ty_equal(sig.params.front(), Ty::TypeParam(entry.parameters.front())))) {
         error_("NBL-T220", "@host_interface requires one type parameter, a safe by-value receiver "
-               "and C scalar arguments and result: " + fn.name, fn.span);
+               "and C scalar arguments and result (String requires @host_utf8): " + fn.name,
+               fn.span);
       }
       entry.requirements.emplace(fn.name, Requirement{fn.span, std::move(sig)});
     }

@@ -68,6 +68,12 @@ struct Expr {
   struct Closure {
     frontend::QualifiedName target;
     std::vector<ExprPtr> captures;
+    // Empty for an ordinary value closure. Otherwise one mode per capture.
+    std::vector<frontend::CaptureMode> modes;
+    bool scoped() const { return !modes.empty(); }
+    frontend::CaptureMode mode(std::size_t index) const {
+      return scoped() ? modes.at(index) : frontend::CaptureMode::Snapshot;
+    }
   };
   struct Call {
     std::string callee;
@@ -76,6 +82,7 @@ struct Expr {
     std::vector<bool> args_ref;
     CallKind kind = CallKind::Direct;
     VarId callee_var{};
+    bool host_callback = false;
   };
   struct FieldRef {
     VarId base_var{};

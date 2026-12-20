@@ -1,0 +1,14 @@
+module main
+import std::task
+async fn update<'a>(ref 'a n: Int) { await yield_now() n = 42 }
+async fn run(flag: Bool) -> Int {
+  let n = 20
+  let job = update(n)
+  if flag { await job }
+  return n
+}
+async fn main() -> Void {
+  expect_eq(await run(false), 20)
+  expect_eq(await run(true), 42)
+  print("scoped-drop-ok")
+}

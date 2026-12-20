@@ -267,7 +267,14 @@ struct Constraint {
   Type interface_type;
 };
 
+struct CaptureLoan {
+  Span span;
+  std::string name;
+  bool shared;
+};
+
 struct Function {
+  std::vector<CaptureLoan> capture_loans;
   Span span{};
   std::vector<std::string> annotations;
   std::string name;

@@ -1,0 +1,11 @@
+module main
+import std::task
+struct Pending { item: Future<Int> }
+async fn value() -> Int { return 42 }
+async fn main() -> Void {
+  let done = Pending(value())
+  let p = done.item
+  let t = spawn(p)
+  expect_eq(await t, 42)
+  print("pending-move-ok")
+}

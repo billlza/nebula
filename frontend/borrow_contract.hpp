@@ -13,7 +13,10 @@ struct LoanSource {
   std::string path; // Empty for the whole input.
 };
 
+enum class CaptureMode { Snapshot, Shared, Exclusive };
+
 struct BorrowContract {
+  bool scoped_async = false;
   // One set per reference leaf in declaration order. References that
   // share a lifetime also share the same immutable source set.
   std::vector<std::vector<LoanSource>> groups;

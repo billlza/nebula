@@ -1,0 +1,11 @@
+module main
+import std::task
+struct Slot<'a> { ref 'a v: Int }
+async fn update<'a>(ref s: Slot<'a>) -> Int { await yield_now() s.v = 42 return s.v }
+async fn main() -> Void {
+  let n = 20
+  let slot = Slot(n)
+  let job = update(slot)
+  n = 44
+  expect_eq(await job, 42)
+}

@@ -1,0 +1,13 @@
+fn plus_one<'a>(ref 'a n: Int) { n = n + 1 }
+fn probe<T>(source: T, count: Int) -> Int {
+  let check = fn[ref shared source, ref count]() -> Int {
+    let snapshot = source
+    plus_one(count)
+    return count
+  }
+  return check()
+}
+fn main() -> Void {
+  expect_eq(probe("safe", 41), 42)
+  print("capture-generic-ok")
+}

@@ -1,0 +1,56 @@
+id = "CHK-499-async-detach"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/async_detach.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 13
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 17
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/async_detach.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 13
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 17

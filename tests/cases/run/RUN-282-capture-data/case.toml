@@ -1,0 +1,7 @@
+id = "RUN-282-capture-data"
+suite = "run"
+command = "run"
+source = "fixtures/capture_data.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["capture-data-ok"]

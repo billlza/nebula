@@ -5,6 +5,7 @@
 #include "codegen/cpp_bytes.hpp"
 #include "codegen/constant_returns.hpp"
 #include "codegen/cpp_literals.hpp"
+#include "codegen/cpp_closures.hpp"
 #include "codegen/cpp_operators.hpp"
 #include "codegen/cpp_storage.hpp"
 #include "codegen/hosted_externs.hpp"
@@ -300,7 +301,7 @@ static bool is_string_or_aggregate(const Ty& t) {
 }
 
 static bool can_borrow_value(const Param& p) {
-  return !p.is_ref && is_string_or_aggregate(p.ty);
+  return !p.is_ref && !frontend::is_async_handle(p.ty) && is_string_or_aggregate(p.ty);
 }
 
 static std::string cpp_param_decl(const Param& p, bool borrowed) {
@@ -406,6 +407,15 @@ static std::string project_object(RepKind rep, std::string binding) {
 static std::string emit_value_operand(const EmitCtx& ctx, const Expr& e) {
   if (!nebula::passes::detail::can_have_owner(e.ty)) return emit_expr(ctx, e);
   return project_object(expression_storage(ctx, e).rep, emit_expr(ctx, e));
+}
+
+// Named async handles transfer ownership at by-value uses. Returns
+// already receive implicit move treatment, and co_await consumes in place.
+static std::string transfer_operand(const EmitCtx& ctx, const Expr& e) {
+  if (frontend::is_async_handle(e.ty) &&
+      (std::holds_alternative<Expr::VarRef>(e.node) || std::holds_alternative<Expr::FieldRef>(e.node)))
+    return "std::move(" + emit_expr(ctx, e) + ")";
+  return emit_value_operand(ctx, e);
 }
 
 using frontend::split_field_path;
@@ -652,43 +662,21 @@ static std::string callback_result(std::string call, OwnerKind owner) {
   return call;
 }
 
-// The wrapper itself never suspends. Async helpers receive value parameters
-// before initial suspension, so no coroutine depends on a live lambda object.
+// Only the lifted function suspends. Its explicit references remain
+// valid under the scoped future contract, independent of the lambda.
 static std::string emit_closure(const EmitCtx& ctx, const Ty& ty, const Expr::Closure& closure) {
   const auto identity = closure.target.display_name();
-  auto target = "::" + ctx.function_symbols.at(identity).name;
-  const auto& types = ctx.current_function.type_params;
-  if (!types.empty()) {
-    target += "<";
-    for (const auto& t : types) {
-      if (target.back() != '<') target += ", ";
-      target += t;
-    }
-    target += ">";
-  }
-
-  std::string captures, params, args;
-  for (std::size_t i = 0; i < ty.callable_params.size(); ++i) {
-    const auto name = "__nb_param_" + std::to_string(i);
-    const auto& param = ty.callable_params[i];
-    const bool ref = ty.callable_params_ref.at(i);
-    if (i) params += ", ";
-    params += cpp_decl(param, name, ref);
-    if (!args.empty()) args += ", ";
-    args += ref ? name : forward_owned_value(param, name);
-  }
-  for (std::size_t i = 0; i < closure.captures.size(); ++i) {
-    const auto name = "__nb_capture_" + std::to_string(i);
-    if (i) captures += ", ";
-    captures += name + " = " + emit_value_operand(ctx, *closure.captures[i]);
-    if (!args.empty()) args += ", ";
-    args += name;
-  }
+  const auto target = detail::closure_target(ctx.function_symbols.at(identity).name,
+                                             ctx.current_function.type_params);
+  auto [captures, params, args] = detail::closure_operands(ty, closure, cpp_decl, forward_owned_value,
+    [&](const Expr& operand) { return emit_value_operand(ctx, operand); });
   const auto* ownership = ctx.owners.find(identity);
   const auto owner = ownership ? ownership->returned.owner : OwnerKind::None;
   const auto result = callback_result(target + "(" + args + ")", owner);
-  return cpp_type(ty) + "{[" + captures + "](" + params + ") mutable -> " +
-         cpp_type(*ty.callable_ret) + " { return " + result + "; }}";
+  auto lambda = "[" + captures + "](" + params + ") mutable -> " +
+                cpp_type(*ty.callable_ret) + " { return " + result + "; }";
+  if (closure.scoped()) return lambda;
+  return cpp_type(ty) + "{" + lambda + "}";
 }
 
 static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
@@ -849,8 +837,10 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           call += "(";
           for (std::size_t i = 0; i < n.args.size(); ++i) {
             if (i) call += ", ";
-            call += runtime && runtime->borrows_string_literals
-                ? borrowed_operand(ctx, *n.args[i]) : emit_value_operand(ctx, *n.args[i]);
+            const auto& arg = *n.args[i];
+            if (runtime && runtime->borrows_string_literals) call += borrowed_operand(ctx, arg);
+            else if (i < n.args_ref.size() && n.args_ref[i]) call += emit_value_operand(ctx, arg);
+            else call += transfer_operand(ctx, arg);
           }
           call += ")";
           return call;
@@ -1059,7 +1049,10 @@ static std::optional<std::string> emit_response_fields(const EmitCtx& ctx, const
 // A return of a local is already eligible for implicit move in C++23.
 static std::string emit_owned_operand(const EmitCtx& ctx, const Expr& e, OwnerKind target,
                                       bool returning = false) {
-  if (target == OwnerKind::None) return emit_value_operand(ctx, e);
+  if (target == OwnerKind::None) {
+    const bool implicit_move = returning && std::holds_alternative<Expr::VarRef>(e.node);
+    return implicit_move ? emit_value_operand(ctx, e) : transfer_operand(ctx, e);
+  }
   const bool shared = target == OwnerKind::Shared;
   if (const auto* construct = std::get_if<Expr::Construct>(&e.node)) {
     return emit_construct_call(ctx, e.ty, *construct, shared ? PrefixKind::Shared : PrefixKind::Unique);
@@ -1077,7 +1070,7 @@ static std::string emit_owned_operand(const EmitCtx& ctx, const Expr& e, OwnerKi
 }
 
 static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
-  if (st.is_ref || st.ty.borrowed_record) {
+  if (st.is_ref || st.ty.borrowed_record || detail::is_scoped_literal(*st.value)) {
     // Bind the initializer before introducing a shadowing name. The
     // backing local owns the record itself, never its reference targets.
     const auto source = "__nebula_borrow_" + std::to_string(st.var);
@@ -1169,7 +1162,8 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
   } else if (should_bind_let_by_const_ref(ctx, st)) {
     out.line("const auto& ", st.name, " = ", emit_expr(ctx, *st.value), ";");
   } else {
-    out.line("auto ", st.name, " = ", emit_expr(ctx, *st.value), ";");
+    const auto init = frontend::is_async_handle(st.ty) ? transfer_operand(ctx, *st.value) : emit_expr(ctx, *st.value);
+    out.line("auto ", st.name, " = ", init, ";");
   }
 }
 
@@ -1834,7 +1828,7 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
     const auto* fn = std::get_if<Function>(&item.node);
     return (fn && fn->name.starts_with("$closure")) || host_dispatch::is_receiver(item);
   });
-  if (closures) out.line("#include <functional>");
+  const bool utf8 = closures && host_dispatch::emit_callable_support(out, p);
   if (opt.emit_c_abi_wrappers) out.line("#include <string_view>");
   out.line(closures ? "template<class S> using __nebula_callable = std::function<S>;"
                     : "template<class S> using __nebula_callable = S*;");
@@ -1916,7 +1910,7 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   if (opt.emit_c_abi_wrappers) {
     const auto exports = collect_c_abi_functions_impl(p, opt.c_abi_export_package);
     c_abi::emit_wrappers(out, exports, function_symbols);
-    host_dispatch::emit_adapters(out, exports, function_symbols, cpp_type, opt.panic_policy);
+    host_dispatch::emit_adapters(out, exports, function_symbols, cpp_type, opt.panic_policy, utf8);
   }
 
   // Main harness

@@ -1,0 +1,14 @@
+module main
+import std::task
+
+async fn read<'a>(ref shared 'a x: Int) -> Int { await yield_now() return x }
+async fn main() -> Void {
+  let n = 21
+  let p = read(n)
+  let q = read(n)
+  let a = await q
+  let b = await p
+  n = a + b
+  expect_eq(n, 42)
+  print("scoped-shared-ok")
+}

@@ -1,0 +1,5 @@
+module main
+import std::task
+async fn loose(ref x: Int) -> Int { return x }
+async fn bad<'a>(ref 'a x: Int) -> ref 'a Int { return x }
+async fn mixed<'a>(ref 'a x: Int, ref y: Int) -> Int { return x + y }

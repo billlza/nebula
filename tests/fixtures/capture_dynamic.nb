@@ -1,0 +1,10 @@
+interface Scale<T> { fn apply(v: T, amount: Int) -> Int }
+impl Scale<Int> { fn apply(v: Int, amount: Int) -> Int { return v * amount } }
+fn main() -> Void {
+  let op = dyn<Scale>.from(6)
+  let n = 1
+  let apply = fn[ref n, ref shared op](x: Int) { n = op.apply(x) }
+  apply(7)
+  expect_eq(n, 42)
+  print("capture-dynamic-ok")
+}

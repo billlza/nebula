@@ -1,0 +1,58 @@
+id = "CHK-504-scoped-packages"
+suite = "check"
+description = "Follow callback use and async lifetime contracts across a package and relay module"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/scoped work/scoped && cp fixtures/scoped_invalid.nb work/scoped/app/src/main.nb"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/scoped/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/scoped/app"
+args = ["--profile", "fast", "--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 15
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/scoped/app"
+args = ["--profile", "deep", "--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 15

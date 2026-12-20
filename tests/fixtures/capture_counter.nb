@@ -1,0 +1,16 @@
+fn main() -> Void {
+  let total = 1
+  let step = 20
+  let offset = 1
+  let apply = fn[ref total, ref shared step](n: Int) -> Int {
+    total = total + step + n + offset
+    return total
+  }
+  offset = 100
+  expect_eq(apply(0), 22)
+  expect_eq(step, 20)
+  expect_eq(apply(1), 44)
+  total = total - 2
+  expect_eq(total, 42)
+  print("capture-counter-ok")
+}

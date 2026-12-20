@@ -1,0 +1,13 @@
+struct Data { n: Int }
+fn repeat() {
+  let a = shared Data(1)
+  let b = a
+  let update = fn[ref a, ref shared b]() { a.n = b.n + 1 }
+  update()
+}
+fn duplicate() {
+  let a = 1
+  let ref b = a
+  let update = fn[ref a, ref b]() { a = b }
+  update()
+}

@@ -1,0 +1,10 @@
+schema_version = 1
+
+[package]
+name = "scoped-example"
+version = "0.1.0"
+entry = "src/main.nb"
+src_dir = "src"
+
+[dependencies]
+lib = { path = "../library" }

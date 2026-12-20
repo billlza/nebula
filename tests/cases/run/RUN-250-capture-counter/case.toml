@@ -1,0 +1,7 @@
+id = "RUN-250-capture-counter"
+suite = "run"
+command = "run"
+source = "fixtures/capture_counter.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["capture-counter-ok"]

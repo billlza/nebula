@@ -1,0 +1,31 @@
+id = "ABI-061-host-utf8-binding"
+suite = "abi"
+description = "A C11 client rejects stale String signatures in both directions against a shared library"
+
+[[steps]]
+kind = "shell"
+timeout = 300
+run = '''
+set -eu
+root="$NEBULA_TESTS_ROOT/cases/abi/ABI-061-host-utf8-binding"
+mkdir work/stale
+sed 's/out: String) -> Bool/out: Bool) -> Bool/' "$root/lens.nb" >work/stale/lens.nb
+"$NEBULA_BINARY" build work/stale/lens.nb --emit staticlib --warnings-as-errors --out-dir work/stale
+cp "$root/lens.nb" work/lens.nb
+"$NEBULA_BINARY" build work/lens.nb --emit sharedlib --warnings-as-errors --out-dir work
+compile_client() {
+  "${CC:-clang}" -std=c11 -Wall -Wextra -Werror -Wstrict-prototypes -pedantic -c "$root/client.c" "$@"
+}
+
+compile_client -Iwork/stale -DSTALE -o work/stale.o
+compile_client -Iwork -o work/current.o
+if test -f work/liblens.dll.a; then
+  "${CXX:-clang++}" work/current.o work/stale.o work/liblens.dll.a -o work/host.exe
+  work/host.exe
+else
+  "${CXX:-clang++}" work/current.o work/stale.o -Lwork -llens -Wl,-rpath,"$PWD/work" -o work/host
+  work/host
+fi
+'''
+expect_rc = 0
+expect_stdout_contains = ["same-width stale provider and consumer rejected before retention"]

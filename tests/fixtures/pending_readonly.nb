@@ -1,0 +1,6 @@
+module main
+import std::task
+struct Pending { item: Future<Int> }
+async fn invalid<'a>(ref shared 'a job: Pending) -> Int {
+  return await job.item
+}

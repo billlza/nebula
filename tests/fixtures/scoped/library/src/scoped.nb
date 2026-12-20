@@ -1,0 +1,13 @@
+module scoped
+import std::task
+
+fn twice(f: Fn(Int) -> Int, step: Int) -> Int {
+  let first = f(step)
+  return f(step)
+}
+
+async fn add<'a, 'b>(ref 'a dst: Int, ref shared 'b value: Int) -> Int {
+  await yield_now()
+  dst = dst + value
+  return dst
+}

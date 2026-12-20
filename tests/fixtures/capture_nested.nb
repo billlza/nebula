@@ -1,0 +1,18 @@
+fn update<'a>(ref 'a n: Int) {
+  let outer = fn[ref n](value: Int) {
+    let nested = fn[ref n, ref shared value]() { n = n + value }
+    nested()
+  }
+  outer(2)
+}
+fn main() -> Void {
+  let n = 40
+  update(n)
+  expect_eq(n, 42)
+  let read = fn[ref shared n]() -> Int { return n }
+  if n > 0 {
+    let n = 0
+    expect_eq(read() + n, 42)
+  }
+  print("capture-nested-ok")
+}

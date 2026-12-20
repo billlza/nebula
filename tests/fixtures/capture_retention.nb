@@ -1,0 +1,7 @@
+extern fn hold(ref n: Int) -> Void
+fn bad() {
+  let x = 0
+  let g = fn[ref x]() { hold(x) }
+  g()
+}
+async fn bad_task<'a>(ref 'a x: Int) { hold(x) }

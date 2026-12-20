@@ -1,0 +1,13 @@
+module main
+import std::task
+fn call() -> Int { return 1 }
+fn local() -> Int {
+  let f = call
+  let g = fn[ref f]() -> Int { return f() }
+  return g()
+}
+async fn task() {
+  let p = yield_now()
+  let f = async fn[ref p]() { await p }
+  await f()
+}

@@ -1,0 +1,15 @@
+fn write() {
+  let n = 0
+  let f = fn[ref shared n]() { n = 1 }
+  f()
+}
+fn change(ref shared n: Int) {
+  let f = fn[ref n]() { n = 3 }
+  f()
+}
+fn main() -> Void {
+  let x = 0
+  let ref shared y = x
+  let f = fn[ref y]() { y = 4 }
+  f()
+}

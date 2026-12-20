@@ -1,0 +1,76 @@
+id = "CHK-486-async-capture-fail"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/async_capture_fail.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 15
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 16
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/async_capture_fail.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 15
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 16

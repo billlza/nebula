@@ -1,0 +1,18 @@
+module main
+import std::task
+
+async fn read(s: String) -> Int {
+  let ref shared view = s
+  let ref shared again = view
+  await yield_now()
+  if again != s { return 1 }
+  return 42
+}
+async fn main() -> Void {
+  let label = "a local value that remains in the async frame until its last reader"
+  let ref shared r = label
+  await yield_now()
+  expect_eq(await read(r), 42)
+  label = ""
+  print("frame-reads-ok")
+}

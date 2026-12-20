@@ -1648,27 +1648,12 @@ private:
       StatementBorrows::NestedBody window(effects().borrows);
       return check_function_body(fn, sig, true);
     }();
-    auto params = captures_.leave();
     TExpr::Closure closure;
     closure.target = name;
-    for (auto& capture : params) {
-      if (capture.is_ref) {
-        error("NBL-T141", "cannot capture ref binding: " + capture.name, capture.span);
-      }
-      if (!copies_.copyable(enclosing_function_, capture.ty, structs_, enums_)) {
-        error("NBL-T142", "cannot copy a task or future into a closure: " + capture.name, capture.span);
-      }
-      auto snapshot = make_var_ref_expr(capture.name, capture.ty, capture.span, capture.binding_id);
-      effects().borrows.read(*snapshot, capture.span);
-      closure.captures.push_back(std::move(snapshot));
-      // An async invocation owns its snapshot in the coroutine frame.
-      // A synchronous invocation can mutate the stored environment.
-      capture.is_ref = !fn.is_async;
-    }
-    // Keep public arguments first, so indirect calls index the same borrow
-    // and escape summaries as direct calls. The private environment follows.
-    body.params.insert(body.params.end(), std::make_move_iterator(params.begin()),
-                       std::make_move_iterator(params.end()));
+    bind_captures(fn, captures_.leave(), closure, body,
+      [&](const Ty& type) { return copies_.copyable(enclosing_function_, type, structs_, enums_); },
+      [&](const TExpr& value, Span span) { effects().borrows.read(value, span); },
+      [&](auto code, auto message, auto span) { error(code, message, span); });
     lifted_functions_.push_back(std::move(body));
     result->node = std::move(closure);
     return result;
@@ -1713,9 +1698,8 @@ private:
     in_mapped_method_fn_ = false;
     mapped_method_self_is_ref_ = false;
     in_async_context_ = fn.is_async;
-    // Futures suspend on creation. Even a body without an explicit await
-    // can start after the caller's frame has been destroyed.
-    if (fn.is_async) {
+    // An unrestricted future can start after its caller has returned.
+    if (fn.is_async && !sig.borrows.scoped_async) {
       for (const auto& p : fn.params) {
         if (p.is_ref) error("NBL-T134", "async parameters must own their values", p.span);
       }
@@ -2804,7 +2788,8 @@ private:
                 return;
               }
               const auto& info = *fn_matches.front();
-              if (info.sig.borrows.returns_loan() || !info.sig.borrows.shared_inputs.empty() ||
+              if (info.sig.borrows.scoped_async || info.sig.borrows.returns_loan() ||
+                  !info.sig.borrows.shared_inputs.empty() ||
                   has_record_parameter(info.sig.params)) {
                 error("NBL-T160", "a borrow contract requires a direct call: " + n.ident, e.span);
               }

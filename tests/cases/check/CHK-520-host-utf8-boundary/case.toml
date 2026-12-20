@@ -1,0 +1,156 @@
+id = "CHK-520-host-utf8-boundary"
+suite = "check"
+description = "The UTF-8 extension applies to one marked boundary and preserves the scalar ABI and ownership rules"
+
+[[steps]]
+kind = "shell"
+run = """
+set -eu
+cat >work/invalid.nb <<'NB'
+@host_interface @host_utf8
+interface Echo<T> { fn echo(x: T, text: String) -> String }
+@host_utf8 fn misplaced() {}
+@host_export fn implicit(item: dyn<Echo>, value: String) -> String { return item.echo(value) }
+@host_utf8 @host_export @host_utf8 fn duplicate(item: dyn<Echo>) -> Int { return 0 }
+@host_export @host_utf8 fn loan(item: dyn<Echo>, ref value: String) -> String { return value }
+@host_export @host_utf8 fn odd(item: dyn<Echo>, callback: Fn() -> String) -> String { return callback() }
+@host_export @host_utf8 fn nested(item: dyn<Echo>, input: dyn<Echo>) -> String { return input.echo("") }
+@host_export @host_utf8 async fn later(item: dyn<Echo>) -> String { return item.echo("ok") }
+@abi_c @export @host_utf8 fn scalar(value: String) -> String { return value }
+struct Packet { text: String }
+@host_interface @host_utf8
+interface Reject<T> {
+  fn change(item: T, ref input: String) -> String
+  fn packet(item: T) -> Packet
+  fn callback(item: T, output: Fn() -> String) -> Bool
+  @unsafe fn hazard(item: T, input: String) -> String
+}
+@host_interface @host_utf8 @host_utf8
+interface Repeated<T> { fn get(self: T) -> String }
+NB
+head -n 2 work/invalid.nb >work/profile.nb
+cp work/profile.nb work/native.nb
+cat >>work/native.nb <<'NB'
+extern fn raw(item: dyn<Echo>)
+extern fn register(callback: Fn(Int) -> Int)
+NB
+"""
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/invalid.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T222"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T221"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T222"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T131"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 15
+
+[[steps.expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 16
+
+[[steps.expect_diag]]
+code = "NBL-T220"
+severity = "error"
+line = 17
+
+[[steps.expect_diag]]
+code = "NBL-T159"
+severity = "error"
+line = 20
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/profile.nb"
+args = ["--diag-format", "json", "--profile", "system"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T197"
+severity = "error"
+line = 2
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/profile.nb"
+args = ["--diag-format", "json", "--no-std"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T197"
+severity = "error"
+line = 2
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/native.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T196"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T143"
+severity = "error"
+line = 4

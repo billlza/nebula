@@ -1,0 +1,13 @@
+module main
+import std::task
+struct Pair { first: Int second: Int }
+async fn add<'a>(ref 'a n: Int) { await yield_now() n = n + 1 }
+async fn main() -> Void {
+  let p = Pair(20, 20)
+  let a = add(p.first)
+  let b = add(p.second)
+  await b
+  await a
+  expect_eq(p.first + p.second, 42)
+  print("async-sibling-ok")
+}

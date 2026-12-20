@@ -54,6 +54,10 @@ inline bool is_task_ty(const Ty& ty) {
          ty.type_args.size() == 1;
 }
 
+inline bool is_async_handle(const Ty& ty) {
+  return is_future_ty(ty) || is_task_ty(ty);
+}
+
 inline bool is_duration_ty(const Ty& ty) {
   return ty.kind == Ty::Kind::Struct && matches_std_name(ty.qualified_name, "time", "Duration") &&
          ty.type_args.empty();

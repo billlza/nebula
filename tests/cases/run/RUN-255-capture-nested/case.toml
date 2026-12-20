@@ -1,0 +1,7 @@
+id = "RUN-255-capture-nested"
+suite = "run"
+command = "run"
+source = "fixtures/capture_nested.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["capture-nested-ok"]

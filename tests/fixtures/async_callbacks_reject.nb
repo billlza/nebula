@@ -1,0 +1,8 @@
+module main
+import std::task
+fn bounce(f: Fn() -> Future<Int>) -> Future<Int> { return f() }
+async fn bad() -> Int {
+  let n = 1
+  let f = async fn[ref shared n]() -> Int { return n }
+  return await bounce(f)
+}

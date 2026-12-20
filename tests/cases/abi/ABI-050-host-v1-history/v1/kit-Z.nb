@@ -1,0 +1,15 @@
+module io.v1
+
+@host_interface
+interface Meter<T> {
+  fn sample_Z(item: T, value: Int, scale: Float, active: Bool) -> Int
+  fn quota(item: T) -> Float
+  fn mark(item: T)
+}
+
+@host_export
+fn read_Z(meter: dyn<Meter>, value: Int, scale: Float, active: Bool) -> Int
+{
+  meter.mark()
+  return (meter.sample_Z(value, scale, active) + 1)
+}

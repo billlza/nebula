@@ -98,7 +98,9 @@ Expr            ::= Literal
                   | Heap
                   | Promote
 
-Closure         ::= [ "async" ] "fn" "(" ParamList? ")" ReturnType? Block
+Closure         ::= [ "async" ] "fn" CaptureLoans? "(" ParamList? ")" ReturnType? Block
+CaptureLoans    ::= "[" CaptureLoan { "," CaptureLoan } "]"
+CaptureLoan     ::= Borrow Ident
 MatchExpr       ::= "match" Expr "{" { MatchExprArm } "}"
 MatchExprArm    ::= Pattern [ "if" Expr ] "=>" Expr [ "," ]
 

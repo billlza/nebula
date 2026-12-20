@@ -1,0 +1,47 @@
+id = "ABI-050-host-v1-history"
+suite = "abi"
+description = "Cross historical and current dispatch adapters, callers and providers in C11 and C++20"
+
+[[steps]]
+kind = "shell"
+timeout = 300
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/abi/ABI-050-host-v1-history/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = [
+  "c11-frozen-frozen frozen revision 1",
+  "c11-frozen-frozen current revision 2",
+  "c11-frozen-frozen swapped entry rejected",
+  "c11-frozen-frozen quota entry rejected",
+  "c11-current-current current revision 2",
+  "c11-current-current frozen revision 1",
+  "c11-frozen-current frozen revision 1",
+  "c11-frozen-current current revision 2",
+  "c11-current-frozen current revision 2",
+  "c11-current-frozen frozen revision 1",
+  "c11-swapped-frozen swapped revision 2",
+  "c11-swapped-frozen frozen entry rejected",
+  "c11-quota-quota quota revision 2",
+  "c11-quota-quota frozen entry rejected",
+  "c11-frozen-quota frozen provider rejected",
+  "c11-frozen-quota current provider rejected",
+  "c11-quota-frozen quota provider rejected",
+  "c++20-frozen-frozen frozen revision 1",
+  "c++20-frozen-frozen current revision 2",
+  "c++20-frozen-frozen swapped entry rejected",
+  "c++20-frozen-frozen quota entry rejected",
+  "c++20-current-current current revision 2",
+  "c++20-current-current frozen revision 1",
+  "c++20-frozen-current frozen revision 1",
+  "c++20-frozen-current current revision 2",
+  "c++20-current-frozen current revision 2",
+  "c++20-current-frozen frozen revision 1",
+  "c++20-swapped-frozen swapped revision 2",
+  "c++20-swapped-frozen frozen entry rejected",
+  "c++20-quota-quota quota revision 2",
+  "c++20-quota-quota frozen entry rejected",
+  "c++20-frozen-quota frozen provider rejected",
+  "c++20-frozen-quota current provider rejected",
+  "c++20-quota-frozen quota provider rejected",
+]

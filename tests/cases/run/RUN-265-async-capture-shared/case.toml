@@ -1,0 +1,7 @@
+id = "RUN-265-async-capture-shared"
+suite = "run"
+command = "run"
+source = "fixtures/async_capture_shared.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["async-capture-shared-ok"]

@@ -1,0 +1,13 @@
+fn escape() -> Fn() -> Int {
+  let n = 1
+  return fn[ref shared n]() -> Int { return n }
+}
+fn pass(f: Fn() -> Int) -> Int { return f() }
+fn indirect() -> Int {
+  let n = 1
+  let f = fn[ref shared n]() -> Int { return n }
+  let copy = f
+  let v = pass(f)
+  f = fn() -> Int { return 42 }
+  return copy() + v
+}

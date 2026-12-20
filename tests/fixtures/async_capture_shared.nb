@@ -1,0 +1,13 @@
+module main
+import std::task
+async fn main() -> Void {
+  let n = 21
+  let f = async fn[ref shared n]() -> Int { await yield_now() return n }
+  let left = f()
+  let right = f()
+  let a = await right
+  let b = await left
+  n = a + b
+  expect_eq(n, 42)
+  print("async-capture-shared-ok")
+}

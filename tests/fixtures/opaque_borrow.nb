@@ -1,0 +1,5 @@
+fn consume(consumer: Fn(String) -> Int, ref shared text: String) -> Int {
+  return consumer(text)
+}
+extern fn retain(ref n: Int) -> Void
+fn escape<'a>(ref 'a n: Int) { retain(n) }

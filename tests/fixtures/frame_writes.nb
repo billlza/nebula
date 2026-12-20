@@ -1,0 +1,16 @@
+module main
+import std::task
+async fn read() -> Int {
+  let n = 20
+  let ref shared r = n
+  await yield_now()
+  n = 42
+  return r
+}
+struct Data { n: Int }
+async fn external() -> Int {
+  let owner = shared Data(1)
+  let ref shared r = owner.n
+  await yield_now()
+  return r
+}

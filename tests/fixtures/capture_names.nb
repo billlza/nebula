@@ -1,0 +1,6 @@
+fn main() -> Void {
+  let x = 1
+  let f = fn[ref x, ref x]() -> Int { return x }
+  let g = fn[ref x](x: Int) -> Int { return x }
+  let h = fn[ref unknown]() -> Int { return x }
+}

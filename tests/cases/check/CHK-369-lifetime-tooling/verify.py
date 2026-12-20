@@ -18,12 +18,17 @@ fn choose<'a,'b,T>(ref 'a x:T,ref 'b y:T)->Slot<'b,T> where 'a:'b {
   // Shorten the caller's first loan.
   return Slot(x)
 }
+async fn store<'a>(ref 'a n:Int,step:Int)-> Int{
+  let f=async fn[ref n,ref shared step]()->Int{n=n+step return n}
+  return await f()
+}
 """
 EXPECTED = [
     "struct Slot<'a, T>",
     "struct Split<'a, 'b, T>",
     "fn read<'a, 'b>(ref shared p: Split<'a, 'b, Int>) -> ref shared 'a Int",
     "fn choose<'a, 'b, T>(ref 'a x: T, ref 'b y: T) -> Slot<'b, T> where 'a: 'b",
+    "async fn store<'a>(ref 'a n: Int, step: Int) -> Int",
 ]
 
 
@@ -41,6 +46,7 @@ def main() -> None:
         *EXPECTED,
         "ref 'a item: T",
         "ref shared 'a first: T",
+        "async fn[ref n, ref shared step]() -> Int",
         "second: Slot<'b, T>",
         "let ref shared value = p.first",
         "// Shorten the caller's first loan.",

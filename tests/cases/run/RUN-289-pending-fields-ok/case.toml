@@ -1,0 +1,7 @@
+id = "RUN-289-pending-fields-ok"
+suite = "run"
+command = "run"
+source = "fixtures/pending_fields_ok.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["pending-fields-ok"]

@@ -1,0 +1,15 @@
+module main
+import std::task
+async fn number() -> Int { return 42 }
+async fn invalid() -> Int {
+  let p = number()
+  let job = spawn(p)
+  let a = await p
+  let value = await job
+  return value + await job + a
+}
+async fn branch(cond: Bool) -> Int {
+  let p = number()
+  if cond { let x = await p }
+  return await p
+}

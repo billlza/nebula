@@ -49,6 +49,12 @@ struct TExpr {
   struct Closure {
     QualifiedName target;
     std::vector<TExprPtr> captures;
+    // Empty for an ordinary value closure. Otherwise one mode per capture.
+    std::vector<CaptureMode> modes;
+    bool scoped() const { return !modes.empty(); }
+    CaptureMode mode(std::size_t index) const {
+      return scoped() ? modes.at(index) : CaptureMode::Snapshot;
+    }
   };
   struct Call {
     std::string callee;
@@ -58,6 +64,8 @@ struct TExpr {
     CallKind kind = CallKind::Direct;
     bool specialized = false;
     LocalBindingId callee_binding_id = kInvalidLocalBindingId;
+    // Only the compiler-generated synchronous C provider adapter sets this.
+    bool host_callback = false;
   };
   struct FieldRef {
     std::string base;

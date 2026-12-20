@@ -1,0 +1,46 @@
+id = "CHK-483-capture-names"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/capture_names.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T185"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T185"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T185"
+severity = "error"
+line = 5
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/capture_names.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T185"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T185"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T185"
+severity = "error"
+line = 5

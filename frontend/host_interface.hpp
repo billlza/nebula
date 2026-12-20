@@ -28,14 +28,29 @@ inline std::string field_name(const std::string &method) {
   return std::string(callback_prefix) + method;
 }
 
-// The erased receiver is the only non-scalar position on either side of the
-// adapter. Validate the whole declaration, including uncalled requirements.
-inline bool scalar_tail(const TFunctionSig &sig) {
-  return !sig.params.empty() && !sig.is_async && !sig.is_unsafe_callable &&
+enum class Protocol { Invalid, Scalar, Utf8 };
+
+inline Protocol protocol(const std::vector<std::string> &tags, std::string_view marker) {
+  if (tags.size() == 1 && tags.front() == marker)
+    return Protocol::Scalar;
+  if (tags.size() == 2 && ((tags[0] == marker && tags[1] == "host_utf8") ||
+                           (tags[1] == marker && tags[0] == "host_utf8")))
+    return Protocol::Utf8;
+  return Protocol::Invalid;
+}
+
+// Check the entire declaration, including unused methods. Text is an opt-in
+// for each boundary and never changes the ordinary @abi_c scalar set.
+inline bool valid_tail(const TFunctionSig &sig, Protocol mode) {
+  const auto allowed = [mode](const Ty &ty) {
+    return is_c_abi_safe_scalar_ty(ty) || (mode == Protocol::Utf8 && ty.kind == Ty::Kind::String);
+  };
+  return mode != Protocol::Invalid && !sig.params.empty() && !sig.is_async &&
+         !sig.is_unsafe_callable &&
          std::ranges::find(sig.params_ref, true) == sig.params_ref.end() &&
          !sig.borrows.returns_loan() && sig.borrows.bounded.empty() &&
-         std::all_of(sig.params.begin() + 1, sig.params.end(), is_c_abi_safe_scalar_ty) &&
-         (sig.ret.kind == Ty::Kind::Void || is_c_abi_safe_scalar_ty(sig.ret));
+         std::all_of(sig.params.begin() + 1, sig.params.end(), allowed) &&
+         (sig.ret.kind == Ty::Kind::Void || allowed(sig.ret));
 }
 
 inline Ty receiver(const Ty &erased) {
@@ -79,6 +94,7 @@ inline TFunction adapter(const Ty &type, const std::string &method, Span span,
   TExpr::Call call;
   call.callee = "invoke";
   call.kind = TExpr::CallKind::Indirect;
+  call.host_callback = true;
   call.callee_binding_id = next++;
   body.stmts.push_back(
     make_let_stmt(call.callee, callback(sig), std::move(field), span, call.callee_binding_id));

@@ -1,0 +1,17 @@
+module main
+import std::task
+
+struct Row<'a, 'b> { ref shared 'a x: Int ref 'b y: Int }
+async fn sum<'a, 'b>(ref r: Row<'a, 'b>) -> Int {
+  await yield_now()
+  r.y = r.y + r.x
+  return r.y
+}
+async fn main() -> Void {
+  let a = 40
+  let b = 2
+  let row = Row(a, b)
+  expect_eq(await sum(row), 42)
+  expect_eq(b, 42)
+  print("scoped-record-ok")
+}

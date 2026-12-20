@@ -1,0 +1,19 @@
+id = "ABI-060-host-utf8"
+suite = "abi"
+description = "C11 provider and C++20 host exchange length-delimited UTF-8 and reject invalid data without losing ownership"
+
+[[steps]]
+kind = "shell"
+timeout = 300
+run = '''
+set -eu
+root="$NEBULA_TESTS_ROOT/cases/abi/ABI-060-host-utf8"
+cp "$root/text.nb" work/text.nb
+"$NEBULA_BINARY" build work/text.nb --emit staticlib --panic unwind --warnings-as-errors --out-dir work
+"${CC:-clang}" -std=c11 -Wall -Wextra -Werror -Wstrict-prototypes -pedantic -Iwork -c "$root/provider.c" -o work/provider.o
+"${CXX:-clang++}" -std=c++20 -Wall -Wextra -Werror -pedantic -Iwork "$root/host.cpp" work/provider.o work/libtext.a -o work/host
+python3 -c 'from pathlib import Path; Path("work/input.bin").write_bytes(bytes([255]))'
+work/host
+'''
+expect_rc = 0
+expect_stdout_contains = ["UTF-8 snapshots, failures and independent releases verified"]

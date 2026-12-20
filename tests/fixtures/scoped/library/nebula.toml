@@ -1,0 +1,7 @@
+schema_version = 1
+
+[package]
+name = "scoped"
+version = "0.1.0"
+entry = "src/scoped.nb"
+src_dir = "src"

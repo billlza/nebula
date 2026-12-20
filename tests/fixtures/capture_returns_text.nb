@@ -1,0 +1,8 @@
+fn main() -> Void {
+  let name = "long name for the borrowed closure with an owned output"
+  let reader = fn[ref shared name]() -> String { return name }
+  let copy = reader()
+  name = ""
+  if copy == "" { expect_eq(1, 0) }
+  print("capture-text-ok")
+}

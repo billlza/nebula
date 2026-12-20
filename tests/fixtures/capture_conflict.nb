@@ -1,0 +1,18 @@
+fn write() -> Int {
+  let n = 0
+  let inc = fn[ref n]() { n = n + 1 }
+  n = 0
+  inc()
+  return n
+}
+fn read() -> Int {
+  let n = 0
+  let use = fn[ref shared n]() -> Int { return n }
+  n = 2
+  return use()
+}
+fn overlap() -> Int {
+  let n = 2
+  let edit = fn[ref n]() -> Int { n = 42 return n }
+  return edit() + n
+}

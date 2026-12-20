@@ -31,7 +31,7 @@ Not yet implemented:
 
 - borrowed interface objects or automatic runtime plugin discovery
 - explicit call-site generic specialization
-- explicit capture lists
+- escaping borrowed closures
 - a language-level collection hierarchy
 - lifetime parameters on enums or callback types
 
@@ -135,7 +135,9 @@ Representative generic diagnostics include `NBL-T122`, `NBL-T123`, and `NBL-T124
 
 - `NBL-T132`: `await` outside async
 - `NBL-T133`: awaited expression must be `Future<T>` or `Task<T>`
-- `NBL-T134` rejects reference parameters on async functions and literals
+- `NBL-T134` rejects unbounded async reference parameters
+- [Scoped futures](scoped_borrows.md) allow named loans that remain inside the calling frame.
+  Await and by-value transfer consume a handle.
 
 The current async runtime is hosted. It is not a freestanding scheduler or kernel facility.
 
@@ -161,6 +163,6 @@ Collections:
 
 Closure capture:
 
-- whether to add explicit capture modes beyond value snapshots
-- whether future borrowed captures could be tied to a structured task scope
+- whether to support explicit moves into closure environments
+- how to extend local capture loans to independently scheduled task groups
 - whether anonymous functions should allow an explicit unsafe signature

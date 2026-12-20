@@ -1,0 +1,13 @@
+struct Pair { x: Int y: Int }
+struct Fields<'a> { ref 'a one: Int ref 'a two: Int }
+fn choose(ref p: Pair, reverse: Bool) -> Fields {
+  if reverse { return Fields(p.y, p.x) }
+  return Fields(p.x, p.y)
+}
+fn main() -> Void {
+  let p = Pair(1, 2)
+  let v = choose(p, true)
+  p.x = 3
+  p.y = 3
+  expect_eq(v.one, 2)
+}

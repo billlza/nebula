@@ -1,0 +1,17 @@
+module main
+import std::task
+import lib::scoped
+import relay
+
+fn escape(ref a: Int, ref b: Int) -> Future<Int> {
+  return forward(a, b)
+}
+
+async fn main() -> Void {
+  let a = 40
+  let b = 2
+  let p = forward(a, b)
+  a = 0
+  b = 0
+  expect_eq(await p, 42)
+}

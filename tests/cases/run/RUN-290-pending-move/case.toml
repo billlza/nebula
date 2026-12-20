@@ -1,0 +1,7 @@
+id = "RUN-290-pending-move"
+suite = "run"
+command = "run"
+source = "fixtures/pending_move.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["pending-move-ok"]

@@ -1,0 +1,53 @@
+import std::bytes
+import std::fs
+
+@host_interface @host_utf8
+interface Labels<T> {
+  fn transform(item: T, input: String, mode: Int, suffix: String) -> String
+  fn save(item: T, text: String)
+  fn accepts(item: T, flag: Bool, text: String) -> Bool
+  fn title(item: T) -> String
+}
+
+@host_utf8 @host_export
+fn format(item: dyn<Labels>, input: String, mode: Int, suffix: String) -> String {
+  let deliver = fn[ref shared input, ref shared suffix]() -> String { return item.transform(input, mode, suffix) }
+  let copy = deliver()
+  if mode == 9 { panic("stop after receiving text") }
+  item.save(copy)
+  return copy
+}
+
+@host_export @host_utf8
+fn check(item: dyn<Labels>, input: String) -> Bool {
+  return item.accepts(true, input)
+}
+
+@host_export
+fn known(item: dyn<Labels>) -> Bool {
+  return item.accepts(false, item.title())
+}
+
+@host_interface
+interface Scalar<T> { fn yes(value: T) -> Bool }
+
+@host_export @host_utf8
+fn pick(item: dyn<Scalar>, left: String, right: String) -> String {
+  if item.yes() { return left }
+  return right
+}
+
+@host_export @host_utf8
+fn binary(item: dyn<Labels>, path: String, send: Bool) -> String {
+  match read_bytes(path) {
+    Ok(data) => {
+      let raw = to_string(data)
+      if send { item.save(raw) }
+      return raw
+    }
+    Err(message) => {
+      panic(message)
+      return message
+    }
+  }
+}

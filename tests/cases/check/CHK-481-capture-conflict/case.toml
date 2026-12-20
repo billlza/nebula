@@ -1,0 +1,46 @@
+id = "CHK-481-capture-conflict"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/capture_conflict.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 11
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 17
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/capture_conflict.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 11
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 17

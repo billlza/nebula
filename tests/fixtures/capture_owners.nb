@@ -1,0 +1,23 @@
+struct Pair { x: Int y: Int }
+fn main() -> Void {
+  let p = shared Pair(10, 20)
+  let alias = p
+  let ref left = p.x
+  let ref shared right = alias.y
+  let update = fn[ref left, ref shared right]() -> Int {
+    left = left + right
+    return left
+  }
+  expect_eq(update(), 30)
+  alias.y = 12
+  expect_eq(p.x + p.y, 42)
+  let owned = "a long nontrivial snapshot string for checking the original never moves early"
+  let reader = fn[ref shared owned]() -> Int {
+    if owned == "" { return 0 }
+    return 42
+  }
+  let copy = owned
+  if copy == "" { expect_eq(0, 1) }
+  expect_eq(reader(), 42)
+  print("capture-owners-ok")
+}

@@ -198,7 +198,11 @@ struct Syntax {
     return a.annotations == b.annotations && same(a.interface_type, b.interface_type) &&
            same(a.methods, b.methods);
   }
+  static bool same(const CaptureLoan &a, const CaptureLoan &b) {
+    return a.name == b.name && a.shared == b.shared;
+  }
   static bool same(const Function &a, const Function &b) {
+    if (!same(a.capture_loans, b.capture_loans)) return false;
     return a.annotations == b.annotations && a.name == b.name &&
            a.type_params == b.type_params && a.is_async == b.is_async &&
            a.lifetimes == b.lifetimes && a.result_lifetime == b.result_lifetime &&

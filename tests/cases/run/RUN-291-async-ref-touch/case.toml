@@ -1,0 +1,7 @@
+id = "RUN-291-async-ref-touch"
+suite = "run"
+command = "run"
+source = "fixtures/async_ref_touch.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["handle-borrow-ok"]

@@ -1,0 +1,8 @@
+struct Box { f: Fn() -> Int }
+fn bad() {
+  let n = 42
+  let f = fn[ref shared n]() -> Int { return n }
+  let box = Box(f)
+  let wrap = fn() -> Int { return f() }
+  let other = Box(fn[ref shared n]() -> Int { return n })
+}

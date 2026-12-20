@@ -1,0 +1,4 @@
+module main
+import std::task
+async fn bad<'a>(ref 'a job: Task<Int>) -> Int { return await job }
+async fn fail<'a>(ref 'a value: Future<Int>) -> Int { return await value }

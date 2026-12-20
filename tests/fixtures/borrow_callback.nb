@@ -1,0 +1,8 @@
+fn use(f: Fn(Int) -> Int, x: Int) -> Int { return f(x) }
+fn main() -> Void {
+  let total = 40
+  let f = fn[ref total](v: Int) -> Int { total = total + v return total }
+  expect_eq(use(f, 2), 42)
+  expect_eq(total, 42)
+  print("borrow-callback-ok")
+}

@@ -1,0 +1,14 @@
+module main
+import std::task
+async fn main() -> Void {
+  let total = 0
+  let step = 14
+  let f = async fn[ref total, ref shared step]() {
+    let ref edit = total
+    await yield_now()
+    edit = edit + step
+  }
+  for i in 0..3 { await f() }
+  expect_eq(total, 42)
+  print("capture-loop-ok")
+}

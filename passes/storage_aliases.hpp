@@ -131,6 +131,12 @@ public:
             if (!part.args_ref[i] || (target && target->borrows.reads(i))) continue;
             if (reads_.contains(part.args[i].get())) refs.push_back(part.args[i].get());
           }
+        } else if constexpr (std::is_same_v<N, Expr::Closure>) {
+          for (std::size_t i = 0; i < part.modes.size(); ++i) {
+            const auto* operand = part.captures.at(i).get();
+            if (part.mode(i) == frontend::CaptureMode::Exclusive && reads_.contains(operand))
+              refs.push_back(operand);
+          }
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           if (!expr.ty.borrowed_record) return;
           for (std::size_t i = 0; i < part.args.size(); ++i)

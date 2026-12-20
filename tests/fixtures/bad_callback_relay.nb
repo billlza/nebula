@@ -1,0 +1,8 @@
+fn erase(f: Fn() -> Int) -> Fn() -> Int { return f }
+fn indirect(f: Fn() -> Int) -> Int { let copy = erase(f) return copy() }
+fn main() -> Void {
+  let n = 20
+  let read = fn[ref shared n]() -> Int { return n }
+  let escape = erase(read)
+  let x = indirect(read)
+}

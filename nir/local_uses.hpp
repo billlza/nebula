@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nir/runtime_ops.hpp"
+#include "frontend/builtin_types.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -47,7 +48,10 @@ void visit_local_reads(const nir::Expr& expr, const Visit& visit, ReadKind kind 
             visit_local_reads(*node.args[i], visit, mode);
           }
         } else if constexpr (std::is_same_v<N, Expr::Closure>) {
-          for (const auto& capture : node.captures) visit_local_reads(*capture, visit);
+          for (std::size_t i = 0; i < node.captures.size(); ++i) {
+            const bool loan = node.mode(i) != frontend::CaptureMode::Snapshot;
+            visit_local_reads(*node.captures[i], visit, loan ? ReadKind::ByReference : ReadKind::Value);
+          }
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           for (std::size_t i = 0; i < node.args.size(); ++i) {
             const auto& layout = expr.ty.borrowed_record;
@@ -186,10 +190,15 @@ private:
               // Moving a reference would consume its owner's storage.
               auto& binding = uses_[node.var];
               if (!node.is_ref) binding.declared_in = &block;
-              if (node.is_ref || node.ty.borrowed_record) {
+              // Delayed calls keep reference arguments and borrowed
+              // environments alive until the future's last use.
+              const auto* closure = std::get_if<Expr::Closure>(&node.value->node);
+              const bool future = frontend::is_future_ty(node.ty);
+              if (node.is_ref || node.ty.borrowed_record || future || (closure && closure->scoped())) {
                 visit_local_reads(*node.value, [&](VarId id, ReadKind kind) {
                   read(id, kind);
-                  if (kind == ReadKind::ByReference) loans_.emplace_back(node.var, id);
+                  if (kind == ReadKind::ByReference || (future && kind == ReadKind::Callee))
+                    loans_.emplace_back(node.var, id);
                 }, node.is_ref ? ReadKind::ByReference : ReadKind::Value);
               } else {
                 visit_local_reads(*node.value, read);

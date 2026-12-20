@@ -63,13 +63,8 @@ struct SccResult {
 static bool join_env(Env& dst, const Env& src) {
   bool changed = false;
   for (const auto& [var, dep] : src) {
-    auto it = dst.find(var);
-    if (it == dst.end()) {
-      dst.insert({var, dep});
-      changed = true;
-    } else {
-      changed = it->second.join(dep) || changed;
-    }
+    const auto [it, inserted] = dst.try_emplace(var, dep);
+    changed |= inserted || it->second.join(dep);
   }
   return changed;
 }
@@ -172,6 +167,8 @@ static DepSet eval_expr(const Expr& e,
           arg_deps.reserve(n.args.size());
           for (const auto& arg : n.args) arg_deps.push_back(evaluate(*arg));
 
+          // Argument evaluation above includes any nested retention.
+          if (detail::host_value_call(n, e.ty)) return dep_none(nparams);
           const auto target = detail::resolve_call_target(n, call_resolution);
           const auto sit = target.has_value() ? summaries.find(*target) : summaries.end();
           const bool summary_known = sit != summaries.end();

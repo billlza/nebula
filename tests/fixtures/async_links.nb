@@ -1,0 +1,18 @@
+module main
+import std::task
+struct Entry<'a> { ref 'a n: Int }
+async fn update<'a>(ref p: Entry<'a>) -> Int {
+  let ref value = p.n
+  await yield_now()
+  value = value + 2
+  return value
+}
+async fn main() -> Void {
+  let n = 40
+  let v = Entry(n)
+  let job = update(v)
+  await yield_now()
+  expect_eq(await job, 42)
+  expect_eq(n, 42)
+  print("async-links-ok")
+}

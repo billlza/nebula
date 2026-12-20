@@ -1,0 +1,18 @@
+module main
+import std::task
+
+async fn main() -> Void {
+  let n = 1
+  let delta = 20
+  let next = async fn[ref n, ref shared delta](extra: Int) -> Int {
+    await yield_now()
+    n = n + delta + extra
+    return n
+  }
+  let pending = next(1)
+  await yield_now()
+  expect_eq(await pending, 22)
+  expect_eq(await next(0), 42)
+  expect_eq(n, 42)
+  print("scoped-async-capture-ok")
+}

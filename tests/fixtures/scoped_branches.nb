@@ -1,0 +1,27 @@
+module main
+import std::task
+
+async fn increase<'x>(ref 'x a: Int) -> Int {
+  let ref edit = a
+  await yield_now()
+  edit = edit + 1
+  return edit
+}
+async fn pick(flag: Bool) -> Int {
+  let v = 41
+  let p = increase(v)
+  if flag { return await p }
+  return await p
+}
+async fn main() -> Void {
+  expect_eq(await pick(true), 42)
+  expect_eq(await pick(false), 42)
+  let value = 39
+  for i in 0..3 {
+    let pending = increase(value)
+    let n = await pending
+    expect_eq(n, 40 + i)
+  }
+  expect_eq(value, 42)
+  print("scoped-branches-ok")
+}

@@ -1,0 +1,10 @@
+@host_utf8 @host_interface
+interface Lens<T> {
+  fn retain(provider: T, out: String) -> Bool
+  fn write(provider: T, release: String) -> String
+}
+
+@host_export @host_utf8
+fn release(provider: dyn<Lens>, out: String) -> String {
+  return provider.write(out)
+}

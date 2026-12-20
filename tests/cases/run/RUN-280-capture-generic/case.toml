@@ -1,0 +1,7 @@
+id = "RUN-280-capture-generic"
+suite = "run"
+command = "run"
+source = "fixtures/capture_generic.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["capture-generic-ok"]

@@ -1,0 +1,7 @@
+id = "RUN-269-frame-reads"
+suite = "run"
+command = "run"
+source = "fixtures/frame_reads.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["frame-reads-ok"]

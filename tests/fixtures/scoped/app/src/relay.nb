@@ -1,0 +1,11 @@
+module relay
+import lib::scoped
+import std::task
+
+fn relay(f: Fn(Int) -> Int, step: Int) -> Int { return twice(f, step) }
+
+async fn forward<'x, 'y>(ref 'x dst: Int, ref shared 'y input: Int) -> Int {
+  let job = add(dst, input)
+  await yield_now()
+  return await job
+}

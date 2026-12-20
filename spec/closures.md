@@ -23,7 +23,7 @@ fn main() -> Void {
 
 ## Capture and invocation
 
-- Creating a literal copies the current value of each referenced outer local
+- By default a literal copies the current value of each referenced outer local
   or value parameter. It reads the whole binding, including when only one field
   is used. A synchronous body runs on invocation. Writes to a capture persist in that
   callable's private environment. Ordinary value copies get independent state.
@@ -32,7 +32,8 @@ fn main() -> Void {
   Named functions and other module symbols do not need an environment slot.
 - The body starts a fresh return, loop, borrow and unsafe context. An enclosing
   unsafe block cannot authorize an unsafe call inside a literal.
-- An outer `ref` parameter cannot be captured. A synchronous literal can accept its own
+- An outer `ref` parameter requires an [explicit capture loan](scoped_borrows.md).
+  A synchronous literal can accept its own
   mutable reference. For example, `fn(ref n: Int) { n = n + amount }` has type
   `Fn(ref Int) -> Void`. Calls use the usual exclusive borrow rules. A known
   target uses that body's escape summary, including any external call that
@@ -40,7 +41,7 @@ fn main() -> Void {
 - Closure creation participates in [region escape analysis](region_model.md).
   Returning a closure containing a region allocation may promote that allocation
   and report `NBL-R001`. Strict mode rejects this escape.
-- Captures must be copyable. The checker conservatively rejects tasks and
+- Snapshot captures must be copyable. The checker conservatively rejects tasks and
   futures in a captured type, its type arguments or its declared fields and
   payloads. This requirement propagates through forwarded generic parameters.
 
@@ -75,12 +76,12 @@ before the initial suspension. A pending future survives replacement or
 destruction of the callable. Writes to a capture affect only that invocation.
 A later invocation starts from the stored snapshot.
 
-Named async functions and async literals reject `ref` parameters with
-`NBL-T134`. Even when the body contains no `await`, the future may start
-after the caller has returned. This tightens the previous rule that checked
-only explicit suspension sites. A [local loan](lifetimes.md) may end before
-suspension. Capturing a local loan or a task handle remains invalid.
-These rules do not provide cross-thread sharing or a new scheduler.
+An unrestricted async function or literal rejects `ref` parameters with
+`NBL-T134`. Its future may start after the caller has returned. A
+[named async contract](scoped_borrows.md#borrow-for-one-future) binds
+explicit input lifetimes to a local await. A literal can use
+`async fn[ref total, ref shared step]()` to borrow its environment under
+the same scope restrictions. Capturing a task handle remains invalid.
 
 `RUN-160` through `RUN-162` exercise delayed invocation, replacement, nested
 literals, task joining, generic captures and error propagation. `CHK-300`
@@ -101,9 +102,10 @@ program combining closures with a native `extern fn` signature that includes
 a callable, including through an aggregate. This prevents changing a native
 callback's ABI silently.
 
-This scope covers typed literals inside functions. It excludes
-explicit capture lists, borrowing the creator's stack,
-anonymous generic parameters and direct invocation of a literal expression.
+A [borrowing literal](scoped_borrows.md) binds selected variables by
+reference in a local lambda and keeps its other captures private.
+Anonymous generic parameters and direct invocation of a literal expression
+remain unavailable.
 Bind the callable to a name before calling it. No new freestanding, C ABI
 or installed-release support is implied.
 
@@ -112,7 +114,7 @@ or installed-release support is implied.
 | Code | Rejected operation |
 | --- | --- |
 | NBL-T140 | A literal outside a function body |
-| NBL-T141 | Capture of a reference parameter |
+| NBL-T141 | Implicit capture of a reference parameter |
 | NBL-T142 | Copying a task or future into a closure |
 | NBL-T143 | Native callback ABI mixed with emitted closures |
 

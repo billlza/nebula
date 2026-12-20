@@ -1,0 +1,13 @@
+module main
+import std::task
+async fn answer() -> Int { await yield_now() return 42 }
+async fn main() -> Void {
+  let p = answer()
+  let moved = p
+  let job = spawn(moved)
+  let claimed = join(job)
+  expect_eq(await claimed, 42)
+  p = answer()
+  expect_eq(await p, 42)
+  print("owned-transfer-ok")
+}

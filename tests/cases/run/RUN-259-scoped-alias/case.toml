@@ -1,0 +1,7 @@
+id = "RUN-259-scoped-alias"
+suite = "run"
+command = "run"
+source = "fixtures/scoped_alias.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["scoped-alias-ok"]

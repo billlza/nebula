@@ -59,6 +59,15 @@ std::string render_function_signature(const Function& fn) {
   if (fn.is_extern) sig << "extern ";
   if (fn.is_async) sig << "async ";
   sig << (fn.name.empty() ? "fn" : "fn ") << fn.name;
+  if (!fn.capture_loans.empty()) {
+    sig << "[";
+    for (std::size_t i = 0; i < fn.capture_loans.size(); ++i) {
+      const auto& loan = fn.capture_loans[i];
+      if (i) sig << ", ";
+      sig << ref_prefix(loan.shared) << loan.name;
+    }
+    sig << "]";
+  }
   sig << format_parameters(fn.type_params, fn.lifetimes) << "(";
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     if (i) sig << ", ";

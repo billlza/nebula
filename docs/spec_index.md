@@ -13,11 +13,13 @@ Goal-mode work.
 - `spec/generics_policy.md`: current generics policy
 - [Static interfaces and constrained functions](../spec/interfaces.md)
 - [Owned dynamic interface values](../spec/dynamic_interfaces.md)
-- [C host providers and open dispatch](../spec/host_dispatch.md)
+- [C host providers, UTF-8 and open dispatch](../spec/host_dispatch.md)
+- [Host dispatch ABI compatibility matrix](../spec/host_abi_compatibility.md)
 - [Hosted scalar ABI compatibility tests](../spec/abi_compatibility.md)
 - [Nested enum and Boolean patterns](../spec/nested_patterns.md)
 - [Function lifetimes, nested records and shared loans](../spec/lifetimes.md)
 - [Closures, callback types and capture rules](../spec/closures.md)
+- [Scoped captures and asynchronous loans](../spec/scoped_borrows.md)
 - `spec/region_model.md`: current region model
 - `spec/region_semantics.md`: existing region semantics contract
 - `spec/ownership_model.md`: current ownership and promotion model

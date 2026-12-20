@@ -1,0 +1,13 @@
+struct Pair { x: Int y: Int }
+fn main() -> Void {
+  let p = Pair(40, 1)
+  let ref first = p.x
+  let update = fn[ref first]() { first = first + 1 }
+  p.y = 1
+  update()
+  expect_eq(p.x + p.y, 42)
+  let inc = fn[ref p]() { p.x = p.x + 1 }
+  for i in 0..1 { inc() }
+  expect_eq(p.x, 42)
+  print("capture-data-ok")
+}

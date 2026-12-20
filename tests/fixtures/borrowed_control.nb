@@ -1,0 +1,20 @@
+module main
+import std::task
+
+async fn fill<'a>(ref 'a n: Int) -> Int { n = 42 return n }
+async fn bad() -> Int {
+  let n = 1
+  let ref r = n
+  let x = await fill(r)
+  return x + r
+}
+async fn unobserved() {
+  let n = 0
+  let job = fill(n)
+}
+async fn erased() -> Int {
+  let n = 1
+  let pending = fill(n)
+  let other = pending
+  return await pending
+}

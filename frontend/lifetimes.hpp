@@ -71,9 +71,13 @@ inline BorrowContract resolve_lifetimes(const Function& fn, const std::vector<Ty
       !has_record_parameter(params) &&
       std::ranges::none_of(fn.params, [](const auto& p) { return p.shared || !p.lifetime.empty(); }))
     return contract;
-  if (fn.is_async || fn.is_extern || fn.name.empty() || fn.name == "main" ||
-      !fn.annotations.empty() || !fn.constraints.empty()) {
-    error("NBL-T160", "borrow contracts require an ordinary named synchronous function", fn.span);
+  contract.scoped_async = fn.is_async && !fn.lifetimes.empty() && !fn.returns_ref &&
+                          !result.borrowed_record && std::ranges::all_of(fn.params, [](const auto& p) {
+                            return !p.is_ref || !p.lifetime.empty() || !p.type.lifetimes.empty();
+                          });
+  if ((fn.is_async && !contract.scoped_async) || fn.is_extern || fn.name.empty() ||
+      fn.name == "main" || !fn.annotations.empty() || !fn.constraints.empty()) {
+    error("NBL-T160", "borrow contracts require a named function and explicit async loans", fn.span);
     return contract;
   }
   if (fn.returns_ref && invalid_record_field(result, true))

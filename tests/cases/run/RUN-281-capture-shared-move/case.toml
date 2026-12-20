@@ -1,0 +1,7 @@
+id = "RUN-281-capture-shared-move"
+suite = "run"
+command = "run"
+source = "fixtures/capture_shared_move.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["shared-move-ok"]

@@ -1,0 +1,10 @@
+module main
+import std::task
+async fn number() -> Int { return 42 }
+fn move(handle: Future<Int>) -> Future<Int> { return handle }
+async fn main() -> Void {
+  let ticket = number()
+  let item = move(ticket)
+  expect_eq(await item, 42)
+  print("future-owned-ok")
+}

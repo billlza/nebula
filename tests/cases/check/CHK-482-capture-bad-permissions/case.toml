@@ -1,0 +1,46 @@
+id = "CHK-482-capture-bad-permissions"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/capture_bad_permissions.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 13
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/capture_bad_permissions.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 13

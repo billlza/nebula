@@ -1,0 +1,9 @@
+fn apply(f: Fn(Int) -> Int, x: Int) -> Int { return f(x) }
+fn relay(f: Fn(Int) -> Int, x: Int) -> Int { return apply(f, x) }
+fn main() -> Void {
+  let count = 40
+  let update = fn[ref count](step: Int) -> Int { count = count + step return count }
+  expect_eq(relay(update, 2), 42)
+  expect_eq(count, 42)
+  print("scoped-callback-ok")
+}

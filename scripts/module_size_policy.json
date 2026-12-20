@@ -114,7 +114,7 @@
     },
     {
       "path": "codegen/cpp_backend.cpp",
-      "maximum_logical_lines": 1957
+      "maximum_logical_lines": 1949
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
@@ -226,7 +226,7 @@
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 3089
+      "maximum_logical_lines": 3079
     },
     {
       "path": "nir/cfg_ir.cpp",
@@ -234,7 +234,7 @@
     },
     {
       "path": "nir/lower.cpp",
-      "maximum_logical_lines": 504
+      "maximum_logical_lines": 499
     },
     {
       "path": "official/nebula-app-local/src/substrate.nb",
@@ -298,7 +298,7 @@
     },
     {
       "path": "passes/escape_analysis.cpp",
-      "maximum_logical_lines": 459
+      "maximum_logical_lines": 455
     },
     {
       "path": "passes/rep_owner_infer.cpp",
@@ -306,7 +306,7 @@
     },
     {
       "path": "runtime/nebula_runtime.hpp",
-      "maximum_logical_lines": 5477
+      "maximum_logical_lines": 5472
     },
     {
       "path": "scripts/app_platform_bench.py",

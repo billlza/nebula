@@ -1,0 +1,20 @@
+module main
+import std::task
+async fn read() -> Int { return 21 }
+async fn run(first: Bool) -> Int {
+  let ticket = read()
+  if first { return await ticket }
+  return await ticket
+}
+async fn main() -> Void {
+  let x = await run(true)
+  let y = await run(false)
+  expect_eq(x + y, 42)
+  let ticket = read()
+  for i in 0..3 {
+    expect_eq(await ticket, 21)
+    ticket = read()
+  }
+  expect_eq(await ticket, 21)
+  print("async-branch-ok")
+}

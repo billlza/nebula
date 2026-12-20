@@ -203,10 +203,11 @@ Example: a warning can still be high-risk.
 - `NBL-T131`: C ABI export parameter/return type is not ABI-safe in the current slice
 - `NBL-T132`: `await` is only valid inside async functions
 - `NBL-T133`: `await` operand must have type `Future<T>` or `Task<T>`
-- `NBL-T134`: an async function or literal cannot borrow a parameter across initial suspension
+- `NBL-T134`: an unrestricted async parameter cannot borrow across initial suspension
 - `NBL-T140` through `NBL-T143` cover [closure context, capture and native callback restrictions](closures.md#diagnostics).
 - `NBL-T150` through `NBL-T159` cover [interface declarations, conformance and specialization](interfaces.md#diagnostics-and-verification).
 - `NBL-T160` through `NBL-T178`, `NBL-T180` through `NBL-T184` cover [lifetime contracts and local loans](lifetimes.md#diagnostics).
+- `NBL-T185` through `NBL-T189` cover [scoped captures and async handle consumption](scoped_borrows.md#checks-and-limits).
 - `NBL-T190` through `NBL-T197` cover [owned dynamic interface values](dynamic_interfaces.md).
 - `NBL-T210` rejects a [match guard](nested_patterns.md) whose expression does not have type `Bool`.
 - `NBL-T211` reports the [coverage or projection limit](nested_patterns.md#evaluation-and-checks) for a recursive pattern.

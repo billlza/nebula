@@ -1,0 +1,10 @@
+struct Point { x: Int }
+fn main() -> Void {
+  region work {
+    let a = Point(1)
+    let f = fn[ref a]() { a.x = 42 }
+    f()
+    expect_eq(a.x, 42)
+  }
+  print("capture-region-ok")
+}

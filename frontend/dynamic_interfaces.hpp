@@ -59,26 +59,32 @@ public:
   template <typename ItemType>
   void validate_host_annotations(const ItemType& item, const auto& lookup) const {
     const auto& tags = item.annotations;
-    if (std::ranges::find(tags, "host_interface") != tags.end()) {
+    const bool has_interface = std::ranges::find(tags, "host_interface") != tags.end();
+    const bool has_export = std::ranges::find(tags, "host_export") != tags.end();
+    if (!has_interface && !has_export && std::ranges::find(tags, "host_utf8") != tags.end())
+      interfaces_.error_("NBL-T222", "@host_utf8 requires @host_interface or @host_export", item.span);
+    if (has_interface) {
       if constexpr (!std::is_same_v<ItemType, Interface>) {
         interfaces_.error_("NBL-T222", "@host_interface is only valid on interfaces", item.span);
       } else if (no_std_) {
         interfaces_.error_("NBL-T197", "host interfaces require the hosted runtime", item.span);
       }
     }
-    if (std::ranges::find(tags, "host_export") == tags.end()) return;
+    if (!has_export) return;
     if constexpr (std::is_same_v<ItemType, Function>) {
       const auto* info = lookup(item.name);
       if (!info) return; // Registration diagnosed the invalid declaration.
       const auto& sig = info->sig;
-      if (tags.size() == 1 && !item.is_extern && item.name != "main" &&
+      const auto protocol = host_interface::protocol(tags, "host_export");
+      if (!item.is_extern && item.name != "main" &&
           item.type_params.empty() && item.lifetimes.empty() && item.constraints.empty() &&
-          item.outlives.empty() && !item.returns_ref && host_interface::scalar_tail(sig) &&
+          item.outlives.empty() && !item.returns_ref && host_interface::valid_tail(sig, protocol) &&
           is_dynamic(sig.params.front()) &&
           interfaces_.declarations_.at(*sig.params.front().qualified_name).host) return;
       interfaces_.error_("NBL-T221", "@host_export requires a defined, synchronous, non-generic "
-                         "non-entry function with a by-value dyn<HostInterface> first parameter, C scalar "
-                         "arguments and result and no other annotations", item.span);
+                         "non-entry function with a by-value dyn<HostInterface> first parameter, "
+                         "C scalar arguments and result. Only @host_utf8 may accompany @host_export "
+                         "to enable String", item.span);
     } else {
       interfaces_.error_("NBL-T222", "@host_export is only valid on functions", item.span);
     }

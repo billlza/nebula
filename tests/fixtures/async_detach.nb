@@ -1,0 +1,18 @@
+module main
+import std::task
+import std::time
+async fn read<'a>(ref shared 'a x: Int) -> Int { return x }
+async fn detach() -> Int {
+  let x = 1
+  let f = read(x)
+  let task = spawn(f)
+  return await task
+}
+async fn limit() -> Void {
+  let x = 1
+  let result = await timeout(millis(10), read(x))
+}
+fn wait() -> Int {
+  let x = 1
+  return block_on(read(x))
+}

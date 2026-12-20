@@ -50,6 +50,8 @@ enum class TokenKind : std::uint16_t {
   // Punctuation / operators
   Apostrophe,
   At,      // @
+  LBracket,
+  RBracket,
   LParen,  // (
   RParen,  // )
   LBrace,  // {
@@ -125,6 +127,8 @@ inline const char* token_kind_name(TokenKind k) {
   case TokenKind::KwView: return "view";
   case TokenKind::Apostrophe: return "'";
   case TokenKind::At: return "@";
+  case TokenKind::LBracket: return "[";
+  case TokenKind::RBracket: return "]";
   case TokenKind::LParen: return "(";
   case TokenKind::RParen: return ")";
   case TokenKind::LBrace: return "{";

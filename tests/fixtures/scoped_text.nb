@@ -1,0 +1,12 @@
+module main
+import std::task
+
+async fn read<'a>(ref shared 'a s: String) -> String { await yield_now() return s }
+async fn main() -> Void {
+  let s = "text owner remains alive while two views borrow the same source"
+  let p = read(s)
+  let copy = s
+  let t = await p
+  if t != copy { expect_eq(0, 1) }
+  print("scoped-text-ok")
+}

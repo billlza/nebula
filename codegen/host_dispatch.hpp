@@ -1,6 +1,7 @@
 #pragma once
 
 #include "codegen/c_abi.hpp"
+#include "codegen/host_dispatch_utf8.hpp"
 #include "frontend/host_interface.hpp"
 
 #include <algorithm>
@@ -16,7 +17,6 @@
 namespace nebula::codegen::host_dispatch {
 
 using c_abi::encode;
-using c_abi::scalar;
 using frontend::Ty;
 
 inline std::string identity(const frontend::QualifiedName &name) {
@@ -64,9 +64,9 @@ inline std::string type_codes(const std::vector<Ty> &args, const Ty &ret) {
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (i)
       result += ",";
-    result += scalar(args[i]).code;
+    result += utf8::code(args[i]);
   }
-  return result + ")->" + scalar(ret).code;
+  return result + ")->" + utf8::code(ret);
 }
 
 // The frontend's requirement map orders all fields by the original method
@@ -88,9 +88,7 @@ inline std::string consumer_key(const CAbiFunction &fn) {
 
 // Keep a single fixed envelope on the wire, shared by all providers. The
 // callback record remains opaque until its full contract and size match.
-inline void emit_types(std::ostringstream &out, const std::vector<CAbiFunction> &exports,
-                       bool helpers) {
-  out << R"(
+inline constexpr std::string_view provider_types = R"(
 #ifndef NBL_HOST_PROVIDER_V1_DEFINED
 #define NBL_HOST_PROVIDER_V1_DEFINED
 enum {
@@ -112,6 +110,31 @@ typedef struct nbl_host_provider_v1 {
 } nbl_host_provider_v1;
 #endif
 )";
+
+// Private receiver definitions precede the exported wrappers, including in
+// executables that only pack local values. Emit their native types once.
+inline bool emit_callable_support(auto &out, const nir::Program &program) {
+  out.line("#include <functional>");
+  const bool needed = std::ranges::any_of(program.items, [](const auto &item) {
+    if (const auto *record = std::get_if<nir::StructDef>(&item.node))
+      return is_receiver(*record) && utf8::has_text(record->fields);
+    const auto *fn = std::get_if<nir::Function>(&item.node);
+    return fn && frontend::host_interface::protocol(fn->annotations, "host_export") ==
+                   frontend::host_interface::Protocol::Utf8;
+  });
+  if (needed) {
+    out.line("#include <stdint.h>");
+    out.line("extern \"C\" {");
+    out.line(provider_types);
+    out.line(utf8::declarations);
+    out.line("}");
+    out.line(utf8::runtime);
+  }
+  return needed;
+}
+
+inline void emit_tables(std::ostringstream &out, const std::vector<CAbiFunction> &exports,
+                        bool helpers) {
   std::set<std::string> emitted;
   for (const auto &fn : exports) {
     if (fn.host_callbacks.empty())
@@ -125,10 +148,13 @@ typedef struct nbl_host_provider_v1 {
         << "typedef struct " << table << " {\n"
         << "  bool (*retain)(void *);\n  void (*release)(void *);\n";
     for (const auto &method : fn.host_callbacks) {
-      out << "  " << scalar(*method.ty.callable_ret).c << " (*" << callback_name(method)
-          << ")(void *";
+      const auto &ret = *method.ty.callable_ret;
+      out << "  " << (utf8::text(ret) ? "bool" : c_abi::scalar(ret).c) << " (*"
+          << callback_name(method) << ")(void *";
       for (const auto &arg : method.ty.callable_params)
-        out << ", " << scalar(arg).c;
+        out << ", " << utf8::argument(arg);
+      if (utf8::text(ret))
+        out << ", nbl_host_utf8_sink_v1";
       out << ");\n";
     }
     out << "} " << table << ";\n";
@@ -146,16 +172,20 @@ typedef struct nbl_host_provider_v1 {
 inline std::string parameters(const CAbiFunction &fn) {
   std::string result = "const nbl_host_provider_v1 *provider";
   for (std::size_t i = 1; i < fn.params.size(); ++i)
-    result += ", " + std::string(scalar(fn.params[i].ty).c) + " arg" + std::to_string(i);
+    result += ", " + std::string(utf8::argument(fn.params[i].ty)) + " arg" + std::to_string(i);
   if (fn.ret.kind != Ty::Kind::Void)
-    result += ", " + std::string(scalar(fn.ret).c) + " *out";
+    result += ", " + std::string(utf8::output(fn.ret)) + " *out";
   return result;
 }
 
-inline std::string arguments(const CAbiFunction &fn) {
+inline std::string arguments(const CAbiFunction &fn, bool owned = false) {
   std::string result;
-  for (std::size_t i = 1; i < fn.params.size(); ++i)
-    result += ", arg" + std::to_string(i);
+  for (std::size_t i = 1; i < fn.params.size(); ++i) {
+    if (owned && utf8::text(fn.params[i].ty))
+      result += ", std::move(text" + std::to_string(i) + ")";
+    else
+      result += ", arg" + std::to_string(i);
+  }
   return result;
 }
 
@@ -167,7 +197,10 @@ inline std::string declarations(const std::vector<CAbiFunction> &exports) {
   if (!has_adapters(exports))
     return {};
   std::ostringstream out;
-  emit_types(out, exports, true);
+  out << provider_types;
+  if (std::ranges::any_of(exports, utf8::uses_text))
+    out << utf8::declarations;
+  emit_tables(out, exports, true);
   for (const auto &fn : exports) {
     if (fn.host_callbacks.empty())
       continue;
@@ -188,20 +221,24 @@ inline std::string declarations(const std::vector<CAbiFunction> &exports) {
   return out.str();
 }
 
-// Host methods have fixed scalar signatures. A typed pointer next to
+// Host methods have fixed signatures. A typed pointer next to
 // the shared owner is sufficient, including for an independently copied
 // callback. Avoid allocating a type-erased callable for each method copy.
 inline void emit_receiver(auto &out, const nir::StructDef &record, const std::string &name) {
   out.line("struct ", name, " {");
-  out.line("  template<class R, class... A> struct Method {");
-  out.line("    std::shared_ptr<void> owner;");
-  out.line("    R (*invoke)(void *, A...);");
-  out.line("    R operator()(A... args) const { return invoke(owner.get(), args...); }");
-  out.line("  };");
+  if (utf8::has_text(record.fields)) {
+    out.line("  template<class R, class... A> using Method = nebula::host_utf8::Method<R, A...>;");
+  } else {
+    out.line("  template<class R, class... A> struct Method {");
+    out.line("    std::shared_ptr<void> owner;");
+    out.line("    R (*invoke)(void *, A...);");
+    out.line("    R operator()(A... args) const { return invoke(owner.get(), args...); }");
+    out.line("  };");
+  }
   for (const auto &field : record.fields) {
-    std::string types(scalar(*field.ty.callable_ret).cpp);
+    std::string types(utf8::value(*field.ty.callable_ret));
     for (const auto &arg : field.ty.callable_params)
-      types += ", " + std::string(scalar(arg).cpp);
+      types += ", " + std::string(utf8::value(arg));
     out.line("  Method<", types, "> ", field.name, ";");
   }
   out.line("};");
@@ -209,13 +246,17 @@ inline void emit_receiver(auto &out, const nir::StructDef &record, const std::st
 }
 
 inline void emit_entry(auto &out, const CAbiFunction &fn, const std::string &target,
-                       const std::string &receiver, PanicPolicy panic_policy) {
+                       const std::string &receiver, PanicPolicy panic_policy, bool text_support) {
   const auto key = provider_key(fn);
   const auto table = "nbl_host_" + interface_id(fn) + "_v1";
   const auto name = "entry_" + identity(fn.qualified_name);
   const bool result = fn.ret.kind != Ty::Kind::Void;
   out.line("static int32_t ", name, "(", parameters(fn), ") noexcept {");
   out.line("  if (!provider", result ? " || !out" : "", ") return NBL_HOST_INVALID_ARGUMENT;");
+  if (utf8::text(fn.ret)) {
+    out.line("  if (out->view.data || out->view.size || out->owner || out->release)");
+    out.line("    return NBL_HOST_INVALID_ARGUMENT;");
+  }
   out.line("  if (provider->size != sizeof(*provider) || provider->version != 1 ||");
   out.line("      !provider->key || provider->key_size != ", std::to_string(key.size()), " ||");
   out.line("      provider->width != sizeof(", table, ") ||");
@@ -229,6 +270,15 @@ inline void emit_entry(auto &out, const CAbiFunction &fn, const std::string &tar
   out.line("  if (!table.retain || !table.release) return NBL_HOST_INVALID_ARGUMENT;");
   for (const auto &field : fn.host_callbacks)
     out.line("  if (!table.", callback_name(field), ") return NBL_HOST_INVALID_ARGUMENT;");
+  // Complete every input copy before retain can execute provider code.
+  for (std::size_t i = 1; i < fn.params.size(); ++i) {
+    if (utf8::text(fn.params[i].ty)) {
+      const auto index = std::to_string(i);
+      out.line("  std::string text", index, ";");
+      out.line("  if (const auto status = nebula::host_utf8::copy(arg", index, ", text", index,
+               "); status != NBL_HOST_OK) return status;");
+    }
+  }
   out.line("  if (!table.retain(object)) return NBL_HOST_RETAIN_FAILED;");
   // shared_ptr calls its deleter even when allocating the control block
   // fails. All callbacks retain the same lease, also across Nebula copies.
@@ -238,8 +288,16 @@ inline void emit_entry(auto &out, const CAbiFunction &fn, const std::string &tar
   for (const auto &method : fn.host_callbacks)
     out.line("      {owner, table.", callback_name(method), "},");
   out.line("    }};");
-  out.line("    ", result ? "*out = " : "", "::", target, "(std::move(value)", arguments(fn), ");");
+  const auto call = "::" + target + "(std::move(value)" + arguments(fn, true) + ")";
+  if (utf8::text(fn.ret))
+    out.line("    *out = nebula::host_utf8::own(", call, ");");
+  else
+    out.line("    ", result ? "*out = " : "", call, ";");
   out.line("    return NBL_HOST_OK;");
+  if (text_support) {
+    out.line("  } catch (const nebula::host_utf8::Failure& error) {");
+    out.line("    return error.status;");
+  }
   if (panic_policy == PanicPolicy::Unwind) {
     out.line("  } catch (const nebula::rt::UserPanic&) {");
     out.line("    return NBL_HOST_PANIC;");
@@ -256,12 +314,15 @@ inline void emit_entry(auto &out, const CAbiFunction &fn, const std::string &tar
 
 inline void emit_adapters(auto &out, const std::vector<CAbiFunction> &exports,
                           const detail::FunctionSymbolMap &symbols, const auto &cpp_type,
-                          PanicPolicy panic_policy) {
+                          PanicPolicy panic_policy, bool text_support) {
   if (!has_adapters(exports))
     return;
   std::ostringstream types;
-  emit_types(types, exports, false);
-  out.line("#include <stdint.h>");
+  if (!text_support) {
+    out.line("#include <stdint.h>");
+    types << provider_types;
+  }
+  emit_tables(types, exports, false);
   out.line("#include <cstring>");
   out.line("extern \"C\" {");
   out.line(types.str());
@@ -274,7 +335,8 @@ inline void emit_adapters(auto &out, const std::vector<CAbiFunction> &exports,
     const auto id = nir::qualified_identity(fn.qualified_name, fn.local_name);
     out.line("namespace nebula::abi_entries {");
     out.line("extern \"C\" {");
-    emit_entry(out, fn, symbols.at(id).name, cpp_type(fn.params.front().ty), panic_policy);
+    emit_entry(out, fn, symbols.at(id).name, cpp_type(fn.params.front().ty), panic_policy,
+               text_support);
     out.line("}");
     out.line("}");
     out.line("extern \"C\" NEBULA_CABI_EXPORT const void *", fn.export_name, "(");

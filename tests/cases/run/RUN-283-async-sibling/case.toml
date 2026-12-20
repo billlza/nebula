@@ -1,0 +1,7 @@
+id = "RUN-283-async-sibling"
+suite = "run"
+command = "run"
+source = "fixtures/async_sibling.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["async-sibling-ok"]

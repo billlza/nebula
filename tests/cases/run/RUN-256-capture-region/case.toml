@@ -1,0 +1,7 @@
+id = "RUN-256-capture-region"
+suite = "run"
+command = "run"
+source = "fixtures/capture_region.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release", "--strict-region"]
+expect_rc = 0
+expect_stdout_contains = ["capture-region-ok"]

@@ -1,0 +1,9 @@
+module main
+import std::task
+struct Pending { item: Future<Int> }
+async fn value() -> Int { return 42 }
+async fn twice() -> Int {
+  let job = Pending(value())
+  let first = await job.item
+  return first + await job.item
+}

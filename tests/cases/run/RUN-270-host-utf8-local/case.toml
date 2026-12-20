@@ -1,0 +1,47 @@
+id = "RUN-270-host-utf8-local"
+suite = "run"
+description = "Local String dispatch and specialization use the same marked interface without any C library wrappers"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/local.nb <<'NB'
+@host_utf8 @host_interface
+interface Label<T> {
+  fn select(item: T, fallback: String) -> String
+}
+
+impl Label<String> {
+  fn select(item: String, fallback: String) -> String {
+    if item == "" { return fallback }
+    return item
+  }
+}
+
+fn direct<T>(item: T) -> String where T: Label<T> {
+  return Label<T>.select(item, "default")
+}
+
+fn main() -> Int {
+  let item = dyn<Label>.from("星云")
+  let saved = fn(text: String) -> String { return item.select(text) }
+  item = dyn<Label>.from("")
+  if saved("unused") != "星云" { return 1 }
+  if item.select("☀") != "☀" || direct("") != "default" { return 2 }
+  print("local UTF-8 dispatch verified")
+  return 0
+}
+NB
+"$NEBULA_BINARY" fmt work/local.nb
+grep -F '@host_utf8' work/local.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/local.nb"
+args = ["--strict-region", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["local UTF-8 dispatch verified"]

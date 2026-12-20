@@ -1,0 +1,7 @@
+id = "RUN-263-scoped-text"
+suite = "run"
+command = "run"
+source = "fixtures/scoped_text.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["scoped-text-ok"]

@@ -1,0 +1,46 @@
+id = "CHK-491-async-owned-bad"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/async_owned_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T189"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T189"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T189"
+severity = "error"
+line = 14
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/async_owned_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T189"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T189"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T189"
+severity = "error"
+line = 14

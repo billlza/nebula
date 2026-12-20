@@ -1,0 +1,22 @@
+id = "RUN-288-scoped-packages"
+suite = "run"
+description = "Follow callback use and async lifetime contracts across a package and relay module"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/scoped work/scoped"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/scoped/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/scoped/app"
+args = ["--mode", "release", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["scoped-package-ok"]

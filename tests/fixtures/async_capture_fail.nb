@@ -1,0 +1,17 @@
+module main
+import std::task
+async fn bad() -> Int {
+  let x = 2
+  let f = async fn[ref x]() -> Int { await yield_now() x = 1 return x }
+  let p = f()
+  x = 41
+  let q = f()
+  let other = spawn(f())
+  return await p + await q + await other
+}
+fn escape() -> Future<Int> {
+  let n = 1
+  let f = async fn[ref shared n]() -> Int { return n }
+  let p = f()
+  return p
+}

@@ -1,0 +1,11 @@
+module main
+import std::task
+
+async fn increment<'x>(ref 'x n: Int) { await yield_now() n = n + 1 }
+async fn main() -> Void {
+  let n = 41
+  let ref change = n
+  await increment(change)
+  expect_eq(n, 42)
+  print("scoped-alias-ok")
+}

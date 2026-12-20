@@ -1,0 +1,7 @@
+id = "RUN-261-borrow-callback"
+suite = "run"
+command = "run"
+source = "fixtures/borrow_callback.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["borrow-callback-ok"]

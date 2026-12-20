@@ -1,0 +1,18 @@
+module main
+import std::task
+async fn read<'a>(ref shared 'a x: Int) -> Int { return x }
+fn escape() -> Future<Int> {
+  let n = 42
+  return read(n)
+}
+async fn send() -> Int {
+  let n = 42
+  let job = spawn(read(n))
+  return await job
+}
+async fn earlier() -> Int {
+  let n = 42
+  let p = read(n)
+  n = 9
+  return await p
+}

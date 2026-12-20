@@ -83,7 +83,9 @@ Current `ref` diagnostics include:
 - `NBL-T095`: cross-statement re-borrow conflict
 
 The current borrow window model is statement-local for ordinary calls and conservative across block
-scope for escape-risk calls. Details live in `spec/safety_contract.md`.
+scope for escape-risk calls. [Closure loans and async handles](scoped_borrows.md)
+also use control-flow liveness and consumption checks. Spawned tasks remain
+owned by the scheduler until completion or shutdown.
 
 ## Safe-Subset Boundaries
 
@@ -132,5 +134,5 @@ Collections:
 
 Closure capture:
 
-- explicit capture-by-move versus capture-by-reference syntax
+- explicit move syntax for resources in addition to capture loans
 - whether [value captures](closures.md) can avoid conservative promotion for individual fields

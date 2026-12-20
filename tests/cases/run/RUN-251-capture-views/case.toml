@@ -1,0 +1,7 @@
+id = "RUN-251-capture-views"
+suite = "run"
+command = "run"
+source = "fixtures/capture_views.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["capture-views-ok"]

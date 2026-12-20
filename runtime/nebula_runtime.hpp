@@ -1243,7 +1243,10 @@ private:
   std::deque<Action> ready_;
   std::priority_queue<TimerEntry, std::vector<TimerEntry>, TimerLater> timers_;
   std::uint64_t next_seq_ = 1;
-  std::vector<std::shared_ptr<TaskStateBase>> detached_tasks_;
+  // A ready queue, timer or IO waiter can still name a suspended frame
+  // after its Task was dropped. Own each task through final suspension.
+  std::vector<std::shared_ptr<TaskStateBase>> tasks_;
+  TaskStateBase* completed_ = nullptr;
   Reactor reactor_;
 
 public:
@@ -1256,7 +1259,8 @@ public:
   }
 
   Reactor& reactor() { return reactor_; }
-  void detach_task(std::shared_ptr<TaskStateBase> task);
+  void start_task(std::shared_ptr<TaskStateBase> task, std::coroutine_handle<> handle);
+  void complete(TaskStateBase& task) noexcept;
 
   void cancel_socket_waiters(NativeSocket fd) {
     for (auto handle : reactor_.cancel(fd)) schedule_handle(handle);
@@ -1272,7 +1276,7 @@ public:
   }
 
   void pump_once() {
-    reap_detached_tasks();
+    reap_completed_tasks();
     while (ready_.empty()) {
       fire_due_timers();
       if (!ready_.empty()) break;
@@ -1300,7 +1304,7 @@ public:
     ready_.pop_front();
     action();
     fire_due_timers();
-    reap_detached_tasks();
+    reap_completed_tasks();
   }
 
   template <typename Pred>
@@ -1309,7 +1313,7 @@ public:
   }
 
 private:
-  void reap_detached_tasks();
+  void reap_completed_tasks();
 
   void fire_due_timers() {
     const auto now = Clock::now();
@@ -1520,6 +1524,8 @@ struct IoAwaitable {
 
 struct TaskStateBase {
   Scheduler* scheduler = nullptr;
+  std::size_t slot = 0;
+  TaskStateBase* next_completed = nullptr;
   std::vector<std::coroutine_handle<>> waiters;
 
   void schedule_waiters();
@@ -1529,21 +1535,41 @@ struct TaskStateBase {
   virtual ~TaskStateBase() = default;
 };
 
-inline void Scheduler::detach_task(std::shared_ptr<TaskStateBase> task) {
-  if (!task || task->done()) return;
-  detached_tasks_.push_back(std::move(task));
+inline void Scheduler::start_task(std::shared_ptr<TaskStateBase> task, std::coroutine_handle<> handle) {
+  task->slot = tasks_.size();
+  tasks_.push_back(std::move(task));
+  try {
+    schedule_handle(handle);
+  } catch (...) {
+    tasks_.pop_back();
+    throw;
+  }
 }
 
-inline void Scheduler::reap_detached_tasks() {
-  std::erase_if(detached_tasks_, [](const std::shared_ptr<TaskStateBase>& task) {
-    return !task || task->done();
-  });
+// Final suspension cannot destroy its own frame. Queue only the completed
+// tasks and release them after resume returns, with constant work per task.
+inline void Scheduler::complete(TaskStateBase& task) noexcept {
+  task.next_completed = completed_;
+  completed_ = &task;
+}
+
+inline void Scheduler::reap_completed_tasks() {
+  while (completed_) {
+    const auto slot = completed_->slot;
+    completed_ = completed_->next_completed;
+    if (slot + 1 != tasks_.size()) {
+      tasks_.back()->slot = slot;
+      std::swap(tasks_[slot], tasks_.back());
+    }
+    tasks_.pop_back();
+  }
 }
 
 inline void TaskStateBase::schedule_waiters() {
   if (scheduler == nullptr) return;
   for (auto waiter : waiters) scheduler->schedule_handle(waiter);
   waiters.clear();
+  scheduler->complete(*this);
 }
 
 template <typename T>
@@ -1584,15 +1610,13 @@ private:
 
 public:
   Task() = default;
+  Task(const Task&) = delete;
+  Task& operator=(const Task&) = delete;
+  Task(Task&&) noexcept = default;
+  Task& operator=(Task&&) noexcept = default;
   explicit Task(std::shared_ptr<state_type> state) : state_(std::move(state)) {}
 
   bool ready() const { return !state_ || state_->done(); }
-
-  std::shared_ptr<TaskStateBase> abandon() {
-    auto state = std::static_pointer_cast<TaskStateBase>(state_);
-    state_.reset();
-    return state;
-  }
 
   struct Awaiter {
     std::shared_ptr<state_type> state;
@@ -1606,16 +1630,42 @@ public:
     }
 
     decltype(auto) await_resume() {
-      if constexpr (std::is_void_v<T>) {
-        state->consume_result();
-      } else {
-        return state->consume_result();
-      }
+      if (!state) panic("awaited task has no coroutine state");
+      return state->consume_result();
     }
   };
 
   Awaiter operator co_await() && { return Awaiter{std::move(state_)}; }
   Awaiter operator co_await() & { return Awaiter{std::exchange(state_, {})}; }
+};
+
+// Ownership passes from the future to the awaiter before suspension.
+// Both unwinding the parent and throwing from take_result release the
+// child frame. The scheduler holds only non-owning continuation handles.
+template <typename Promise>
+struct FutureAwaiter {
+  using Handle = std::coroutine_handle<Promise>;
+  Handle handle;
+  explicit FutureAwaiter(Handle value) noexcept : handle(value) {}
+  FutureAwaiter(const FutureAwaiter&) = delete;
+  FutureAwaiter(FutureAwaiter&& other) noexcept : handle(std::exchange(other.handle, {})) {}
+  ~FutureAwaiter() { if (handle) handle.destroy(); }
+
+  bool await_ready() const noexcept { return !handle || handle.done(); }
+
+  bool await_suspend(std::coroutine_handle<> parent) {
+    auto& promise = handle.promise();
+    promise.continuation = parent;
+    if (promise.scheduler == nullptr) promise.scheduler = &current_scheduler();
+    promise.scheduler->schedule_handle(handle);
+    return true;
+  }
+
+  decltype(auto) await_resume() {
+    if (!handle) panic("awaited future has no coroutine state");
+    FutureAwaiter owner(std::move(*this));
+    return owner.handle.promise().take_result();
+  }
 };
 
 template <typename T>
@@ -1702,39 +1752,13 @@ public:
     scheduler.schedule_handle(std::coroutine_handle<>(handle_));
   }
 
-  T consume_result() {
-    if (!handle_) panic("future has no coroutine state");
-    T out = handle_.promise().take_result();
-    handle_.destroy();
-    handle_ = {};
-    return out;
-  }
-
+  using Awaiter = FutureAwaiter<promise_type>;
   handle_type release() { return std::exchange(handle_, {}); }
 
-  struct Awaiter {
-    handle_type handle{};
-
-    bool await_ready() const { return !handle || handle.done(); }
-
-    bool await_suspend(std::coroutine_handle<> parent) {
-      if (!handle) return false;
-      auto& promise = handle.promise();
-      promise.continuation = parent;
-      if (promise.scheduler == nullptr) promise.scheduler = &current_scheduler();
-      promise.scheduler->schedule_handle(std::coroutine_handle<>(handle));
-      return true;
-    }
-
-    T await_resume() {
-      if (!handle) panic("awaited future has no coroutine state");
-      auto& promise = handle.promise();
-      T out = promise.take_result();
-      handle.destroy();
-      handle = {};
-      return out;
-    }
-  };
+  T consume_result() {
+    if (!handle_) panic("future has no coroutine state");
+    return Awaiter{release()}.await_resume();
+  }
 
   Awaiter operator co_await() && { return Awaiter{std::exchange(handle_, {})}; }
   Awaiter operator co_await() & { return Awaiter{std::exchange(handle_, {})}; }
@@ -1814,36 +1838,13 @@ public:
     scheduler.schedule_handle(std::coroutine_handle<>(handle_));
   }
 
-  void consume_result() {
-    if (!handle_) panic("future has no coroutine state");
-    handle_.promise().take_result();
-    handle_.destroy();
-    handle_ = {};
-  }
-
+  using Awaiter = FutureAwaiter<promise_type>;
   handle_type release() { return std::exchange(handle_, {}); }
 
-  struct Awaiter {
-    handle_type handle{};
-
-    bool await_ready() const { return !handle || handle.done(); }
-
-    bool await_suspend(std::coroutine_handle<> parent) {
-      if (!handle) return false;
-      auto& promise = handle.promise();
-      promise.continuation = parent;
-      if (promise.scheduler == nullptr) promise.scheduler = &current_scheduler();
-      promise.scheduler->schedule_handle(std::coroutine_handle<>(handle));
-      return true;
-    }
-
-    void await_resume() {
-      if (!handle) panic("awaited future has no coroutine state");
-      handle.promise().take_result();
-      handle.destroy();
-      handle = {};
-    }
-  };
+  void consume_result() {
+    if (!handle_) panic("future has no coroutine state");
+    return Awaiter{release()}.await_resume();
+  }
 
   Awaiter operator co_await() && { return Awaiter{std::exchange(handle_, {})}; }
   Awaiter operator co_await() & { return Awaiter{std::exchange(handle_, {})}; }
@@ -1854,18 +1855,15 @@ Task<T> spawn(Future<T> future) {
   using promise_type = typename Future<T>::promise_type;
   using state_type = TaskStateImpl<promise_type>;
 
+  auto& scheduler = current_scheduler();
+  auto state = std::make_shared<state_type>(typename Future<T>::handle_type{});
   auto handle = future.release();
   if (!handle) panic("spawn requires a valid future");
-
-  auto& scheduler = current_scheduler();
+  state->handle = handle;
   handle.promise().scheduler = &scheduler;
-
-  auto state = std::make_shared<state_type>(handle);
   handle.promise().task_state = state.get();
   state->scheduler = &scheduler;
-  scheduler.schedule_action([state]() mutable {
-    if (state->handle && !state->handle.done()) state->handle.resume();
-  });
+  scheduler.start_task(state, handle);
   return Task<T>(std::move(state));
 }
 
@@ -1877,16 +1875,15 @@ Task<T> join(Task<T> task) {
 template <typename T>
 decltype(auto) block_on(Future<T> future) {
   Scheduler scheduler;
-  Scheduler* prev = g_current_scheduler;
-  g_current_scheduler = &scheduler;
-  future.start(scheduler);
-  scheduler.run_until([&future]() { return future.done(); });
-  g_current_scheduler = prev;
-  if constexpr (std::is_void_v<T>) {
-    future.consume_result();
-  } else {
-    return future.consume_result();
+  {
+    struct Restore {
+      Scheduler* previous;
+      ~Restore() { g_current_scheduler = previous; }
+    } restore{std::exchange(g_current_scheduler, &scheduler)};
+    future.start(scheduler);
+    scheduler.run_until([&future]() { return future.done(); });
   }
+  return future.consume_result();
 }
 
 struct YieldAwaitable {
@@ -2232,7 +2229,7 @@ Future<Result<T, std::string>> timeout(Duration delay, Future<T> future) {
   while (!task.ready()) {
     const auto now = Scheduler::Clock::now();
     if (now >= deadline) {
-      current_scheduler().detach_task(task.abandon());
+      // The scheduler keeps the unfinished task alive until completion.
       co_return typename Result<T, std::string>::Err{"timeout"};
     }
     const auto remaining_ms =

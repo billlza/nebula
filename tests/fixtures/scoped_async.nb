@@ -1,0 +1,19 @@
+module main
+import std::task
+
+async fn add<'a, 'b>(ref 'a target: Int, ref shared 'b amount: Int) -> Int {
+  await yield_now()
+  target = target + amount
+  return target
+}
+async fn main() -> Void {
+  let x = 2
+  let y = 20
+  let pending = add(x, y)
+  await yield_now()
+  expect_eq(y, 20)
+  expect_eq(await pending, 22)
+  expect_eq(await add(x, y), 42)
+  expect_eq(x, 42)
+  print("scoped-async-ok")
+}

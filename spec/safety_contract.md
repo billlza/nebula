@@ -181,10 +181,16 @@ Whole-object refs without a bounded contract retain the ordinary field policy.
 
 A [closure](closures.md) reads each captured local when created. This access
 participates in the enclosing statement's borrow checks. Its body has its
-own statement windows and unsafe scope. A `ref` parameter cannot become a
-capture. A closure may declare its own `ref` parameters and calls use the
-same escape summaries and overlap checks as other callables. Passing a
+own statement windows and unsafe scope. An explicit [capture loan](scoped_borrows.md)
+must stay local. A borrowing callback may cross a synchronous call only
+when all uses of the parameter have a proof of non-retention. Synchronous
+closures may also declare `ref` parameters. Passing a
 callable itself by mutable reference invalidates any known target.
+
+The generated [C provider bridge](host_dispatch.md) uses validated, synchronous
+by-value signatures. Its temporary UTF-8 views expire on return. The compiler
+checks nested argument effects before applying the bridge's lifetime contract.
+Unresolved user calls retain the conservative escape policy.
 
 ## IR and lowering
 

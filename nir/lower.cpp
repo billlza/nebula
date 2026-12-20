@@ -1,6 +1,7 @@
 #include "nir/lower.hpp"
 
 #include "nir/lower_operators.hpp"
+#include "frontend/builtin_types.hpp"
 
 #include <unordered_map>
 #include <utility>
@@ -16,9 +17,7 @@ struct Ctx {
   std::unordered_map<nebula::frontend::LocalBindingId, VarId> local_bindings;
 
   void push() { scopes.push_back({}); }
-  void pop() {
-    if (!scopes.empty()) scopes.pop_back();
-  }
+  void pop() { if (!scopes.empty()) scopes.pop_back(); }
 
   VarId declare(const std::string& name,
                 nebula::frontend::LocalBindingId binding_id = nebula::frontend::kInvalidLocalBindingId) {
@@ -36,8 +35,7 @@ struct Ctx {
       if (bit != local_bindings.end()) return bit->second;
     }
     for (auto it = scopes.rbegin(); it != scopes.rend(); ++it) {
-      auto jt = it->find(name);
-      if (jt != it->end()) return jt->second;
+      if (auto jt = it->find(name); jt != it->end()) return jt->second;
     }
     return 0;
   }
@@ -121,7 +119,7 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
   auto out = std::make_unique<Expr>();
   out->span = e.span;
   out->ty = e.ty;
-  if (e.ty.borrowed_record) ctx.has_local_refs = true;
+  if (e.ty.borrowed_record || frontend::is_async_handle(e.ty)) ctx.has_local_refs = true;
 
   std::visit(
       [&](auto&& n) {
@@ -138,7 +136,8 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
           const VarId id = ctx.lookup(n.name, n.binding_id);
           out->node = Expr::VarRef{id, n.name, n.top_level_symbol};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TExpr::Closure>) {
-          out->node = Expr::Closure{n.target, lower_args(n.captures, ctx)};
+          ctx.has_local_refs |= n.scoped();
+          out->node = Expr::Closure{n.target, lower_args(n.captures, ctx), n.modes};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TExpr::Call>) {
           Expr::Call c;
           c.callee = n.callee;
@@ -146,6 +145,7 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
           c.args = lower_args(n.args, ctx);
           c.args_ref = n.args_ref;
           c.kind = lower_call_kind(n.kind);
+          c.host_callback = n.host_callback;
           c.callee_var =
               (c.kind == CallKind::Indirect) ? ctx.lookup(n.callee, n.callee_binding_id) : 0;
           out->node = std::move(c);
@@ -322,16 +322,10 @@ static Stmt lower_stmt(const nebula::frontend::TStmt& s, Ctx& ctx) {
   return out;
 }
 
-static bool is_json_ty(const Ty& ty) {
-  return ty.kind == Ty::Kind::Struct && ty.qualified_name.has_value() &&
-         ty.qualified_name->package_name == "std" && ty.qualified_name->module_name == "json" &&
-         ty.qualified_name->local_name == "Json";
-}
-
 static ExprPtr lower_ui_value_as_json(const nebula::frontend::TExpr& value, Ctx& ctx) {
   auto lowered = lower_expr(value, ctx);
   const Span span = lowered->span;
-  if (is_json_ty(lowered->ty)) return lowered;
+  if (frontend::is_json_ty(lowered->ty)) return lowered;
   if (lowered->ty.kind == Ty::Kind::String) {
     std::vector<ExprPtr> args;
     args.push_back(std::move(lowered));

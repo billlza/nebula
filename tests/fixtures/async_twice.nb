@@ -1,0 +1,16 @@
+module main
+import std::task
+async fn load<'a>(ref shared 'a x: Int) -> Int { return x }
+async fn twice() -> Int {
+  let x = 1
+  let pending = load(x)
+  let a = await pending
+  return a + await pending
+}
+async fn loop() -> Int {
+  let x = 1
+  let pending = load(x)
+  let total = 0
+  for i in 0..3 { total = total + await pending }
+  return total
+}

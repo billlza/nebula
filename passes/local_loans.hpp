@@ -1,6 +1,6 @@
 #pragma once
 
-#include "passes/loan_sources.hpp"
+#include "passes/scoped_values.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -25,6 +25,7 @@ class LocalLoans {
     std::vector<NodeId> predecessors;
     std::vector<Access> accesses;
     std::optional<frontend::Span> suspension;
+    std::vector<VarId> joined;
   };
 
   const nir::Function& function_;
@@ -32,8 +33,9 @@ class LocalLoans {
   const StorageAliases& aliases_;
   std::vector<frontend::Diagnostic>& diagnostics_;
   LoanSources sources_;
+  ScopedValues scoped_;
 
-  void collect(const nir::CfgNode& node, Point& point, const auto& retained) {
+  void collect(const nir::Cfg& cfg, const nir::CfgNode& node, Point& point, const auto& retained) {
     const auto& stmt = *node.stmt;
     const auto access = [&](BorrowPlace place, const frontend::Span& span, bool exclusive) {
       if (exclusive && sources_.read_only(place))
@@ -47,6 +49,7 @@ class LocalLoans {
       point.accesses.push_back({std::move(place), span, exclusive});
     };
     if (const auto* write = std::get_if<Stmt::AssignVar>(&stmt.node)) {
+      scoped_.access(cfg, node, write->var, stmt.span, false);
       access(aliases_.write(stmt, {write->var, {write->name, std::nullopt}}), stmt.span, true);
     } else if (const auto* write = std::get_if<Stmt::AssignField>(&stmt.node)) {
       access(aliases_.write(stmt, {write->base_var, {write->base_name, write->field}}), stmt.span, true);
@@ -58,6 +61,9 @@ class LocalLoans {
     // siblings keep their own access mode and cannot inherit a permission.
     std::unordered_set<const Expr*> writes;
     std::unordered_set<const Expr*> permitted;
+    std::unordered_set<const Expr*> awaited;
+    std::unordered_set<const Expr*> callbacks;
+    std::unordered_set<const Expr*> references;
     if (binding && binding->is_ref && !binding->shared) writes.insert(binding->value.get());
     nir::visit_statement_parts(stmt, [&](const Expr& expr) {
       nir::walk_expr(expr, [&](const Expr& e, const auto& part) {
@@ -72,9 +78,27 @@ class LocalLoans {
                            e.span, stmt.span);
         }
         if constexpr (std::is_same_v<N, Expr::VarRef> || std::is_same_v<N, Expr::FieldRef>) {
-          if (auto place = aliases_.place(e)) access(std::move(*place), e.span, writes.contains(&e));
+          if (auto place = aliases_.place(e)) {
+            const bool handle = frontend::is_async_handle(e.ty);
+            const bool by_ref = handle && references.contains(&e);
+            scoped_.access(cfg, node, place->base_var, e.span, awaited.contains(&e),
+                           callbacks.contains(&e), handle ? &*place : nullptr, by_ref);
+            access(std::move(*place), e.span, (handle && !by_ref) || writes.contains(&e));
+          }
         } else if constexpr (std::is_same_v<N, Expr::Await>) {
           point.suspension = e.span;
+          awaited.insert(part.inner.get());
+        } else if constexpr (std::is_same_v<N, Expr::Closure>) {
+          if (!part.scoped()) return;
+          if (!binding || binding->value.get() != &e || binding->is_ref)
+            lifetime_error(diagnostics_, "NBL-T186", "bind a borrowing closure to a local name",
+                           e.span, stmt.span);
+          for (std::size_t i = 0; i < part.captures.size(); ++i) {
+            if (part.mode(i) == frontend::CaptureMode::Snapshot) continue;
+            const auto* operand = part.captures[i].get();
+            permitted.insert(operand);
+            if (part.mode(i) == frontend::CaptureMode::Exclusive) writes.insert(operand);
+          }
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
           const auto* layout = e.ty.borrowed_record.get();
           if (!layout) return;
@@ -89,14 +113,29 @@ class LocalLoans {
           }
         } else if constexpr (std::is_same_v<N, Expr::Call>) {
           const auto* callee = functions_.resolve(part);
+          if (part.kind == nir::CallKind::Indirect && scoped_.contains(part.callee_var))
+            access({part.callee_var, {part.callee, std::nullopt}}, e.span, false);
+          const bool scoped_call = scoped_.is_async_call(part);
+          if (scoped_call && !awaited.contains(&e) &&
+              !(binding && !binding->is_ref && binding->value.get() == &e)) {
+            lifetime_error(diagnostics_, "NBL-T187", "await this borrowed future or bind it locally",
+                           e.span, stmt.span);
+          }
           for (std::size_t i = 0; i < part.args_ref.size(); ++i) {
-            if (!part.args_ref[i]) continue;
             const auto& arg = *part.args.at(i);
+            if (!part.args_ref[i]) {
+              if (arg.ty.kind == frontend::Ty::Kind::Callable && callee && functions_.calls_only(*callee, i))
+                callbacks.insert(&arg);
+              continue;
+            }
+            if (frontend::is_async_handle(arg.ty)) references.insert(&arg);
             if (!callee || !callee->borrows.reads(i)) writes.insert(&arg);
             if (arg.ty.borrowed_record && callee && i < callee->params.size() &&
                 callee->params[i].ty.borrowed_record && callee->params[i].is_ref &&
                 aliases_.place(arg)) permitted.insert(&arg);
             const auto place = aliases_.place(arg);
+            if (place && scoped_call && awaited.contains(&e))
+              point.joined.push_back(place->base_var);
             if (!place || !sources_.slots(place->base_var) || !retained(part, i)) continue;
             lifetime_error(diagnostics_, "NBL-T167", "callee may retain a local ref", arg.span, e.span);
           }
@@ -105,23 +144,23 @@ class LocalLoans {
     }, [](const nir::Block&) {});
   }
 
-  void check_slot(const nir::CfgNode& start, const Stmt::Let& binding, LoanSlot& slot,
+  void check_slot(const nir::Cfg& cfg, const nir::CfgNode& start, const Stmt::Let& binding, LoanSlot& slot,
                   const std::vector<Point>& points, std::vector<const LoanSlot*>& visited) {
     auto& work = slot.uses;
     std::optional<LoanPlaces> protected_places;
+    const bool scoped = scoped_.contains(binding.var);
+    std::vector<NodeId> suspensions;
     while (!work.empty()) {
       const auto id = work.back();
       work.pop_back();
       if (id == start.id || visited[id] == &slot) continue;
       visited[id] = &slot;
       const auto& point = points[id];
-      if (point.suspension) {
-        lifetime_error(diagnostics_, "NBL-T168", "local ref is live across await: " + binding.name,
-                       *point.suspension, start.stmt->span);
-      }
+      if (point.suspension && !scoped) suspensions.push_back(id);
       for (const auto& use : point.accesses) {
         if (use.place.base_var == binding.var || (slot.shared && !use.exclusive)) continue;
-        if (!protected_places) protected_places = sources_.expand(*slot.sources);
+        if (!protected_places)
+          protected_places = slot.binding_only ? *slot.sources : sources_.expand(*slot.sources);
         if (!std::ranges::any_of(*protected_places, [&](const auto& p) {
               return p.overlaps(use.place);
             })) continue;
@@ -133,13 +172,26 @@ class LocalLoans {
       }
       work.insert(work.end(), point.predecessors.begin(), point.predecessors.end());
     }
+    if (suspensions.empty() || sources_.bounded_across_suspend(slot, binding.shared)) return;
+    for (auto id : suspensions) {
+      // An immediately awaited contract may use a local reference for
+      // the last time. A successor or loop edge keeping it live is a
+      // distinct borrow across suspension and needs its own proof.
+      const auto& point = points[id];
+      const auto& next = cfg.nodes[id].succ;
+      if (std::ranges::find(point.joined, binding.var) != point.joined.end() &&
+          std::ranges::none_of(next, [&](NodeId succ) { return visited[succ] == &slot; })) continue;
+      lifetime_error(diagnostics_, "NBL-T168", "local ref is live across await: " + binding.name,
+                     *point.suspension, start.stmt->span);
+    }
   }
 
 public:
   LocalLoans(const nir::Function& function, const BorrowTargets& functions, const StorageAliases& aliases,
              std::vector<frontend::Diagnostic>& diagnostics)
       : function_(function), functions_(functions), aliases_(aliases), diagnostics_(diagnostics),
-        sources_(function, functions, aliases, diagnostics) {}
+        sources_(function, functions, aliases, diagnostics),
+        scoped_(functions, aliases, sources_, diagnostics) {}
 
   void check(const auto& retained) {
     const auto cfg = nir::build_cfg(function_);
@@ -149,15 +201,22 @@ public:
       if (!node.stmt) continue;
       const auto& stmt = *node.stmt;
       const auto* let = std::get_if<Stmt::Let>(&stmt.node);
-      if (let && (let->is_ref || let->ty.borrowed_record)) sources_.declare(node, *let);
+      if (let) {
+        if (let->is_ref || let->ty.borrowed_record) sources_.declare(node, *let);
+        else {
+          sources_.owned_value(let->var, let->ty);
+          scoped_.declare(node, *let);
+        }
+      }
       if (const auto* ret = std::get_if<Stmt::Return>(&stmt.node);
           ret && ret->value && function_.borrows.returns_loan()) sources_.check_return(*ret->value);
       auto& point = points[node.id];
-      collect(node, point, retained);
+      collect(cfg, node, point, retained);
       if (let && point.suspension && sources_.slots(let->var))
         lifetime_error(diagnostics_, "NBL-T168", "borrow initializer may suspend: " + let->name,
                        *point.suspension, stmt.span);
     }
+    scoped_.check_consumption(cfg);
     // One reverse reachability walk per used leaf, stopping at its
     // declaration. Shared loans coexist with reads but exclude writes.
     std::vector<const LoanSlot*> visited(points.size());
@@ -166,7 +225,7 @@ public:
       const auto* let = std::get_if<Stmt::Let>(&node.stmt->node);
       if (!let) continue;
       if (auto* slots = sources_.slots(let->var))
-        for (auto& slot : *slots) check_slot(node, *let, slot, points, visited);
+        for (auto& slot : *slots) check_slot(cfg, node, *let, slot, points, visited);
     }
   }
 };

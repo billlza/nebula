@@ -45,6 +45,7 @@ struct LoanSlot {
   bool shared;
   LoanOrigins sources;
   std::vector<nir::NodeId> uses;
+  bool binding_only = false;
 };
 
 inline bool contains_path(std::string_view parent, std::string_view path) {
@@ -78,6 +79,7 @@ class LoanSources {
   std::vector<frontend::Diagnostic> &diagnostics_;
   std::unordered_map<VarId, Slots> loans_;
   std::unordered_set<VarId> readonly_;
+  std::unordered_set<VarId> frame_values_;
   std::unordered_map<VarId, const frontend::BorrowedRecord *> records_;
 
   // Exact summaries may further narrow a contract on a whole parameter.
@@ -87,7 +89,20 @@ class LoanSources {
     if (!target || !target->borrows.returns_loan())
       return {};
     const auto &contract = target->borrows;
-    const auto *field = functions_.projection(*target);
+    const auto *fields = functions_.projections(*target);
+    if (fields) {
+      const auto& arg = *call.args.at(contract.result_sources.front());
+      auto base = aliases_.place(arg);
+      if (!base) return {};
+      Origins result;
+      result.reserve(fields->size());
+      for (const auto& path : *fields) {
+        auto leaf = *base;
+        project_path(leaf, path);
+        result.push_back(one_origin(std::move(leaf)));
+      }
+      return result;
+    }
     Origins groups;
     groups.reserve(contract.groups.size());
     for (const auto &group : contract.groups) {
@@ -97,9 +112,8 @@ class LoanSources {
         auto place = aliases_.place(*call.args.at(origin.parameter));
         if (!place)
           return {};
-        const bool exact = field && contains_path(origin.path, *field);
-        project_path(*place, exact ? *field : origin.path);
-        place->exact = exact;
+        project_path(*place, origin.path);
+        place->exact = false;
         sources->push_back(std::move(*place));
       }
       groups.push_back(std::move(sources));
@@ -164,6 +178,8 @@ public:
               std::vector<frontend::Diagnostic> &diagnostics)
       : function_(fn), functions_(targets), aliases_(aliases), diagnostics_(diagnostics) {
     for (const auto &p : fn.params) {
+      if (!p.is_ref)
+        owned_value(p.var, p.ty);
       if (p.shared)
         readonly_.insert(p.var);
       if (p.ty.borrowed_record)
@@ -171,9 +187,46 @@ public:
     }
   }
 
+  void owned_value(VarId id, const frontend::Ty& ty) {
+    if (function_.is_async && frontend::is_copy_scalar(ty)) frame_values_.insert(id);
+  }
+
+  void borrow(VarId id, BorrowPlace place, bool shared) {
+    loans_[id].push_back({{}, shared, one_origin(std::move(place)), {}});
+  }
+
+  void borrow_environment(VarId id, VarId callee, const std::string& name) {
+    auto& slots = loans_[id];
+    bool shared = true;
+    for (const auto& loan : loans_.at(callee)) {
+      slots.push_back({{}, loan.shared, loan.sources, {}});
+      shared &= loan.shared;
+    }
+    slots.push_back({{}, shared, one_origin({callee, {name, std::nullopt}}), {}, true});
+  }
+
+  bool bounded_across_suspend(const LoanSlot& slot, bool shared_local) const {
+    // A shared reborrow of a scalar owned by this coroutine cannot
+    // outlive the frame. An external loan needs its caller's contract.
+    if (!function_.borrows.scoped_async && !shared_local) return false;
+    const auto roots = expand(*slot.sources, true);
+    return !roots.empty() && std::ranges::all_of(roots, [&](const auto& root) {
+      if (shared_local && !root.path.field && frame_values_.contains(root.base_var)) return true;
+      return function_.borrows.scoped_async && std::ranges::any_of(function_.borrows.bounded, [&](auto i) {
+        return function_.params.at(i).var == root.base_var;
+      });
+    });
+  }
+
   Slots *slots(VarId id) {
     const auto found = loans_.find(id);
     return found == loans_.end() ? nullptr : &found->second;
+  }
+
+  bool borrowed(VarId var) const {
+    return loans_.contains(var) || std::ranges::any_of(function_.params, [&](const auto& p) {
+      return p.var == var && p.is_ref;
+    });
   }
 
   bool read_only(const BorrowPlace &place) const {

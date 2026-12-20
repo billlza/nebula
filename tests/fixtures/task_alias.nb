@@ -1,0 +1,10 @@
+module main
+import std::task
+struct Job { item: Task<Int> }
+async fn answer() -> Int { return 42 }
+async fn main() -> Void {
+  let j = shared Job(spawn(answer()))
+  let copy = j
+  let n = await j.item
+  expect_eq(await copy.item, n)
+}

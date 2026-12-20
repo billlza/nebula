@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nir/visit.hpp"
+#include "passes/callback_uses.hpp"
 
 #include <optional>
 #include <string>
@@ -17,48 +18,60 @@ class BorrowTargets {
   using Function = nir::Function;
   using Expr = nir::Expr;
   struct Projection {
-    std::string field;
+    std::vector<std::string> fields;
     const Function* via = nullptr;
     bool operator==(const Projection&) const = default;
   };
 
   std::unordered_map<std::string, const Function*> functions_;
-  std::unordered_map<const Function*, std::string> fields_;
+  std::unordered_map<const Function*, std::vector<std::string>> fields_;
+  CallbackUses callbacks_;
 
-  static std::optional<Projection> rooted(const Expr& value, nir::VarId input) {
-    if (const auto* var = std::get_if<Expr::VarRef>(&value.node); var && var->var == input)
-      return Projection{};
-    if (const auto* field = std::get_if<Expr::FieldRef>(&value.node); field && field->base_var == input)
-      return Projection{field->field};
-    return std::nullopt;
+  static bool rooted(const Expr& value, nir::VarId input, Projection& paths) {
+    if (const auto* var = std::get_if<Expr::VarRef>(&value.node); var && var->var == input) {
+      paths.fields.emplace_back();
+      return true;
+    }
+    if (const auto* field = std::get_if<Expr::FieldRef>(&value.node); field && field->base_var == input) {
+      paths.fields.push_back(field->field);
+      return true;
+    }
+    return false;
+  }
+
+  // Match the record layout's depth-first leaf order. A link to another
+  // record is one reference, an inline record contributes all its leaves.
+  static bool project_record(const Expr& value, nir::VarId input, Projection& paths) {
+    const auto* init = std::get_if<Expr::Construct>(&value.node);
+    if (!init) return false;
+    const auto& refs = value.ty.borrowed_record->by_ref;
+    for (std::size_t i = 0; i < refs.size(); ++i) {
+      const auto& arg = *init->args.at(i);
+      if (refs[i]) {
+        if (!rooted(arg, input, paths)) return false;
+      } else if (arg.ty.borrowed_record && !project_record(arg, input, paths)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   std::optional<Projection> project(const Expr& value, nir::VarId input) const {
+    Projection paths;
     if (const auto* call = std::get_if<Expr::Call>(&value.node)) {
       const auto* target = resolve(*call);
-      if (!target || target->borrows.result_sources.size() != 1) return std::nullopt;
-      auto path = rooted(*call->args.at(target->borrows.result_sources.front()), input);
-      if (path) path->via = target;
-      return path;
-    }
-    if (!value.ty.borrowed_record) return rooted(value, input);
-    const auto* record = std::get_if<Expr::Construct>(&value.node);
-    if (!record) return std::nullopt;
-    const auto& refs = value.ty.borrowed_record->by_ref;
-    const Expr* field = nullptr;
-    for (std::size_t i = 0; i < refs.size(); ++i) {
-      if (!refs[i]) continue;
-      if (field) return std::nullopt;
-      field = record->args.at(i).get();
-    }
-    return field ? rooted(*field, input) : std::nullopt;
+      if (!target || target->borrows.result_sources.size() != 1 ||
+          !rooted(*call->args.at(target->borrows.result_sources.front()), input, paths))
+        return std::nullopt;
+      paths.via = target;
+    } else if (value.ty.borrowed_record) {
+      if (!project_record(value, input, paths)) return std::nullopt;
+    } else if (!rooted(value, input, paths)) return std::nullopt;
+    return paths;
   }
 
   std::optional<Projection> common_projection(const Function& fn) const {
-    // A single input can supply several independent projections. A
-    // path proved for one leaf must never narrow a sibling's borrow.
-    if (!fn.body || fn.borrows.result_sources.size() != 1 ||
-        fn.borrows.output_groups.size() != 1) return std::nullopt;
+    if (!fn.body || fn.borrows.result_sources.size() != 1) return std::nullopt;
     const auto input = fn.params.at(fn.borrows.result_sources.front()).var;
     std::optional<Projection> path;
     std::vector<const nir::Block*> pending{&*fn.body};
@@ -82,10 +95,15 @@ class BorrowTargets {
 
 public:
   explicit BorrowTargets(const nir::Program& program) {
+    bool borrowing_closures = false;
     for (const auto& item : program.items) {
-      if (const auto* fn = std::get_if<Function>(&item.node))
+      if (const auto* fn = std::get_if<Function>(&item.node)) {
         functions_.emplace(nir::function_identity(*fn), fn);
+        if (!fn->borrows.bounded.empty() && fn->name.starts_with("$closure")) borrowing_closures = true;
+      }
     }
+    if (borrowing_closures)
+      callbacks_.analyze(program, [&](const Expr::Call& call) { return resolve(call); });
     // Propagate only proven paths. Recursion without a concrete source
     // never enters the worklist and keeps the conservative contract.
     std::unordered_map<const Function*, std::vector<Projection>> dependents;
@@ -94,9 +112,10 @@ public:
       const auto path = common_projection(*fn);
       if (!path) continue;
       if (path->via) {
-        dependents[path->via].push_back({path->field, fn});
+        dependents[path->via].push_back({path->fields, fn});
       } else {
-        fields_.emplace(fn, path->field);
+        if (path->fields.size() != fn->borrows.output_groups.size()) continue;
+        fields_.emplace(fn, path->fields);
         ready.push_back(fn);
       }
     }
@@ -105,11 +124,16 @@ public:
       ready.pop_back();
       const auto it = dependents.find(fn);
       if (it == dependents.end()) continue;
-      const auto& suffix = fields_.at(fn);
+      const auto& suffixes = fields_.at(fn);
       for (const auto& [prefix, caller] : it->second) {
-        auto path = prefix;
-        if (!path.empty() && !suffix.empty()) path += '.';
-        fields_.emplace(caller, path + suffix);
+        if (suffixes.size() != caller->borrows.output_groups.size()) continue;
+        auto& result = fields_[caller];
+        result.reserve(suffixes.size());
+        for (const auto& suffix : suffixes) {
+          auto path = prefix.front();
+          if (!path.empty() && !suffix.empty()) path += '.';
+          result.push_back(path + suffix);
+        }
         ready.push_back(caller);
       }
     }
@@ -124,7 +148,11 @@ public:
     return call.kind == nir::CallKind::Direct ? lookup(nir::call_target_identity(call)) : nullptr;
   }
 
-  const std::string* projection(const Function& fn) const {
+  bool calls_only(const Function& fn, std::size_t i) const {
+    return i < fn.params.size() && callbacks_.contains(fn.params[i]);
+  }
+
+  const std::vector<std::string>* projections(const Function& fn) const {
     const auto it = fields_.find(&fn);
     return it == fields_.end() ? nullptr : &it->second;
   }

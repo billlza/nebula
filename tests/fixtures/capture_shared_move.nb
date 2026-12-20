@@ -1,0 +1,10 @@
+struct Box { text: String }
+fn main() -> Void {
+  let text = "a long string with multiple readers and owning copies"
+  let view = fn[ref shared text]() -> String { return text }
+  let snapshot = Box(text)
+  if snapshot.text != view() { expect_eq(0, 1) }
+  text = "changed"
+  if snapshot.text == text { expect_eq(0, 1) }
+  print("shared-move-ok")
+}

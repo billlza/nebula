@@ -1,0 +1,4 @@
+module main
+import std::task
+async fn consume<'a>(ref 'a n: Int) -> Int { return n }
+fn expose() -> Void { let copy = consume }

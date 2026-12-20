@@ -1,0 +1,20 @@
+module main
+import std::task
+import lib::scoped
+import relay
+
+async fn main() -> Void {
+  let sum = 0
+  let step = 20
+  let increment = fn[ref sum](amount: Int) -> Int {
+    sum = sum + amount
+    return sum
+  }
+  expect_eq(relay(increment, step), 40)
+  let extra = 2
+  let pending = forward(sum, extra)
+  expect_eq(extra, 2)
+  expect_eq(await pending, 42)
+  expect_eq(sum, 42)
+  print("scoped-package-ok")
+}

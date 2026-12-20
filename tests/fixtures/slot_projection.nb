@@ -1,0 +1,13 @@
+struct Pair { x: Int y: Int }
+struct Leaf<'a> { ref 'a n: Int }
+struct Links<'a> { first: Leaf<'a> ref 'a second: Int }
+fn project(ref p: Pair) -> Links { return Links(Leaf(p.x), p.y) }
+fn forward(ref p: Pair) -> Links { return project(p) }
+fn main() -> Void {
+  let p = Pair(40, 2)
+  let links = forward(p)
+  p.x = 41
+  links.second = 1
+  expect_eq(p.x + p.y, 42)
+  print("slot-projection-ok")
+}

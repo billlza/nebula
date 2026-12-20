@@ -1,0 +1,15 @@
+module main
+import std::task
+async fn compute() -> Int { return 42 }
+async fn consume() -> Int {
+  let a = compute()
+  let b = a
+  let c = await a
+  return c + await b
+}
+async fn replay() -> Void {
+  let job = spawn(compute())
+  let joined = join(job)
+  let a = await job
+  let b = await joined
+}

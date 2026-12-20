@@ -1,0 +1,7 @@
+id = "RUN-267-async-owned-branch"
+suite = "run"
+command = "run"
+source = "fixtures/async_owned_branch.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["async-branch-ok"]

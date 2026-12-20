@@ -1,0 +1,21 @@
+struct Pair { left: Int right: Int }
+struct Row<'x, 'y> { ref shared 'x input: Int ref 'y output: Int }
+fn add(ref row: Row) -> Int {
+  let accumulate = fn[ref row]() -> Int {
+    row.output = row.output + row.input
+    return row.output
+  }
+  return accumulate()
+}
+fn main() -> Void {
+  let p = Pair(20, 2)
+  let ref left = p.left
+  let ref right = p.right
+  let row = Row(left, right)
+  expect_eq(add(row), 22)
+  let read = fn[ref shared row]() -> Int { return row.input + row.output }
+  expect_eq(read(), 42)
+  p.left = 42
+  expect_eq(p.left, 42)
+  print("capture-views-ok")
+}

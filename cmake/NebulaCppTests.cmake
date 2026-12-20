@@ -157,7 +157,7 @@ add_test(
   COMMAND nebula-hosted-artifact-transaction-tests
 )
 
-foreach(component IN ITEMS result bytes json http file_io)
+foreach(component IN ITEMS result bytes json http file_io lifetimes)
   set(runtime_test "nebula-runtime-${component}-tests")
   add_executable(${runtime_test} tests/cpp/runtime_${component}_test.cpp)
   target_include_directories(${runtime_test} PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
@@ -173,6 +173,7 @@ endif()
 set_tests_properties(nebula-runtime-http-tests PROPERTIES TIMEOUT 45)
 if(WIN32)
   target_link_libraries(nebula-runtime-http-tests PRIVATE ws2_32)
+  target_link_libraries(nebula-runtime-lifetimes-tests PRIVATE ws2_32)
 endif()
 
 add_executable(nebula-ui-patch-reference-tests tests/cpp/ui_patch_reference_test.cpp)

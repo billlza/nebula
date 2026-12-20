@@ -34,11 +34,12 @@ Returning a reference to a local value, a temporary or a parameter with a
 different lifetime is an error. Returning a copied scalar from a borrowed
 field does not by itself force region promotion.
 
-Borrow contracts use direct calls. They cannot cross extern, export, async,
-interface, constrained-function, annotated-function or closure boundaries.
-A borrowed return cannot be converted to a plain `Fn` value. Local refs cannot
-be captured or passed to callees that may retain them. A loan may end before
-an `await` but cannot span a suspension or suspend during initialization.
+Borrowed return contracts use direct synchronous calls. A function with
+a borrowed result cannot become a plain `Fn` value. Externs, exports,
+interfaces, constrained functions and annotated functions cannot carry
+these contracts. Local loans cannot be passed to a retaining callee.
+[Scoped closures and async calls](scoped_borrows.md) allow explicit
+capture loans and check which sources may survive suspension.
 
 ## Read-only loans
 
@@ -167,9 +168,9 @@ local wrapper even when the wrapper refers to caller-owned data.
 and mutable links. [Cross-package projections](../tests/fixtures/reading/app/src/relay.nb)
 show a helper forwarding just one nested field.
 
-The current subset excludes whole-record copies or reassignments, capture,
+The current subset excludes whole-record copies or reassignments, snapshot capture,
 type erasure, whole-record patterns, embedding in non-borrowing aggregates,
-heap or shared placement, suspending loans and external signatures. A reference field cannot target a callable,
+heap or shared placement, unbounded async loans and external signatures. A reference field cannot target a callable,
 task or future. These limits also apply when a generic call would hide the
 borrowed record. The hosted C++ emitter binds reference members directly
 to the original lvalues. Their layout is private to the compilation.
@@ -184,8 +185,9 @@ Use a field as the input to narrow the protected place. A call returning a
 reference conservatively protects every possible input in its result lifetime.
 
 Across source modules and path dependencies, direct calls use the qualified
-function identity. When there is one eligible input, one result leaf
-and all return sites prove the same projection, the checker protects just that path. For example,
+function identity. When there is one eligible input and all
+return sites agree on the projected paths, the checker tracks a separate
+path per result leaf. For example,
 `open_debit(ledger)` may borrow `ledger.debit` while `ledger.credit` remains
 writable. A forwarding function can preserve the projection through another
 module. Multiple possible paths, recursive cycles without a proved source,
@@ -237,6 +239,7 @@ The compiler diagnoses excess expansion before generating code.
 | NBL-T182 | Upgrade of a read-only result or storage to a mutable borrow |
 | NBL-T183 | An inner lifetime differs from the loan of its enclosing wrapper |
 | NBL-T184 | Cyclic layout or analysis limit exceeded |
+| NBL-T185 through NBL-T189 | [Capture, escape and handle consumption errors](scoped_borrows.md#checks-and-limits) |
 
 `CHK-281` through `CHK-288` cover rejected signatures and lifetime conflicts.
 `RUN-150` through `RUN-156` cover value copies, aliases, control-flow paths,
