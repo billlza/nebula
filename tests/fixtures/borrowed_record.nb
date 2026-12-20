@@ -1,0 +1,24 @@
+struct Window<'a, T> {
+  ref 'a value: T
+  label: Int
+}
+
+fn borrow<'a, T>(ref 'a item: T) -> Window<'a, T> {
+  return Window(item, 2)
+}
+
+fn increment(ref w: Window<Int>) -> Void {
+  w.value = w.value + w.label
+}
+
+fn main() -> Void {
+  let n = 40
+  let w = borrow(n)
+  increment(w)
+  expect_eq(n, 42)
+  let source = "before"
+  let text = Window(source, 1)
+  text.value = "after"
+  if source != "after" { expect_eq(0, 1) }
+  print("borrowed-record-ok")
+}

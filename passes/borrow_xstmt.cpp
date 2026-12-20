@@ -50,7 +50,7 @@ class FunctionAnalyzer {
 public:
   FunctionAnalyzer(const Function& fn,
                    const EscapeAnalysisResult& escape,
-                   const std::unordered_map<std::string, const Function*>& functions,
+                   const detail::BorrowTargets& functions,
                    const CallTargetResolution& resolution, const FuncRepOwner* storage)
       : fn_(fn), escape_(escape), functions_(functions), resolution_(resolution), aliases_(fn, storage) {}
 
@@ -64,7 +64,7 @@ public:
         }
       }
     }
-    if (fn_.has_local_refs || fn_.borrows.returns_ref()) {
+    if (fn_.has_local_refs || fn_.borrows.returns_loan()) {
       detail::LocalLoans(fn_, functions_, aliases_, diags_).check([&](const Expr::Call& call, std::size_t i) {
         return classify_ref(resolve_call_target(call), i).persist;
       });
@@ -76,7 +76,7 @@ public:
 private:
   const Function& fn_;
   const EscapeAnalysisResult& escape_;
-  const std::unordered_map<std::string, const Function*>& functions_;
+  const detail::BorrowTargets& functions_;
   const CallTargetResolution& resolution_;
   detail::StorageAliases aliases_;
 
@@ -236,9 +236,9 @@ private:
   }
 
   bool is_unsafe_function(const std::string& callee) const {
-    auto it = functions_.find(callee);
-    if (it == functions_.end()) return false;
-    const auto& anns = it->second->annotations;
+    const auto* fn = functions_.lookup(callee);
+    if (!fn) return false;
+    const auto& anns = fn->annotations;
     return std::find(anns.begin(), anns.end(), "unsafe") != anns.end();
   }
 
@@ -436,13 +436,7 @@ BorrowXStmtResult run_borrow_xstmt(const nebula::nir::Program& p,
                                    const EscapeAnalysisResult& escape,
                                    const CallTargetResolution& resolution,
                                    const RepOwnerResult& ownership) {
-  std::unordered_map<std::string, const Function*> functions;
-  for (const auto& item : p.items) {
-    if (!std::holds_alternative<Function>(item.node)) continue;
-    const auto& fn = std::get<Function>(item.node);
-    functions.insert({nebula::nir::function_identity(fn), &fn});
-  }
-
+  const detail::BorrowTargets functions(p);
   BorrowXStmtResult out;
   for (const auto& item : p.items) {
     if (!std::holds_alternative<Function>(item.node)) continue;

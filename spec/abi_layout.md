@@ -27,6 +27,11 @@ target, not a stable system ABI.
 exported `extern fn` declarations are rejected from the public C ABI by the current typechecker and
 library build path.
 
+The [hosted v1 binding protocol](interop_c_abi.md) verifies each exported
+C signature before filling a table owned by the caller. The caller and
+library must agree on the target C ABI. Neither the internal representation
+of a dynamic interface nor a borrowed record is a public layout.
+
 ## Experimental Primitive Freestanding Representation
 
 The exact request `--emit freestanding-object --target x86_64-unknown-none --panic trap

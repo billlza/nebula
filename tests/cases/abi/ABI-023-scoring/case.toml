@@ -1,0 +1,20 @@
+id = "ABI-023-scoring"
+suite = "abi"
+description = "Call into a library with interpackage loans, owned dispatch and nested guarded patterns"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+case_dir="$NEBULA_TESTS_ROOT/cases/abi/ABI-023-scoring"
+cp -R fixtures/lending work/lending
+cp "$case_dir/score.nb" work/lending/app/src/main.nb
+"$NEBULA_BINARY" fetch work/lending/app
+"$NEBULA_BINARY" build work/lending/app --profile deep --warnings-as-errors --mode release --emit staticlib --out-dir work/out
+"${CC:-clang}" -std=c11 -Wall -Wextra -Werror -Wstrict-prototypes -pedantic -Iwork/out \
+  -c "$case_dir/consumer.c" -o work/consumer.o
+"${CXX:-clang++}" work/consumer.o work/out/liblending-example.a -o work/consumer
+work/consumer
+'''
+expect_rc = 0
+expect_stdout_contains = ["scoring-v1-ok"]

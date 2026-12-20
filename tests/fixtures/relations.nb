@@ -1,0 +1,14 @@
+fn choose<'a, 'b, 'c, T>(ref 'a x: T, ref 'b y: T, ref 'c z: T, first: Bool) -> ref 'c T
+  where 'a: 'b, 'b: 'c {
+  if first { return x }
+  return z
+}
+fn main() -> Void {
+  let x = 1
+  let y = 2
+  let z = 3
+  let ref chosen = choose(x, y, z, true)
+  chosen = 42
+  expect_eq(x, 42)
+  print("relations-ok")
+}

@@ -1,0 +1,51 @@
+module main
+import lib::lending
+import relay
+
+struct Reading { points: Int accepted: Bool }
+struct Envelope<T> { data: T }
+enum Outcome { Ready(Envelope<Reading>) Missing(Void) }
+
+interface Scoring<T> {
+  fn grade(item: T, source: Reading) -> Outcome
+}
+
+struct Factor { value: Int }
+impl Scoring<Factor> {
+  fn grade(f: Factor, source: Reading) -> Outcome {
+    return Ready(Envelope(Reading(source.points * f.value, source.accepted)))
+  }
+}
+impl Scoring<Int> {
+  fn grade(base: Int, source: Reading) -> Outcome {
+    if source.points < 0 { return Missing }
+    return Ready(Envelope(Reading(source.points + base, source.accepted)))
+  }
+}
+
+fn rule(multiply: Bool) -> dyn<Scoring> {
+  if multiply { return dyn<Scoring>.from(Factor(6)) }
+  return dyn<Scoring>.from(35)
+}
+
+fn evaluate(input: Int, multiply: Bool, accepted: Bool) -> Int {
+  let result = rule(multiply).grade(Reading(input, accepted))
+  return match result {
+    Ready({ data: { accepted: true, points } }) if points > 0 => points,
+    Ready({ data: { accepted: true } }) => 0,
+    Ready({ data: { accepted: false } }) => -1,
+    Missing => -2,
+  }
+}
+
+@export @abi_c
+fn score(input: Int, multiply: Bool, accepted: Bool) -> Int {
+  let a = 0
+  let b = 0
+  let selected = relay(a, b, multiply)
+  let ref target = access(selected)
+  target = evaluate(input, multiply, accepted)
+  let report = Envelope(Reading(a + b, accepted))
+  let { data: { points } } = report
+  return points
+}

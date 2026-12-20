@@ -71,10 +71,7 @@ template <typename Visit> void visit_expr_vars(const Expr &expr, const Visit &vi
       for (const auto &arm : node.arms) {
         if (!arm)
           continue;
-        if (arm->payload_binding)
-          visit(arm->payload_binding->var);
-        for (const auto &field : arm->payload_struct_bindings)
-          visit(field.binding.var);
+        for (const auto &item : arm->bindings) visit(item.binding.var);
       }
     }
   });

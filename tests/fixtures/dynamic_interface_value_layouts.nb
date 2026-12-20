@@ -1,0 +1,27 @@
+module main
+import std::task
+
+interface Read<T> { fn read(item: T) -> Int }
+impl Read<Int> { fn read(item: Int) -> Int { return item } }
+
+interface Call<T> { fn bad(item: T, value: Box<Callback>) }
+interface Load<T> { fn bad(item: T) -> Choice<Pending> }
+interface Nested<T> { fn bad(item: T, value: Box<Container>) }
+interface Cycle<T> { fn bad(item: T, value: Recursive) }
+
+impl Call<Int> { fn bad(item: Int, value: Box<Callback>) {} }
+impl Load<Int> { fn bad(item: Int) -> Choice<Pending> { return Empty } }
+impl Nested<Int> { fn bad(item: Int, value: Box<Container>) {} }
+impl Cycle<Int> { fn bad(item: Int, value: Recursive) {} }
+
+fn callback(item: dyn<Call>) {}
+fn resource(item: dyn<Load>) {}
+fn nested(item: dyn<Nested>) {}
+fn cycle(item: dyn<Cycle>) {}
+
+struct Box<T> { value: T }
+enum Choice<T> { Some(T) Empty(Void) }
+struct Callback { action: Fn() -> Int }
+enum Pending { Waiting(Box<Future<Int>>) }
+struct Container { op: dyn<Read> }
+enum Recursive { Again(Recursive) Leaf(Callback) }

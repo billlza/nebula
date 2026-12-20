@@ -1,0 +1,14 @@
+struct Leaf { value: Int }
+struct Box { inner: Leaf }
+
+fn bump(ref x: Int) -> Bool {
+  x = x + 1
+  return true
+}
+
+fn guard(v: Box) -> Int {
+  return match v {
+    { inner: { value: n } } if bump(n) && n > 0 => n,
+    _ => 0,
+  }
+}

@@ -11,7 +11,10 @@ struct BorrowContract {
   std::vector<std::size_t> bounded;
   std::vector<std::size_t> result_sources;
 
-  bool returns_ref() const { return !result_sources.empty(); }
+  bool record_result = false;
+
+  bool returns_loan() const { return !result_sources.empty(); }
+  bool returns_ref() const { return returns_loan() && !record_result; }
 };
 
 } // namespace nebula::frontend

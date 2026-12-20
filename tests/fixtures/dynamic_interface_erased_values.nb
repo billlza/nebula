@@ -1,0 +1,6 @@
+interface ErasedInput<T> { fn bad(item: T, value: Box<Box<T>>) -> Int }
+interface ErasedResult<T> { fn bad(item: T) -> Choice<T> }
+fn erased_input(item: dyn<ErasedInput>) {}
+fn erased_result(item: dyn<ErasedResult>) {}
+struct Box<T> { value: T }
+enum Choice<T> { Some(T) Empty(Void) }

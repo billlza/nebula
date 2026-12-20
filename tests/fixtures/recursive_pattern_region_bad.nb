@@ -1,0 +1,27 @@
+struct Box { value: Int }
+struct Leaf { item: Box }
+struct Record<T> { leaf: T }
+enum Message { Data(Record<Leaf>) }
+
+fn relay(b: Box) -> Box { return b }
+
+fn escaping() -> Int {
+  region R {
+    let inner = Box(42)
+    let wrapped = Data(Record(Leaf(inner)))
+    let ignored = match wrapped {
+      Data({ leaf: { item: b } }) => relay(b),
+    }
+    return 0
+  }
+}
+
+fn local() -> Int {
+  region R {
+    let inner = Box(42)
+    let wrapped = Data(Record(Leaf(inner)))
+    return match wrapped {
+      Data({ leaf: { item: b } }) => b.value,
+    }
+  }
+}

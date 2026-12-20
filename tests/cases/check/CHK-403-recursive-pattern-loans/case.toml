@@ -1,0 +1,37 @@
+id = "CHK-403-recursive-pattern-loans"
+suite = "check"
+description = "Respect outstanding loans in nested let subjects and match guards in both profiles"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/recursive_pattern_loans_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 16
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/recursive_pattern_loans_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 16

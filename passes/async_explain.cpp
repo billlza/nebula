@@ -143,14 +143,8 @@ void collect_expr_facts(const Expr& expr, AsyncFunctionFacts& facts) {
         } else if constexpr (std::is_same_v<N, Expr::Match>) {
           collect_expr_facts(*node.subject, facts);
           for (const auto& arm : node.arms) {
-            if (arm->payload_binding.has_value()) {
-              record_declaration(facts,
-                                 arm->payload_binding->var,
-                                 arm->payload_binding->name,
-                                 arm->payload_binding->span);
-            }
-            for (const auto& field : arm->payload_struct_bindings) {
-              record_declaration(facts, field.binding.var, field.binding.name, field.binding.span);
+            for (const auto& item : arm->bindings) {
+              record_declaration(facts, item.binding.var, item.binding.name, item.binding.span);
             }
             if (arm->guard) collect_expr_facts(*arm->guard, facts);
             collect_expr_facts(*arm->value, facts);

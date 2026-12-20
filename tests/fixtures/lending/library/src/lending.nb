@@ -1,0 +1,23 @@
+module lending
+
+struct Slot<'a, T> { ref 'a item: T }
+
+fn select<'outer, 'inner, T>(ref 'outer left: T, ref 'inner right: T, first: Bool)
+  -> Slot<'inner, T> where 'outer: 'inner {
+  if first { return Slot(left) }
+  return Slot(right)
+}
+
+fn access<'a, T>(ref slot: Slot<'a, T>) -> ref 'a T {
+  return slot.item
+}
+
+struct Ledger { debit: Int credit: Int }
+
+fn debit(ref value: Ledger) -> ref Int {
+  return value.debit
+}
+
+fn credit(ref value: Ledger) -> Slot<Int> {
+  return Slot(value.credit)
+}

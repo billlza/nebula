@@ -24,15 +24,16 @@ Requirement     ::= [ "@unsafe" ] "fn" Ident "(" ParamList? ")" ReturnType?
 Implementation  ::= "impl" InterfaceType "{" { { Annotation } Function } "}"
 InterfaceType   ::= Ident "<" Type { "," Type } ">"
 WhereClause     ::= "where" Bound { "," Bound }
-Bound           ::= Ident ":" InterfaceType
+Bound           ::= Ident ":" InterfaceType | Lifetime ":" Lifetime
 ExternFunction  ::= "extern" "fn" Ident TypeParamList? "(" ParamList? ")" ReturnType?
 
 ParamList       ::= Param { "," Param }
 Param           ::= [ "ref" Lifetime? ] Ident ":" Type
 ReturnType      ::= "->" [ "ref" Lifetime? ] Type
 
-Struct          ::= "struct" Ident TypeParamList? "{" { Field } "}"
-Field           ::= Ident ":" Type
+Struct          ::= "struct" Ident RecordParams? "{" { Field } "}"
+RecordParams    ::= TypeParamList | "<" Lifetime { "," Ident } ">"
+Field           ::= [ "ref" Lifetime ] Ident ":" Type
 
 Enum            ::= "enum" Ident TypeParamList? "{" Variant { Variant } "}"
 Variant         ::= Ident "(" Type ")"
@@ -52,9 +53,10 @@ AnnotatedStmt   ::= { Annotation } Stmt
 Stmt            ::= LetStmt | AssignStmt | ExprStmt | ReturnStmt | RegionStmt | UnsafeStmt | IfStmt | MatchStmt | ForStmt | WhileStmt | BreakStmt | ContinueStmt
 
 LetStmt         ::= "let" [ "ref" ] Ident "=" Expr
-                  | "let" "{" StructBindingFieldList? "}" "=" Expr
+                  | "let" LetPattern "=" Expr
 StructBindingFieldList ::= StructBindingField { "," StructBindingField }
-StructBindingField ::= Ident [ ":" (Ident | "_") ]
+StructBindingField ::= Ident [ ":" (Ident | "_" | LetPattern) ]
+LetPattern      ::= "{" StructBindingFieldList [ "," ] "}"
 AssignStmt      ::= AssignTarget "=" Expr
                   | AssignTarget CompoundAssignOp Expr
 AssignTarget    ::= Ident { "." Ident }
@@ -69,15 +71,12 @@ MatchStmt       ::= "match" Expr "{" { MatchArm } "}"
 MatchArm        ::= Pattern [ "if" Expr ] "=>" Block [ "," ]
 Pattern         ::= "_"
                   | Bool
-                  | VariantPattern
+                  | VariantPattern | StructPatternPayload
 VariantPattern  ::= Ident [ "(" [ PayloadPattern ] ")" ]
 PayloadPattern  ::= "_" | Ident | Bool | StructPatternPayload
                   | Ident "(" [ PayloadPattern ] ")"
-StructPatternPayload ::= "{"
-                         StructBindingField
-                         { "," StructBindingField }
-                         [ "," ]
-                         "}"
+StructPatternPayload ::= "{" PatternField { "," PatternField } [ "," ] "}"
+PatternField    ::= Ident [ ":" PayloadPattern ]
 
 ForStmt         ::= "for" Ident "in" Expr ForRangeOp Expr Block
 ForRangeOp      ::= ".." | "..<" | "..."
@@ -136,6 +135,7 @@ Promote         ::= "promote" Expr
 
 Type            ::= Ident
                   | Ident "<" TypeList ">"
+                  | Ident "<" Lifetime { "," Type } ">"
                   | FnType
                   | UnsafeFnType
 

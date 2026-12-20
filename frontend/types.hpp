@@ -11,6 +11,21 @@
 
 namespace nebula::frontend {
 
+// One immutable layout is shared by all instantiations of the declaration.
+// Lifetime names are erased before lowering. Field positions stay stable.
+struct BorrowedRecord {
+  std::vector<bool> by_ref;
+  std::vector<std::string> owned_fields;
+
+  bool owns_projection(const std::string& path) const {
+    const auto end = path.find('.');
+    for (const auto& field : owned_fields) {
+      if (path.compare(0, end, field) == 0) return true;
+    }
+    return false;
+  }
+};
+
 // Semantic type used by typecheck + later lowering.
 struct Ty {
   enum class Kind : std::uint8_t {
@@ -34,6 +49,7 @@ struct Ty {
   std::vector<bool> callable_params_ref;  // Callable by-ref parameter flags
   std::shared_ptr<Ty> callable_ret;       // Callable return type
   bool is_unsafe_callable = false;        // Callable safety bit
+  std::shared_ptr<const BorrowedRecord> borrowed_record;
 
   static Ty Int() {
     Ty t;
@@ -74,9 +90,11 @@ struct Ty {
 
   static Ty Struct(std::string n,
                    std::vector<Ty> args = {},
-                   std::optional<QualifiedName> q = std::nullopt) {
+                   std::optional<QualifiedName> q = std::nullopt,
+                   std::shared_ptr<const BorrowedRecord> layout = {}) {
     Ty t;
     t.kind = Kind::Struct;
+    t.borrowed_record = std::move(layout);
     t.name = std::move(n);
     t.type_args = std::move(args);
     t.qualified_name = std::move(q);

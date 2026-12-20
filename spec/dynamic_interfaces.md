@@ -57,17 +57,24 @@ use the same value. The caller supplies only the arguments after the receiver.
 ## Eligibility and safety
 
 An interface has exactly one type parameter `T`. Every requirement must be
-synchronous and safe, take `T` by value in position zero, and accept only
-`Int`, `Float`, `Bool` or `String` by value in later positions. Results
-can be any of those scalars or `Void`. This excludes `ref`, unsafe methods,
-a second occurrence of the erased type and methods returning the erased type.
+safe and synchronous. Its first parameter takes `T` by value. Other parameters
+and results can be `Int`, `Float`, `Bool`, `String`, source structs or source
+enums, including concrete generic instances. Results can also be `Void`.
+Every parameter is passed by value. A second occurrence of `T` is forbidden,
+even inside a type argument such as `Box<T>` or a result such as `Option<T>`.
+A concrete `Box<Int>` is allowed even if its declaration calls its own parameter
+`T`. A caller supplies the exact nominal type and type arguments required by
+the method.
+
 Ordinary interface conformance still checks signatures, safety, coherence and
 method bodies. Dynamic types are unavailable in interface and implementation
 signatures. A static interface may have requirements outside this subset.
 
-Receivers may be scalars, source structs and enums, including concrete generic
-instances. The compiler inspects fields, enum payloads and generic arguments.
-Callbacks, nested dynamic values, standard-library aggregates (including
+Receivers and method values share the same ownership rules. The compiler
+checks every requirement, including unused methods, after resolving all fields
+and enum payloads. It follows generic arguments as well as declared layouts,
+including cyclic enum layouts.
+Callbacks, borrowed records, nested dynamic values, standard-library aggregates (including
 `Task` and `Future`) and native resource handles are excluded. Ineligible
 static implementations never become variants. At least one eligible implementation
 is needed for a dynamic value. Source code cannot name the internal variants or
@@ -75,9 +82,11 @@ recover the original receiver by pattern matching.
 
 The usual [region rules](region_semantics.md) apply to packing and method
 effects. In particular, strict region checking rejects an escaping allocation
-and sees a receiver retained by any possible target. Hosted default promotion
-retains its ordinary diagnostic. Neither native imports nor public C ABI exports
+and sees a receiver or argument retained by any possible target. Hosted default
+promotion retains its ordinary diagnostic. Neither native imports nor public C ABI exports
 can carry dynamic values, including inside a callback or another aggregate.
+A [scalar C export](interop_c_abi.md) can dispatch internally and return a
+scalar field from the resulting aggregate. `ABI-020` exercises this path.
 
 ## Lowering
 
@@ -113,3 +122,8 @@ boundaries, the formatter and language-server navigation. `RUN-170` runs the
 same binary twice and checks the emitted static and dynamic calls. `RUN-171`
 covers separate modules, generic erasure, side effects and closure snapshots.
 `RUN-172` covers generic layout ordering and region-local use.
+`RUN-200` checks nested generic arguments and results, mutation isolation and
+contextual construction of enum variants. `RUN-201` dispatches recursive enum
+values across modules. `CHK-380`, `CHK-381` and `CHK-383` cover excluded
+layouts, region escape through another target, nominal type mismatches and
+conflicts with an active `ref` argument.

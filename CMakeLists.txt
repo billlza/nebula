@@ -257,6 +257,7 @@ add_library(nebula-syntax STATIC
   frontend/format.cpp
   frontend/lexer.cpp
   frontend/parser.cpp
+  frontend/parser_signatures.cpp
   frontend/syntax_equivalence.cpp
 )
 target_include_directories(nebula-syntax PUBLIC ${NEBULA_GENERATED_INCLUDE_DIR})

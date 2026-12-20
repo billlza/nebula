@@ -1,0 +1,2 @@
+@export @abi_c
+fn accept(input: Void) -> Int { return 1 }

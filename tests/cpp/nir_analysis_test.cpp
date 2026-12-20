@@ -222,8 +222,8 @@ void check_match_dependencies() {
   Expr::Match unpack;
   unpack.subject = var(1);
   auto arm = std::make_unique<MatchExprArm>();
-  arm->kind = Expr::Match::Arm::Kind::EnumVariant;
-  arm->payload_binding.emplace().var = 3;
+  arm->steps.push_back({Expr::Match::Arm::Kind::EnumVariant, 0, "Item", 0, Ty::Int(), {}});
+  arm->bindings.push_back({1, {3, "item", Ty::Int(), {}}});
   Expr::Call unknown;
   unknown.callee = "unresolved";
   unknown.args.push_back(var(3));
@@ -238,8 +238,8 @@ void check_match_dependencies() {
   Expr::Match test;
   test.subject = var(1);
   auto candidate = std::make_unique<MatchExprArm>();
-  candidate->kind = Expr::Match::Arm::Kind::EnumVariant;
-  candidate->payload_binding.emplace().var = 3;
+  candidate->steps.push_back({Expr::Match::Arm::Kind::EnumVariant, 0, "Item", 0, Ty::Int(), {}});
+  candidate->bindings.push_back({1, {3, "item", Ty::Int(), {}}});
   Expr::Call predicate;
   predicate.callee = "unresolved";
   predicate.args.push_back(var(3));

@@ -1,0 +1,23 @@
+module main
+import lib::lending
+import relay
+
+fn main() -> Void {
+  let a = 0
+  let b = 0
+  let first = relay(a, b, true)
+  let ref edit = access(first)
+  edit = 40
+  let second = relay(a, b, false)
+  second.item = 2
+  expect_eq(a + b, 42)
+  let ledger = Ledger(0, 0)
+  let ref left = open_debit(ledger)
+  ledger.credit = 2
+  left = 40
+  let right = open_credit(ledger)
+  ledger.debit = 38
+  right.item = right.item + 2
+  expect_eq(ledger.debit + ledger.credit, 42)
+  print("lending-ok")
+}

@@ -1,0 +1,36 @@
+id = "CHK-372-record-capture"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/record_capture.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T141"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T160"
+severity = "error"
+line = 6
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/record_capture.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T141"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T160"
+severity = "error"
+line = 6

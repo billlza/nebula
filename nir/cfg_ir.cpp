@@ -192,36 +192,15 @@ struct Builder {
             std::vector<std::pair<BlockId, ValueId>> incoming_values;
             BlockId decision = cur;
 
-            auto emit_arm_bindings = [&](const nir::Expr::Match::Arm& arm, ValueId value) {
-              if (!arm.payload_binding && arm.payload_struct_bindings.empty()) return;
-              Op payload_op;
-              payload_op.node = Op::EnumPayload{value, arm.variant_name, arm.variant_index};
-              const auto payload = emit(std::move(payload_op), arm.payload_ty, arm.span);
-              if (arm.payload_binding) env[arm.payload_binding->var] = payload;
-              for (const auto& field : arm.payload_struct_bindings) {
-                ValueId current_value = payload;
-                const auto path = split_field_path(field.field_name);
-                for (std::size_t i = 0; i < path.size(); ++i) {
-                  Op load;
-                  load.node = Op::LoadField{current_value, path[i]};
-                  current_value = emit(std::move(load),
-                                       (i + 1 == path.size()) ? field.binding.ty : frontend::Ty::Unknown(),
-                                       field.field_span);
-                }
-                env[field.binding.var] = current_value;
-              }
-            };
-
             for (std::size_t i = 0; i < n.arms.size(); ++i) {
               const auto& arm = *n.arms[i];
               const bool irrefutable_pattern =
-                  arm.kind == nir::Expr::Match::Arm::Kind::Wildcard ||
+                  !arm.has_tests() ||
                   (n.exhaustive && i + 1 == n.arms.size() && !arm.guard);
               const bool unconditional = irrefutable_pattern && !arm.guard;
 
               cur = decision;
               const BlockId next_decision = unconditional ? decision : new_block();
-              ValueId current = subject;
               auto guard = [&](ValueId condition, Span span) {
                 const auto success = new_block();
                 Terminator t;
@@ -230,39 +209,35 @@ struct Builder {
                 set_term(cur, std::move(t));
                 cur = success;
               };
-              auto guard_variant = [&](const std::string& name, std::uint32_t index, Span span) {
-                Op test;
-                test.node = Op::EnumIsVariant{current, name, index};
-                guard(emit(std::move(test), frontend::Ty::Bool(), span), span);
+              using Step = frontend::MatchTest::Step;
+              const auto field = [&](ValueId input, const Step& step) {
+                Op load;
+                load.node = Op::LoadField{input, step.name};
+                return emit(std::move(load), step.ty, step.span);
               };
-
-              // Every failing test goes to the next arm. The payload op is
-              // emitted only in the block dominated by a successful tag test.
-              if (!irrefutable_pattern || arm.payload_binding || !arm.payload_struct_bindings.empty()) {
-                for (const auto& projection : arm.projections) {
-                  if (!irrefutable_pattern) {
-                    guard_variant(projection.variant_name, projection.variant_index, projection.span);
-                  }
-                  Op payload;
-                  payload.node = Op::EnumPayload{current, projection.variant_name, projection.variant_index};
-                  current = emit(std::move(payload), projection.payload_ty, projection.span);
+              const auto variant = [&](ValueId input, const Step& step, bool testing, bool read) {
+                if (testing) {
+                  Op test;
+                  test.node = Op::EnumIsVariant{input, step.name, step.choice};
+                  guard(emit(std::move(test), frontend::Ty::Bool(), step.span), step.span);
                 }
-              }
-              if (!irrefutable_pattern) {
-                if (arm.kind == nir::Expr::Match::Arm::Kind::Bool) {
-                  if (!arm.bool_value) {
-                    Op negate;
-                    negate.node = Op::Unary{UnaryOp::Not, current};
-                    current = emit(std::move(negate), frontend::Ty::Bool(), arm.span);
-                  }
-                  guard(current, arm.span);
-                } else {
-                  guard_variant(arm.variant_name, arm.variant_index, arm.span);
+                if (!read) return ValueId{};
+                Op payload;
+                payload.node = Op::EnumPayload{input, step.name, step.choice};
+                return emit(std::move(payload), step.ty, step.span);
+              };
+              const auto boolean = [&](ValueId input, const Step& step) {
+                if (step.choice != 0) {
+                  Op negate;
+                  negate.node = Op::Unary{UnaryOp::Not, input};
+                  input = emit(std::move(negate), frontend::Ty::Bool(), step.span);
                 }
-              }
-
+                guard(input, step.span);
+              };
+              const auto values = frontend::project_match(arm, subject, !irrefutable_pattern,
+                                                            field, variant, boolean);
               auto saved_env = env;
-              emit_arm_bindings(arm, current);
+              for (const auto& item : arm.bindings) env[item.binding.var] = values.at(item.source);
               if (arm.guard) guard(lower_expr(*arm.guard), arm.guard->span);
               if (!terminated(cur)) {
                 const ValueId arm_value = lower_expr(*arm.value);

@@ -41,7 +41,7 @@ struct Syntax {
   }
 
   static bool same(const Type &a, const Type &b) {
-    return a.name == b.name && a.is_unsafe_callable == b.is_unsafe_callable &&
+    return a.name == b.name && a.lifetime == b.lifetime && a.is_unsafe_callable == b.is_unsafe_callable &&
            same(a.args, b.args) && same(a.callable_params, b.callable_params) &&
            a.callable_params_ref == b.callable_params_ref && same(a.callable_ret, b.callable_ret);
   }
@@ -49,14 +49,13 @@ struct Syntax {
     return a.name == b.name && a.is_ref == b.is_ref && a.lifetime == b.lifetime && same(a.type, b.type);
   }
   static bool same(const Field &a, const Field &b) {
-    return a.name == b.name && same(a.type, b.type);
+    return a.name == b.name && a.lifetime == b.lifetime && same(a.type, b.type);
   }
   static bool same(const Variant &a, const Variant &b) {
     return a.name == b.name && same(a.payload, b.payload);
   }
   static bool same(const StructBindingField &a, const StructBindingField &b) {
-    return a.field_name == b.field_name && a.binding_name == b.binding_name &&
-           a.skip == b.skip;
+    return a.name == b.name && same(a.value, b.value);
   }
 
   static bool same(const Expr &a, const Expr &b) { return same(a.node, b.node); }
@@ -114,14 +113,10 @@ struct Syntax {
     return a.value == b.value;
   }
   static bool same(const Pattern::Variant &a, const Pattern::Variant &b) {
-    return a.name == b.name && same(a.payload, b.payload);
+    return a.name == b.name && a.parentheses == b.parentheses && same(a.payload, b.payload);
   }
-  static bool same(const Pattern::Variant::EmptyPayload &, const Pattern::Variant::EmptyPayload &) { return true; }
-  static bool same(const Pattern::Variant::WildcardPayload &, const Pattern::Variant::WildcardPayload &) { return true; }
-  static bool same(const Pattern::Variant::BindingPayload &a, const Pattern::Variant::BindingPayload &b) {
-    return a.name == b.name;
-  }
-  static bool same(const Pattern::Variant::StructPayload &a, const Pattern::Variant::StructPayload &b) {
+  static bool same(const Pattern::Binding &a, const Pattern::Binding &b) { return a.name == b.name; }
+  static bool same(const Pattern::Struct &a, const Pattern::Struct &b) {
     return same(a.fields, b.fields);
   }
   static bool same(const MatchExprArm &a, const MatchExprArm &b) {
@@ -139,7 +134,7 @@ struct Syntax {
     return a.is_ref == b.is_ref && a.name == b.name && same(a.value, b.value);
   }
   static bool same(const Stmt::LetStruct &a, const Stmt::LetStruct &b) {
-    return same(a.fields, b.fields) && same(a.value, b.value);
+    return same(a.pattern, b.pattern) && same(a.value, b.value);
   }
   static bool same(const Stmt::Return &a, const Stmt::Return &b) {
     return same(a.value, b.value);
@@ -189,6 +184,9 @@ struct Syntax {
     return a.var == b.var && same(a.iterable, b.iterable) && same(a.body, b.body);
   }
 
+  static bool same(const Outlives &a, const Outlives &b) {
+    return a.longer == b.longer && a.shorter == b.shorter;
+  }
   static bool same(const Constraint &a, const Constraint &b) {
     return a.parameter == b.parameter && same(a.interface_type, b.interface_type);
   }
@@ -204,13 +202,13 @@ struct Syntax {
     return a.annotations == b.annotations && a.name == b.name &&
            a.type_params == b.type_params && a.is_async == b.is_async &&
            a.lifetimes == b.lifetimes && a.result_lifetime == b.result_lifetime &&
-           a.returns_ref == b.returns_ref &&
+           a.returns_ref == b.returns_ref && same(a.outlives, b.outlives) &&
            a.is_extern == b.is_extern && same(a.params, b.params) &&
            same(a.return_type, b.return_type) && same(a.constraints, b.constraints) && same(a.body, b.body);
   }
   static bool same(const Struct &a, const Struct &b) {
     return a.annotations == b.annotations && a.name == b.name &&
-           a.type_params == b.type_params && same(a.fields, b.fields);
+           a.lifetimes == b.lifetimes && a.type_params == b.type_params && same(a.fields, b.fields);
   }
   static bool same(const Enum &a, const Enum &b) {
     return a.annotations == b.annotations && a.name == b.name &&

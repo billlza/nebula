@@ -1,0 +1,11 @@
+id = "CHK-369-lifetime-tooling"
+suite = "check"
+description = "Preserve field lifetimes and outlives relations in formatted and displayed signatures"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-369-lifetime-tooling/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["lifetime-tooling-ok"]

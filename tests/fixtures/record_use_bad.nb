@@ -1,0 +1,14 @@
+struct View<'a> { ref 'a x: Int }
+fn consume<T>(ref item: T) -> Void {}
+fn copy<T>(item: T) -> T { return item }
+fn misuse() -> Void {
+  let x = 0
+  let v = View(x)
+  let extra = v
+  consume(v)
+  let escaped = copy(v)
+  let hidden = fn() -> Int { return v.x }
+  v = View(x)
+  let boxed = shared View(x)
+  let ref r = v
+}

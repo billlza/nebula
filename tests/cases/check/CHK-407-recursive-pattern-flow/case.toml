@@ -1,0 +1,11 @@
+id = "CHK-407-recursive-pattern-flow"
+suite = "check"
+description = "Require independent tag checks to dominate payloads and share a guard rejection edge"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-407-recursive-pattern-flow/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["recursive-flow-ok"]

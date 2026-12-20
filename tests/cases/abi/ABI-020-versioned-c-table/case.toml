@@ -1,0 +1,18 @@
+id = "ABI-020-versioned-c-table"
+suite = "abi"
+description = "Compile a C11 host against the generated v1 table and call both dynamic implementations"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+case_dir="$NEBULA_TESTS_ROOT/cases/abi/ABI-020-versioned-c-table"
+cp "$case_dir/calculator.nb" work/calculator.nb
+"$NEBULA_BINARY" build work/calculator.nb --emit staticlib --out-dir work/out
+"${CC:-clang}" -std=c11 -Wall -Wextra -Werror -Wstrict-prototypes -pedantic -Iwork/out \
+  -c "$case_dir/host.c" -o work/host.o
+"${CXX:-clang++}" work/host.o work/out/libcalculator.a -o work/host
+work/host
+'''
+expect_rc = 0
+expect_stdout_contains = ["v1-table-ok"]

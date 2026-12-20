@@ -47,7 +47,11 @@ void visit_local_reads(const nir::Expr& expr, const Visit& visit, ReadKind kind 
         } else if constexpr (std::is_same_v<N, Expr::Closure>) {
           for (const auto& capture : node.captures) visit_local_reads(*capture, visit);
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          for (const auto& arg : node.args) visit_local_reads(*arg, visit);
+          for (std::size_t i = 0; i < node.args.size(); ++i) {
+            const auto& layout = expr.ty.borrowed_record;
+            const bool ref = layout && layout->by_ref.at(i);
+            visit_local_reads(*node.args[i], visit, ref ? ReadKind::ByReference : ReadKind::Value);
+          }
         } else if constexpr (std::is_same_v<N, Expr::Match>) {
           visit_local_reads(*node.subject, visit);
           for (const auto& arm : node.arms) {

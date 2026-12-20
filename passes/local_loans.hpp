@@ -1,5 +1,6 @@
 #pragma once
 
+#include "passes/borrow_targets.hpp"
 #include "passes/storage_aliases.hpp"
 #include "frontend/diagnostic.hpp"
 #include "nir/cfg.hpp"
@@ -39,12 +40,12 @@ class LocalLoans {
   using Expr = nir::Expr;
   using Stmt = nir::Stmt;
   using Places = std::vector<BorrowPlace>;
-  using Functions = std::unordered_map<std::string, const nir::Function*>;
 
   struct Loan {
     NodeId start;
     Places sources;
     std::vector<NodeId> uses;
+    const frontend::BorrowedRecord* record = nullptr;
   };
   struct Access {
     BorrowPlace place;
@@ -57,34 +58,61 @@ class LocalLoans {
   };
 
   const nir::Function& function_;
-  const Functions& functions_;
+  const BorrowTargets& functions_;
   const StorageAliases& aliases_;
   std::vector<frontend::Diagnostic>& diagnostics_;
   std::unordered_map<VarId, Loan> loans_;
 
+  Places record_sources(const Expr& value, const Expr::Construct& init) const {
+    Places result;
+    const auto& fields = value.ty.borrowed_record->by_ref;
+    for (std::size_t i = 0; i < init.args.size(); ++i) {
+      if (!fields.at(i)) continue;
+      const auto& arg = *init.args[i];
+      auto place = aliases_.place(arg);
+      if (!place) {
+        lifetime_error(diagnostics_, "NBL-T176", "ref field requires a rooted place",
+                       arg.span, value.span);
+        return {};
+      }
+      result.push_back(std::move(*place));
+    }
+    return result;
+  }
+
   Places sources(const Expr& value) const {
     if (auto place = aliases_.place(value)) return {std::move(*place)};
+    if (const auto* init = std::get_if<Expr::Construct>(&value.node);
+        init && value.ty.borrowed_record) return record_sources(value, *init);
     const auto* call = std::get_if<Expr::Call>(&value.node);
-    if (!call || call->kind != nir::CallKind::Direct) return {};
-    const auto found = functions_.find(nir::call_target_identity(*call));
-    if (found == functions_.end()) return {};
+    const auto* target = call ? functions_.resolve(*call) : nullptr;
+    if (!target || !target->borrows.returns_loan()) return {};
     Places result;
-    for (auto index : found->second->borrows.result_sources) {
+    for (auto index : target->borrows.result_sources) {
       auto place = aliases_.place(*call->args.at(index));
       if (!place) return {};
-      // A callee may return any field of the named input. Keep that
-      // whole input protected when the caller subsequently reborrows.
-      place->exact = false;
+      const auto* field = functions_.projection(*target);
+      if (field && !field->empty()) {
+        auto& path = place->path.field;
+        path = path ? *path + "." + *field : *field;
+      }
+      // A possible return path is a prefix, not a precise field.
+      place->exact = field != nullptr;
       result.push_back(std::move(*place));
     }
     return result;
   }
 
   void declare(const nir::CfgNode& node, const Stmt::Let& binding) {
-    Loan loan{node.id, sources(*binding.value), {}};
+    Loan loan{node.id, sources(*binding.value), {}, binding.ty.borrowed_record.get()};
     if (loan.sources.empty()) {
-      lifetime_error(diagnostics_, "NBL-T165", "let ref requires a place or a borrowed result",
-                     binding.value->span, node.stmt->span);
+      if (!loan.record) {
+        lifetime_error(diagnostics_, "NBL-T165", "let ref requires a place or a borrowed result",
+                       binding.value->span, node.stmt->span);
+      } else if (std::holds_alternative<Expr::Call>(binding.value->node)) {
+        lifetime_error(diagnostics_, "NBL-T178", "callee does not declare a record lifetime",
+                       binding.value->span, node.stmt->span);
+      }
       return;
     }
     loans_.emplace(binding.var, std::move(loan));
@@ -114,7 +142,11 @@ class LocalLoans {
     while (!parents.empty()) {
       auto current = parents.extract(parents.begin());
       const auto& child = current.mapped();
-      for (auto ancestor : loans_.at(child.base_var).sources) {
+      const auto& loan = loans_.at(child.base_var);
+      for (auto ancestor : loan.sources) {
+        // The record's field name is not a projection on its backing
+        // storage. A factory may also permute inputs with one lifetime.
+        if (loan.record) ancestor.exact = false;
         if (ancestor.exact && child.path.field) {
           auto& field = ancestor.path.field;
           field = field ? *field + "." + *child.path.field : child.path.field;
@@ -135,7 +167,16 @@ class LocalLoans {
       });
     };
     for (const auto& source : origins) {
-      if (loans_.contains(source.base_var) || valid(source)) continue;
+      const auto loan = loans_.find(source.base_var);
+      if (loan != loans_.end()) {
+        const auto* record = loan->second.record;
+        if (!record || record->owned_fields.empty()) continue;
+        // Returning the whole record by value copies its owned fields.
+        // Borrowing a local owned field would instead return its address.
+        if (source.path.field && !record->owns_projection(*source.path.field)) continue;
+        if (!source.path.field && source.exact && function_.borrows.record_result) continue;
+      }
+      if (valid(source)) continue;
       lifetime_error(diagnostics_, "NBL-T166", "ref result outlives its source: " + source.path.describe(),
                      value.span, function_.span);
       return;
@@ -158,9 +199,23 @@ class LocalLoans {
     } else if (const auto* write = std::get_if<Stmt::AssignField>(&stmt.node)) {
       access(aliases_.write(stmt, {write->base_var, {write->base_name, write->field}}), stmt.span);
     }
+    const auto* binding = std::get_if<Stmt::Let>(&stmt.node);
+    const bool returning = std::holds_alternative<Stmt::Return>(stmt.node) && function_.borrows.record_result;
+    // Only direct record parameters permit a whole-record use. In
+    // particular, a generic ref T must not erase a record's lifetime.
+    std::vector<const Expr*> permitted;
     nir::visit_statement_parts(stmt, [&](const Expr& expr) {
       nir::walk_expr(expr, [&](const Expr& e, const auto& part) {
         using N = std::decay_t<decltype(part)>;
+        if (e.ty.borrowed_record) {
+          const bool create = std::is_same_v<N, Expr::Construct> || std::is_same_v<N, Expr::Call>;
+          const bool root = &expr == &e;
+          const bool argument = std::ranges::find(permitted, &e) != permitted.end();
+          const bool initializer = binding && !binding->is_ref && create;
+          if (!(root && (returning || initializer)) && !argument)
+            lifetime_error(diagnostics_, "NBL-T178", "cannot copy, rebind or erase a borrowed record",
+                           e.span, stmt.span);
+        }
         if constexpr (std::is_same_v<N, Expr::VarRef> || std::is_same_v<N, Expr::FieldRef>) {
           if (auto place = aliases_.place(e)) access(std::move(*place), e.span);
         } else if constexpr (std::is_same_v<N, Expr::Await>) {
@@ -168,7 +223,15 @@ class LocalLoans {
         } else if constexpr (std::is_same_v<N, Expr::Call>) {
           for (std::size_t i = 0; i < part.args_ref.size(); ++i) {
             if (!part.args_ref[i]) continue;
-            const auto place = aliases_.place(*part.args.at(i));
+            const auto& arg = *part.args.at(i);
+            if (arg.ty.borrowed_record) {
+              const auto* callee = functions_.resolve(part);
+              if (callee && i < callee->params.size() && callee->params[i].ty.borrowed_record &&
+                  callee->params[i].is_ref && std::holds_alternative<Expr::VarRef>(arg.node)) {
+                permitted.push_back(&arg);
+              }
+            }
+            const auto place = aliases_.place(arg);
             if (!place || !loans_.contains(place->base_var) || !retained(part, i)) continue;
             lifetime_error(diagnostics_, "NBL-T167", "callee may retain a local ref",
                            part.args[i]->span, e.span);
@@ -179,7 +242,7 @@ class LocalLoans {
   }
 
 public:
-  LocalLoans(const nir::Function& function, const Functions& functions, const StorageAliases& aliases,
+  LocalLoans(const nir::Function& function, const BorrowTargets& functions, const StorageAliases& aliases,
              std::vector<frontend::Diagnostic>& diagnostics)
       : function_(function), functions_(functions), aliases_(aliases), diagnostics_(diagnostics) {}
 
@@ -190,10 +253,19 @@ public:
       for (auto next : node.succ) points[next].predecessors.push_back(node.id);
       if (!node.stmt) continue;
       const auto& stmt = *node.stmt;
-      if (const auto* let = std::get_if<Stmt::Let>(&stmt.node); let && let->is_ref) declare(node, *let);
+      if (const auto* let = std::get_if<Stmt::Let>(&stmt.node);
+          let && (let->is_ref || let->ty.borrowed_record)) declare(node, *let);
       if (const auto* ret = std::get_if<Stmt::Return>(&stmt.node);
-          ret && ret->value && function_.borrows.returns_ref()) check_return(*ret->value);
-      collect(node, points[node.id], retained);
+          ret && ret->value && function_.borrows.returns_loan()) check_return(*ret->value);
+      auto& point = points[node.id];
+      collect(node, point, retained);
+      // A later argument can suspend after an earlier reference was
+      // selected, before the completed binding has its first use.
+      if (const auto* let = std::get_if<Stmt::Let>(&stmt.node);
+          let && loans_.contains(let->var) && point.suspension) {
+        lifetime_error(diagnostics_, "NBL-T168", "borrow initializer may suspend: " + let->name,
+                       *point.suspension, stmt.span);
+      }
     }
 
     // Walk backwards from actual uses, stopping at the defining statement.
@@ -203,7 +275,7 @@ public:
     for (const auto& node : cfg.nodes) {
       if (!node.stmt) continue;
       const auto* let = std::get_if<Stmt::Let>(&node.stmt->node);
-      if (!let || !let->is_ref || !loans_.contains(let->var)) continue;
+      if (!let || !loans_.contains(let->var)) continue;
       auto& loan = loans_.at(let->var);
       auto& work = loan.uses;
       std::optional<Places> protected_places;

@@ -74,10 +74,9 @@ public:
       const auto& sig = requirement.signature;
       if (sig.is_unsafe_callable || std::ranges::find(sig.params_ref, true) != sig.params_ref.end() ||
           sig.params.empty() || !ty_equal(sig.params.front(), Ty::TypeParam(declaration.parameters[0])) ||
-          !std::all_of(sig.params.begin() + 1, sig.params.end(), is_copy_scalar) ||
-          (sig.ret.kind != Ty::Kind::Void && !is_copy_scalar(sig.ret))) {
+          !valid_values(sig, concrete_value)) {
         interfaces_.error_("NBL-T191", "method is not object-safe: " + name->display_name() + "." + method +
-                           " requires a safe by-value receiver, scalar arguments and scalar or Void result",
+                           " requires a safe by-value receiver and concrete value arguments and result",
                            syntax.span);
         return Ty::Unknown();
       }
@@ -208,21 +207,49 @@ public:
 private:
   static std::string tag(std::size_t index) { return "Receiver" + std::to_string(index); }
 
-  // Receiver order shares the registry's declaration order. Filtering once
-  // keeps a static-only resource implementation out of the value layout.
-  const std::vector<const Conformance*>& receivers(Use& use, const auto& structs,
-                                                  const auto& enums) const {
-    if (use.receivers) return *use.receivers;
-    auto& result = use.receivers.emplace();
-    const auto invalid = [&](const Ty& ty, bool) {
-      if (ty.kind == Ty::Kind::Callable || is_dynamic(ty)) return true;
+  // Signatures are resolved before nominal fields. Reject the erased type
+  // even when it is a phantom argument, but defer inspecting field layouts.
+  static bool concrete_value(const Ty& ty) {
+    if (is_copy_scalar(ty)) return true;
+    return (ty.kind == Ty::Kind::Struct || ty.kind == Ty::Kind::Enum) &&
+           std::ranges::all_of(ty.type_args, concrete_value);
+  }
+
+  static bool valid_values(const TFunctionSig& sig, const auto& accepts) {
+    return std::all_of(sig.params.begin() + 1, sig.params.end(), accepts) &&
+           (sig.ret.kind == Ty::Kind::Void || accepts(sig.ret));
+  }
+
+  bool owned_layout(const Ty& value, const auto& structs, const auto& enums) const {
+    if (is_copy_scalar(value)) return true;
+    return !layout_contains(value, structs, enums, [&](const Ty& ty, bool in_caller) {
+      // Type parameters in generic field declarations belong to that type.
+      // Their actual arguments are checked separately by layout_contains.
+      if (ty.kind == Ty::Kind::TypeParam) return in_caller;
+      if (ty.borrowed_record || ty.kind == Ty::Kind::Callable || is_dynamic(ty)) return true;
       if (!ty.qualified_name) return false;
       const auto& name = *ty.qualified_name;
       return name.package_name == "std" || is_non_constructible_runtime_backed_struct(name) ||
              is_nebula_db_postgres_handle_struct_name(name);
-    };
+    });
+  }
+
+  // Both packing and emission happen after field resolution. Check every
+  // requirement here, including uncalled methods on a stored dynamic value.
+  const std::vector<const Conformance*>& receivers(Use& use, const auto& structs,
+                                                  const auto& enums) const {
+    if (use.receivers) return *use.receivers;
+    auto& result = use.receivers.emplace();
+    const auto owned = [&](const Ty& ty) { return owned_layout(ty, structs, enums); };
+    for (const auto& [name, method] : use.declaration->requirements) {
+      if (!valid_values(method.signature, owned)) {
+        interfaces_.error_("NBL-T191", "method is not object-safe: " + use.type.name + "." + name +
+                           " cannot carry resources, callbacks or nested dynamic values", use.site);
+        return result;
+      }
+    }
     for (const auto& candidate : use.declaration->implementations) {
-      if (!layout_contains(candidate.arguments.front(), structs, enums, invalid)) {
+      if (owned(candidate.arguments.front())) {
         result.push_back(&candidate);
       }
     }
@@ -253,18 +280,17 @@ private:
     for (const auto* candidate : candidates) {
       auto arm = std::make_unique<TMatchExprArm>();
       arm->span = span;
-      arm->kind = MatchTest::Kind::EnumVariant;
-      arm->variant_index = static_cast<std::uint32_t>(match.arms.size());
-      arm->variant_name = tag(arm->variant_index);
-      arm->payload_ty = candidate->arguments.front();
-      arm->payload_binding = TExpr::Match::Binding{"receiver", arm->payload_ty, span, next++};
+      const auto index = static_cast<std::uint32_t>(match.arms.size());
+      const auto& ty = candidate->arguments.front();
+      arm->steps.push_back({MatchTest::Kind::EnumVariant, 0, tag(index), index, ty, span});
+      arm->bindings.push_back({1, {"receiver", ty, span, next++}});
 
       const auto& target = interfaces_.method(*candidate->methods.at(name));
       TExpr::Call call;
       call.callee = target.name;
       call.resolved_callee = target.qualified_name;
       call.args_ref = target.params_ref;
-      call.args.push_back(read(*arm->payload_binding));
+      call.args.push_back(read(arm->bindings.front().binding));
       for (std::size_t i = 1; i < result.params.size(); ++i) {
         call.args.push_back(read(result.params[i]));
       }

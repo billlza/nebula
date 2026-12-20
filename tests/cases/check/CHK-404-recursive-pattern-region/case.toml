@@ -1,0 +1,25 @@
+id = "CHK-404-recursive-pattern-region"
+suite = "check"
+description = "Retain nested field origins across enums and generic record patterns"
+command = "check"
+source = "fixtures/recursive_pattern_region_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep", "--strict-region"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 10
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 11
+
+[[forbid_diag]]
+code = "NBL-R001"
+line = 21
+
+[[forbid_diag]]
+code = "NBL-R001"
+line = 22

@@ -1,0 +1,68 @@
+id = "CHK-368-borrowed-record-packages"
+suite = "check"
+description = "Protect every possible lifetime input and precise projections through qualified calls"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/lending work/lending && cp fixtures/lending_invalid.nb work/lending/app/src/main.nb"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/lending/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/lending/app"
+args = ["--profile", "fast", "--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 17
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/lending/app"
+args = ["--profile", "deep", "--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 17

@@ -12,3 +12,7 @@ stage = "build"
 [[forbid_diag]]
 code = "NBL-T050"
 stage = "build"
+
+[[forbid_diag]]
+code = "NBL-T030"
+stage = "build"

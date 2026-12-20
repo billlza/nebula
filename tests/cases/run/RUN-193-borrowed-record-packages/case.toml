@@ -1,0 +1,22 @@
+id = "RUN-193-borrowed-record-packages"
+suite = "run"
+description = "Forward references across a package and a module while preserving disjoint field access"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/lending work/lending"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/lending/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/lending/app"
+args = ["--mode", "release", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["lending-ok"]

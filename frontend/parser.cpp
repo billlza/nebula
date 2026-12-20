@@ -137,67 +137,6 @@ Item Parser::parse_item_with_annotations() {
   return it;
 }
 
-std::vector<Function> Parser::parse_interface_members(bool requirements) {
-  expect(TokenKind::LBrace, "`{`");
-  std::vector<Function> members;
-  while (!at(TokenKind::RBrace)) {
-    auto annotations = parse_annotations();
-    const bool is_async = match(TokenKind::KwAsync);
-    const auto form = requirements ? FunctionForm::Requirement : FunctionForm::Named;
-    members.push_back(parse_function(std::move(annotations), form, is_async));
-  }
-  bump();
-  return members;
-}
-
-Function Parser::parse_function(std::vector<std::string> annotations, FunctionForm form,
-                                bool is_async) {
-  const bool is_extern = form == FunctionForm::Extern;
-  const bool anonymous = form == FunctionForm::Closure;
-  const Token& kw = is_extern ? expect(TokenKind::KwExtern, "`extern`") : expect(TokenKind::KwFn, "`fn`");
-  if (is_extern) expect(TokenKind::KwFn, "`fn`");
-  Function fn;
-  if (!anonymous) {
-    fn.name = expect(TokenKind::Ident, "function name").lexeme;
-    fn.type_params = parse_type_param_names(&fn.lifetimes);
-  }
-
-  auto params = parse_parameters(true);
-  const Token& rp = toks_[i_ - 1];
-
-  std::optional<Type> ret;
-  if (match(TokenKind::Arrow)) {
-    fn.returns_ref = match(TokenKind::KwRef);
-    if (fn.returns_ref) fn.result_lifetime = parse_lifetime();
-    ret = parse_type();
-  }
-
-  fn.annotations = std::move(annotations);
-  fn.params = std::move(params);
-  fn.return_type = std::move(ret);
-  fn.is_async = is_async;
-  fn.is_extern = is_extern;
-  if (!anonymous && at(TokenKind::Ident) && peek().lexeme == "where") {
-    bump();
-    do {
-      const auto& parameter = expect(TokenKind::Ident, "constrained type parameter");
-      expect(TokenKind::Colon, "`:`");
-      auto type = parse_type();
-      const auto span = parser_values::make_span(parameter.span.start, type.span.end, parameter.span.source_path);
-      fn.constraints.push_back(Constraint{span, parameter.lexeme, std::move(type)});
-    } while (match(TokenKind::Comma));
-  }
-  if (is_extern || (form == FunctionForm::Requirement && !at(TokenKind::LBrace))) {
-    const auto end = !fn.constraints.empty() ? fn.constraints.back().span.end :
-                     fn.return_type ? fn.return_type->span.end : rp.span.end;
-    fn.span = parser_values::make_span(kw.span.start, end, kw.span.source_path);
-  } else {
-    fn.body = parse_block();
-    fn.span = parser_values::make_span(kw.span.start, fn.body->span.end, kw.span.source_path);
-  }
-  return fn;
-}
-
 UiProp Parser::parse_ui_prop() {
   const Token& name = expect(TokenKind::Ident, "UI property name");
   expect(TokenKind::Equal, "`=`");
@@ -310,217 +249,62 @@ Ui Parser::parse_ui(std::vector<std::string> annotations) {
   return ui;
 }
 
-std::string Parser::parse_lifetime() {
-  if (!match(TokenKind::Apostrophe)) return {};
-  return expect(TokenKind::Ident, "lifetime name").lexeme;
-}
-
-std::vector<std::string> Parser::parse_type_param_names(std::vector<std::string>* lifetimes) {
-  std::vector<std::string> out;
-  if (!match(TokenKind::Less)) return out;
-  do {
-    if (lifetimes && out.empty() && at(TokenKind::Apostrophe))
-      lifetimes->push_back(parse_lifetime());
-    else
-      out.push_back(expect(TokenKind::Ident, "type parameter").lexeme);
-  } while (match(TokenKind::Comma));
-  expect(TokenKind::Greater, "expected closing angle bracket");
-  return out;
-}
-
-std::vector<Param> Parser::parse_parameters(bool allow_lifetimes) {
-  expect(TokenKind::LParen, "left parenthesis");
-  std::vector<Param> params;
-  while (!at(TokenKind::RParen)) {
-    const auto& start = peek();
-    Param p;
-    p.is_ref = match(TokenKind::KwRef);
-    if (p.is_ref && allow_lifetimes) p.lifetime = parse_lifetime();
-    p.name = expect(TokenKind::Ident, "param name").lexeme;
-    expect(TokenKind::Colon, "colon");
-    p.type = parse_type();
-    p.span = parser_values::make_span(start.span.start, p.type.span.end, start.span.source_path);
-    params.push_back(std::move(p));
-    if (!match(TokenKind::Comma)) break;
-  }
-  expect(TokenKind::RParen, "right parenthesis");
-  return params;
-}
-
-Type Parser::parse_type() {
-  RecursionGuard guard(*this);
-  const Token& name = expect(TokenKind::Ident, "type name");
-  Type t;
-  t.name = name.lexeme;
-  t.span = name.span;
-
-  if ((t.name == "Fn" || t.name == "UnsafeFn") && at(TokenKind::LParen)) {
-    t.is_unsafe_callable = (t.name == "UnsafeFn");
-    expect(TokenKind::LParen, "`(`");
-    while (!at(TokenKind::RParen)) {
-      t.callable_params_ref.push_back(match(TokenKind::KwRef));
-      t.callable_params.push_back(parse_type());
-      if (!match(TokenKind::Comma)) break;
-    }
-    expect(TokenKind::RParen, "`)`");
-    expect(TokenKind::Arrow, "`->`");
-    t.callable_ret = std::make_unique<Type>(parse_type());
-    t.span.end = t.callable_ret->span.end;
-    return t;
-  }
-
-  if (match(TokenKind::Less)) {
-    do {
-      t.args.push_back(parse_type());
-    } while (match(TokenKind::Comma));
-    const Token& gt = expect(TokenKind::Greater, "`>`");
-    t.span.end = gt.span.end;
-  }
-  return t;
-}
-
-Pattern Parser::parse_pattern() {
+Pattern Parser::parse_pattern(PatternSite site) {
   RecursionGuard guard(*this);
   const Token& start = peek();
   Pattern pattern;
-
-  if (start.kind == TokenKind::Ident && start.lexeme == "_") {
-    (void)bump();
-    pattern.span = start.span;
-    pattern.node = Pattern::Wildcard{};
-    return pattern;
-  }
-
-  if (match(TokenKind::KwTrue) || match(TokenKind::KwFalse)) {
-    Pattern::BoolLit lit;
-    lit.value = (start.kind == TokenKind::KwTrue);
-    pattern.span = start.span;
-    pattern.node = lit;
-    return pattern;
-  }
-
-  const Token& name = expect(TokenKind::Ident, "match pattern");
-  Pattern::Variant variant;
-  variant.name = name.lexeme;
-  variant.name_span = name.span;
-  pattern.span = name.span;
-
-  if (match(TokenKind::LParen)) {
-    if (match(TokenKind::LBrace)) {
-      Pattern::Variant::StructPayload payload;
-      payload.fields = parse_struct_binding_fields();
-      expect(TokenKind::RBrace, "`}`");
-      variant.payload = std::move(payload);
-    } else if (at(TokenKind::KwTrue) || at(TokenKind::KwFalse) ||
-               (at(TokenKind::Ident) && peek(1).kind == TokenKind::LParen)) {
-      variant.payload = std::make_unique<Pattern>(parse_pattern());
-    } else if (!at(TokenKind::RParen)) {
-      const Token& payload = expect(TokenKind::Ident, "pattern binding");
-      if (payload.lexeme == "_") {
-        variant.payload = Pattern::Variant::WildcardPayload{};
-      } else {
-        variant.payload = Pattern::Variant::BindingPayload{payload.lexeme, payload.span};
-      }
-    } else {
-      variant.payload = Pattern::Variant::EmptyPayload{};
+  pattern.span = start.span;
+  if (match(TokenKind::LBrace)) {
+    if (at(TokenKind::RBrace)) {
+      throw ParseError("struct destructuring requires at least one field", peek().span);
     }
-    pattern.span.end = expect(TokenKind::RParen, "`)`").span.end;
+    Pattern::Struct record;
+    do {
+      record.fields.push_back(parse_struct_binding_field(
+          site == PatternSite::Let ? site : PatternSite::Nested));
+    } while (match(TokenKind::Comma) && !at(TokenKind::RBrace));
+    pattern.span.end = expect(TokenKind::RBrace, "`}`").span.end;
+    pattern.node = std::move(record);
+  } else if (start.kind == TokenKind::Ident && start.lexeme == "_") {
+    (void)bump();
+    pattern.node = Pattern::Wildcard{};
+  } else if (site != PatternSite::Root && at(TokenKind::Ident) && peek(1).kind != TokenKind::LParen) {
+    pattern.node = Pattern::Binding{bump().lexeme};
+  } else if (site == PatternSite::Let) {
+    throw ParseError("let destructuring requires irrefutable field bindings", start.span);
+  } else if (match(TokenKind::KwTrue) || match(TokenKind::KwFalse)) {
+    pattern.node = Pattern::BoolLit{start.kind == TokenKind::KwTrue};
+  } else {
+    const Token& name = expect(TokenKind::Ident, "match pattern");
+    Pattern::Variant variant;
+    variant.name = name.lexeme;
+    variant.name_span = name.span;
+    if (match(TokenKind::LParen)) {
+      variant.parentheses = true;
+      if (!at(TokenKind::RParen)) {
+        variant.payload = std::make_unique<Pattern>(parse_pattern(PatternSite::Nested));
+      }
+      pattern.span.end = expect(TokenKind::RParen, "`)`").span.end;
+    }
+    pattern.node = std::move(variant);
   }
-
-  pattern.node = std::move(variant);
   return pattern;
 }
 
-StructBindingField Parser::parse_struct_binding_field() {
+StructBindingField Parser::parse_struct_binding_field(PatternSite site) {
   const Token& field = expect(TokenKind::Ident, "field name");
   StructBindingField out;
-  out.field_name = field.lexeme;
-  out.binding_name = field.lexeme;
+  out.name = field.lexeme;
   out.span = field.span;
-  out.binding_span = field.span;
+  out.value = std::make_unique<Pattern>();
   if (match(TokenKind::Colon)) {
-    const Token& binding = expect(TokenKind::Ident, "binding name");
-    out.span = parser_values::make_span(field.span.start, binding.span.end, field.span.source_path);
-    out.binding_span = binding.span;
-    if (binding.lexeme == "_") {
-      out.skip = true;
-      out.binding_name.reset();
-    } else {
-      out.binding_name = binding.lexeme;
-    }
+    *out.value = parse_pattern(site);
+    out.span.end = out.value->span.end;
+  } else {
+    out.value->span = field.span;
+    out.value->node = Pattern::Binding{field.lexeme};
   }
   return out;
-}
-
-std::vector<StructBindingField> Parser::parse_struct_binding_fields() {
-  std::vector<StructBindingField> fields;
-  if (at(TokenKind::RBrace)) {
-    throw ParseError("struct destructuring requires at least one field", peek().span);
-  }
-  do {
-    fields.push_back(parse_struct_binding_field());
-  } while (match(TokenKind::Comma) && !at(TokenKind::RBrace));
-  return fields;
-}
-
-Struct Parser::parse_struct(std::vector<std::string> annotations) {
-  const Token& kw = expect(TokenKind::KwStruct, "`struct`");
-  const Token& name = expect(TokenKind::Ident, "struct name");
-  const std::vector<std::string> type_params = parse_type_param_names();
-  expect(TokenKind::LBrace, "`{`");
-
-  std::vector<Field> fields;
-  while (!at(TokenKind::RBrace)) {
-    const Token& fstart = expect(TokenKind::Ident, "field name");
-    expect(TokenKind::Colon, "`:`");
-    Type ty = parse_type();
-    Field f;
-    f.name = fstart.lexeme;
-    f.type = std::move(ty);
-    f.span = parser_values::make_span(fstart.span.start, f.type.span.end, fstart.span.source_path);
-    fields.push_back(std::move(f));
-    (void)match(TokenKind::Comma); // permissive optional comma
-  }
-
-  const Token& rb = expect(TokenKind::RBrace, "`}`");
-
-  Struct st;
-  st.annotations = std::move(annotations);
-  st.name = name.lexeme;
-  st.type_params = type_params;
-  st.fields = std::move(fields);
-  st.span = parser_values::make_span(kw.span.start, rb.span.end, kw.span.source_path);
-  return st;
-}
-
-Enum Parser::parse_enum(std::vector<std::string> annotations) {
-  const Token& kw = expect(TokenKind::KwEnum, "`enum`");
-  const Token& name = expect(TokenKind::Ident, "enum name");
-  const std::vector<std::string> type_params = parse_type_param_names();
-  expect(TokenKind::LBrace, "`{`");
-
-  std::vector<Variant> vars;
-  while (!at(TokenKind::RBrace)) {
-    const Token& vname = expect(TokenKind::Ident, "variant name");
-    expect(TokenKind::LParen, "`(`");
-    Type payload = parse_type();
-    const Token& rp = expect(TokenKind::RParen, "`)`");
-    Variant v;
-    v.name = vname.lexeme;
-    v.payload = std::move(payload);
-    v.span = parser_values::make_span(vname.span.start, rp.span.end, vname.span.source_path);
-    vars.push_back(std::move(v));
-    (void)match(TokenKind::Comma); // permissive optional comma
-  }
-  const Token& rb = expect(TokenKind::RBrace, "`}`");
-
-  Enum en;
-  en.annotations = std::move(annotations);
-  en.name = name.lexeme;
-  en.type_params = type_params;
-  en.variants = std::move(vars);
-  en.span = parser_values::make_span(kw.span.start, rb.span.end, kw.span.source_path);
-  return en;
 }
 
 Block Parser::parse_block() {
@@ -549,14 +333,11 @@ Stmt Parser::parse_stmt_with_annotations(std::vector<std::string> annotations) {
   s.annotations = std::move(annotations);
 
   if (match(TokenKind::KwLet)) {
-    if (match(TokenKind::LBrace)) {
-      std::vector<StructBindingField> fields = parse_struct_binding_fields();
-      expect(TokenKind::RBrace, "`}`");
-      expect(TokenKind::Equal, "`=`");
-      ExprPtr value = parse_expr();
+    if (at(TokenKind::LBrace)) {
       Stmt::LetStruct n;
-      n.fields = std::move(fields);
-      n.value = std::move(value);
+      n.pattern = parse_pattern(PatternSite::Let);
+      expect(TokenKind::Equal, "`=`");
+      n.value = parse_expr();
       s.node = std::move(n);
       s.span = parser_values::make_span(start.span.start, std::get<Stmt::LetStruct>(s.node).value->span.end,
                          start.span.source_path);

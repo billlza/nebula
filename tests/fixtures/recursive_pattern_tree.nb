@@ -1,0 +1,44 @@
+struct Branch<T> {
+  left: Tree<T>
+  right: Tree<T>
+}
+
+enum Tree<T> {
+  Leaf(T)
+  Fork(Branch<T>)
+}
+
+fn pair<T>(a: Tree<T>, b: Tree<T>) -> Tree<T> {
+  return Fork(Branch(a, b))
+}
+
+fn first<T>(tree: Tree<T>) -> T {
+  match tree {
+    Leaf(v) => { return v }
+    Fork({ left: Leaf(v) }) => { return v }
+    Fork({ left: Fork({ left: subtree }) }) => { return first(subtree) }
+  }
+}
+
+fn sum(tree: Tree<Int>) -> Int {
+  return match tree {
+    Leaf(v) => v,
+    Fork({ left: Leaf(a), right: Leaf(b) }) if a > b => a + b,
+    Fork({ left: Fork({ left, right }), right: Leaf(n) }) => sum(left) + sum(right) + n,
+    Fork({ right: Fork({ left: l, right: r }), left }) => sum(left) + sum(l) + sum(r),
+    Fork({ right: Leaf(b), left: Leaf(a) }) => a + b,
+  }
+}
+
+fn main() -> Void {
+  let a = pair(Leaf(7), Leaf(5))
+  let b = pair(Leaf(3), Leaf(4))
+  let c = pair(a, b)
+  expect_eq(first(a), 7)
+  expect_eq(first(c), 7)
+  expect_eq(sum(a), 12)
+  expect_eq(sum(b), 7)
+  expect_eq(sum(c), 19)
+  expect_eq(sum(pair(c, Leaf(23))), 42)
+  print("recursive-pattern-tree-ok")
+}

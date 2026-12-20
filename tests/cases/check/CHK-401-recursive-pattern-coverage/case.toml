@@ -1,0 +1,38 @@
+id = "CHK-401-recursive-pattern-coverage"
+suite = "check"
+description = "Diagnose missing product cases, guarded redundancy and opaque subjects"
+command = "check"
+source = "fixtures/recursive_pattern_coverage_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T114"
+severity = "error"
+line = 6
+message = "non-exhaustive enum match on Message: missing Data({ left: Bit(false), right: Nil() })"
+
+[[expect_diag]]
+code = "NBL-T111"
+severity = "error"
+line = 18
+
+[[expect_diag]]
+code = "NBL-T111"
+severity = "error"
+line = 20
+
+[[expect_diag]]
+code = "NBL-T114"
+severity = "error"
+line = 27
+message = "non-exhaustive enum match on dyn<Choice>: missing _"
+
+[[forbid_diag]]
+code = "NBL-T030"
+
+[[expect_diag]]
+code = "NBL-T114"
+severity = "error"
+line = 32
+message = "non-exhaustive enum match on Outer: missing Some(Bit(false)), Some(Nil()), Empty, Ready"

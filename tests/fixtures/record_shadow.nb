@@ -1,0 +1,10 @@
+struct Slot<'a> { ref 'a item: Int }
+fn main() -> Void {
+  let n = 1
+  if true {
+    let n = Slot(n)
+    n.item = 42
+  }
+  expect_eq(n, 42)
+  print("record-shadow-ok")
+}

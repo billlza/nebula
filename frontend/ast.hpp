@@ -26,6 +26,7 @@ struct Type {
   Span span{};
   std::string name;
   std::vector<Type> args;
+  std::string lifetime;
   std::vector<Type> callable_params;
   std::vector<bool> callable_params_ref;
   TypePtr callable_ret;
@@ -131,47 +132,34 @@ struct Block {
   std::vector<Stmt> stmts;
 };
 
+struct Pattern;
+
 struct StructBindingField {
   Span span{};
-  Span binding_span{};
-  std::string field_name;
-  std::optional<std::string> binding_name;
-  bool skip = false;
+  std::string name;
+  std::unique_ptr<Pattern> value;
 };
 
 struct Pattern {
   struct Wildcard {};
+  struct Binding {
+    std::string name;
+  };
   struct BoolLit {
     bool value = false;
   };
+  struct Struct {
+    std::vector<StructBindingField> fields;
+  };
   struct Variant {
-    struct EmptyPayload {};
-    struct BindingPayload {
-      std::string name;
-      Span binding_span{};
-    };
-    struct WildcardPayload {};
-    struct StructPayload {
-      std::vector<StructBindingField> fields;
-    };
-
-    using NestedPayload = std::unique_ptr<Pattern>;
-    using Payload =
-        std::variant<EmptyPayload, BindingPayload, WildcardPayload, StructPayload, NestedPayload>;
-
     std::string name;
     Span name_span{};
-    std::optional<Payload> payload;
-
-    const Pattern* nested() const {
-      if (!payload) return nullptr;
-      const auto* child = std::get_if<NestedPayload>(&*payload);
-      return child ? child->get() : nullptr;
-    }
+    bool parentheses = false;
+    std::unique_ptr<Pattern> payload;
   };
 
   Span span{};
-  std::variant<Wildcard, BoolLit, Variant> node;
+  std::variant<Wildcard, Binding, BoolLit, Struct, Variant> node;
 };
 
 struct MatchExprArm {
@@ -195,7 +183,7 @@ struct Stmt {
     bool is_ref = false;
   };
   struct LetStruct {
-    std::vector<StructBindingField> fields;
+    Pattern pattern;
     ExprPtr value;
   };
   struct Return {
@@ -253,6 +241,7 @@ struct Stmt {
 
 struct Field {
   Span span{};
+  std::string lifetime;
   std::string name;
   Type type;
 };
@@ -261,6 +250,12 @@ struct Variant {
   Span span{};
   std::string name;
   Type payload;
+};
+
+struct Outlives {
+  Span span{};
+  std::string longer;
+  std::string shorter;
 };
 
 struct Constraint {
@@ -277,6 +272,7 @@ struct Function {
   std::vector<Param> params;
   std::optional<Type> return_type;
   std::vector<Constraint> constraints;
+  std::vector<Outlives> outlives;
   std::vector<std::string> lifetimes;
   bool returns_ref = false;
   std::string result_lifetime;
@@ -309,6 +305,7 @@ struct Struct {
   std::vector<std::string> annotations;
   std::string name;
   std::vector<std::string> type_params;
+  std::vector<std::string> lifetimes;
   std::vector<Field> fields;
 };
 

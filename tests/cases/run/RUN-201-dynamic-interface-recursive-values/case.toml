@@ -1,0 +1,51 @@
+id = "RUN-201-dynamic-interface-recursive-values"
+suite = "run"
+description = "Dispatch recursive enum arguments and results through imported nominal types"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/types.nb <<'NB'
+module types
+interface Grow<T> { fn next(item: T, chain: Envelope<Chain>) -> Chain }
+struct Envelope<T> { value: T }
+enum Chain { End(Int) More(Chain) }
+fn total(chain: Chain) -> Int {
+  return match chain {
+    End(n) => n,
+    More(rest) => 1 + total(rest),
+  }
+}
+NB
+cat >work/actions.nb <<'NB'
+module actions
+import types
+impl Grow<Int> {
+  fn next(item: Int, chain: Envelope<Chain>) -> Chain {
+    return More(chain.value)
+  }
+}
+fn operation() -> dyn<Grow> { return dyn<Grow>.from(1) }
+NB
+cat >work/main.nb <<'NB'
+module main
+import types
+import actions
+fn main() -> Int {
+  let input = Envelope(End(40))
+  let op = operation()
+  let first = op.next(input)
+  input.value = End(99)
+  return total(op.next(Envelope(first)))
+}
+NB
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/main.nb"
+args = ["--strict-region"]
+expect_rc = 42

@@ -121,6 +121,7 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
   auto out = std::make_unique<Expr>();
   out->span = e.span;
   out->ty = e.ty;
+  if (e.ty.borrowed_record) ctx.has_local_refs = true;
 
   std::visit(
       [&](auto&& n) {
@@ -209,24 +210,10 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
             frontend::MatchTest& test = *lowered_arm;
             test = arm;
             ctx.push();
-            if (arm.payload_binding.has_value()) {
-              Expr::Match::Binding binding;
-              binding.var = ctx.declare(arm.payload_binding->name, arm.payload_binding->binding_id);
-              binding.name = arm.payload_binding->name;
-              binding.ty = arm.payload_binding->ty;
-              binding.span = arm.payload_binding->span;
-              lowered_arm->payload_binding = std::move(binding);
-            }
-            lowered_arm->payload_struct_bindings.reserve(arm.payload_struct_bindings.size());
-            for (const auto& plan : arm.payload_struct_bindings) {
-              Expr::Match::StructBinding binding;
-              binding.field_name = plan.field_name;
-              binding.binding.var = ctx.declare(plan.binding.name, plan.binding.binding_id);
-              binding.binding.name = plan.binding.name;
-              binding.binding.ty = plan.binding.ty;
-              binding.binding.span = plan.binding.span;
-              binding.field_span = plan.field_span;
-              lowered_arm->payload_struct_bindings.push_back(std::move(binding));
+            lowered_arm->bindings.reserve(arm.bindings.size());
+            for (const auto& [source, binding] : arm.bindings) {
+              const auto var = ctx.declare(binding.name, binding.binding_id);
+              lowered_arm->bindings.push_back({source, {var, binding.name, binding.ty, binding.span}});
             }
             if (arm.guard) lowered_arm->guard = lower_expr(*arm.guard, ctx);
             lowered_arm->value = lower_expr(*arm.value, ctx);
@@ -511,12 +498,9 @@ static void append_lowered_program_items(Program& out, const nebula::frontend::T
             sdef.name = n.name;
             sdef.qualified_name = n.qualified_name;
             sdef.type_params = n.type_params;
+            sdef.fields.reserve(n.fields.size());
             for (const auto& f : n.fields) {
-              Field nf;
-              nf.span = f.span;
-              nf.name = f.name;
-              nf.ty = f.ty;
-              sdef.fields.push_back(std::move(nf));
+              sdef.fields.push_back({f.span, f.name, f.ty, f.is_ref});
             }
             item.node = std::move(sdef);
           } else if constexpr (std::is_same_v<N, nebula::frontend::TEnum>) {

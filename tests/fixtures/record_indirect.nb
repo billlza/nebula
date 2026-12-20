@@ -1,0 +1,20 @@
+struct View<'a> { ref 'a x: Int own: Int }
+struct Slot<'a> { ref 'a item: Int }
+fn local(ref v: View) -> ref Int { return v.own }
+fn project(ref v: View) -> Slot { return Slot(v.own) }
+fn bad(ref n: Int) -> ref Int {
+  let v = View(n, 2)
+  return local(v)
+}
+fn indirect(ref n: Int) -> Slot {
+  let v = View(n, 2)
+  return project(v)
+}
+fn branch(ref v: View, left: Bool) -> ref Int {
+  if left { return v.x }
+  return v.own
+}
+fn uncertain(ref n: Int) -> ref Int {
+  let v = View(n, 2)
+  return branch(v, true)
+}

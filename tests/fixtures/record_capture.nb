@@ -1,0 +1,6 @@
+struct View<'a> { ref 'a target: Int }
+fn make(ref n: Int) -> View { return View(n) }
+fn store<'a>(ref 'a p: View) -> Fn() -> Int {
+  return fn() -> Int { return p.target }
+}
+fn copy() -> Void { let callback = make }

@@ -1,0 +1,36 @@
+id = "CHK-373-record-pattern-bad"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/record_pattern_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T177"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T177"
+severity = "error"
+line = 7
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/record_pattern_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T177"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T177"
+severity = "error"
+line = 7

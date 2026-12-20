@@ -75,9 +75,9 @@ private:
   std::vector<std::string> parse_type_param_names(std::vector<std::string>* lifetimes = nullptr);
   std::string parse_lifetime();
   Type parse_type();
-  Pattern parse_pattern();
-  StructBindingField parse_struct_binding_field();
-  std::vector<StructBindingField> parse_struct_binding_fields();
+  enum class PatternSite { Root, Nested, Let };
+  Pattern parse_pattern(PatternSite site = PatternSite::Root);
+  StructBindingField parse_struct_binding_field(PatternSite site);
 
   Block parse_block();
   Stmt parse_stmt();

@@ -1,0 +1,44 @@
+id = "CHK-380-dynamic-interface-value-layouts"
+suite = "check"
+description = "Reject erasure under type arguments and forbidden layouts under forward declarations"
+command = "check"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps]]
+kind = "nebula"
+source = "fixtures/dynamic_interface_erased_values.nb"
+
+[[steps.expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 4
+
+[[steps]]
+kind = "nebula"
+source = "fixtures/dynamic_interface_value_layouts.nb"
+
+[[steps.expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 17
+
+[[steps.expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 18
+
+[[steps.expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 19
+
+[[steps.expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 20

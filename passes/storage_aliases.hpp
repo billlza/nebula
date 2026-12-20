@@ -128,6 +128,11 @@ public:
         if constexpr (std::is_same_v<N, Expr::Call>) {
           for (std::size_t i = 0; i < part.args_ref.size(); ++i)
             if (part.args_ref[i] && reads_.contains(part.args[i].get())) refs.push_back(part.args[i].get());
+        } else if constexpr (std::is_same_v<N, Expr::Construct>) {
+          if (!expr.ty.borrowed_record) return;
+          for (std::size_t i = 0; i < part.args.size(); ++i)
+            if (expr.ty.borrowed_record->by_ref.at(i) && reads_.contains(part.args[i].get()))
+              refs.push_back(part.args[i].get());
         } else if constexpr (std::is_same_v<N, Expr::VarRef> || std::is_same_v<N, Expr::FieldRef>) {
           if (reads_.contains(&expr)) accesses.push_back(&expr);
         }

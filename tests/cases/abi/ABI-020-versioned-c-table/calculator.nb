@@ -1,0 +1,29 @@
+interface Calculate<T> { fn apply(item: T, input: Packet) -> Packet }
+struct Factor { amount: Int }
+struct Packet { value: Int }
+
+impl Calculate<Int> {
+  fn apply(base: Int, input: Packet) -> Packet { return Packet(input.value + base) }
+}
+impl Calculate<Factor> {
+  fn apply(f: Factor, input: Packet) -> Packet { return Packet(input.value * f.amount) }
+}
+
+fn select_operation(multiply: Bool) -> dyn<Calculate> {
+  if multiply { return dyn<Calculate>.from(Factor(6)) }
+  return dyn<Calculate>.from(35)
+}
+
+@export @abi_c
+fn compute(value: Int, multiply: Bool) -> Int {
+  return select_operation(multiply).apply(Packet(value)).value
+}
+
+@export @abi_c
+fn half(value: Float) -> Float { return value / 2.0 }
+
+@export @abi_c
+fn flip(flag: Bool) -> Bool { return !flag }
+
+@export @abi_c
+fn ping() -> Void {}

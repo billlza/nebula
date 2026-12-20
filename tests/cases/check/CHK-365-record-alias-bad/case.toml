@@ -1,0 +1,56 @@
+id = "CHK-365-record-alias-bad"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/record_alias_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T171"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 21
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 29
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/record_alias_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T171"
+severity = "error"
+line = 14
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 21
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 29

@@ -1,0 +1,8 @@
+struct Slot<'a> { ref 'a value: Int }
+struct Box<T> { payload: T }
+fn hide() -> Void {
+  let n = 0
+  let record = Slot(n)
+  let object = Box(record)
+  let callback = fn() -> Int { return record.value }
+}

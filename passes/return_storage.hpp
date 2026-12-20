@@ -13,7 +13,8 @@ namespace nebula::passes::detail {
 
 inline bool can_have_owner(const frontend::Ty& type) {
   using Kind = frontend::Ty::Kind;
-  return type.kind == Kind::Struct || type.kind == Kind::Enum || type.kind == Kind::TypeParam;
+  return !type.borrowed_record && (type.kind == Kind::Struct || type.kind == Kind::Enum ||
+                                   type.kind == Kind::TypeParam);
 }
 
 inline StorageDecision constructor_storage(nir::PrefixKind kind) {

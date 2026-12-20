@@ -1,0 +1,7 @@
+id = "RUN-192-relations"
+suite = "run"
+command = "run"
+source = "fixtures/relations.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["relations-ok"]

@@ -128,14 +128,12 @@ struct Expr {
       Ty ty = Ty::Unknown();
       Span span{};
     };
-    struct StructBinding {
-      std::string field_name;
+    struct ProjectedBinding {
+      std::size_t source = 0;
       Binding binding;
-      Span field_span{};
     };
     struct Arm : frontend::MatchTest {
-      std::optional<Binding> payload_binding;
-      std::vector<StructBinding> payload_struct_bindings;
+      std::vector<ProjectedBinding> bindings;
       ExprPtr value;
       ExprPtr guard{};
     };
@@ -248,6 +246,7 @@ struct Field {
   Span span{};
   std::string name;
   Ty ty = Ty::Unknown();
+  bool is_ref = false;
 };
 
 struct Variant {

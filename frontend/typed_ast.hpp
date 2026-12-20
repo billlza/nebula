@@ -113,14 +113,12 @@ struct TExpr {
       Span span{};
       LocalBindingId binding_id = kInvalidLocalBindingId;
     };
-    struct StructBinding {
-      std::string field_name;
+    struct ProjectedBinding {
+      std::size_t source = 0;
       Binding binding;
-      Span field_span{};
     };
     struct Arm : MatchTest {
-      std::optional<Binding> payload_binding;
-      std::vector<StructBinding> payload_struct_bindings;
+      std::vector<ProjectedBinding> bindings;
       TExprPtr value;
       TExprPtr guard{};
     };
@@ -226,6 +224,7 @@ struct TField {
   Span span{};
   std::string name;
   Ty ty = Ty::Unknown();
+  bool is_ref = false;
 };
 
 struct TVariant {

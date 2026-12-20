@@ -1,0 +1,19 @@
+id = "ABI-021-versioned-c-table-upgrades"
+suite = "abi"
+description = "Run one linked C11 executable against six separately built shared libraries"
+
+[[steps]]
+kind = "shell"
+timeout = 300
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/abi/ABI-021-versioned-c-table-upgrades/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = [
+  "original bound",
+  "extended bound",
+  "removed rejected",
+  "result rejected",
+  "parameter rejected",
+  "identity rejected",
+]

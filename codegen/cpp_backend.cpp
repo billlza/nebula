@@ -1,6 +1,7 @@
 #include "codegen/cpp_backend.hpp"
 #include "frontend/field_path.hpp"
 
+#include "codegen/c_abi.hpp"
 #include "codegen/cpp_bytes.hpp"
 #include "codegen/constant_returns.hpp"
 #include "codegen/cpp_literals.hpp"
@@ -19,7 +20,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <sstream>
@@ -355,26 +355,6 @@ static bool is_c_abi_annotation_set(const std::vector<std::string>& ann) {
   return has_annotation(ann, "export") && has_annotation(ann, "abi_c");
 }
 
-static std::optional<std::string> c_abi_cpp_type(const Ty& ty) {
-  switch (ty.kind) {
-  case Ty::Kind::Int: return std::string("std::int64_t");
-  case Ty::Kind::Float: return std::string("double");
-  case Ty::Kind::Bool: return std::string("bool");
-  case Ty::Kind::Void: return std::string("void");
-  default: return std::nullopt;
-  }
-}
-
-static std::optional<std::string> c_abi_header_type(const Ty& ty) {
-  switch (ty.kind) {
-  case Ty::Kind::Int: return std::string("int64_t");
-  case Ty::Kind::Float: return std::string("double");
-  case Ty::Kind::Bool: return std::string("bool");
-  case Ty::Kind::Void: return std::string("void");
-  default: return std::nullopt;
-  }
-}
-
 static std::string emitted_cpp_type_name_for(const nebula::nir::EnumDef& def) {
   return emitted_cpp_type_name_for(def.qualified_name, def.name);
 }
@@ -458,13 +438,6 @@ static std::string emit_temp_member_access(const EmitCtx& ctx,
   }
   os << "); })";
   return os.str();
-}
-
-static std::string emit_value_field_chain(std::string base, std::string_view field) {
-  for (const auto& segment : split_field_path(field)) {
-    base += "." + segment;
-  }
-  return base;
 }
 
 static const std::string* string_lit_value(const Expr& expr) {
@@ -632,16 +605,48 @@ static std::string emit_construct_call(const EmitCtx& ctx, const Ty& constructed
   } else {
     call = std::move(type);
   }
-  call.push_back('(');
+  // A record must bind the caller's lvalues directly. No intermediate
+  // constructor parameter can safely own the address of a ref field.
+  call.push_back(constructed_ty.borrowed_record ? '{' : '(');
   if (variant) call.append("typename ").append(type).append("::").append(*variant).append("{");
   for (std::size_t i = 0; i < construct.args.size(); ++i) {
     if (i) call.append(", ");
-    call += variant ? emit_variant_payload_arg(ctx, constructed_ty, construct, i)
-                    : emit_construct_arg_expr(ctx, *construct.args[i]);
+    if (variant) call += emit_variant_payload_arg(ctx, constructed_ty, construct, i);
+    else if (constructed_ty.borrowed_record && constructed_ty.borrowed_record->by_ref.at(i))
+      call += emit_value_operand(ctx, *construct.args[i]);
+    else call += emit_construct_arg_expr(ctx, *construct.args[i]);
   }
   if (variant) call.push_back('}');
-  call.push_back(')');
+  call.push_back(constructed_ty.borrowed_record ? '}' : ')');
   return call;
+}
+
+static std::string emit_region_construct(const EmitCtx& ctx, const std::string& R,
+                                         const Ty& type, const Expr::Construct& n) {
+  std::ostringstream os;
+  os << "NEBULA_ALLOC(" << R << ", " << cpp_type(type);
+  if (n.variant_name.has_value()) {
+    os << ", " << cpp_type(type) << "::" << *n.variant_name;
+    if (n.args.empty()) {
+      os << "{}";
+    } else {
+      os << "{";
+      for (std::size_t i = 0; i < n.args.size(); ++i) {
+        if (i) os << ", ";
+        os << emit_variant_payload_arg(ctx, type, n, i);
+      }
+      os << "}";
+    }
+  } else {
+    // Constructor arguments are by-value field initializers; emit them
+    // as values (a nested construct must not be region-allocated into a
+    // pointer here).
+    for (std::size_t i = 0; i < n.args.size(); ++i) {
+      os << ", " << emit_construct_arg_expr(ctx, *n.args[i]);
+    }
+  }
+  os << ")";
+  return os.str();
 }
 
 static std::string callback_result(std::string call, OwnerKind owner) {
@@ -855,35 +860,8 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
         } else if constexpr (std::is_same_v<N, Expr::Closure>) {
           return emit_closure(ctx, e.ty, n);
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {
-          // Bare construct used as expression (stack default outside region).
-          if (!ctx.region_stack.empty()) {
-            // In region, expression-level construct defaults to region allocation.
-            const std::string& R = ctx.region_stack.back();
-            std::ostringstream os;
-            os << "NEBULA_ALLOC(" << R << ", " << cpp_type(e.ty);
-            if (n.variant_name.has_value()) {
-              os << ", " << cpp_type(e.ty) << "::" << *n.variant_name;
-              if (n.args.empty()) {
-                os << "{}";
-              } else {
-                os << "{";
-                for (std::size_t i = 0; i < n.args.size(); ++i) {
-                  if (i) os << ", ";
-                  os << emit_construct_arg_expr(ctx, *n.args[i]);
-                }
-                os << "}";
-              }
-            } else {
-              // Constructor arguments are by-value field initializers; emit them
-              // as values (a nested construct must not be region-allocated into a
-              // pointer here).
-              for (std::size_t i = 0; i < n.args.size(); ++i) {
-                os << ", " << emit_construct_arg_expr(ctx, *n.args[i]);
-              }
-            }
-            os << ")";
-            return os.str();
-          }
+          if (!ctx.region_stack.empty() && !e.ty.borrowed_record)
+            return emit_region_construct(ctx, ctx.region_stack.back(), e.ty, n);
           return emit_construct_call(ctx, e.ty, n);
         } else if constexpr (std::is_same_v<N, Expr::Prefix>) {
           // Prefix is meaningful mainly over constructors.
@@ -904,58 +882,43 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
              << emit_expr(ctx, *n.subject) << "; ";
           for (std::size_t i = 0; i < n.arms.size(); ++i) {
             const auto& arm = *n.arms[i];
-            const bool irrefutable_pattern =
-                arm.kind == Expr::Match::Arm::Kind::Wildcard ||
-                (n.exhaustive && i + 1 == n.arms.size() && !arm.guard);
-            std::string current = subject_name;
-            const Ty* current_ty = &n.subject->ty;
-            std::size_t guards = 0;
-            auto test_variant = [&](const std::string& name) {
-              if (irrefutable_pattern) return emit_match_enum_payload(ctx, current, *current_ty, name);
-              const auto ptr = "__nebula_variant_" + std::to_string(ctx.temp_counter++);
-              os << "if (auto* " << ptr << " = "
-                 << emit_match_enum_variant_ptr(current, *current_ty, name) << ") { ";
-              ++guards;
-              return is_boxed_variant_payload(ctx.boxed_payloads, nebula::nir::type_identity(*current_ty), name)
-                         ? "(*" + ptr + "->value)" : ptr + "->value";
+            const bool testing = arm.has_tests() &&
+                                 !(n.exhaustive && i + 1 == n.arms.size() && !arm.guard);
+            // Use a flat rejection path, independent of the number of fields.
+            os << (testing ? "do { " : "{ ");
+            using Step = nebula::frontend::MatchTest::Step;
+            const auto project = [&](const std::string& value) {
+              auto name = "__nebula_part_" + std::to_string(ctx.temp_counter++);
+              os << "const auto& " << name << " = " << value << "; ";
+              return name;
             };
-
-            const bool binds = arm.payload_binding || !arm.payload_struct_bindings.empty();
-            if (!irrefutable_pattern || binds) {
-              for (const auto& projection : arm.projections) {
-                const auto payload = test_variant(projection.variant_name);
-                current = "__nebula_payload_" + std::to_string(ctx.temp_counter++);
-                current_ty = &projection.payload_ty;
-                os << "const auto& " << current << " = " << payload << "; ";
-              }
-              if (arm.kind == Expr::Match::Arm::Kind::Bool) {
-                os << "if (" << (arm.bool_value ? current : "(!" + current + ")") << ") { ";
-                ++guards;
-              } else {
-                const auto value = test_variant(arm.variant_name);
-                // A mutable argument must refer to the arm's private binding,
-                // so a failed guard cannot modify the next arm's subject.
-                auto bind = [&](const Expr::Match::Binding& local, const std::string& source) {
-                  os << (ctx.uses.assigned(local.var) ? "auto " : "const auto& ")
-                     << local.name << " = " << source << "; ";
-                };
-                if (arm.payload_binding) {
-                  bind(*arm.payload_binding, value);
-                } else if (!arm.payload_struct_bindings.empty()) {
-                  const auto payload = "__nebula_payload_" + std::to_string(ctx.temp_counter++);
-                  os << "const auto& " << payload << " = " << value << "; ";
-                  for (const auto& field : arm.payload_struct_bindings) {
-                    bind(field.binding, emit_value_field_chain(payload, field.field_name));
-                  }
-                }
-              }
+            const auto field = [&](const std::string& input, const Step& step) {
+              return project(input + "." + step.name);
+            };
+            const auto variant = [&](const std::string& input, const Step& step, bool check, bool read) {
+              const auto& ty = arm.source_type(step.source, n.subject->ty);
+              if (!check) return project(emit_match_enum_payload(ctx, input, ty, step.name));
+              const auto ptr = "__nebula_variant_" + std::to_string(ctx.temp_counter++);
+              os << "auto* " << ptr << " = " << emit_match_enum_variant_ptr(input, ty, step.name)
+                 << "; if (!" << ptr << ") break; ";
+              if (!read) return std::string{};
+              const bool boxed = is_boxed_variant_payload(ctx.boxed_payloads,
+                                                          nebula::nir::type_identity(ty), step.name);
+              return project((boxed ? "*" : "") + ptr + "->value");
+            };
+            const auto boolean = [&](const std::string& input, const Step& step) {
+              os << "if (" << (step.choice == 0 ? "!" : "") << input << ") break; ";
+            };
+            const auto values = nebula::frontend::project_match(arm, subject_name, testing,
+                                                                 field, variant, boolean);
+            // A failed guard cannot mutate the next arm's subject.
+            for (const auto& [source, local] : arm.bindings) {
+              os << (ctx.uses.assigned(local.var) ? "auto " : "const auto& ")
+                 << local.name << " = " << values.at(source) << "; ";
             }
-            if (arm.guard) {
-              os << "if (" << emit_expr(ctx, *arm.guard) << ") { ";
-              ++guards;
-            }
+            if (arm.guard) os << "if (" << emit_expr(ctx, *arm.guard) << ") ";
             os << "return " << emit_value_operand(ctx, *arm.value) << "; ";
-            for (std::size_t j = 0; j < guards; ++j) os << "} ";
+            os << (testing ? "} while (false); " : "} ");
           }
           if (!n.exhaustive) {
             os << "return " << (e.ty.kind == Ty::Kind::Void ? "" : "{}") << "; ";
@@ -1117,10 +1080,11 @@ static std::string emit_owned_operand(const EmitCtx& ctx, const Expr& e, OwnerKi
 }
 
 static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
-  if (st.is_ref) {
-    // Evaluate before introducing the name, including a shadowing borrow.
+  if (st.is_ref || st.ty.borrowed_record) {
+    // Bind the initializer before introducing a shadowing name. The
+    // backing local owns the record itself, never its reference targets.
     const auto source = "__nebula_borrow_" + std::to_string(st.var);
-    out.line("auto& ", source, " = ", emit_value_operand(ctx, *st.value), ";");
+    out.line(st.is_ref ? "auto& " : "auto ", source, " = ", emit_value_operand(ctx, *st.value), ";");
     out.line("auto& ", st.name, " = ", source, ";");
     return;
   }
@@ -1171,29 +1135,7 @@ static void emit_let(Cpp& out, EmitCtx& ctx, const Stmt::Let& st) {
     const auto& c = std::get<Expr::Construct>(rhs->node);
     if (rep == RepKind::Region) {
       const std::string& R = !region.empty() ? region : (ctx.region_stack.empty() ? "" : ctx.region_stack.back());
-      std::ostringstream os;
-      os << "auto* " << st.name << " = NEBULA_ALLOC(" << R << ", " << cpp_type(st.value->ty);
-      if (c.variant_name.has_value()) {
-        os << ", " << cpp_type(st.value->ty) << "::" << *c.variant_name;
-        if (c.args.empty()) {
-          os << "{}";
-        } else {
-          os << "{";
-          for (std::size_t i = 0; i < c.args.size(); ++i) {
-            if (i) os << ", ";
-            os << emit_variant_payload_arg(ctx, st.value->ty, c, i);
-          }
-          os << "}";
-        }
-      } else {
-        // By-value field initializers: emit nested constructs as values rather
-        // than region-allocated pointers.
-        for (std::size_t i = 0; i < c.args.size(); ++i) {
-          os << ", " << emit_construct_arg_expr(ctx, *c.args[i]);
-        }
-      }
-      os << ");";
-      out.line(os.str());
+      out.line("auto* ", st.name, " = ", emit_region_construct(ctx, R, st.value->ty, c), ";");
       return;
     }
     if (rep == RepKind::Heap && owner == OwnerKind::Shared) {
@@ -1239,7 +1181,7 @@ static void emit_return(Cpp& out, EmitCtx& ctx, const Stmt::Return& st) {
     out.line("co_return ", emit_value_operand(ctx, *st.value), ";");
     return;
   }
-  if (ctx.opt.strict_region && !ctx.region_stack.empty() &&
+  if (ctx.opt.strict_region && !ctx.region_stack.empty() && !st.value->ty.borrowed_record &&
       std::holds_alternative<Expr::Construct>(st.value->node)) {
     emit_panic_policy(out, ctx.opt, "\"region escape in strict mode\"");
     return;
@@ -1389,9 +1331,11 @@ static void emit_struct_def(Cpp& out, const StructDef& s) {
   out.line("struct " + cpp_name + " {");
   out.indent++;
   for (const auto& f : s.fields) {
-    out.line(cpp_decl(f.ty, f.name), ";");
+    out.line(cpp_decl(f.ty, f.name, f.is_ref), ";");
   }
-  if (!s.fields.empty()) {
+  if (s.fields.empty()) {
+    out.line(cpp_name + "() = default;");
+  } else if (std::ranges::none_of(s.fields, &nir::Field::is_ref)) {
     // A by-value constructor adds a transfer for each owned argument. With
     // parenthesized aggregate initialization, the same call sites initialize
     // the members directly, including make_unique, make_shared and Region::make.
@@ -1414,8 +1358,6 @@ static void emit_struct_def(Cpp& out, const StructDef& s) {
     sig << " {}";
     out.line(sig.str());
     if (direct) out.line("#endif");
-  } else {
-    out.line(cpp_name + "() = default;");
   }
   out.indent--;
   out.line("};");
@@ -1817,59 +1759,6 @@ static std::vector<CAbiFunction> collect_c_abi_functions_impl(
   return out;
 }
 
-static void emit_c_abi_wrapper_block(Cpp& out,
-                                     const std::vector<CAbiFunction>& exports,
-                                     const FunctionSymbolMap& function_symbols) {
-  if (exports.empty()) return;
-  out.line("#if defined(_WIN32)");
-  out.line("#define NEBULA_CABI_EXPORT __declspec(dllexport)");
-  out.line("#else");
-  out.line("#define NEBULA_CABI_EXPORT");
-  out.line("#endif");
-  out.blank();
-  for (const auto& fn : exports) {
-    const std::string internal_name =
-        emitted_cpp_name_for_identity(function_symbols,
-                                      nebula::nir::qualified_identity(fn.qualified_name, fn.local_name),
-                                      fn.local_name);
-    const std::string ret_cpp = c_abi_cpp_type(fn.ret).value_or("void");
-    std::ostringstream sig;
-    sig << "extern \"C\" NEBULA_CABI_EXPORT " << ret_cpp << " " << fn.export_name << "(";
-    for (std::size_t i = 0; i < fn.params.size(); ++i) {
-      if (i) sig << ", ";
-      sig << c_abi_cpp_type(fn.params[i].ty).value_or("void") << " " << fn.params[i].name;
-    }
-    sig << ") {";
-    out.line(sig.str());
-    out.indent++;
-    std::ostringstream call;
-    if (fn.ret.kind != Ty::Kind::Void) call << "return ";
-    call << internal_name << "(";
-    for (std::size_t i = 0; i < fn.params.size(); ++i) {
-      if (i) call << ", ";
-      call << fn.params[i].name;
-    }
-    call << ");";
-    out.line(call.str());
-    out.indent--;
-    out.line("}");
-    out.blank();
-  }
-}
-
-static std::string make_header_guard(std::string_view header_stem) {
-  std::string out = "NEBULA_";
-  for (char ch : header_stem) {
-    if (std::isalnum(static_cast<unsigned char>(ch))) {
-      out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
-    } else {
-      out.push_back('_');
-    }
-  }
-  out += "_H";
-  return out;
-}
-
 } // namespace
 
 static void emit_type_forward_decl(Cpp& out, const std::vector<std::string>& type_params,
@@ -1947,6 +1836,7 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
     return fn && fn->name.starts_with("$closure");
   });
   if (closures) out.line("#include <functional>");
+  if (opt.emit_c_abi_wrappers) out.line("#include <string_view>");
   out.line(closures ? "template<class S> using __nebula_callable = std::function<S>;"
                     : "template<class S> using __nebula_callable = S*;");
   // Nebula identifiers may use the CRT stream names, including field accesses.
@@ -2025,8 +1915,8 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   }
 
   if (opt.emit_c_abi_wrappers) {
-    emit_c_abi_wrapper_block(out, collect_c_abi_functions_impl(p, opt.c_abi_export_package),
-                             function_symbols);
+    c_abi::emit_wrappers(out, collect_c_abi_functions_impl(p, opt.c_abi_export_package),
+                         function_symbols);
   }
 
   // Main harness
@@ -2259,39 +2149,7 @@ std::string emit_c_abi_header(const Program& p,
                               const std::vector<CAbiFunction>& exports,
                               std::string_view header_stem) {
   (void)p;
-  std::ostringstream out;
-  const std::string guard = make_header_guard(header_stem);
-  out << "#ifndef " << guard << "\n";
-  out << "#define " << guard << "\n\n";
-  out << "#include <stdbool.h>\n";
-  out << "#include <stdint.h>\n\n";
-  out << "#if defined(__cplusplus)\n";
-  out << "extern \"C\" {\n";
-  out << "#endif\n\n";
-  out << "#if defined(_WIN32)\n";
-  out << "#define NEBULA_CABI_API\n";
-  out << "#else\n";
-  out << "#define NEBULA_CABI_API\n";
-  out << "#endif\n\n";
-  for (const auto& fn : exports) {
-    out << "NEBULA_CABI_API " << c_abi_header_type(fn.ret).value_or("void") << " "
-        << fn.export_name << "(";
-    if (fn.params.empty()) {
-      out << "void";
-    } else {
-      for (std::size_t i = 0; i < fn.params.size(); ++i) {
-        if (i) out << ", ";
-        out << c_abi_header_type(fn.params[i].ty).value_or("void") << " " << fn.params[i].name;
-      }
-    }
-    out << ");\n";
-  }
-  if (!exports.empty()) out << "\n";
-  out << "#if defined(__cplusplus)\n";
-  out << "}\n";
-  out << "#endif\n\n";
-  out << "#endif\n";
-  return out.str();
+  return c_abi::header(exports, header_stem);
 }
 
 namespace {

@@ -1,0 +1,13 @@
+id = "CHK-381-dynamic-interface-value-escapes"
+suite = "check"
+description = "A different dispatch target can retain an aggregate argument"
+command = "check"
+source = "fixtures/dynamic_interface_value_escapes.nb"
+args = ["--diag-format", "json", "--strict-region"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 14
+machine_subreason = "callee-param-escape"

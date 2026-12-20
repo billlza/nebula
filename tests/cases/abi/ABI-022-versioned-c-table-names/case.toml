@@ -1,0 +1,53 @@
+id = "ABI-022-versioned-c-table-names"
+suite = "abi"
+description = "Distinct package lookup symbols, a native overload, and a non-unwinding table boundary"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/mixed-name.nb <<'NB'
+extern fn nbl_entry_nebula_mixed_name_one() -> Int
+extern fn nebula_mixed_name_one(argument: Int) -> Int
+@export @abi_c
+fn one() -> Int { return 1 }
+NB
+cat >work/mixed_name.nb <<'NB'
+@export @abi_c
+fn two() -> Int { return 2 }
+@export @abi_c
+fn fail() { panic("intentional boundary check") }
+NB
+for name in mixed-name mixed_name; do
+  "$NEBULA_BINARY" build "work/$name.nb" --emit staticlib --panic unwind --out-dir work/out
+done
+cat >work/host.cpp <<'CPP'
+#include "mixed-name.h"
+#include "mixed_name.h"
+#include <cstdlib>
+#include <exception>
+
+int main() {
+  nbl_abi_mixedZ2dname_v1 first;
+  nbl_abi_mixedZ5fname_v1 second;
+  if (!nbl_abi_mixedZ2dname_bind_v1(&first) ||
+      !nbl_abi_mixedZ5fname_bind_v1(&second)) return 1;
+  if (first.nebula_mixed_name_one() != 1 || second.nebula_mixed_name_two() != 2) return 2;
+  std::set_terminate([] { std::_Exit(43); });
+  try {
+    second.nebula_mixed_name_fail();
+  } catch (const std::exception&) {
+    return 3;
+  }
+  return 4;
+}
+CPP
+"${CXX:-clang++}" -std=c++20 -Wall -Wextra -Werror -pedantic -Iwork/out work/host.cpp \
+  work/out/libmixed-name.a work/out/libmixed_name.a -o work/host
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "shell"
+run = "work/host"
+expect_rc = 43

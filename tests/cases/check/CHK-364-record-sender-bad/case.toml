@@ -1,0 +1,46 @@
+id = "CHK-364-record-sender-bad"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/record_sender_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T168"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T170"
+severity = "error"
+line = 13
+
+[[steps.expect_diag]]
+code = "NBL-T167"
+severity = "error"
+line = 19
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/record_sender_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T168"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T170"
+severity = "error"
+line = 13
+
+[[steps.expect_diag]]
+code = "NBL-T167"
+severity = "error"
+line = 19

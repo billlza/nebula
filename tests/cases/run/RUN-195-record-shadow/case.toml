@@ -1,0 +1,7 @@
+id = "RUN-195-record-shadow"
+suite = "run"
+command = "run"
+source = "fixtures/record_shadow.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["record-shadow-ok"]

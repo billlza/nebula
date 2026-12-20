@@ -1,0 +1,8 @@
+struct Note<'a> { ref 'a value: Int }
+fn unpack(ref note: Note) -> Int {
+  let { value } = note
+  return value
+}
+fn inspect(ref note: Note) -> Int {
+  return match note { { value } => value }
+}

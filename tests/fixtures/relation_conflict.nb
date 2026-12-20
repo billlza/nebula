@@ -1,0 +1,12 @@
+fn pick<'a, 'b, 'c>(ref 'a x: Int, ref 'b y: Int, ref 'c z: Int) -> ref 'c Int
+  where 'a: 'b, 'b: 'c {
+  return x
+}
+fn main() -> Void {
+  let a = 0
+  let b = 0
+  let c = 0
+  let ref x = pick(a, b, c)
+  a = 42
+  expect_eq(x, 42)
+}

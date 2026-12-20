@@ -1,0 +1,10 @@
+module relay
+import lib::lending
+
+fn relay<'a, 'b>(ref 'a x: Int, ref 'b y: Int, first: Bool) -> Slot<'b, Int> where 'a: 'b {
+  return select(x, y, first)
+}
+
+fn open_debit(ref entry: Ledger) -> ref Int { return debit(entry) }
+
+fn open_credit(ref entry: Ledger) -> Slot<Int> { return credit(entry) }

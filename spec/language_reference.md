@@ -79,6 +79,7 @@ Implemented:
 - parameters may use `ref` for exclusive mutable borrow checks
 - [lifetime contracts](lifetimes.md) connect a `ref` result to named input lifetimes.
   A single `ref` input supplies an omitted result lifetime. Use `let ref` for a mutable alias.
+  A relation such as `where 'outer: 'inner` permits a longer loan to be shortened.
 - `main` may return `Void` or `Int`; `Int` maps to the host process exit code
 - method sugar `value.method(args)` resolves to mapped functions with `self` in slot 0
 - function types are `Fn(...) -> T` and `UnsafeFn(...) -> T`
@@ -98,10 +99,11 @@ Implemented:
 - `struct Name { field: Type }`
 - `enum Name { Variant(Type) }`
 - generic `struct` and `enum` items
+- [borrowed records](lifetimes.md#borrowed-records) with a shared lifetime for their reference fields
 - field read/write through rooted field chains such as `x.f` and `x.f.g`
 - rooted assignment targets such as `x.f = value`
-- first-level `let` struct destructuring
-- [nested enum and Bool patterns](nested_patterns.md) with terminal payload destructuring
+- recursive `let` destructuring with irrefutable field patterns
+- [record, enum and Bool patterns](nested_patterns.md) with nested fields and payloads
 - bare zero-payload enum constructors in expected enum contexts
 
 Current restrictions:
@@ -191,11 +193,12 @@ Implemented:
   `@paramN_escape_unknown` describe narrow escape/ownership contracts for extern boundaries
 - `@export @abi_c fn` exports top-level Nebula functions through the generated C ABI surface
 - `nebula build --emit staticlib|sharedlib` emits a library and matching C header
+- [versioned v1 function tables](interop_c_abi.md) check exported names and signatures before binding
 
 Current C ABI restrictions:
 
 - only top-level non-generic functions are exportable
-- current ABI-safe types are `Int`, `Float`, `Bool`, and `Void`
+- `Int`, `Float` and `Bool` cross the C boundary by value. `Void` is a result only.
 - `String`, `Result`, `struct`, `enum`, callable types, `ref` parameters, generic exports, and
   exported `extern fn` declarations are rejected
 
@@ -244,12 +247,12 @@ Implemented:
 - statement-form `match`
 - expression-form `match`
 - [pattern guards](nested_patterns.md) evaluated after binding the payload
-- Bool and enum exhaustiveness checks using unguarded patterns
+- exhaustiveness checks for combinations of field, enum and Bool tests using unguarded patterns
 
 Current restrictions:
 
-- patterns inside individual struct fields are not implemented
-- top-level struct match arms are not implemented
+- `let` accepts only unconditional bindings and discards
+- a borrowed record must be accessed through its fields before matching
 
 ## System Profile Relationship
 

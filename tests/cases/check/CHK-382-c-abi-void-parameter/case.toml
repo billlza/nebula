@@ -1,0 +1,12 @@
+id = "CHK-382-c-abi-void-parameter"
+suite = "check"
+description = "Void may only describe a return type or an empty C parameter list"
+command = "check"
+source = "fixtures/c_abi_void_parameter.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T131"
+severity = "error"
+line = 2

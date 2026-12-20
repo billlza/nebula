@@ -206,9 +206,10 @@ Example: a warning can still be high-risk.
 - `NBL-T134`: an async function or literal cannot borrow a parameter across initial suspension
 - `NBL-T140` through `NBL-T143` cover [closure context, capture and native callback restrictions](closures.md#diagnostics).
 - `NBL-T150` through `NBL-T159` cover [interface declarations, conformance and specialization](interfaces.md#diagnostics-and-verification).
-- `NBL-T160` through `NBL-T171` cover [lifetime contracts and local loans](lifetimes.md#diagnostics).
+- `NBL-T160` through `NBL-T178` cover [lifetime contracts and local loans](lifetimes.md#diagnostics).
 - `NBL-T190` through `NBL-T197` cover [owned dynamic interface values](dynamic_interfaces.md).
 - `NBL-T210` rejects a [match guard](nested_patterns.md) whose expression does not have type `Bool`.
+- `NBL-T211` reports the [coverage or projection limit](nested_patterns.md#evaluation-and-checks) for a recursive pattern.
 - `NBL-CLI-SYSTEM-STD`: system/no-std project loading rejects bundled `std::...` imports
 - `NBL-CLI-SYSTEM-NATIVE`: system/no-std project loading rejects reachable `host_cxx` or
   `[native]` sources because they target the hosted bridge/toolchain profile

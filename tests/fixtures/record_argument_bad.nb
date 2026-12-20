@@ -1,0 +1,8 @@
+struct Duo<'a> { ref 'a x: Int ref 'a y: Int }
+struct Tagged<'a> { ref 'a x: Int tag: Int }
+fn invalid() -> Void {
+  let a = 1
+  let b = Duo(a, a)
+  let c = Tagged(a, a + 1)
+  let d = Tagged(42, 2)
+}

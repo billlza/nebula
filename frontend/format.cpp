@@ -25,10 +25,11 @@ std::string render_source_type(const Type& ty) {
     return s.str();
   }
   std::string out = ty.name;
-  if (!ty.args.empty()) {
+  if (!ty.args.empty() || !ty.lifetime.empty()) {
     out += "<";
+    if (!ty.lifetime.empty()) out += "'" + ty.lifetime;
     for (std::size_t i = 0; i < ty.args.size(); ++i) {
-      if (i) out += ", ";
+      if (i || !ty.lifetime.empty()) out += ", ";
       out += render_source_type(ty.args[i]);
     }
     out += ">";
@@ -36,27 +37,25 @@ std::string render_source_type(const Type& ty) {
   return out;
 }
 
+static std::string format_parameters(const std::vector<std::string>& types,
+                                     const std::vector<std::string>& lifetimes = {}) {
+  std::string text;
+  for (const auto& name : lifetimes) text += (text.empty() ? "<'" : ", '") + name;
+  for (const auto& name : types) text += (text.empty() ? "<" : ", ") + name;
+  if (!text.empty()) text += ">";
+  return text;
+}
+
+std::string render_struct_signature(const Struct& st) {
+  return "struct " + st.name + format_parameters(st.type_params, st.lifetimes);
+}
+
 std::string render_function_signature(const Function& fn) {
   std::ostringstream sig;
   if (fn.is_extern) sig << "extern ";
   if (fn.is_async) sig << "async ";
   sig << (fn.name.empty() ? "fn" : "fn ") << fn.name;
-  if (!fn.lifetimes.empty() || !fn.type_params.empty()) {
-    sig << "<";
-    bool first = true;
-    for (const auto& name : fn.lifetimes) {
-      if (!first) sig << ", ";
-      sig << "'" << name;
-      first = false;
-    }
-    for (const auto& name : fn.type_params) {
-      if (!first) sig << ", ";
-      sig << name;
-      first = false;
-    }
-    sig << ">";
-  }
-  sig << "(";
+  sig << format_parameters(fn.type_params, fn.lifetimes) << "(";
   for (std::size_t i = 0; i < fn.params.size(); ++i) {
     if (i) sig << ", ";
     if (fn.params[i].is_ref) sig << "ref ";
@@ -73,6 +72,11 @@ std::string render_function_signature(const Function& fn) {
   for (std::size_t i = 0; i < fn.constraints.size(); ++i) {
     const auto& bound = fn.constraints[i];
     sig << (i ? ", " : " where ") << bound.parameter << ": " << render_source_type(bound.interface_type);
+  }
+  bool first = fn.constraints.empty();
+  for (const auto& edge : fn.outlives) {
+    sig << (first ? " where '" : ", '") << edge.longer << ": '" << edge.shorter;
+    first = false;
   }
   return sig.str();
 }
@@ -281,14 +285,7 @@ struct Formatter {
           if constexpr (std::is_same_v<N, Stmt::Let>) {
             line((n.is_ref ? "let ref " : "let ") + n.name + " = " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::LetStruct>) {
-            std::ostringstream binding;
-            binding << "let { ";
-            for (std::size_t i = 0; i < n.fields.size(); ++i) {
-              if (i) binding << ", ";
-              binding << formatting::format_struct_binding_field(n.fields[i]);
-            }
-            binding << " } = " << statement_value(*n.value);
-            line(binding.str());
+            line("let " + formatting::format_pattern(n.pattern) + " = " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::Return>) {
             line("return " + statement_value(*n.value));
           } else if constexpr (std::is_same_v<N, Stmt::ExprStmt>) {
@@ -339,16 +336,6 @@ struct Formatter {
         stmt.node);
   }
 
-  static std::string format_parameters(const std::vector<std::string>& parameters) {
-    if (parameters.empty()) return {};
-    std::string text = "<";
-    for (std::size_t i = 0; i < parameters.size(); ++i) {
-      if (i) text += ", ";
-      text += parameters[i];
-    }
-    return text + ">";
-  }
-
   void format_function(const Function& fn) {
     for (const auto& ann : fn.annotations) line("@" + ann);
     const auto sig = render_function_signature(fn);
@@ -381,11 +368,14 @@ struct Formatter {
             line("}");
           } else if constexpr (std::is_same_v<N, Struct> || std::is_same_v<N, Enum>) {
             for (const auto& ann : n.annotations) line("@" + ann);
-            const auto keyword = std::is_same_v<N, Struct> ? "struct " : "enum ";
-            line(keyword + n.name + format_parameters(n.type_params) + " {");
+            if constexpr (std::is_same_v<N, Struct>) line(render_struct_signature(n) + " {");
+            else line("enum " + n.name + format_parameters(n.type_params) + " {");
             indent += 1;
             if constexpr (std::is_same_v<N, Struct>) {
-              for (const auto& field : n.fields) line(field.name + ": " + render_source_type(field.type));
+              for (const auto& field : n.fields) {
+                const auto prefix = field.lifetime.empty() ? "" : "ref '" + field.lifetime + " ";
+                line(prefix + field.name + ": " + render_source_type(field.type));
+              }
             } else {
               for (const auto& variant : n.variants)
                 line(variant.name + "(" + render_source_type(variant.payload) + ")");

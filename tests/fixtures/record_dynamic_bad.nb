@@ -1,0 +1,8 @@
+struct Reading<'a> { ref 'a value: Int }
+interface Process<T> {
+  fn apply(x: T, input: Reading) -> Int
+}
+impl Process<Int> {
+  fn apply(x: Int, input: Reading) -> Int { return x + input.value }
+}
+fn make() -> dyn<Process> { return dyn<Process>.from(0) }

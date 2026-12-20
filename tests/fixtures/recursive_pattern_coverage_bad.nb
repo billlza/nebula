@@ -1,0 +1,33 @@
+enum Token { Bit(Bool) Nil(Void) }
+struct Pair { left: Token right: Token }
+enum Message { Data(Pair) }
+
+fn missing(v: Message) -> Int {
+  return match v {
+    Data({ left: Nil() }) => 0,
+    Data({ left: Bit(true) }) => 1,
+    Data({ right: Bit(_) }) => 2,
+    Data({ left: Bit(false), right: Nil() }) if true => 3,
+  }
+}
+
+fn unreachable(v: Pair) -> Int {
+  match v {
+    { left: Bit(true), right: Bit(true) } => { return 1 }
+    { right: Bit(false), left: Bit(true) } => { return 2 }
+    { right: Bit(_), left: Bit(true) } if true => { return 3 }
+    { left: _ } => { return 4 }
+    { right: Nil() } => { return 5 }
+  }
+}
+
+interface Choice<T> { fn index(x: T) -> Int }
+impl Choice<Int> { fn index(x: Int) -> Int { return x } }
+fn opaque(v: dyn<Choice>) -> Int {
+  return match v { _ if false => 0 }
+}
+
+enum Outer { Some(Token) Empty(Void) Ready(Void) }
+fn unary(v: Outer) -> Int {
+  return match v { Some(Bit(true)) => 1 }
+}

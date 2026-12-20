@@ -1,0 +1,31 @@
+struct View<'a> { ref 'a x: Int }
+struct Pair { x: Int y: Int }
+struct Links<'a> { ref 'a a: Int ref 'a b: Int }
+
+fn loan() -> Int {
+  let a = 1
+  let v = View(a)
+  a = 2
+  return v.x
+}
+fn shared_fields() -> Void {
+  let a = shared Pair(1, 2)
+  let b = a
+  let conflict = Links(a.x, b.x)
+}
+fn through_field() -> Int {
+  let a = shared Pair(1, 2)
+  let b = a
+  let v = View(b.x)
+  let ref projected = v.x
+  a.x = 2
+  return projected
+}
+fn loop_edge() -> Void {
+  let a = 0
+  let v = View(a)
+  for i in 0..4 {
+    v.x = i
+    a = 0
+  }
+}

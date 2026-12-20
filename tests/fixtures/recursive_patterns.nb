@@ -1,0 +1,100 @@
+module main
+
+struct Pair<T> { left: T right: T }
+struct Leaf<T> { ok: Bool value: T }
+enum Opt<T> { Present(T) Absent(Void) }
+
+fn read(ref calls: Int, n: Int) -> Pair<Leaf<Int>> {
+  calls = calls + 1
+  return Pair(Leaf(true, n), Leaf(false, 1))
+}
+
+fn accept(ref count: Int, ref n: Int) -> Bool {
+  count = count + 1
+  n = n + 1
+  return n == 42
+}
+
+fn combine(v: Pair<Opt<Leaf<Int>>>, ref count: Int) -> Int {
+  let x = 100
+  return match v {
+    { left: Present({ ok: true, value: x }), right: Present({ value: y }) }
+      if accept(count, x) => x + y,
+    { right: Present({ value: y }), left: Present({ value: n }) } => n + y + x,
+    { left: Absent() } => -1,
+    { right: Absent() } => -2,
+  }
+}
+
+fn from_enum(v: Opt<Pair<Leaf<Int>>>) -> Int {
+  match v {
+    Present({ left: { ok: true, value: x }, right: { ok: false, value: y } })
+      if match x > y { true => true, false => false } => { return x + y }
+    Present({ right: { ok: true } }) => { return 1 }
+    Present({ left: { ok: false } }) => { return 2 }
+    Present({ right: { ok: false }, left: { ok: true } }) => { return 3 }
+    Absent => { return 4 }
+  }
+}
+
+fn irrefutable(v: Pair<Leaf<Int>>, ref count: Int) -> Int {
+  match v {
+    { left: { value } } if accept(count, value) => { return value }
+    { left: { value } } => { return value }
+  }
+}
+
+fn check_subjects() -> Void {
+  let calls = 0
+  let { left: { ok, value: x }, right: { value: y, ok: _ } } = read(calls, 41)
+  expect_eq(calls, 1)
+  expect_eq(match ok { true => x + y, false => -1 }, 42)
+  let a = match read(calls, 12) {
+    { right: { ok: true } } => 0,
+    { left: { value }, right: { value: extra } } => value + extra,
+  }
+  expect_eq(calls, 2)
+  expect_eq(a, 13)
+  match read(calls, 40) {
+    { left: { ok: false } } => { expect_eq(1, 0) }
+    { left: { value } } => { expect_eq(value, 40) }
+  }
+  expect_eq(calls, 3)
+  let { left: { value: _ } } = read(calls, 42)
+  expect_eq(calls, 4)
+}
+
+fn absent() -> Opt<Leaf<Int>> { return Absent }
+
+fn check_guards() -> Void {
+  let count = 0
+  let a = Present(Leaf(true, 41))
+  let b = Present(Leaf(true, 10))
+  let c = Present(Leaf(false, 1))
+  expect_eq(combine(Pair(a, b), count), 52)
+  expect_eq(combine(Pair(b, b), count), 120)
+  expect_eq(combine(Pair(c, b), count), 111)
+  expect_eq(combine(Pair(a, absent()), count), -2)
+  expect_eq(combine(Pair(absent(), b), count), -1)
+  expect_eq(combine(Pair(absent(), absent()), count), -1)
+  expect_eq(count, 2)
+}
+
+fn check_irrefutable() -> Void {
+  let count = 0
+  expect_eq(irrefutable(Pair(Leaf(true, 41), Leaf(false, 0)), count), 42)
+  expect_eq(irrefutable(Pair(Leaf(true, 9), Leaf(false, 0)), count), 9)
+  expect_eq(count, 2)
+}
+
+fn main() -> Void {
+  check_subjects()
+  check_guards()
+  check_irrefutable()
+  expect_eq(from_enum(Present(Pair(Leaf(true, 41), Leaf(false, 1)))), 42)
+  expect_eq(from_enum(Present(Pair(Leaf(true, 0), Leaf(false, 2)))), 3)
+  expect_eq(from_enum(Present(Pair(Leaf(false, 9), Leaf(true, 0)))), 1)
+  expect_eq(from_enum(Present(Pair(Leaf(false, 9), Leaf(false, 0)))), 2)
+  expect_eq(from_enum(Absent), 4)
+  print("recursive-struct-patterns-ok")
+}

@@ -1,0 +1,15 @@
+struct Slot<'a> { ref 'a s: String }
+fn slot(ref x: String) -> Slot { return Slot(x) }
+fn read(value: String) -> String {
+  let local = value
+  let v = slot(local)
+  v.s = "mutated"
+  return value
+}
+fn main() -> Void {
+  let literal = "snapshot"
+  let handle = Slot(literal)
+  handle.s = "after"
+  if read(literal) != "after" { expect_eq(0,1) }
+  print("record-snap-ok")
+}

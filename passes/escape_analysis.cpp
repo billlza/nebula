@@ -90,11 +90,6 @@ static void mark_state_from_dep(const DepSet& d,
   });
 }
 
-static EscapeState summary_param_state(const InternalFuncSummary& s, std::size_t index) {
-  if (index >= s.param_escape.size()) return EscapeState::Unknown;
-  return s.param_escape[index];
-}
-
 // Payload bindings are arm-local. Read through the subject without mutating
 // the CFG environment or allowing dependencies to leak into sibling arms.
 struct ArmScope {
@@ -103,9 +98,8 @@ struct ArmScope {
   const ArmScope* outer;
 
   bool binds(VarId var) const {
-    if (arm.payload_binding && arm.payload_binding->var == var) return true;
-    for (const auto& field : arm.payload_struct_bindings) {
-      if (field.binding.var == var) return true;
+    for (const auto& item : arm.bindings) {
+      if (item.binding.var == var) return true;
     }
     return false;
   }
@@ -267,18 +261,22 @@ static InternalFuncSummary analyze_function(
             }
             env.insert_or_assign(st.var, std::move(dep));
           } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-            DepSet d =
-                eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
-            mark_state_from_dep(d, escaped_states, EscapeState::Unknown);
+            const auto d = eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
+            // Only bounded inputs opt into checked value-copy semantics.
+            // Ordinary whole-object refs keep the conservative field policy.
+            d.for_each([&](std::size_t i) {
+              if (frontend::is_copy_scalar(st.value->ty) &&
+                  std::ranges::binary_search(f.borrows.bounded, i)) return;
+              escaped_states[i] = EscapeState::Unknown;
+            });
           } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
             (void)eval_expr(*st.expr, env, summaries, call_resolution, escaped_states, nparams);
           } else if constexpr (std::is_same_v<S, Stmt::Return>) {
-            DepSet d =
-                eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
+            const auto d = eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
             // Scalar results copy out of their source. Keep provenance during
             // evaluation: a nested call can still retain the original storage,
             // and aggregate construction and field writes need the full flow.
-            if (f.borrows.returns_ref()) {
+            if (f.borrows.returns_loan()) {
               // Checked by LocalLoans. Returning a loan does not retain it
               // in the callee, even when the pointee is a scalar.
               for (auto index : f.borrows.result_sources) return_deps.set(index);

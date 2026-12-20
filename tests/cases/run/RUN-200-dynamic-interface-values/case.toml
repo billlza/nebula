@@ -1,0 +1,8 @@
+id = "RUN-200-dynamic-interface-values"
+suite = "run"
+description = "Generic enum and struct values cross two dispatch targets as independent snapshots"
+command = "run"
+source = "fixtures/dynamic_interface_values.nb"
+args = ["--strict-region"]
+expect_rc = 0
+expect_stdout_contains = ["dynamic-values-ok"]

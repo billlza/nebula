@@ -1,0 +1,11 @@
+id = "CHK-405-recursive-pattern-matrix"
+suite = "check"
+description = "Compare guarded product diagnostics with a finite truth table and test complexity limits"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-405-recursive-pattern-matrix/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["recursive-coverage-ok"]

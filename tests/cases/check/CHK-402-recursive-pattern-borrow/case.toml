@@ -1,0 +1,21 @@
+id = "CHK-402-recursive-pattern-borrow"
+suite = "check"
+description = "Apply the single guard borrow window to nested field binders"
+command = "check"
+source = "fixtures/recursive_pattern_borrow_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 11
+
+[[forbid_diag]]
+code = "NBL-T050"
+
+[[forbid_diag]]
+code = "NBL-T093"
+
+[[forbid_diag]]
+code = "NBL-T095"

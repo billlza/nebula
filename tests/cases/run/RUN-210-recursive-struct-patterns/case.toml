@@ -1,0 +1,17 @@
+id = "RUN-210-recursive-struct-patterns"
+suite = "run"
+description = "Project nested fields, test multiple columns, count evaluations and isolate guard mutations"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/recursive_patterns.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/recursive_patterns.nb"
+expect_rc = 0
+expect_stdout_contains = ["recursive-struct-patterns-ok"]

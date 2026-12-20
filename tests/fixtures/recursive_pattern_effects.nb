@@ -1,0 +1,69 @@
+module main
+import std::task
+import std::result
+
+struct Record<T> { payload: T active: Bool }
+enum Token { Count(Int) NoCount(Void) }
+
+fn accept(ref calls: Int, n: Int) -> Result<Bool, String> {
+  calls = calls + 1
+  if n < 0 { return Err("rejected") }
+  return Ok(n > 0)
+}
+
+fn choose(ref calls: Int, v: Record<Record<Token>>) -> Result<Int, String> {
+  let result = match v {
+    { payload: { payload: Count(x), active: true } } if accept(calls, x)? => x + 1,
+    { payload: { payload: Count(x) } } => x + 2,
+    { payload: { payload: NoCount() } } => -1,
+  }
+  return Ok(result)
+}
+
+fn decode(result: Result<Int, String>) -> Int {
+  return match result { Ok(x) => x, Err(_) => -3 }
+}
+
+async fn positive(n: Int) -> Bool {
+  await yield_now()
+  return n > 0
+}
+
+async fn inspect(v: Record<Record<Token>>) -> Int {
+  return match v {
+    { payload: { payload: Count(x) }, active: true } if await positive(x) => x + 2,
+    { payload: { payload: Count(x) } } => x,
+    _ => -3,
+  }
+}
+
+fn no_count() -> Token { return NoCount }
+
+fn sample(n: Int, active: Bool) -> Record<Record<Token>> {
+  return Record(Record(Count(n), active), true)
+}
+
+fn query(ref calls: Int, n: Int, active: Bool) -> Int {
+  return decode(choose(calls, sample(n, active)))
+}
+
+fn check_fallible() -> Void {
+  let calls = 0
+  expect_eq(query(calls, 41, true), 42)
+  expect_eq(query(calls, 0, true), 2)
+  expect_eq(query(calls, -1, true), -3)
+  expect_eq(query(calls, 10, false), 12)
+  expect_eq(decode(choose(calls, Record(Record(no_count(), true), true))), -1)
+  expect_eq(calls, 3)
+}
+
+async fn main() -> Void {
+  check_fallible()
+  let success = await inspect(sample(40, true))
+  let rejected = await inspect(sample(-2, true))
+  let absent = await inspect(Record(Record(no_count(), true), true))
+  expect_eq(success, 42)
+  expect_eq(rejected, -2)
+  expect_eq(absent, -3)
+  print("recursive-pattern-effects-ok")
+}

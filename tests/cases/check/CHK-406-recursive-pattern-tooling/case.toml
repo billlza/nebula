@@ -1,0 +1,11 @@
+id = "CHK-406-recursive-pattern-tooling"
+suite = "check"
+description = "Check recursive pattern formatting, binder references, variant identity and completion"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error "$NEBULA_TESTS_ROOT/cases/check/CHK-406-recursive-pattern-tooling/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["recursive-tooling-ok"]

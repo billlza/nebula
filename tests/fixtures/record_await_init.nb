@@ -1,0 +1,10 @@
+module main
+import std::task
+struct View<'a> { ref 'a x: Int tag: Int }
+async fn number() -> Int { return 42 }
+async fn hold() -> Void {
+  let n = 0
+  let v = View(n, await number())
+  v.x = v.tag
+  expect_eq(n, 42)
+}

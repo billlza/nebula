@@ -1,0 +1,20 @@
+module main
+import std::task
+
+struct View<'a> { ref 'a x: Int }
+extern fn hold(ref n: Int) -> Void
+
+async fn suspended() -> Int {
+  let n = 1
+  let v = View(n)
+  await yield_now()
+  return v.x
+}
+fn leaked(ref v: View) -> Void {
+  hold(v.x)
+}
+fn escaped() -> Void {
+  let n = 0
+  let v = View(n)
+  hold(v.x)
+}

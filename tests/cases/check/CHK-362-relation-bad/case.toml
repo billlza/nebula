@@ -1,0 +1,66 @@
+id = "CHK-362-relation-bad"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/relation_bad.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T162"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-T172"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T172"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T162"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T174"
+severity = "error"
+line = 5
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/relation_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T162"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-T172"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T172"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T162"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T174"
+severity = "error"
+line = 5

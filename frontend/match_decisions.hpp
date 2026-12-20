@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -32,6 +33,31 @@ inline TExprPtr nested_match_condition(const MatchTest& test, TExprPtr subject) 
   result->ty = Ty::Bool();
   result->node = std::move(predicate);
   return result;
+}
+
+// The type checker resolves every path segment before this projection.
+// Keep the owner binding and the complete path together for borrow checks.
+inline TExprPtr pattern_input_expr(const MatchTest& pattern,
+                                   const std::vector<const TExpr::Match::Binding*>& targets,
+                                   std::size_t source, const Ty& ty, Span span) {
+  std::vector<std::string_view> fields;
+  while (source != 0 && pattern.steps.at(source - 1).kind == MatchTest::Kind::Field) {
+    const auto& step = pattern.steps[source - 1];
+    fields.push_back(step.name);
+    source = step.source;
+  }
+  const auto& owner = *targets.at(source);
+  if (fields.empty()) return make_var_ref_expr(owner.name, ty, span, owner.binding_id);
+  std::string path;
+  for (auto it = fields.rbegin(); it != fields.rend(); ++it) {
+    if (!path.empty()) path.push_back('.');
+    path += *it;
+  }
+  auto out = std::make_unique<TExpr>();
+  out->span = span;
+  out->ty = ty;
+  out->node = TExpr::FieldRef{owner.name, std::move(path), owner.binding_id};
+  return out;
 }
 
 struct MatchArmBody {
@@ -78,7 +104,7 @@ inline void build_match_decisions(std::vector<TStmt>& out, TExpr::Match& match,
     auto& [body, guard_prefix] = bodies[i];
     auto& stmts = continuation ? continuation->stmts : out;
     const bool last = i + 1 == match.arms.size();
-    const bool wildcard = arm.kind == MatchTest::Kind::Wildcard;
+    const bool wildcard = arm.bindings.empty() && !arm.has_tests();
     const bool unconditional = !arm.guard && (wildcard || (match.exhaustive && last));
     if (unconditional && continuation && stmts.empty()) {
       *continuation = bind(arm, std::move(body));

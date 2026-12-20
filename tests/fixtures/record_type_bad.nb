@@ -1,0 +1,10 @@
+struct Empty<'a> { id: Int }
+struct Bad<'a> { ref 'b value: Int }
+struct View<'a> { ref 'a x: Int }
+struct Nested { view: View }
+enum Hidden { Stored(View) }
+fn copy(v: View) -> Void {}
+extern fn sink(ref v: View) -> Void
+async fn bad(ref v: View) -> Void {}
+fn erased(f: Fn(ref View) -> Int) -> Void {}
+fn double<'a>(ref 'a v: View<'a>) -> Void {}

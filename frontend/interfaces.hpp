@@ -311,7 +311,7 @@ private:
   }
 
   static bool valid_method(const Function& fn) {
-    if (fn.is_async || fn.returns_ref || !fn.lifetimes.empty() ||
+    if (fn.is_async || fn.returns_ref || !fn.lifetimes.empty() || !fn.outlives.empty() ||
         !fn.type_params.empty() || !fn.constraints.empty() ||
         (!fn.annotations.empty() && fn.annotations != std::vector<std::string>{"unsafe"})) return false;
     std::unordered_set<std::string> names;

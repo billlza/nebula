@@ -1,0 +1,17 @@
+interface Save<T> { fn save(item: T, input: Message) -> Int }
+struct Message { count: Int }
+impl Save<Int> {
+  fn save(item: Int, input: Message) -> Int { return item + input.count }
+}
+impl Save<Bool> {
+  fn save(item: Bool, input: Message) -> Int { retain(input) return input.count }
+}
+@param0_may_escape extern fn retain(value: Message)
+
+fn test() {
+  let sink = dyn<Save>.from(3)
+  region R {
+    let message = Message(42)
+    let result = sink.save(message)
+  }
+}

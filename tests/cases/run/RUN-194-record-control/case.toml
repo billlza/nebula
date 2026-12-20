@@ -1,0 +1,7 @@
+id = "RUN-194-record-control"
+suite = "run"
+command = "run"
+source = "fixtures/record_control.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--strict-region"]
+expect_rc = 0
+expect_stdout_contains = ["record-control-ok"]

@@ -1,0 +1,5 @@
+fn unknown<'a>(ref 'a x: Int) -> ref 'a Int where 'a: 'b { return x }
+fn reflexive<'a>(ref 'a x: Int) -> ref 'a Int where 'a: 'a { return x }
+fn repeated<'a, 'b>(ref 'a x: Int, ref 'b y: Int) -> ref 'b Int where 'a: 'b, 'a: 'b { return x }
+fn no_source<'a, 'b>(ref 'a n: Int) -> ref 'b Int where 'b: 'a { return n }
+fn unrelated(x: Int<'a>) -> Void {}

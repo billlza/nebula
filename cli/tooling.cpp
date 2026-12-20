@@ -90,7 +90,6 @@ using nebula::frontend::QualifiedName;
 using nebula::frontend::Severity;
 using nebula::frontend::SourceFile;
 using nebula::frontend::Stmt;
-using nebula::frontend::StructBindingField;
 using nebula::frontend::Struct;
 using nebula::frontend::TBlock;
 using nebula::frontend::TExpr;
@@ -1278,15 +1277,9 @@ void collect_block_symbols(const Block& block, std::vector<SymbolDefinition>& ou
             push_local_symbol(out, node.name, "let " + node.name, stmt.span, block.span);
             collect_expr_local_symbols(*node.value, out);
           } else if constexpr (std::is_same_v<N, Stmt::LetStruct>) {
-            for (const auto& field : node.fields) {
-              if (!field.skip && field.binding_name.has_value()) {
-                push_local_symbol(out,
-                                  *field.binding_name,
-                                  "let " + *field.binding_name,
-                                  field.binding_span,
-                                  block.span);
-              }
-            }
+            visit_pattern_bindings(node.pattern, [&](const auto& name, const auto& span) {
+              push_local_symbol(out, name, "let " + name, span, block.span);
+            });
             collect_expr_local_symbols(*node.value, out);
           } else if constexpr (std::is_same_v<N, Stmt::Return>) {
             collect_expr_local_symbols(*node.value, out);
@@ -1408,7 +1401,7 @@ void append_program_symbol_definitions(const Program& program,
           } else if constexpr (std::is_same_v<N, Struct>) {
             const QualifiedName qname = qualify_symbol(source, n.name);
             out.push_back({n.name,
-                           "struct " + n.name,
+                           render_struct_signature(n),
                            source.package_name,
                            source.module_name,
                            n.span,
@@ -1755,39 +1748,23 @@ std::vector<SymbolDefinition> collect_current_file_symbols_from_text(const Sourc
   return out;
 }
 
-void recover_struct_binding_locals(const std::vector<nebula::frontend::Token>& tokens,
-                                   std::size_t begin,
-                                   std::size_t end_exclusive,
-                                   const nebula::frontend::Span& visibility,
-                                   std::string_view detail_prefix,
-                                   std::vector<SymbolDefinition>& out) {
-  std::size_t i = begin;
-  while (i < end_exclusive) {
-    if (tokens[i].kind != nebula::frontend::TokenKind::Ident) {
-      i += 1;
-      continue;
-    }
-    const auto& field = tokens[i];
-    if (i + 2 < end_exclusive &&
-        tokens[i + 1].kind == nebula::frontend::TokenKind::Colon &&
-        tokens[i + 2].kind == nebula::frontend::TokenKind::Ident) {
-      const auto& binding = tokens[i + 2];
-      if (binding.lexeme != "_") {
-        push_local_symbol(out,
-                          binding.lexeme,
-                          std::string(detail_prefix) + binding.lexeme,
-                          binding.span,
-                          visibility);
-      }
-      i += 3;
-      continue;
-    }
-    push_local_symbol(out,
-                      field.lexeme,
-                      std::string(detail_prefix) + field.lexeme,
-                      field.span,
-                      visibility);
-    i += 1;
+// The document is incomplete, but a delimited pattern can still offer
+// local completions. Skip field labels, constructors and discards. The
+// caller excludes the root constructor and any guard from this token range.
+void recover_pattern_locals(const std::vector<nebula::frontend::Token>& tokens,
+                            std::size_t begin,
+                            std::size_t end_exclusive,
+                            const nebula::frontend::Span& visibility,
+                            std::string_view detail_prefix,
+                            std::vector<SymbolDefinition>& out) {
+  using Kind = nebula::frontend::TokenKind;
+  for (std::size_t i = begin; i < end_exclusive; ++i) {
+    const auto& name = tokens[i];
+    if (name.kind != Kind::Ident || name.lexeme == "_") continue;
+    if (i + 1 < end_exclusive &&
+        (tokens[i + 1].kind == Kind::Colon || tokens[i + 1].kind == Kind::LParen)) continue;
+    push_local_symbol(out, name.lexeme, std::string(detail_prefix) + name.lexeme,
+                      name.span, visibility);
   }
 }
 
@@ -1853,49 +1830,32 @@ void recover_match_local_symbols(const std::vector<nebula::frontend::Token>& tok
     }
     if (arrow == match_end_exclusive || arrow + 1 >= match_end_exclusive) break;
 
-    std::size_t body_open = arrow + 1;
-    while (body_open < match_end_exclusive &&
-           tokens[body_open].kind != nebula::frontend::TokenKind::LBrace) {
-      body_open += 1;
-    }
-    if (body_open >= match_end_exclusive) break;
-    std::size_t body_end = skip_balanced_tokens(tokens,
-                                                body_open,
-                                                nebula::frontend::TokenKind::LBrace,
-                                                nebula::frontend::TokenKind::RBrace);
-    if (body_end > match_end_exclusive) body_end = match_end_exclusive;
-    const auto visibility =
-        span_from_token_range(tokens, body_open, body_end, source_path);
-
-    if (pattern_start + 1 < arrow &&
-        tokens[pattern_start].kind == nebula::frontend::TokenKind::Ident &&
-        tokens[pattern_start + 1].kind == nebula::frontend::TokenKind::LParen) {
-      if (pattern_start + 3 < arrow &&
-          tokens[pattern_start + 2].kind == nebula::frontend::TokenKind::LBrace) {
-        const std::size_t fields_end = skip_balanced_tokens(tokens,
-                                                            pattern_start + 2,
-                                                            nebula::frontend::TokenKind::LBrace,
-                                                            nebula::frontend::TokenKind::RBrace);
-        if (fields_end != tokens.size() && fields_end > pattern_start + 3) {
-          recover_struct_binding_locals(tokens,
-                                        pattern_start + 3,
-                                        fields_end - 1,
-                                        visibility,
-                                        "match ",
-                                        out);
+    using Kind = nebula::frontend::TokenKind;
+    const auto start = arrow + 1;
+    const bool block = tokens[start].kind == Kind::LBrace;
+    std::size_t body_end = start;
+    if (block) {
+      body_end = skip_balanced_tokens(tokens, start, Kind::LBrace, Kind::RBrace);
+    } else {
+      // A brace after a comma can start the next struct pattern, not a
+      // statement body. Skip only balanced groups within this expression.
+      while (body_end < match_end_exclusive) {
+        const auto kind = tokens[body_end].kind;
+        if (kind == Kind::RBrace || kind == Kind::Comma) break;
+        if (kind == Kind::LParen || kind == Kind::LBrace) {
+          body_end = skip_balanced_tokens(tokens, body_end, kind,
+                                          kind == Kind::LParen ? Kind::RParen : Kind::RBrace);
+        } else {
+          ++body_end;
         }
-      } else if (pattern_start + 2 < arrow &&
-                 tokens[pattern_start + 2].kind == nebula::frontend::TokenKind::Ident &&
-                 tokens[pattern_start + 2].lexeme != "_") {
-        push_local_symbol(out,
-                          tokens[pattern_start + 2].lexeme,
-                          "match " + tokens[pattern_start + 2].lexeme,
-                          tokens[pattern_start + 2].span,
-                          visibility);
       }
     }
-
-    recover_block_local_symbols(tokens, body_open, body_end, source_path, out);
+    body_end = std::min(body_end, match_end_exclusive);
+    auto pattern_end = pattern_start;
+    while (pattern_end < arrow && tokens[pattern_end].kind != Kind::KwIf) ++pattern_end;
+    const auto visibility = span_from_token_range(tokens, pattern_end, body_end, source_path);
+    recover_pattern_locals(tokens, pattern_start + 1, pattern_end, visibility, "match ", out);
+    if (block) recover_block_local_symbols(tokens, start, body_end, source_path, out);
     i = body_end;
   }
 }
@@ -1926,12 +1886,7 @@ void recover_block_local_symbols(const std::vector<nebula::frontend::Token>& tok
                                                             nebula::frontend::TokenKind::LBrace,
                                                             nebula::frontend::TokenKind::RBrace);
         if (fields_end != tokens.size() && fields_end > i + 2) {
-          recover_struct_binding_locals(tokens,
-                                        i + 2,
-                                        fields_end - 1,
-                                        visibility,
-                                        "let ",
-                                        out);
+          recover_pattern_locals(tokens, i + 2, fields_end - 1, visibility, "let ", out);
         }
         i = std::min(fields_end, block_end_exclusive);
         continue;
@@ -2166,14 +2121,9 @@ std::optional<nebula::frontend::LocalBindingId> find_local_binding_id_in_expr(
     if (found.has_value()) return;
     if (auto match = std::get_if<TExpr::Match>(&nested.node); match != nullptr) {
       for (const auto& arm : match->arms) {
-        if (arm->payload_binding.has_value() && arm->payload_binding->name == symbol.name &&
-            spans_equal(arm->payload_binding->span, symbol.span)) {
-          found = arm->payload_binding->binding_id;
-          return;
-        }
-        for (const auto& field : arm->payload_struct_bindings) {
-          if (field.binding.name == symbol.name && spans_equal(field.binding.span, symbol.span)) {
-            found = field.binding.binding_id;
+        for (const auto& item : arm->bindings) {
+          if (item.binding.name == symbol.name && spans_equal(item.binding.span, symbol.span)) {
+            found = item.binding.binding_id;
             return;
           }
         }
@@ -2351,11 +2301,9 @@ void collect_async_block_facts(const Block& block, AsyncFunctionFacts& facts) {
             facts.declarations.push_back({node.name, stmt.span});
             collect_async_expr_facts(*node.value, facts);
           } else if constexpr (std::is_same_v<N, Stmt::LetStruct>) {
-            for (const auto& field : node.fields) {
-              if (!field.skip && field.binding_name.has_value()) {
-                facts.declarations.push_back({*field.binding_name, field.binding_span});
-              }
-            }
+            visit_pattern_bindings(node.pattern, [&](const auto& name, const auto& span) {
+              facts.declarations.push_back({name, span});
+            });
             collect_async_expr_facts(*node.value, facts);
           } else if constexpr (std::is_same_v<N, Stmt::Return>) {
             collect_async_expr_facts(*node.value, facts);
@@ -4277,7 +4225,7 @@ cli_json::Value document_symbols_result_json(const std::string& path, const std:
             "impl " + render_source_type(node.interface_type), {}, node.methods));
       } else if constexpr (std::is_same_v<N, Struct>) {
         out.push_back(json_document_symbol(
-            cursor, node.name, SymbolKind::Struct, item.span, node.span, "struct " + node.name));
+            cursor, node.name, SymbolKind::Struct, item.span, node.span, render_struct_signature(node)));
       } else if constexpr (std::is_same_v<N, Enum>) {
         out.push_back(json_document_symbol(
             cursor, node.name, SymbolKind::Enum, item.span, node.span, "enum " + node.name, node.variants));

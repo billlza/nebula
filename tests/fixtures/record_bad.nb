@@ -1,0 +1,21 @@
+struct View<'a> { ref 'a target: Int local: Int }
+fn local(ref n: Int) -> View {
+  let x = 1
+  return View(x, 2)
+}
+fn indirect(ref n: Int) -> ref Int {
+  let view = View(n, 0)
+  let ref field = view.local
+  return field
+}
+fn leak<'a, 'b>(ref 'a x: Int, ref 'b y: Int) -> View<'b> {
+  let result = View(x, 0)
+  return result
+}
+fn reverse<'a, 'b>(ref 'a x: Int, ref 'b y: Int) -> ref 'a Int where 'a: 'b {
+  return y
+}
+fn through_owned(ref x: Int) -> View {
+  let v = View(x, 0)
+  return View(v.local, 1)
+}

@@ -1,0 +1,19 @@
+struct Leaf { value: Int }
+struct Box { inner: Leaf }
+
+fn select<'a>(ref 'a x: Int) -> ref 'a Int { return x }
+
+fn borrowed(v: Box) -> Int {
+  let ref loan = select(v.inner.value)
+  let { inner: { value: n } } = v
+  return loan + n
+}
+
+fn active(v: Box) -> Int {
+  let a = Leaf(10)
+  let ref loan = select(a.value)
+  return match v {
+    { inner: { value } } if value > a.value => loan,
+    _ => 0,
+  }
+}

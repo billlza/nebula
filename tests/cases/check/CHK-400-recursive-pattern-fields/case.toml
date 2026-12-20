@@ -1,0 +1,67 @@
+id = "CHK-400-recursive-pattern-fields"
+suite = "check"
+description = "Validate every field and sibling binder while retaining unknown names for diagnostic recovery"
+command = "check"
+source = "fixtures/recursive_pattern_fields_bad.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T080"
+severity = "error"
+line = 7
+
+[[expect_diag]]
+code = "NBL-T020"
+severity = "error"
+line = 12
+
+[[expect_diag]]
+code = "NBL-T117"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T116"
+severity = "error"
+line = 20
+
+[[expect_diag]]
+code = "NBL-T113"
+severity = "error"
+line = 21
+
+[[expect_diag]]
+code = "NBL-T113"
+severity = "error"
+line = 22
+
+[[expect_diag]]
+code = "NBL-T112"
+severity = "error"
+line = 29
+
+[[expect_diag]]
+code = "NBL-T115"
+severity = "error"
+line = 30
+
+[[expect_diag]]
+code = "NBL-T020"
+severity = "error"
+line = 37
+
+[[forbid_diag]]
+code = "NBL-T050"
+
+[[forbid_diag]]
+code = "NBL-T114"
+
+[[expect_diag]]
+code = "NBL-T117"
+severity = "error"
+line = 42
+
+[[forbid_diag]]
+code = "NBL-T020"
+line = 42

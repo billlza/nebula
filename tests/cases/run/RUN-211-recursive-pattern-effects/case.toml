@@ -1,0 +1,17 @@
+id = "RUN-211-recursive-pattern-effects"
+suite = "run"
+description = "Resume nested pattern decisions across fallible and suspending guards"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/recursive_pattern_effects.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/recursive_pattern_effects.nb"
+expect_rc = 0
+expect_stdout_contains = ["recursive-pattern-effects-ok"]

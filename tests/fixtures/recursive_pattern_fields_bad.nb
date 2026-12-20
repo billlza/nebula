@@ -1,0 +1,44 @@
+struct Leaf { value: Int }
+struct Pair { left: Leaf right: Leaf }
+enum Token { Bit(Bool) Nil(Void) }
+struct Message { token: Token }
+
+fn unknown(v: Pair) -> Int {
+  let { left: { missing: x }, right: { value: y } } = v
+  return x + y
+}
+
+fn duplicates(v: Pair) -> Int {
+  let { left: { value: x }, right: { value: x } } = v
+  return match v {
+    { left: { value: a, value: b } } => a + b + x,
+  }
+}
+
+fn mismatched(v: Pair) -> Int {
+  return match v {
+    { left: { value: { bad } } } => bad,
+    { right: { value: true } } => 1,
+    { left: { value: Bit(n) } } => n,
+    _ => 0,
+  }
+}
+
+fn labels(v: Message) -> Int {
+  return match v {
+    { token: Missing(n) } => n,
+    { token: Nil(x) } => x,
+    _ => 0,
+  }
+}
+
+fn duplicate_arm(v: Pair) -> Int {
+  return match v {
+    { left: { value: n }, right: { value: n } } => n,
+  }
+}
+
+fn repeated_shorthand(v: Pair) -> Int {
+  let { left: { value, value } } = v
+  return value
+}

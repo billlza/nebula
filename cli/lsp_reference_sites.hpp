@@ -68,17 +68,12 @@ template <typename Fn> void visit_source_exprs(const Expr &expr, Fn &&fn) {
 }
 
 template <typename Fn> void visit_pattern_bindings(const Pattern &pattern, Fn &&visit) {
-  for (auto *p = &pattern; p;) {
-    const auto *variant = std::get_if<Pattern::Variant>(&p->node);
-    if (!variant || !variant->payload) return;
-    const auto &payload = *variant->payload;
-    if (const auto *binding = std::get_if<Pattern::Variant::BindingPayload>(&payload)) {
-      visit(binding->name, binding->binding_span);
-    } else if (const auto *fields = std::get_if<Pattern::Variant::StructPayload>(&payload)) {
-      for (const auto &field : fields->fields)
-        if (!field.skip && field.binding_name) visit(*field.binding_name, field.binding_span);
-    }
-    p = variant->nested();
+  if (const auto *binding = std::get_if<Pattern::Binding>(&pattern.node)) {
+    visit(binding->name, pattern.span);
+  } else if (const auto *record = std::get_if<Pattern::Struct>(&pattern.node)) {
+    for (const auto &field : record->fields) visit_pattern_bindings(*field.value, visit);
+  } else if (const auto *variant = std::get_if<Pattern::Variant>(&pattern.node)) {
+    if (variant->payload) visit_pattern_bindings(*variant->payload, visit);
   }
 }
 

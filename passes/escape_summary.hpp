@@ -22,6 +22,11 @@ struct InternalFuncSummary {
   std::vector<EscapeState> param_escape;
 };
 
+inline EscapeState summary_param_state(const InternalFuncSummary& s, std::size_t index) {
+  if (index >= s.param_escape.size()) return EscapeState::Unknown;
+  return s.param_escape[index];
+}
+
 inline InternalFuncSummary make_empty_summary(std::size_t nparams) {
   InternalFuncSummary out;
   out.return_depends_on_param.assign(nparams, 0);

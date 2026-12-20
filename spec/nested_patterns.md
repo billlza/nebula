@@ -1,4 +1,4 @@
-# Nested match patterns
+# Recursive destructuring and match patterns
 
 Both match statements and match expressions can inspect an enum inside
 another enum payload. For an `Option<Result<Int, String>>` subject, the
@@ -13,34 +13,61 @@ match value {
 }
 ```
 
+A struct can be matched directly, inside an enum payload or inside another
+struct. For a pair of optional records, this match uses both fields and
+leaves unmentioned fields unconstrained.
+
+```nebula
+match pair {
+  { left: Present({ value: x }), right: Present({ value: y }) } if x > y => x,
+  { left: Present({ value: x }), right: Present({ value: y }) } => y,
+  { left: Absent() } => 0,
+  { right: Absent() } => 0,
+}
+```
+
 ## Pattern syntax
 
 ```ebnf
 StatementArm    ::= Pattern [ "if" Expr ] "=>" Block
 ExpressionArm   ::= Pattern [ "if" Expr ] "=>" Expr
-Pattern         ::= "_" | Bool | VariantPattern
+Pattern         ::= "_" | Bool | VariantPattern | StructPattern
 VariantPattern  ::= Ident [ "(" [ PayloadPattern ] ")" ]
-PayloadPattern  ::= "_" | Ident | Bool | StructPatternPayload
+PayloadPattern  ::= "_" | Ident | Bool | StructPattern
                   | Ident "(" [ PayloadPattern ] ")"
+StructPattern   ::= "{" Field { "," Field } [ "," ] "}"
+Field           ::= Ident [ ":" PayloadPattern ]
+LetStruct       ::= "let" LetPattern "=" Expr
+LetPattern      ::= "{" LetField { "," LetField } [ "," ] "}"
+LetField        ::= Ident [ ":" ( "_" | Ident | LetPattern ) ]
 ```
 
-A bare identifier in payload position always binds the whole payload.
+A bare identifier in payload or field position binds the whole value.
 For example, `Some(None)` binds a variable named `None`. Write
-`Some(None())` to test a nested zero-payload variant. At the root of
-an arm, `None` and `None()` are equivalent variant patterns.
+`Some(None())` or `{ choice: None() }` to test a nested zero-payload
+variant. At the root of an arm, `None` and `None()` are equivalent.
+
+An unlabelled binding such as `{ value }` is shorthand for
+`{ value: value }`. A field name may occur once per record pattern.
+Binder names must be unique across the entire pattern, including sibling
+records. The same names may appear in separate arms. Every named field
+is checked, including discarded fields. Empty record patterns are rejected.
+
+A `let` pattern must bind or discard unconditionally at every depth.
+For example, `let { left: { value: x }, right: { value: y } } = read()`
+evaluates `read()` once and introduces `x` and `y` in the surrounding scope.
+For a [borrowed record](lifetimes.md), read the referenced field first.
+Matching or destructuring the record itself would copy references (`NBL-T177`).
+Use a match for Bool and variant tests. Pattern nesting shares the parser's
+recursion budget.
 
 A generic payload can instantiate to `Void`. In that case its pattern
 must discard the value. For example, `Some(Ok(_))` matches the success
 case of `Option<Result<Void, String>>`, while `Some(Ok(x))` tries to bind
 a value that does not exist and is rejected.
 
-Each constructor has at most one payload. A payload pattern can test
-`true` or `false`, bind a name, discard with `_`, test another constructor,
-or destructure fields of a struct, as in `Some(Ok({ x, y: other, z: _ }))`.
-Struct field entries retain their existing binding, renaming and discard
-syntax. A guard follows the complete pattern. Top-level struct patterns
-and tests inside struct fields are outside this grammar. Pattern nesting
-shares the parser's recursion budget.
+Each constructor has at most one payload. A guard follows the complete
+pattern and can inspect bindings from every nested field.
 
 ## Evaluation and checks
 
@@ -73,12 +100,14 @@ match value {
 }
 ```
 
-A binder, discard or valid struct destructure covers its entire payload.
-A nested constructor or Bool test covers only that case. The checker tracks
-covered cases at each tested level, so `Some(Ok(x))` may precede
-`Some(rest)`. Reversing the two makes the narrower arm unreachable.
-Together, `Some(Ok(_))` and `Some(Err(_))` already cover every `Some`
-of a two-variant result. A following `Some(_)` is then unreachable.
+A binder or discard covers its entire value. A record pattern covers the
+intersection of its field conditions, independent of field order. For
+example, `{ left: true }` and `{ right: true }` together still miss
+`{ left: false, right: false }`. Covering each field separately does not
+prove exhaustiveness. The checker accounts for unions of earlier arms
+when deciding whether a later arm is useful. For a two-variant result,
+`Some(Ok(_))` and `Some(Err(_))` already cover every `Some`, making a
+subsequent `Some(rest)` unreachable.
 Recursive enum types need only the finite paths inspected by the arms.
 
 Guarded arms never contribute to exhaustiveness, even with a literal
@@ -90,6 +119,19 @@ The checker reports duplicate or unreachable arms with `NBL-T111`,
 unknown variants with `NBL-T112`, incompatible tests with `NBL-T113`,
 missing cases with `NBL-T114`, and wrong payload arity with `NBL-T115`.
 Nested struct bindings use the ordinary field and binding diagnostics.
+A missing-case diagnostic gives a representative uncovered combination
+when a field test splits a record. It retains the full list of missing
+cases for unary enum and Bool matches.
+
+Coverage decisions share repeated subproblems and inspect only tested
+paths. To keep adversarial input bounded, coverage permits 512 nested
+decisions and 524,288 units of work per match. Each new union subproblem
+costs two units plus the number of explicit edges copied. Each pattern
+also permits at most 65,536 type nodes across projected fields and
+payloads, with a maximum projected type depth of 512. This bounds generic
+arguments that duplicate themselves at each recursive constructor.
+Exceeding a limit reports `NBL-T211` and rejects the program. Splitting a
+large match into separate decisions can reduce the work per match.
 
 ## Regression coverage
 
@@ -112,3 +154,10 @@ an async closure. It checks both guard outcomes after suspension.
 `RUN-185` checks suspension in a match subject and result. `CHK-353`
 rejects overlapping handle accesses and a local loan spanning a guard's
 suspension in both analysis profiles.
+
+`RUN-210` through `RUN-212` execute recursive record patterns, counted
+subjects, local guard mutations, falling through after a failed test,
+fallible and suspending guards, and a boxed generic tree.
+`CHK-400` through `CHK-407` cover diagnostics, outstanding loans, region
+escape, a concrete truth-table comparison, complexity limits, formatter
+round trips, language-server navigation and control-flow edges.

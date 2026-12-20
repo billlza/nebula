@@ -272,7 +272,7 @@ static Severity apply_warnings_as_errors(const FuncCtx& ctx, Severity sev) {
   return sev;
 }
 
-// All struct/enum fields in Nebula hold owned values (scalars, strings, nested
+// Ordinary struct/enum fields hold owned values (scalars, strings, nested
 // value structs/enums; recursive fields are heap-boxed via make_shared, never
 // region-bound). Reading `base.f` therefore yields an independent copy — a
 // value, string buffer, or refcounted heap box — so the base object does NOT
@@ -391,7 +391,7 @@ static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& 
           collect_var_refs(*st.value, refs);
           ctx.deps[st.var] = std::move(refs);
           ctx.meta[st.var].span = s.span;
-          if (st.is_ref) {
+          if (st.is_ref || st.ty.borrowed_record) {
             ctx.meta[st.var].borrowed = true;
             ctx.out.vars.try_emplace(st.var);
             return;
@@ -446,15 +446,9 @@ static void gather_meta_and_initial_decisions_in_stmt(FuncCtx& ctx, const Stmt& 
           if (st.var != 0 && !ctx.out.vars.contains(st.var)) {
             ctx.out.vars.emplace(st.var, infer_expr_storage(*st.value, ctx));
           }
-        } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
-          // Field assignment can carry call dependencies through RHS.
-          std::unordered_set<VarId> refs;
-          collect_var_refs(*st.value, refs);
-          if (st.base_var != 0) refs.insert(st.base_var);
-        } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
-          // nothing
-        } else if constexpr (std::is_same_v<S, Stmt::Return>) {
-          // nothing here; escape handled in second pass
+        } else if constexpr (std::is_same_v<S, Stmt::AssignField> ||
+                             std::is_same_v<S, Stmt::ExprStmt> || std::is_same_v<S, Stmt::Return>) {
+          // These introduce no local storage. The escape pass scans their operands.
         } else if constexpr (std::is_same_v<S, Stmt::If>) {
           gather_meta_and_initial_decisions_in_block(ctx, st.then_body);
           if (st.else_body.has_value()) {
@@ -509,10 +503,7 @@ static void scan_expr_for_calls_in_region(FuncCtx& ctx, const Expr& e,
       std::unordered_set<VarId> refs;
       collect_var_refs(*n.subject, refs);
       for (const auto& arm : n.arms) {
-        if (arm->payload_binding) ctx.deps[arm->payload_binding->var] = refs;
-        for (const auto& field : arm->payload_struct_bindings) {
-          ctx.deps[field.binding.var] = refs;
-        }
+        for (const auto& item : arm->bindings) ctx.deps[item.binding.var] = refs;
       }
     } else if constexpr (std::is_same_v<N, Expr::Call>) {
       std::uint8_t unknown_source_mask = 0;
@@ -563,9 +554,12 @@ static void gather_escape_seeds_in_stmt(FuncCtx& ctx, const Stmt& s,
           scan_expr_for_calls_in_region(ctx, *st.value, seeds);
         } else if constexpr (std::is_same_v<S, Stmt::AssignField>) {
           scan_expr_for_calls_in_region(ctx, *st.value, seeds);
-          if (!ctx.region_stack.empty() && st.base_var != 0) {
-            mark_seed(seeds, st.base_var, EscapeReason::Field);
-          }
+          if (ctx.region_stack.empty() || st.base_var == 0) return;
+          // A scalar write through a checked loan cannot move the owner.
+          // Any call retaining its arguments was handled above.
+          const auto base = ctx.meta.find(st.base_var);
+          if (base != ctx.meta.end() && base->second.borrowed && frontend::is_copy_scalar(st.ty)) return;
+          mark_seed(seeds, st.base_var, EscapeReason::Field);
         } else if constexpr (std::is_same_v<S, Stmt::ExprStmt>) {
           scan_expr_for_calls_in_region(ctx, *st.expr, seeds);
         } else if constexpr (std::is_same_v<S, Stmt::Return>) {

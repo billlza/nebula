@@ -1,0 +1,66 @@
+id = "CHK-383-dynamic-interface-value-arguments"
+suite = "check"
+description = "Keep nominal identity, generic argument types and ref conflicts at dynamic calls"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/first.nb <<'NB'
+module first
+struct Packet<T> { count: T }
+interface Read<T> { fn read(item: T, packet: Packet<Int>) -> Int }
+impl Read<Bool> {
+  fn read(item: Bool, packet: Packet<Int>) -> Int { return packet.count }
+}
+fn operation() -> dyn<Read> { return dyn<Read>.from(false) }
+fn wrong_type() -> Packet<Bool> { return Packet(false) }
+fn value() -> Packet<Int> { return Packet(1) }
+fn update(ref packet: Packet<Int>, amount: Int) { packet.count = amount }
+NB
+cat >work/second.nb <<'NB'
+module second
+struct Packet<T> { count: T }
+fn other() -> Packet<Int> { return Packet(2) }
+NB
+cat >work/main.nb <<'NB'
+module main
+import first
+import second
+fn main() -> Int {
+  let op = operation()
+  let packet = value()
+  let wrong_package = op.read(other())
+  let wrong_argument = op.read(wrong_type())
+  update(packet, op.read(packet))
+  return op.read(packet)
+}
+NB
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/main.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T064"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T064"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 9
+
+[[steps.forbid_diag]]
+code = "NBL-T064"
+line = 10

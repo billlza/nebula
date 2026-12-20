@@ -1,0 +1,17 @@
+id = "RUN-212-recursive-pattern-tree"
+suite = "run"
+description = "Project boxed recursive payloads through two generic sibling subtrees"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/recursive_pattern_tree.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/recursive_pattern_tree.nb"
+expect_rc = 0
+expect_stdout_contains = ["recursive-pattern-tree-ok"]

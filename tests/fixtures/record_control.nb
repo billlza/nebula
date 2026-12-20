@@ -1,0 +1,25 @@
+struct Entry { value: Int }
+struct View<'a> { ref 'a slot: Entry label: Int }
+fn create<'a>(ref 'a x: Entry) -> View<'a> {
+  let result = View(x, 2)
+  return result
+}
+fn read(ref v: View) -> ref Int { return v.slot.value }
+fn forward(ref x: Entry) -> ref Int {
+  let v = create(x)
+  return read(v)
+}
+fn main() -> Void {
+  let item = Entry(10)
+  let ref field = forward(item)
+  field = 42
+  expect_eq(item.value, 42)
+  region work {
+    let a = Entry(12)
+    let p = View(a, 30)
+    let ref b = p.slot
+    b.value = b.value + p.label
+    expect_eq(a.value, 42)
+  }
+  print("record-control-ok")
+}
