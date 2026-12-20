@@ -1541,22 +1541,25 @@ static BoxedPayloads compute_boxed_variant_payloads(const Program& p) {
 // payloads). Used to order type definitions so that a type's by-value
 // dependencies are emitted before it. Boxed (pointer) payloads are not by-value
 // and are excluded so the cycle they break does not reappear in the ordering.
+static void collect_contained_type_identities(const Ty& type,
+                                              std::unordered_set<std::string>& out) {
+  // Instantiating Wrapper<Payload> in a field or variant can require both
+  // definitions, even if the generic wrapper is declared first.
+  if (type.qualified_name) out.insert(nebula::nir::type_identity(type));
+  for (const auto& arg : type.type_args) collect_contained_type_identities(arg, out);
+}
+
 static void collect_contained_type_identities(const StructDef& s,
                                               std::unordered_set<std::string>& out) {
-  for (const auto& f : s.fields) {
-    std::string id = nebula::nir::type_identity(f.ty);
-    if (!id.empty()) out.insert(std::move(id));
-  }
+  for (const auto& field : s.fields) collect_contained_type_identities(field.ty, out);
 }
 
 static void collect_contained_type_identities(const EnumDef& e, const BoxedPayloads& boxed,
                                               std::unordered_set<std::string>& out) {
   const std::string enum_id = nebula::nir::defined_type_identity(e);
-  for (const auto& v : e.variants) {
-    if (v.payload.kind == Ty::Kind::Void) continue;
-    if (is_boxed_variant_payload(boxed, enum_id, v.name)) continue;
-    std::string id = nebula::nir::type_identity(v.payload);
-    if (!id.empty()) out.insert(std::move(id));
+  for (const auto& variant : e.variants) {
+    if (!is_boxed_variant_payload(boxed, enum_id, variant.name))
+      collect_contained_type_identities(variant.payload, out);
   }
 }
 

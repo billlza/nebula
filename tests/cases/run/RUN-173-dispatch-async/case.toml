@@ -1,0 +1,7 @@
+id = "RUN-173-dispatch-async"
+suite = "run"
+command = "run"
+source = "fixtures/dispatch_async.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["dispatch-async-ok"]

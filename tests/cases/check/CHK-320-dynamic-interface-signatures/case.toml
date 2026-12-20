@@ -1,0 +1,71 @@
+id = "CHK-320-dynamic-interface-signatures"
+suite = "check"
+command = "check"
+source = "fixtures/dynamic_interface_signatures.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T190"
+severity = "error"
+line = 12
+
+[[expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 13
+
+[[expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 16
+
+[[expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 17
+
+[[expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 18
+
+[[expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 19
+
+[[expect_diag]]
+code = "NBL-T191"
+severity = "error"
+line = 20
+
+[[expect_diag]]
+code = "NBL-T192"
+severity = "error"
+line = 21
+
+[[expect_diag]]
+code = "NBL-T190"
+severity = "error"
+line = 22
+
+[[expect_diag]]
+code = "NBL-T190"
+severity = "error"
+line = 23
+
+[[expect_diag]]
+code = "NBL-T150"
+severity = "error"
+line = 24

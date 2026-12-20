@@ -1,0 +1,82 @@
+id = "RUN-171-dynamic-interface-modules"
+suite = "run"
+description = "Imported implementations retain nominal identity, snapshots and single evaluation"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/api.nb <<'NB'
+module api
+interface Value<T> { fn read(item: T, amount: Int) -> Int }
+fn erase<U>(value: U) -> dyn<Value> where U: Value<U> {
+  return dyn<Value>.from(value)
+}
+fn consume(item: dyn<Value>) -> Int {
+  return item.read(1) + item.read(2)
+}
+NB
+cat >work/first.nb <<'NB'
+module first
+import api
+struct Item { count: Int }
+impl Value<Item> {
+  fn read(item: Item, amount: Int) -> Int { return item.count + amount }
+}
+fn first_value(ref calls: Int) -> dyn<Value> {
+  calls = calls + 1
+  let item = Item(10)
+  let snapshot = erase(item)
+  item.count = 90
+  return snapshot
+}
+NB
+cat >work/second.nb <<'NB'
+module second
+import api
+enum Item { Next(Int) }
+impl Value<Item> {
+  fn read(item: Item, amount: Int) -> Int {
+    return match item { Next(n) => n * amount }
+  }
+}
+fn second_value() -> dyn<Value> { return erase(Next(5)) }
+NB
+cat >work/other.nb <<'NB'
+module other
+interface Value<T> { fn read(item: T, amount: Int) -> Int }
+impl Value<Int> { fn read(x: Int, amount: Int) -> Int { return x - amount } }
+fn other_value() -> dyn<Value> { return dyn<Value>.from(99) }
+NB
+cat >work/main.nb <<'NB'
+module main
+import api
+import first
+import second
+import other
+fn tick(ref counter: Int) -> Int { counter = counter + 1 return counter }
+fn identity<T>(x: T) -> T { return x }
+fn main() -> Int {
+  let calls = 0
+  let ticks = 0
+  let value = identity(first_value(calls)).read(tick(ticks))
+  if calls != 1 || ticks != 1 || value != 11 { return 1 }
+  let item = first_value(calls)
+  if consume(item) != 23 { return 2 }
+  let snapshot = fn() -> Int { return item.read(1) }
+  item = second_value()
+  if snapshot() != 11 || consume(item) != 15 { return 3 }
+  if other_value().read(1) != 98 { return 4 }
+  print("module-dispatch-ok")
+  return 0
+}
+NB
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/main.nb"
+expect_rc = 0
+expect_stdout_contains = ["module-dispatch-ok"]

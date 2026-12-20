@@ -1,0 +1,9 @@
+interface Read<T> { fn get(value: T) -> Int }
+impl Read<Int> { fn get(x: Int) -> Int { return x } }
+struct Envelope<T> { payload: T }
+struct Stored { callback: Fn(Envelope<dyn<Read>>) -> Void }
+
+extern fn retain(value: dyn<Read>)
+extern fn load() -> Envelope<dyn<Read>>
+extern fn inspect(value: Stored)
+extern fn indirect() -> Fn() -> dyn<Read>

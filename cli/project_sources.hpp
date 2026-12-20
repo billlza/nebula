@@ -38,7 +38,7 @@ namespace nebula::cli {
 // before lowering the typed result or running the rest of the pipeline.
 inline frontend::TypecheckUnitsResult
 typecheck_sources(const std::vector<frontend::SourceFile> &sources,
-                  std::vector<frontend::Program> programs, bool warnings_as_errors) {
+                  std::vector<frontend::Program> programs, frontend::TypecheckOptions options) {
   if (programs.empty()) {
     programs.reserve(sources.size());
     for (const auto &source : sources) {
@@ -59,8 +59,6 @@ typecheck_sources(const std::vector<frontend::SourceFile> &sources,
     units.push_back({&program, source.package_name, source.path, source.resolved_imports});
   }
 
-  frontend::TypecheckOptions options;
-  options.warnings_as_errors = warnings_as_errors;
   return frontend::typecheck(units, options);
 }
 

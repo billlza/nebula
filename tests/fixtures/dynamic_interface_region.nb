@@ -1,0 +1,25 @@
+interface Read<T> { fn get(value: T) -> Int }
+struct Data { n: Int }
+impl Read<Int> { fn get(x: Int) -> Int { return x } }
+impl Read<Data> { fn get(x: Data) -> Int { retain(x) return x.n } }
+@param0_may_escape extern fn retain(input: Data)
+
+fn leak() -> dyn<Read> {
+  region R {
+    let op = dyn<Read>.from(3)
+    return op
+  }
+}
+
+fn direct() -> dyn<Read> {
+  region R {
+    return dyn<Read>.from(2)
+  }
+}
+
+fn escape_through_method() {
+  region R {
+    let value = dyn<Read>.from(Data(1))
+    let result = value.get()
+  }
+}

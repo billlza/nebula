@@ -3424,7 +3424,7 @@ analyze_sources(const std::vector<nebula::frontend::SourceFile> &sources,
   };
 
   try {
-    auto tc = nebula::cli::typecheck_sources(sources, std::move(programs), opt.warnings_as_errors);
+    auto tc = nebula::cli::typecheck_sources(sources, std::move(programs), {opt.warnings_as_errors, opt.no_std});
     append_diags(result.diags, tc.diags, opt.stage);
 
     summarize_diag_levels(result);

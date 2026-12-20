@@ -1,0 +1,39 @@
+module main
+import std::task
+
+interface Calculate<T> {
+  fn apply(base: T, n: Int) -> Int
+}
+
+struct Multiple { value: Int }
+impl Calculate<Int> {
+  fn apply(base: Int, n: Int) -> Int { return base + n }
+}
+impl Calculate<Multiple> {
+  fn apply(base: Multiple, n: Int) -> Int { return base.value * n }
+}
+
+fn edit<'a>(ref 'a value: Int) -> ref 'a Int { return value }
+
+fn later(input: dyn<Calculate>) -> Fn(Int) -> Future<Int> {
+  return async fn(n: Int) -> Int {
+    await yield_now()
+    return input.apply(n)
+  }
+}
+
+async fn main() -> Void {
+  let n = 0
+  let ref selected = edit(n)
+  selected = 21
+  let op = dyn<Calculate>.from(Multiple(n))
+  let f = later(op)
+  let pending = f(2)
+  op = dyn<Calculate>.from(40)
+  let g = later(op)
+  expect_eq(await pending, 42)
+  expect_eq(await g(2), 42)
+  expect_eq(await f(1), 21)
+  expect_eq(await g(1), 41)
+  print("dispatch-async-ok")
+}

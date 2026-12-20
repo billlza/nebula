@@ -2,6 +2,7 @@
 
 #include "frontend/builtin_types.hpp"
 #include "frontend/typed_ast.hpp"
+#include "frontend/value_layout.hpp"
 
 #include <algorithm>
 #include <deque>
@@ -43,34 +44,6 @@ public:
     return result;
   }
 };
-
-// Walk the declared layout as well as explicit type arguments. Visiting each
-// nominal definition once also handles a recursive enum containing a callback.
-inline bool layout_contains(const Ty& root, const auto& structs, const auto& enums,
-                            const auto& matches) {
-  struct Part {
-    const Ty* type;
-    bool in_caller;
-  };
-  std::unordered_set<QualifiedName, QualifiedNameHash> seen;
-  std::vector<Part> work{{&root, true}};
-  while (!work.empty()) {
-    const auto [type, in_caller] = work.back();
-    work.pop_back();
-    if (matches(*type, in_caller)) return true;
-    // Type arguments use the caller's names. Field declarations use the
-    // definition's own parameters, even if the names happen to coincide.
-    for (const auto& arg : type->type_args) work.push_back({&arg, in_caller});
-    if (!type->qualified_name || !seen.insert(*type->qualified_name).second) continue;
-    if (auto it = structs.find(*type->qualified_name); it != structs.end()) {
-      for (const auto& field : it->second.fields) work.push_back({&field.ty, false});
-    }
-    if (auto it = enums.find(*type->qualified_name); it != enums.end()) {
-      for (const auto& variant : it->second.variants) work.push_back({&variant.payload, false});
-    }
-  }
-  return false;
-}
 
 inline bool contains_callable(const TFunction& fn, const auto& structs, const auto& enums) {
   const auto callable = [](const Ty& ty, bool) { return ty.kind == Ty::Kind::Callable; };

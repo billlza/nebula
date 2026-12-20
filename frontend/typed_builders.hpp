@@ -3,11 +3,61 @@
 #include "frontend/typed_ast.hpp"
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace nebula::frontend {
+
+inline TExprPtr make_var_ref_expr(const std::string& name,
+                                  Ty ty,
+                                  Span span,
+                                  LocalBindingId binding_id) {
+  auto out = std::make_unique<TExpr>();
+  out->span = span;
+  out->ty = std::move(ty);
+  out->node = TExpr::VarRef{name, std::nullopt, binding_id};
+  return out;
+}
+
+inline TExprPtr make_not_expr(TExprPtr inner, Span span) {
+  auto out = std::make_unique<TExpr>();
+  out->span = span;
+  out->ty = inner->ty.kind == Ty::Kind::Unknown ? Ty::Unknown() : Ty::Bool();
+  TExpr::Unary unary;
+  unary.op = Expr::UnaryOp::Not;
+  unary.inner = std::move(inner);
+  out->node = std::move(unary);
+  return out;
+}
+
+inline TExprPtr make_enum_is_variant_expr(TExprPtr subject,
+                                          const Ty& subject_ty,
+                                          std::string variant_name,
+                                          std::uint32_t variant_index,
+                                          Span span) {
+  auto out = std::make_unique<TExpr>();
+  out->span = span;
+  out->ty = Ty::Bool();
+  out->node = TExpr::EnumIsVariant{std::move(subject), subject_ty.qualified_name,
+                                   std::move(variant_name), variant_index};
+  return out;
+}
+
+inline TExprPtr make_enum_payload_expr(TExprPtr subject,
+                                       const Ty& subject_ty,
+                                       Ty payload_ty,
+                                       std::string variant_name,
+                                       std::uint32_t variant_index,
+                                       Span span) {
+  auto out = std::make_unique<TExpr>();
+  out->span = span;
+  out->ty = std::move(payload_ty);
+  out->node = TExpr::EnumPayload{std::move(subject), subject_ty.qualified_name,
+                                 std::move(variant_name), variant_index};
+  return out;
+}
 
 inline TExprPtr make_bool_lit_expr(bool value, Span span) {
   auto out = std::make_unique<TExpr>();

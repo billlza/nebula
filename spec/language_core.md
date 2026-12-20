@@ -16,6 +16,7 @@ Core item kinds:
 - `fn`, `struct`, `enum`, `interface`, `impl`
 - item-level generics on `fn`, `struct`, `enum`, and `interface`
 - [explicit implementations and static constraints](interfaces.md) on generic functions
+- [dynamic values](dynamic_interfaces.md) for eligible interfaces in hosted programs
 
 Core statement kinds:
 - `let`, assignment, expression statement, `return`, `region`, `unsafe`, `if`, `for`, `while`, `break`, `continue`, statement-form and expression-form `match`

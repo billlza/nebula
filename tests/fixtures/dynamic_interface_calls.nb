@@ -1,0 +1,37 @@
+interface Read<T> { fn get(value: T, count: Int) -> Int }
+impl Read<Int> {
+  fn get(value: Int, count: Int) -> Int { return value + count }
+}
+interface Size<T> { fn get(value: T, count: Int) -> Int }
+impl Size<Int> {
+  fn get(value: Int, count: Int) -> Int { return value + count }
+}
+fn get(value: Bool, count: Int) -> Int { return count }
+fn require_size(value: dyn<Size>) {}
+fn mutate(ref x: Int, other: Int) {}
+fn main() -> Int {
+  let op = dyn<Read>.from(1)
+  let missing = dyn<Read>.from(true)
+  let empty = dyn<Read>.from()
+  let too_many = dyn<Read>.from(1, 2)
+  let wrong_factory = dyn<Read>.new(1)
+  let wrong_method = op.absent()
+  let arity = op.get()
+  let wrong_type = op.get(true)
+  require_size(op)
+  let unknown = dyn<Absent>.from(1)
+  let x = 1
+  mutate(x, dyn<Read>.from(x).get(0))
+  let forged = Receiver0(42)
+  return match op { Receiver0(payload) => payload }
+}
+
+struct Stored { reader: dyn<Read> }
+struct Local { value: Int }
+fn Local_get(self: Local) -> Int { return self.value }
+fn nested() {
+  let x = 2
+  mutate(x, Stored(dyn<Read>.from(x)).reader.get(0))
+  mutate(x, Local(x).get())
+}
+fn unsupported<T>(item: T) -> dyn<Read> { return dyn<Read>.from(item) }

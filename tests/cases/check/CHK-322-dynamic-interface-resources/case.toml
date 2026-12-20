@@ -1,0 +1,40 @@
+id = "CHK-322-dynamic-interface-resources"
+suite = "check"
+command = "check"
+source = "fixtures/dynamic_interface_resources.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T193"
+severity = "error"
+line = 17
+
+[[expect_diag]]
+code = "NBL-T193"
+severity = "error"
+line = 18
+
+[[expect_diag]]
+code = "NBL-T193"
+severity = "error"
+line = 19
+
+[[expect_diag]]
+code = "NBL-T193"
+severity = "error"
+line = 20
+
+[[forbid_diag]]
+code = "NBL-T193"
+line = 21
+
+[[expect_diag]]
+code = "NBL-T193"
+severity = "error"
+line = 25
+
+[[expect_diag]]
+code = "NBL-T193"
+severity = "error"
+line = 31

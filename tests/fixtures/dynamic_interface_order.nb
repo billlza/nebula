@@ -1,0 +1,24 @@
+interface Read<T> { fn read(value: T) -> Int }
+struct Combined { operation: dyn<Read> }
+struct Callback { action: Fn() -> Int }
+impl Read<Callback> {
+  fn read(input: Callback) -> Int { return 0 }
+}
+
+struct Wrapper<T> { tag: T }
+
+impl Read<Wrapper<Last>> {
+  fn read(input: Wrapper<Last>) -> Int { return input.tag.other.n }
+}
+
+struct Last { other: Other }
+struct Other { n: Int }
+
+fn main() -> Int {
+  region R {
+    let local = dyn<Read>.from(Wrapper(Last(Other(14))))
+    if local.read() != 14 { return 1 }
+  }
+  let value = Combined(dyn<Read>.from(Wrapper(Last(Other(42)))))
+  return value.operation.read()
+}

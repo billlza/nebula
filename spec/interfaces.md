@@ -57,7 +57,8 @@ fn main() -> Int {
   Every bound must be satisfied, including requirements that the body never calls.
 - Constrained functions cannot be used as callable values, invoked via mapped method sugar,
   exported through the C ABI, or used as entry, test or benchmark functions. Generic externs
-  remain unsupported. Interfaces are compile-time declarations and cannot be stored as values.
+  remain unsupported. A bare interface is a compile-time declaration. The hosted compiler
+  can also store an explicit [owned dynamic value](dynamic_interfaces.md) of type `dyn<I>`.
 
 ## Lowering and tooling
 
@@ -65,7 +66,7 @@ The typechecker checks the abstract body even without callers. Concrete calls se
 implementations and queue one instance per function and distinct selection. Recursive references
 reuse that instance. The current compiler rejects more than 4,096 distinct constrained instances
 per compilation. Type parameters outside the constraints continue to use existing backend templates.
-Only instantiated bodies and ordinary implementation functions reach NIR. Qualified calls carry
+For static constraints, instantiated bodies and implementation functions reach NIR. Qualified calls carry
 the concrete direct target, so ownership and region analysis see the selected method. No runtime
 interface metadata, virtual dispatch or implicit allocation is required.
 

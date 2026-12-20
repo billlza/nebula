@@ -1,0 +1,294 @@
+#pragma once
+
+#include "frontend/builtin_types.hpp"
+#include "frontend/interfaces.hpp"
+#include "frontend/typed_builders.hpp"
+#include "frontend/value_layout.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace nebula::frontend {
+
+// A dynamic value is a closed sum of the reachable, copyable implementations.
+// Keep the sum private: only the typed program receives a definition. Source
+// lookup must never expose a way to forge a tag or extract an erased payload.
+class DynamicInterfaces {
+  using Declaration = Interfaces::Declaration;
+  using Conformance = Interfaces::Conformance;
+  struct Use {
+    Ty type;
+    Span site;
+    const Declaration* declaration;
+    std::optional<std::vector<const Conformance*>> receivers;
+    std::map<std::string, TFunctionSig> methods;
+  };
+
+  Interfaces& interfaces_;
+  bool no_std_;
+  bool ready_ = false;
+  std::unordered_map<QualifiedName, std::size_t, QualifiedNameHash> indices_;
+  std::vector<Use> uses_;
+
+public:
+  DynamicInterfaces(Interfaces& interfaces, bool no_std)
+      : interfaces_(interfaces), no_std_(no_std) {}
+
+  void finish_declarations() { ready_ = true; }
+
+  bool is_dynamic(const Ty& ty) const {
+    return ty.kind == Ty::Kind::Enum && ty.qualified_name &&
+           interfaces_.contains(*ty.qualified_name);
+  }
+
+  Ty resolve(const Type& syntax, bool probe) {
+    if (no_std_) {
+      interfaces_.error_("NBL-T197", "dynamic interfaces require the hosted runtime", syntax.span);
+      return Ty::Unknown();
+    }
+    if (!ready_ || syntax.args.size() != 1 || !syntax.args[0].args.empty() ||
+        syntax.args[0].callable_ret) {
+      interfaces_.error_("NBL-T190", "expected dyn<Interface> outside an interface or implementation signature",
+                         syntax.span);
+      return Ty::Unknown();
+    }
+
+    const auto name = interfaces_.find_name(syntax.args[0]);
+    if (!name) return Ty::Unknown();
+    if (auto it = indices_.find(*name); it != indices_.end()) return uses_[it->second].type;
+    const auto& declaration = interfaces_.declarations_.at(*name);
+    if (declaration.parameters.size() != 1) {
+      interfaces_.error_("NBL-T190", "dynamic interface requires one type parameter: " +
+                         name->display_name(), syntax.span);
+      return Ty::Unknown();
+    }
+    for (const auto& [method, requirement] : declaration.requirements) {
+      const auto& sig = requirement.signature;
+      if (sig.is_unsafe_callable || std::ranges::find(sig.params_ref, true) != sig.params_ref.end() ||
+          sig.params.empty() || !ty_equal(sig.params.front(), Ty::TypeParam(declaration.parameters[0])) ||
+          !std::all_of(sig.params.begin() + 1, sig.params.end(), is_copy_scalar) ||
+          (sig.ret.kind != Ty::Kind::Void && !is_copy_scalar(sig.ret))) {
+        interfaces_.error_("NBL-T191", "method is not object-safe: " + name->display_name() + "." + method +
+                           " requires a safe by-value receiver, scalar arguments and scalar or Void result",
+                           syntax.span);
+        return Ty::Unknown();
+      }
+    }
+    if (declaration.implementations.empty()) {
+      interfaces_.error_("NBL-T192", "no implementation of " + name->display_name(), syntax.span);
+      return Ty::Unknown();
+    }
+    Ty type = Ty::Enum("dyn<" + name->local_name + ">", {}, *name);
+    if (!probe) {
+      indices_.emplace(*name, uses_.size());
+      uses_.push_back({type, syntax.span, &declaration, std::nullopt, {}});
+    }
+    return type;
+  }
+
+  void pack(TExpr& out, const Expr::Call& call, std::vector<TExprPtr> args, bool probe,
+            const auto& structs, const auto& enums) {
+    const auto type = resolve(*call.interface_type, probe);
+    if (type.kind == Ty::Kind::Unknown) return;
+    if (call.callee != "from" || args.size() != 1) {
+      interfaces_.error_("NBL-T194", "expected " + type.name + ".from(value)", call.callee_span);
+      return;
+    }
+    const auto& actual = args.front()->ty;
+    if (actual.kind == Ty::Kind::Unknown) return;
+    const auto& declaration = interfaces_.declarations_.at(*type.qualified_name);
+    if (actual.kind == Ty::Kind::TypeParam && interfaces_.current_ && !interfaces_.instance_) {
+      // A constrained body is checked once with abstract types and checked
+      // again for each concrete selection. Only the latter enters NIR.
+      const auto& bounds = interfaces_.current_->bounds;
+      const Interfaces::Bound bound{*type.qualified_name, {actual.name}};
+      if (std::ranges::find(bounds, bound) != bounds.end()) {
+        out.ty = type;
+        out.node = TExpr::Construct{type.name, type.qualified_name, std::nullopt, std::nullopt,
+                                    std::move(args)};
+        return;
+      }
+    }
+    const auto* selected = Interfaces::lookup(declaration, {actual});
+    if (!selected) {
+      interfaces_.error_("NBL-T192", "no implementation of " + type.qualified_name->display_name() +
+                         " for " + ty_to_string(actual), args.front()->span);
+      return;
+    }
+    if (probe) {
+      out.ty = type;
+      return;
+    }
+    auto& use = uses_.at(indices_.at(*type.qualified_name));
+    const auto& candidates = receivers(use, structs, enums);
+    if (candidates.empty()) return; // receivers() diagnosed the entire interface.
+    const auto it = std::ranges::find(candidates, selected);
+    if (it == candidates.end()) {
+      interfaces_.error_("NBL-T193", "dynamic receiver must be an owned value without resources, "
+                         "callbacks or nested dynamic values: " + ty_to_string(actual), args.front()->span);
+      return;
+    }
+    const auto index = static_cast<std::uint32_t>(it - candidates.begin());
+    out.ty = type;
+    out.node = TExpr::Construct{type.name, type.qualified_name, tag(index), index, std::move(args)};
+  }
+
+  std::optional<TFunctionSig> method(const Ty& type, const Expr::MethodCall& call, bool probe) {
+    const auto& declaration = interfaces_.declarations_.at(*type.qualified_name);
+    const auto it = declaration.requirements.find(call.method);
+    if (it == declaration.requirements.end()) {
+      interfaces_.error_("NBL-T195", "unknown dynamic method: " + type.name + "." + call.method,
+                         call.method_span);
+      return std::nullopt;
+    }
+    auto sig = it->second.signature;
+    sig.type_params.clear();
+    sig.params.front() = type;
+    sig.qualified_name = *type.qualified_name;
+    sig.qualified_name.local_name += "$dyn." + call.method;
+    sig.name = sig.qualified_name.local_name;
+    if (!probe) {
+      uses_.at(indices_.at(*type.qualified_name)).methods.try_emplace(call.method, sig);
+      if (interfaces_.sites_) {
+        interfaces_.sites_->push_back({call.method_span, it->second.span, std::nullopt});
+      }
+    }
+    return sig;
+  }
+
+  // By this point all fields, variants and method bodies are known, including
+  // calls introduced by constrained specializations in other compilation units.
+  void emit(std::vector<TProgram>& programs, const auto& structs, const auto& enums) {
+    if (uses_.empty()) return;
+    const auto crosses_abi = [&](const Ty& ty) {
+      return layout_contains(ty, structs, enums, [&](const Ty& part, bool) {
+        return is_dynamic(part);
+      }, true);
+    };
+    for (const auto& program : programs) {
+      for (const auto& item : program.items) {
+        const auto* fn = std::get_if<TFunction>(&item.node);
+        if (!fn || !fn->is_extern) continue;
+        if (crosses_abi(fn->ret) || std::ranges::any_of(fn->params, [&](const auto& param) {
+              return crosses_abi(param.ty);
+            })) {
+          interfaces_.error_("NBL-T196", "extern ABI cannot carry dynamic interfaces: " + fn->name,
+                             fn->span);
+        }
+      }
+    }
+    for (auto& use : uses_) {
+      const auto& candidates = receivers(use, structs, enums);
+      if (candidates.empty()) continue;
+      auto& items = programs.at(use.declaration->unit).items;
+      const auto& span = use.declaration->span;
+      TEnum sum;
+      sum.name = use.type.name;
+      sum.qualified_name = *use.type.qualified_name;
+      sum.span = span;
+      for (const auto* candidate : candidates) {
+        sum.variants.push_back({span, tag(sum.variants.size()), candidate->arguments.front()});
+      }
+      items.push_back(TItem{span, std::move(sum)});
+      for (const auto& [name, sig] : use.methods) {
+        const auto& site = use.declaration->requirements.at(name).span;
+        items.push_back(TItem{site, dispatcher(name, sig, site, candidates)});
+      }
+    }
+  }
+
+private:
+  static std::string tag(std::size_t index) { return "Receiver" + std::to_string(index); }
+
+  // Receiver order shares the registry's declaration order. Filtering once
+  // keeps a static-only resource implementation out of the value layout.
+  const std::vector<const Conformance*>& receivers(Use& use, const auto& structs,
+                                                  const auto& enums) const {
+    if (use.receivers) return *use.receivers;
+    auto& result = use.receivers.emplace();
+    const auto invalid = [&](const Ty& ty, bool) {
+      if (ty.kind == Ty::Kind::Callable || is_dynamic(ty)) return true;
+      if (!ty.qualified_name) return false;
+      const auto& name = *ty.qualified_name;
+      return name.package_name == "std" || is_non_constructible_runtime_backed_struct(name) ||
+             is_nebula_db_postgres_handle_struct_name(name);
+    };
+    for (const auto& candidate : use.declaration->implementations) {
+      if (!layout_contains(candidate.arguments.front(), structs, enums, invalid)) {
+        result.push_back(&candidate);
+      }
+    }
+    if (result.empty()) {
+      interfaces_.error_("NBL-T193", "no owned implementation for " + use.type.name, use.site);
+    }
+    return result;
+  }
+
+  TFunction dispatcher(const std::string& name, const TFunctionSig& signature, Span span,
+                       const std::vector<const Conformance*>& candidates) const {
+    TFunction result;
+    result.span = span;
+    result.name = signature.name;
+    result.qualified_name = signature.qualified_name;
+    result.ret = signature.ret;
+    LocalBindingId next = 1;
+    for (const auto& ty : signature.params) {
+      const auto label = "argument" + std::to_string(result.params.size());
+      result.params.push_back({span, false, label, ty, next++});
+    }
+    const auto read = [](const auto& binding) {
+      return make_var_ref_expr(binding.name, binding.ty, binding.span, binding.binding_id);
+    };
+    TExpr::Match match;
+    match.subject = read(result.params.front());
+    match.exhaustive = true;
+    for (const auto* candidate : candidates) {
+      auto arm = std::make_unique<TMatchExprArm>();
+      arm->span = span;
+      arm->kind = MatchTest::Kind::EnumVariant;
+      arm->variant_index = static_cast<std::uint32_t>(match.arms.size());
+      arm->variant_name = tag(arm->variant_index);
+      arm->payload_ty = candidate->arguments.front();
+      arm->payload_binding = TExpr::Match::Binding{"receiver", arm->payload_ty, span, next++};
+
+      const auto& target = interfaces_.method(*candidate->methods.at(name));
+      TExpr::Call call;
+      call.callee = target.name;
+      call.resolved_callee = target.qualified_name;
+      call.args_ref = target.params_ref;
+      call.args.push_back(read(*arm->payload_binding));
+      for (std::size_t i = 1; i < result.params.size(); ++i) {
+        call.args.push_back(read(result.params[i]));
+      }
+      arm->value = std::make_unique<TExpr>();
+      arm->value->span = span;
+      arm->value->ty = target.ret;
+      arm->value->node = std::move(call);
+      match.arms.push_back(std::move(arm));
+    }
+    auto value = std::make_unique<TExpr>();
+    value->span = span;
+    value->ty = result.ret;
+    value->node = std::move(match);
+    auto& body = result.body.emplace();
+    body.span = span;
+    if (result.ret.kind == Ty::Kind::Void) {
+      auto& statement = body.stmts.emplace_back();
+      statement.span = span;
+      statement.node = TStmt::ExprStmt{std::move(value)};
+    } else {
+      body.stmts.push_back(make_return_stmt(std::move(value), span));
+    }
+    return result;
+  }
+};
+
+} // namespace nebula::frontend

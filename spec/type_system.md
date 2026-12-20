@@ -14,6 +14,7 @@ Implemented:
 - callable types: `Fn(...) -> T` and `UnsafeFn(...) -> T`
 - `ref` parameters as exclusive mutable borrow surfaces
 - [named input lifetimes, borrowed returns and local references](lifetimes.md)
+- [owned dynamic interface values](dynamic_interfaces.md) for eligible hosted interfaces
 - std-provided `Result<T, E>`, `Future<T>`, `Task<T>`, and `Bytes` where imported
 
 Preview:
@@ -27,7 +28,7 @@ Experimental:
 
 Not yet implemented:
 
-- existential types or dynamic dispatch through interface values
+- borrowed interface objects or loading implementations at run time
 - explicit call-site generic specialization
 - explicit capture lists
 - a language-level collection hierarchy

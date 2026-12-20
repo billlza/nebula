@@ -1,0 +1,27 @@
+id = "CHK-324-dynamic-interface-profile"
+suite = "check"
+description = "Both no-std and system gates reject dynamic values independently of imports"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/dynamic_interface.nb"
+args = ["--diag-format", "json", "--no-std"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T197"
+severity = "error"
+line = 23
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/dynamic_interface.nb"
+args = ["--diag-format", "json", "--profile", "system"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T197"
+severity = "error"
+line = 28

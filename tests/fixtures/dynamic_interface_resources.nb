@@ -1,0 +1,31 @@
+module main
+import std::task
+
+interface Read<T> { fn get(value: T) -> Int }
+struct Envelope<T> { value: T }
+enum Pending { Waiting(Envelope<Future<Int>>) }
+struct Callback { invoke: Fn() -> Int }
+struct Outer { receiver: dyn<Read> }
+
+impl Read<Int> { fn get(x: Int) -> Int { return x } }
+impl Read<Future<Int>> { fn get(x: Future<Int>) -> Int { return 1 } }
+impl Read<Pending> { fn get(x: Pending) -> Int { return 2 } }
+impl Read<Callback> { fn get(x: Callback) -> Int { return 3 } }
+impl Read<Outer> { fn get(x: Outer) -> Int { return 4 } }
+
+fn test(a: Future<Int>, b: Pending, c: Callback, d: Outer) {
+  let x = dyn<Read>.from(a)
+  let y = dyn<Read>.from(b)
+  let z = dyn<Read>.from(c)
+  let other = dyn<Read>.from(d)
+  let valid = dyn<Read>.from(2)
+}
+
+fn erase<X>(value: X) -> dyn<Read> where X: Read<X> {
+  return dyn<Read>.from(value)
+}
+fn indirect(item: Pending) -> dyn<Read> { return erase(item) }
+
+interface Only<T> { fn inspect(x: T) -> Int }
+impl Only<Pending> { fn inspect(value: Pending) -> Int { return 1 } }
+fn unavailable(x: dyn<Only>) {}

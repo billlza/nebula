@@ -18,9 +18,10 @@
 namespace nebula::frontend {
 
 // Conformance is explicit and unique across the reachable compilation units.
-// This table belongs to one typecheck run. The backend receives only ordinary
-// functions and fully resolved direct calls, including recursive calls.
+// This table belongs to one typecheck run. Static specialization and explicit
+// dynamic packing share the same declarations, coherence and method identities.
 class Interfaces {
+  friend class DynamicInterfaces;
   using Bindings = std::unordered_map<std::string, Ty>;
   using Error = std::function<void(std::string, std::string, Span)>;
   using Visible = std::function<bool(const QualifiedName&)>;
@@ -48,6 +49,8 @@ class Interfaces {
     TFunctionSig signature;
   };
   struct Declaration {
+    std::size_t unit = 0;
+    Span span{};
     std::vector<std::string> parameters;
     std::map<std::string, Requirement> requirements;
     std::vector<Conformance> implementations;
@@ -75,7 +78,7 @@ public:
   const TFunctionSig& method(const Function& fn) const { return methods_.at(&fn); }
   const std::deque<Instance>& instances() const { return instances_; }
 
-  void declare(const QualifiedName& name, const Interface& decl) {
+  void declare(const QualifiedName& name, const Interface& decl, std::size_t unit) {
     if (!decl.annotations.empty() || decl.requirements.empty() || decl.type_params.empty() ||
         !valid_parameters(decl.type_params) || !valid_parameters({decl.name})) {
       error_("NBL-T159", "interface requires distinct type parameters and at least one method, "
@@ -83,6 +86,8 @@ public:
       return;
     }
     auto& entry = declarations_[name];
+    entry.unit = unit;
+    entry.span = decl.span;
     entry.parameters = decl.type_params;
     names_[decl.name].push_back(name);
     for (const auto& fn : decl.requirements) {
@@ -335,7 +340,7 @@ private:
     return id + ">";
   }
 
-  std::optional<QualifiedName> find(const Type& syntax) const {
+  std::optional<QualifiedName> find_name(const Type& syntax) const {
     std::optional<QualifiedName> result;
     if (auto it = names_.find(syntax.name); it != names_.end()) {
       for (const auto& name : it->second) {
@@ -349,7 +354,13 @@ private:
     }
     if (!result) {
       error_("NBL-T150", "unknown interface: " + syntax.name, syntax.span);
-    } else if (syntax.args.size() != declarations_.at(*result).parameters.size()) {
+    }
+    return result;
+  }
+
+  std::optional<QualifiedName> find(const Type& syntax) const {
+    auto result = find_name(syntax);
+    if (result && syntax.args.size() != declarations_.at(*result).parameters.size()) {
       error_("NBL-T151", "interface argument count mismatch for " + syntax.name, syntax.span);
       return std::nullopt;
     }

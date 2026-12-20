@@ -1,0 +1,24 @@
+interface Pair<T, U> { fn get(value: T) -> Int }
+interface Missing<T> { fn none() -> Int }
+interface Wrong<T> { fn get(count: Int, value: T) -> Int }
+interface Compare<T> { fn same(first: T, second: T) -> Bool }
+interface Clone<T> { fn copy(value: T) -> T }
+interface Edit<T> { fn write(ref value: T) }
+interface OtherRef<T> { fn write(value: T, ref other: Int) }
+interface Dangerous<T> { @unsafe fn read(value: T) -> Int }
+interface Callback<T> { fn apply(value: T, op: Fn(T) -> Int) -> Int }
+interface Read<T> { fn get(value: T) -> Int }
+
+fn a(value: dyn<Pair>) {}
+fn b(value: dyn<Missing>) {}
+fn c(value: dyn<Wrong>) {}
+fn d(value: dyn<Compare>) {}
+fn e(value: dyn<Clone>) {}
+fn f(value: dyn<Edit>) {}
+fn g(value: dyn<OtherRef>) {}
+fn h(value: dyn<Dangerous>) {}
+fn i(value: dyn<Callback>) {}
+fn j(value: dyn<Read>) {}
+fn k(value: dyn<Read<Int>>) {}
+fn l(value: dyn<Read, Clone>) {}
+fn m(value: dyn<Absent>) {}

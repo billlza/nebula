@@ -119,10 +119,12 @@ Implemented:
 - monomorphized lowering through the current C++23 backend
 - [static interfaces](interfaces.md) with explicit implementations, checked bounds
   such as `where T: Eq<T>`, and qualified calls such as `Eq<T>.eq(a, b)`
+- [hosted dynamic dispatch](dynamic_interfaces.md) through explicitly owned values such as
+  `dyn<Scale>.from(factor)`. The available implementations are fixed during compilation.
 
 Not yet implemented:
 
-- runtime interface values, default methods, or generic methods
+- open-world interface loading, default methods, or generic methods
 - variance rules
 - runtime generic dispatch
 - generic `extern fn` declarations

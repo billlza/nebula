@@ -1,0 +1,25 @@
+id = "CHK-325-dynamic-interface-region"
+suite = "check"
+description = "Keep region construction, returns and each reachable method's escape effects visible"
+command = "check"
+source = "fixtures/dynamic_interface_region.nb"
+args = ["--diag-format", "json", "--strict-region"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 9
+machine_subreason = "direct-return"
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 16
+machine_subreason = "direct-construct"
+
+[[expect_diag]]
+code = "NBL-R001"
+severity = "error"
+line = 22
+machine_subreason = "callee-param-escape"

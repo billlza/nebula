@@ -1,0 +1,7 @@
+id = "RUN-172-dynamic-interface-order"
+suite = "run"
+description = "A stored dynamic interface with a generic receiver depends on the complete payload type"
+command = "run"
+source = "fixtures/dynamic_interface_order.nb"
+args = ["--strict-region"]
+expect_rc = 42

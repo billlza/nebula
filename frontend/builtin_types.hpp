@@ -69,6 +69,13 @@ inline bool is_ui_prop_ty(const Ty& ty) {
          ty.kind == Ty::Kind::Unknown || is_json_ty(ty);
 }
 
+inline bool is_nebula_db_postgres_handle_struct_name(const QualifiedName& name) {
+  if (name.package_name != "nebula-db-postgres") return false;
+  if (name.module_name != "postgres") return false;
+  return name.local_name == "Connection" || name.local_name == "Transaction" ||
+         name.local_name == "ResultSet" || name.local_name == "Row";
+}
+
 inline bool is_non_constructible_runtime_backed_struct(const QualifiedName& name) {
   if (name.package_name == "std") {
     if (name.module_name == "bytes" && name.local_name == "Bytes") return true;

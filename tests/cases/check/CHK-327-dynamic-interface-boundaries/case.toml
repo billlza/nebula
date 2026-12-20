@@ -1,0 +1,81 @@
+id = "CHK-327-dynamic-interface-boundaries"
+suite = "check"
+description = "Reject public C ABI, conflicting impl signatures and ambiguous imported interfaces"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cat >work/export.nb <<'NB'
+interface Read<T> { fn get(value: T) -> Int }
+impl Read<Int> { fn get(x: Int) -> Int { return x } }
+@export @abi_c
+fn inspect(x: dyn<Read>) -> Int { return x.get() }
+@export @abi_c
+fn create() -> dyn<Read> { return dyn<Read>.from(3) }
+NB
+cat >work/mismatch.nb <<'NB'
+interface Read<T> { fn get(value: T) -> Int }
+impl Read<Int> { @unsafe fn get(x: Int) -> Int { return x } }
+impl Read<String> { fn get(ref x: String) -> Int { return 0 } }
+fn main() -> Int { return dyn<Read>.from(1).get() }
+NB
+for name in first second; do
+  echo "module $name
+interface Read<T> { fn get(value: T) -> Int }
+impl Read<Int> { fn get(x: Int) -> Int { return x } }" >"work/$name.nb"
+done
+cat >work/main.nb <<'NB'
+module main
+import first
+import second
+fn main() -> Int { return dyn<Read>.from(3).get() }
+NB
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/export.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T131"
+line = 4
+severity = "error"
+
+[[steps.expect_diag]]
+code = "NBL-T131"
+line = 6
+severity = "error"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/mismatch.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T153"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T153"
+severity = "error"
+line = 3
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/main.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T150"
+severity = "error"
+line = 4

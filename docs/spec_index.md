@@ -12,6 +12,7 @@ Goal-mode work.
 - `spec/type_system.md`: current type-system behavior
 - `spec/generics_policy.md`: current generics policy
 - [Static interfaces and constrained functions](../spec/interfaces.md)
+- [Owned dynamic interface values](../spec/dynamic_interfaces.md)
 - [Nested enum and Boolean patterns](../spec/nested_patterns.md)
 - [Function lifetimes, local loan inference and shared handles](../spec/lifetimes.md)
 - [Closures, callback types and capture rules](../spec/closures.md)

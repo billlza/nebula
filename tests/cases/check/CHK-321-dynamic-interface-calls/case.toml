@@ -1,0 +1,81 @@
+id = "CHK-321-dynamic-interface-calls"
+suite = "check"
+command = "check"
+source = "fixtures/dynamic_interface_calls.nb"
+args = ["--diag-format", "json"]
+expect_rc = 1
+
+[[expect_diag]]
+code = "NBL-T192"
+severity = "error"
+line = 14
+
+[[expect_diag]]
+code = "NBL-T194"
+severity = "error"
+line = 15
+
+[[expect_diag]]
+code = "NBL-T194"
+severity = "error"
+line = 16
+
+[[expect_diag]]
+code = "NBL-T194"
+severity = "error"
+line = 17
+
+[[expect_diag]]
+code = "NBL-T195"
+severity = "error"
+line = 18
+
+[[expect_diag]]
+code = "NBL-T062"
+severity = "error"
+line = 19
+
+[[expect_diag]]
+code = "NBL-T064"
+severity = "error"
+line = 20
+
+[[expect_diag]]
+code = "NBL-T064"
+severity = "error"
+line = 21
+
+[[expect_diag]]
+code = "NBL-T150"
+severity = "error"
+line = 22
+
+[[expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 24
+
+[[expect_diag]]
+code = "NBL-T052"
+severity = "error"
+line = 25
+
+[[expect_diag]]
+code = "NBL-T112"
+severity = "error"
+line = 26
+
+[[expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 34
+
+[[expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 35
+
+[[expect_diag]]
+code = "NBL-T192"
+severity = "error"
+line = 37

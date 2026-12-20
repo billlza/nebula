@@ -2,6 +2,7 @@
 
 #include "frontend/builtin_types.hpp"
 #include "frontend/closure_captures.hpp"
+#include "frontend/dynamic_interfaces.hpp"
 #include "frontend/errors.hpp"
 #include "frontend/external_contract.hpp"
 #include "frontend/generic_inference.hpp"
@@ -120,6 +121,7 @@ private:
     validate_external_contract_annotations();
     collect_type_decls();
     collect_interfaces();
+    dynamic_.finish_declarations();
     collect_function_sigs();
     collect_ui_sigs();
     validate_c_abi_annotations();
@@ -181,6 +183,7 @@ private:
         committed_.nested_variants.clear();
       }
       current_unit_ = nullptr;
+      dynamic_.emit(result.programs, structs_, enums_);
       copies_.validate(structs_, enums_, [&](const auto& name, const auto& span) {
         error("NBL-T142", "cannot copy a task or future into a closure in " + name.local_name, span);
       });
@@ -212,6 +215,7 @@ private:
         return resolve_signature(fn, name, params);
       }};
 
+  DynamicInterfaces dynamic_{interfaces_, opt_.no_std};
   std::unordered_map<QualifiedName, StructInfo, QualifiedNameHash> structs_;
   std::unordered_map<QualifiedName, EnumInfo, QualifiedNameHash> enums_;
   std::unordered_map<QualifiedName, FuncSigInfo, QualifiedNameHash> funcs_;
@@ -675,6 +679,11 @@ private:
   }
 
   TExprPtr typecheck_expr_for_ref_binding(const Expr& e) {
+    // Only rooted lvalues defer their read until the receiver mode is known.
+    // A temporary may itself read a binding borrowed by an earlier argument.
+    const Expr* root = &e;
+    while (const auto* field = std::get_if<Expr::Field>(&root->node)) root = field->base.get();
+    if (!std::holds_alternative<Expr::Name>(root->node)) return typecheck_expr(e);
     const bool prev = suppress_borrow_read_checks_;
     suppress_borrow_read_checks_ = true;
     auto out = typecheck_expr(e);
@@ -978,6 +987,25 @@ private:
     return args;
   }
 
+  void typecheck_interface_call(TExpr& out, const std::optional<TFunctionSig>& sig,
+                                const std::string& method, Span token,
+                                const std::vector<ExprPtr>& args, TExprPtr receiver = nullptr) {
+    TExpr::Call call;
+    call.callee = method;
+    if (sig) {
+      enforce_unsafe_call_context(method, sig->is_unsafe_callable, out.span, token);
+      call.callee = sig->name;
+      call.resolved_callee = sig->qualified_name;
+      call.args_ref = sig->params_ref;
+      call.args = typecheck_arguments({method, sig->params, sig->params_ref, TExpr::CallKind::Direct},
+                                      args, out.span, std::move(receiver));
+      out.ty = sig->ret;
+    } else {
+      for (const auto& arg : args) call.args.push_back(typecheck_expr(*arg));
+    }
+    out.node = std::move(call);
+  }
+
   void install_builtins() {
     auto add_builtin = [&](std::string name, std::vector<Ty> params, Ty ret) {
       TFunctionSig s;
@@ -1225,6 +1253,8 @@ private:
     }
 
     const auto type_matches = visible_type_candidates(syn.name);
+    if (syn.name == "dyn" && type_matches.empty() && !interfaces_.visible(syn.name))
+      return dynamic_.resolve(syn, probe_.has_value());
     if (type_matches.empty() && interfaces_.visible(syn.name)) {
       error("NBL-T159", "interfaces cannot be used as value types: " + syn.name, syn.span);
       return Ty::Unknown();
@@ -1313,7 +1343,8 @@ private:
   }
 
   void collect_interfaces() {
-    for (const auto& unit : units_) {
+    for (std::size_t index = 0; index < units_.size(); ++index) {
+      const auto& unit = units_[index];
       current_unit_ = &unit;
       for (const auto& item : unit.ast->items) {
         if (const auto* decl = std::get_if<Interface>(&item.node)) {
@@ -1321,7 +1352,7 @@ private:
             error("NBL-T001", "duplicate type name: " + decl->name, decl->span);
             continue;
           }
-          interfaces_.declare(qualify(unit, decl->name), *decl);
+          interfaces_.declare(qualify(unit, decl->name), *decl, index);
         }
       }
     }
@@ -1836,58 +1867,6 @@ private:
   }
 
   // Blocks/statements
-  TExprPtr make_var_ref_expr(const std::string& name,
-                             Ty ty,
-                             Span span,
-                             BindingId binding_id = kInvalidBindingId) {
-    auto out = std::make_unique<TExpr>();
-    out->span = span;
-    out->ty = std::move(ty);
-    if (binding_id == kInvalidBindingId) {
-      if (const auto* binding = lookup_binding(name)) binding_id = binding->binding_id;
-    }
-    out->node = TExpr::VarRef{name, std::nullopt, binding_id};
-    return out;
-  }
-
-  TExprPtr make_not_expr(TExprPtr inner, Span span) {
-    auto out = std::make_unique<TExpr>();
-    out->span = span;
-    out->ty = inner->ty.kind == Ty::Kind::Unknown ? Ty::Unknown() : Ty::Bool();
-    TExpr::Unary unary;
-    unary.op = Expr::UnaryOp::Not;
-    unary.inner = std::move(inner);
-    out->node = std::move(unary);
-    return out;
-  }
-
-  TExprPtr make_enum_is_variant_expr(TExprPtr subject,
-                                     const Ty& subject_ty,
-                                     std::string variant_name,
-                                     std::uint32_t variant_index,
-                                     Span span) {
-    auto out = std::make_unique<TExpr>();
-    out->span = span;
-    out->ty = Ty::Bool();
-    out->node = TExpr::EnumIsVariant{std::move(subject), subject_ty.qualified_name,
-                                     std::move(variant_name), variant_index};
-    return out;
-  }
-
-  TExprPtr make_enum_payload_expr(TExprPtr subject,
-                                  const Ty& subject_ty,
-                                  Ty payload_ty,
-                                  std::string variant_name,
-                                  std::uint32_t variant_index,
-                                  Span span) {
-    auto out = std::make_unique<TExpr>();
-    out->span = span;
-    out->ty = std::move(payload_ty);
-    out->node = TExpr::EnumPayload{std::move(subject), subject_ty.qualified_name,
-                                   std::move(variant_name), variant_index};
-    return out;
-  }
-
   TExprPtr make_rooted_field_ref_expr(const std::string& base,
                                       std::string field,
                                       Ty field_ty,
@@ -3042,6 +3021,11 @@ private:
           } else if constexpr (std::is_same_v<N, Expr::MethodCall>) {
             auto self = typecheck_expr_for_ref_binding(*n.base);
             Ty base_ty = self->ty;
+            if (dynamic_.is_dynamic(base_ty)) {
+              typecheck_interface_call(*out, dynamic_.method(base_ty, n, probe_.has_value()),
+                                       n.method, n.method_span, n.args, std::move(self));
+              return;
+            }
             const std::string base_label = describe_expr_brief(*n.base);
             if (base_ty.kind != Ty::Kind::Struct && base_ty.kind != Ty::Kind::Unknown) {
               error("NBL-T081", "method call on non-struct value: " + base_label, e.span);
@@ -3125,20 +3109,15 @@ private:
             out->ty = sig.ret;
           } else if constexpr (std::is_same_v<N, Expr::Call>) {
             if (n.interface_type) {
-              TExpr::Call call;
-              call.callee = n.callee;
-              if (auto sig = interfaces_.requirement(n, probe_.has_value())) {
-                enforce_unsafe_call_context(n.callee, sig->is_unsafe_callable, e.span, n.callee_span);
-                call.callee = sig->name;
-                call.resolved_callee = sig->qualified_name;
-                call.args_ref = sig->params_ref;
-                call.args = typecheck_arguments(
-                    {n.callee, sig->params, sig->params_ref, TExpr::CallKind::Direct}, n.args, e.span);
-                out->ty = sig->ret;
-              } else {
-                for (const auto& arg : n.args) call.args.push_back(typecheck_expr(*arg));
+              if (n.interface_type->name == "dyn" && !interfaces_.visible("dyn") &&
+                  visible_type_candidates("dyn").empty()) {
+                std::vector<TExprPtr> args;
+                for (const auto& arg : n.args) args.push_back(typecheck_expr(*arg));
+                dynamic_.pack(*out, n, std::move(args), probe_.has_value(), structs_, enums_);
+                return;
               }
-              out->node = std::move(call);
+              typecheck_interface_call(*out, interfaces_.requirement(n, probe_.has_value()),
+                                       n.callee, n.callee_span, n.args);
               return;
             }
             if (const auto* callee_binding = lookup_binding(n.callee, e.span)) {

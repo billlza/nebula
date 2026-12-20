@@ -1,6 +1,6 @@
 #pragma once
 
-#include "frontend/types.hpp"
+#include "frontend/builtin_types.hpp"
 #include <string_view>
 
 namespace nebula::codegen {
@@ -62,12 +62,7 @@ inline bool matches_nebula_db_sqlite_handle_type(const frontend::Ty& t) {
   return t.qualified_name.has_value() && is_nebula_db_sqlite_handle_struct_name(*t.qualified_name);
 }
 
-inline bool is_nebula_db_postgres_handle_struct_name(const nebula::frontend::QualifiedName& name) {
-  if (name.package_name != "nebula-db-postgres") return false;
-  if (name.module_name != "postgres") return false;
-  return name.local_name == "Connection" || name.local_name == "Transaction" ||
-         name.local_name == "ResultSet" || name.local_name == "Row";
-}
+using frontend::is_nebula_db_postgres_handle_struct_name;
 
 inline bool matches_nebula_db_postgres_handle_type(const frontend::Ty& t) {
   return t.qualified_name.has_value() && is_nebula_db_postgres_handle_struct_name(*t.qualified_name);

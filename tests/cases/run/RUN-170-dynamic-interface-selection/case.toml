@@ -1,0 +1,63 @@
+id = "RUN-170-dynamic-interface-selection"
+suite = "run"
+description = "One executable chooses between Int and Factor and reuses the same dynamic receiver"
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/dynamic_interface.nb"
+args = ["--emit-cpp", "--out-dir", "work/out"]
+expect_rc = 0
+expect_stdout_contains = ["number", "dispatch-ok"]
+forbid_stdout_contains = ["factor"]
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/dynamic_interface.nb"
+args = ["--no-build", "--out-dir", "work/out", "--", "multiply"]
+expect_rc = 0
+expect_stdout_contains = ["factor", "dispatch-ok"]
+forbid_stdout_contains = ["number"]
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+from pathlib import Path
+import re
+
+cpp = Path("work/out/dynamic_interface.cpp").read_text(encoding="utf-8")
+if cpp.count("std::variant<Receiver0, Receiver1>") != 1:
+    raise AssertionError("expected a single shared layout for the two concrete receivers")
+for method in ("apply", "label", "show"):
+    definitions = re.findall(r"auto __nebula_fn_\w+_Scale_dyn_" + method + r"\([^;{]+\{(.*?)\n}", cpp, re.S)
+    if len(definitions) != 1 or "std::get_if<" not in definitions[0]:
+        raise AssertionError((method, definitions))
+    calls = re.findall(r"return (__nebula_fn_\w+__" + method + r")\(receiver", definitions[0])
+    if len(set(calls)) != 2:
+        raise AssertionError((method, calls))
+PY
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "fixtures/interface_eq.nb"
+args = ["--emit-cpp", "--out-dir", "work/static"]
+expect_rc = 0
+expect_stdout_contains = ["interface-eq-ok"]
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+from pathlib import Path
+
+cpp = Path("work/static/interface_eq.cpp").read_text(encoding="utf-8")
+if any(marker in cpp for marker in ("_dyn_", "std::variant<", "std::get_if<")):
+    raise AssertionError("a static constraint emitted dynamic machinery")
+PY
+'''
+expect_rc = 0

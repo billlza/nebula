@@ -1,0 +1,44 @@
+interface Scale<T> {
+  fn apply(input: T, amount: Int) -> Int
+  fn label(input: T) -> String
+  fn show(input: T)
+}
+
+struct Factor {
+  value: Int
+}
+
+impl Scale<Factor> {
+  fn apply(f: Factor, amount: Int) -> Int { return f.value * amount }
+  fn label(f: Factor) -> String { return "multiply" }
+  fn show(f: Factor) { print("factor") }
+}
+
+impl Scale<Int> {
+  fn apply(base: Int, extra: Int) -> Int { return base + extra }
+  fn label(base: Int) -> String { return "add" }
+  fn show(base: Int) { print("number") }
+}
+
+fn choose(multiply: Bool) -> dyn<Scale> {
+  if multiply { return dyn<Scale>.from(Factor(5)) }
+  return dyn<Scale>.from(12)
+}
+
+fn evaluate(op: dyn<Scale>, amount: Int) -> Int {
+  op.show()
+  return op.apply(amount) + op.apply(amount + 1)
+}
+
+fn main() -> Int {
+  let multiply = argc() > 1
+  let op = choose(multiply)
+  let value = evaluate(op, 3)
+  if multiply {
+    if value != 35 || op.label() != "multiply" { return 1 }
+  } else {
+    if value != 31 || op.label() != "add" { return 2 }
+  }
+  print("dispatch-ok")
+  return 0
+}
