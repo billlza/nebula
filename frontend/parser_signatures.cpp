@@ -33,10 +33,19 @@ Function Parser::parse_function(std::vector<std::string> annotations, FunctionFo
     fn.type_params = parse_type_param_names(&fn.lifetimes);
   } else if (match(TokenKind::LBracket)) {
     do {
-      expect(TokenKind::KwRef, "ref capture");
-      const bool shared = match(TokenKind::KwShared);
+      CaptureMode mode;
+      if (match(TokenKind::KwRef)) {
+        mode = match(TokenKind::KwShared) ? CaptureMode::Shared : CaptureMode::Exclusive;
+      } else if (match(TokenKind::KwShared)) {
+        mode = CaptureMode::SharedState;
+      } else if (at(TokenKind::Ident) && peek().lexeme == "copy") {
+        bump();
+        mode = CaptureMode::Copy;
+      } else {
+        throw ParseError("expected ref, shared or copy capture", peek().span);
+      }
       const auto& binding = expect(TokenKind::Ident, "captured binding");
-      fn.capture_loans.push_back({binding.span, binding.lexeme, shared});
+      fn.capture_specs.push_back({binding.span, binding.lexeme, mode});
     } while (match(TokenKind::Comma));
     expect(TokenKind::RBracket, "closing capture bracket");
   }

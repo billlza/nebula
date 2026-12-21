@@ -1,0 +1,12 @@
+struct Token { value: Int }
+fn make() -> Fn() -> Int {
+  let p = unique Token(40)
+  return fn[shared p]() -> Int { p.value += 1 return p.value }
+}
+fn main() {
+  let f = make()
+  let g = f
+  expect_eq(f(), 41)
+  expect_eq(g(), 42)
+  print("owned-unique-ok")
+}

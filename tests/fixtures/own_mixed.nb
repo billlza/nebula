@@ -1,0 +1,13 @@
+fn next<'a, 'b>(ref 'a sum: Int, ref shared 'b step: Int) -> Fn<'a>() -> Int {
+  return fn[ref sum, copy step]() -> Int { sum += step return sum }
+}
+fn main() -> Void {
+  let x = 40
+  let step = 1
+  let f = next(x, step)
+  step = 0
+  expect_eq(f(), 41)
+  expect_eq(f(), 42)
+  expect_eq(x, 42)
+  print("own-mixed-ok")
+}

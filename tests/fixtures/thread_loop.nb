@@ -1,0 +1,14 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+async fn main() {
+  let left = 0
+  let right = 0
+  while left < 42 {
+    let a = bump(left)
+    let b = bump(right)
+    await join_threaded(a, b)
+  }
+  expect_eq(right, 42)
+  print("thread-loop-ok")
+}

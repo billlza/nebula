@@ -23,6 +23,7 @@ class ScopedValues {
   struct Entry {
     Kind kind;
     NodeId declaration;
+    const nir::Function *origin = nullptr;
     bool awaited = false;
   };
 
@@ -79,10 +80,10 @@ public:
         return;
       }
       const auto kind = target->is_async ? Kind::AsyncClosure : Kind::Closure;
-      entries_.emplace(binding.var, Entry{kind, node.id, {}});
+      entries_.emplace(binding.var, Entry{kind, node.id, target});
       for (std::size_t i = 0; i < literal->captures.size(); ++i) {
         const auto mode = literal->mode(i);
-        if (mode == frontend::CaptureMode::Snapshot)
+        if (!is_capture_loan(mode))
           continue;
         const auto &operand = *literal->captures[i];
         if (auto place = aliases_.place(operand)) {
@@ -100,14 +101,16 @@ public:
     const auto *target = functions_.resolve(*call);
     if (target && target->borrows.closure_result) {
       if (closures_.bind(binding))
-        entries_.emplace(binding.var, Entry{Kind::Closure, node.id, {}});
+        entries_.emplace(binding.var, Entry{Kind::Closure, node.id});
       else
         lifetime_error(diagnostics_, "NBL-T251", "factory requires rooted capture inputs",
                        binding.value->span, node.stmt->span);
       return;
     }
     if (!is_async_call(*call)) return;
-    entries_.emplace(binding.var, Entry{Kind::Future, node.id, {}});
+    const auto *origin = call->kind == nir::CallKind::Indirect
+                             ? entries_.at(call->callee_var).origin : target;
+    entries_.emplace(binding.var, Entry{Kind::Future, node.id, origin});
     if (call->kind == nir::CallKind::Indirect) {
       // Borrow the closure exclusively if any capture is mutable. Carry
       // permissions separately so other shared sources remain readable.
@@ -124,6 +127,20 @@ public:
                        node.stmt->span);
       }
     }
+  }
+
+  void check_worker(const nir::Cfg &cfg, const Expr &arg, frontend::Span join) {
+    const auto id = std::get<Expr::VarRef>(arg.node).var;
+    const auto it = entries_.find(id);
+    if (it == entries_.end() || it->second.kind != Kind::Future || !it->second.origin) {
+      lifetime_error(diagnostics_, "NBL-T262", "threaded join needs a named scoped future",
+                     arg.span, join);
+      return;
+    }
+    const auto &decl = *cfg.nodes.at(it->second.declaration).stmt;
+    const auto &call = std::get<Expr::Call>(std::get<Stmt::Let>(decl.node).value->node);
+    if (auto issue = functions_.thread_issue(*it->second.origin, call))
+      lifetime_error(diagnostics_, "NBL-T263", std::move(issue->message), arg.span, issue->origin);
   }
 
   void access(const nir::Cfg &cfg, const nir::CfgNode &node, VarId id, frontend::Span span,

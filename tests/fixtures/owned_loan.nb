@@ -1,0 +1,13 @@
+fn build<'a, 'b>(ref 'a x: Int, ref shared 'b initial: Int) -> Fn<'a>() -> Int {
+  return fn[ref x, shared initial]() -> Int { initial += 1 x += initial return x }
+}
+fn main() {
+  let seed = 0
+  let x = 39
+  let cb = build(x, seed)
+  seed = 12
+  expect_eq(cb(), 40)
+  expect_eq(cb(), 42)
+  expect_eq(x, 42)
+  print("owned-loan-ok")
+}

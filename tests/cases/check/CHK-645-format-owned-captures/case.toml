@@ -1,0 +1,23 @@
+id = "CHK-645-format-owned-captures"
+suite = "check"
+description = "Preserve independent and shared captures across both formatting passes"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cp fixtures/owned_combined.nb work/format.nb
+"$NEBULA_BINARY" fmt work/format.nb
+grep -F 'fn[shared total, copy step]' work/format.nb
+cp work/format.nb work/before.nb
+"$NEBULA_BINARY" fmt work/format.nb
+cmp work/before.nb work/format.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/format.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0

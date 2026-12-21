@@ -1,0 +1,6 @@
+import std::pin
+struct Box { slot: Pinned<String> }
+enum Response { Found(Box) Empty(Void) }
+extern fn make() -> Pinned<Int>
+extern fn keep(ref owner: Response)
+extern fn callback(cb: Fn() -> Pinned<Int>)

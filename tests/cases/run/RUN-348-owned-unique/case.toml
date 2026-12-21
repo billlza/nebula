@@ -1,0 +1,7 @@
+id = "RUN-348-owned-unique"
+suite = "run"
+command = "run"
+source = "fixtures/owned_unique.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["owned-unique-ok"]

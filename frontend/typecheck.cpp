@@ -11,9 +11,11 @@
 #include "frontend/match_decisions.hpp"
 #include "frontend/interfaces.hpp"
 #include "frontend/lifetimes.hpp"
+#include "frontend/pinned_references.hpp"
 #include "frontend/return_paths.hpp"
 #include "frontend/self_references.hpp"
 #include "frontend/statement_borrows.hpp"
+#include "frontend/std_functions.hpp"
 #include "frontend/struct_cycles.hpp"
 #include "frontend/record_layout.hpp"
 #include "frontend/unit_names.hpp"
@@ -74,7 +76,9 @@ class Typechecker {
 public:
   explicit Typechecker(TypecheckOptions opt) : opt_(opt) {
     install_builtins();
-    install_std_symbols();
+    install_std_functions([&](const auto& name, auto span, auto sig) {
+      register_function(name, span, std::move(sig));
+    });
   }
 
   TypecheckResult run(const Program& ast) {
@@ -119,6 +123,7 @@ private:
     collect_ui_sigs();
     validate_c_abi_annotations();
     typecheck_type_bodies();
+    pins_.link_fields(structs_, enums_, copies_);
     const auto report = [&](auto code, auto message, auto span) {
       error(code, std::move(message), span);
     };
@@ -168,6 +173,7 @@ private:
               it.node);
         }
 
+        pins_.emit(out);
         out.nested_variants = std::exchange(committed_.nested_variants, {});
         result.programs.push_back(std::move(out));
       }
@@ -185,9 +191,14 @@ private:
       }
       current_unit_ = nullptr;
       dynamic_.emit(result.programs, structs_, enums_);
+      check_pinned_externs(result.programs, structs_, enums_, report);
       copies_.validate(structs_, enums_, [&](const auto& name, const auto& span, CopyUse use) {
-        if (use == CopyUse::OwnedResult)
+        if (use == CopyUse::CaptureStorage)
+          error("NBL-T260", "capture needs independent storage in " + name.local_name, span);
+        else if (use == CopyUse::OwnedResult)
           error("NBL-T252", "cannot prove ownership of generic result in " + name.local_name, span);
+        else if (use == CopyUse::PinnedStorage)
+          error("NBL-T270", "unsupported pinned element in " + name.local_name, span);
         else if (use == CopyUse::SelfReference)
           error("NBL-T242", "unsupported self-referencing storage in " + name.local_name, span);
         else
@@ -218,6 +229,7 @@ private:
 
   DynamicInterfaces dynamic_{interfaces_, opt_.no_std};
   SelfTypeUses self_types_;
+  PinnedOperations pins_;
   std::unordered_map<QualifiedName, StructInfo, QualifiedNameHash> structs_;
   std::unordered_map<QualifiedName, EnumInfo, QualifiedNameHash> enums_;
   std::unordered_map<QualifiedName, FuncSigInfo, QualifiedNameHash> funcs_;
@@ -897,43 +909,6 @@ private:
     if (inserted) func_names_[qualified.local_name].push_back(&it->second);
   }
 
-  void register_std_function(std::string module_name,
-                             std::string local_name,
-                             std::vector<std::string> type_params,
-                             std::vector<Ty> params,
-                             Ty ret) {
-    const QualifiedName qualified = std_name(std::move(module_name), std::move(local_name));
-    TFunctionSig sig;
-    sig.name = qualified.local_name;
-    sig.qualified_name = qualified;
-    sig.type_params = std::move(type_params);
-    sig.params = std::move(params);
-    sig.params_ref.assign(sig.params.size(), false);
-    sig.ret = ret;
-    sig.body_ret = std::move(ret);
-    register_function(qualified, Span{}, std::move(sig));
-  }
-
-  void install_std_symbols() {
-    register_std_function("task", "spawn", {"T"}, {future_ty(Ty::TypeParam("T"))},
-                          task_ty(Ty::TypeParam("T")));
-    register_std_function("task", "join_scoped", {"T"},
-                          {future_ty(Ty::Void()), future_ty(Ty::TypeParam("T"))},
-                          future_ty(Ty::TypeParam("T")));
-    register_std_function("task", "join", {"T"}, {task_ty(Ty::TypeParam("T"))},
-                          task_ty(Ty::TypeParam("T")));
-    register_std_function("task", "block_on", {"T"}, {future_ty(Ty::TypeParam("T"))},
-                          Ty::TypeParam("T"));
-    register_std_function("time", "timeout", {"T"},
-                          {duration_ty(), future_ty(Ty::TypeParam("T"))},
-                          future_ty(result_ty(Ty::TypeParam("T"), Ty::String())));
-  }
-
-  static bool is_scalar_ty(const Ty& ty) {
-    return ty.kind == Ty::Kind::Int || ty.kind == Ty::Kind::Float || ty.kind == Ty::Kind::Bool ||
-           ty.kind == Ty::Kind::String;
-  }
-
   void validate_unsafe_annotations() {
     for (const auto& unit : units_) {
       for (const auto& it : unit.ast->items) {
@@ -1080,6 +1055,10 @@ private:
                 }
                 auto layout = layouts.declare(n, report);
                 self_types_.declare(qualified, n);
+                if (is_pinned_name(qualified))
+                  pins_.declare(n, copies_, [&](const auto& name, auto span, auto sig) {
+                    register_function(name, span, std::move(sig));
+                  }, report);
                 structs_.insert({qualified, StructInfo{n.span, n.type_params, {}, std::move(layout), {}}});
                 struct_names_[n.name].push_back(qualified);
               } else if constexpr (std::is_same_v<N, Enum>) {
@@ -1250,6 +1229,12 @@ private:
     });
     sig.ret = sig.is_async ? future_ty(sig.body_ret) : sig.body_ret;
     sig.is_unsafe_callable = has_annotation(fn.annotations, "unsafe");
+    if (!probe_) {
+      const auto& owner = fn.name.empty() ? enclosing_function_ : name;
+      for (std::size_t i = 0; i < sig.params.size(); ++i)
+        pins_.link(owner, sig.params[i], fn.params[i].span, structs_, enums_, copies_);
+      pins_.link(owner, sig.body_ret, fn.span, structs_, enums_, copies_);
+    }
     return sig;
   }
 
@@ -1616,7 +1601,7 @@ private:
     TExpr::Closure closure;
     closure.target = name;
     bind_captures(fn, captures_.leave(), closure, body,
-      [&](const Ty& type) { return copies_.copyable(enclosing_function_, type, structs_, enums_); },
+      [&](const Ty& type, CopyUse use) { return copies_.copyable(enclosing_function_, type, structs_, enums_, use); },
       [&](const TExpr& value, Span span) { effects().borrows.read(value, span); },
       [&](auto code, auto message, auto span) { error(code, message, span); });
     prove_owned_result(body, sig.body_ret);
@@ -2765,7 +2750,7 @@ private:
               }
               const auto& info = *fn_matches.front();
               if (info.sig.borrows.scoped_async || info.sig.borrows.returns_loan() ||
-                  !info.sig.borrows.shared_inputs.empty() ||
+                  !info.sig.borrows.shared_inputs.empty() || is_pinned_operation(info.sig.qualified_name) ||
                   has_record_parameter(info.sig.params)) {
                 error("NBL-T160", "a borrow contract requires a direct call: " + n.ident, e.span);
               }
@@ -3256,7 +3241,7 @@ private:
                 error("NBL-T043", "logical operator requires Bool operands", e.span);
               }
             } else if (n.op == Expr::BinOp::Eq || n.op == Expr::BinOp::Ne) {
-              if (ty_equal(l->ty, r->ty) && is_scalar_ty(l->ty)) {
+              if (ty_equal(l->ty, r->ty) && is_copy_scalar(l->ty)) {
                 ty = Ty::Bool();
               } else {
                 error("NBL-T072", "equality operator requires matching scalar operands", e.span);
@@ -3333,6 +3318,8 @@ private:
         },
         e.node);
 
+    if (!probe_ && !out->ty.type_args.empty() && std::holds_alternative<TExpr::Construct>(out->node))
+      pins_.link(enclosing_function_, out->ty, e.span, structs_, enums_, copies_);
     return out;
   }
 };

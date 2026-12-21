@@ -1,0 +1,11 @@
+module pin
+import std::result
+import std::vec
+
+// An owned, fixed-size snapshot with a pointer to one of its elements.
+// These generic operations are registered by the compiler, like task::spawn.
+// pin_at<T>(ref shared values: Vec<T>, index: Int) -> Result<Pinned<T>, String>
+// pin_read<T>(ref shared owner: Pinned<T>) -> T
+// pin_write<T>(ref owner: Pinned<T>, value: T) -> Void
+// pin_select<T>(ref owner: Pinned<T>, index: Int) -> Result<Void, String>
+struct Pinned<T> {}

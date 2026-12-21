@@ -1,0 +1,15 @@
+struct Action { run: Fn(Int) -> Int }
+fn retain<'a>(ref 'a x: Int) -> Action {
+  return Action(fn[shared x](step: Int) -> Int { x += step return x })
+}
+fn main() -> Void {
+  let n = 38
+  let action = retain(n)
+  let copy = action
+  let next = action.run
+  expect_eq(next(2), 40)
+  let other = copy.run
+  expect_eq(other(2), 42)
+  expect_eq(n, 38)
+  print("own-wrapped-ok")
+}

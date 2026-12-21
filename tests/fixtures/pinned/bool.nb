@@ -1,0 +1,39 @@
+import std::pin
+import std::result
+import std::vec
+
+fn bits() -> Vec<Bool> { return Vec() }
+
+fn select_bit(ref owner: Pinned<Bool>, index: Int) {
+  match pin_select(owner, index) {
+    Ok(_) => {}
+    Err(why) => { panic(why) }
+  }
+}
+
+fn flip(ref owner: Pinned<Bool>) {
+  if !pin_read(owner) { panic("last bit should be true") }
+  select_bit(owner, 64)
+  if pin_read(owner) { panic("middle bit should be false") }
+  pin_write(owner, true)
+  select_bit(owner, 63)
+  if pin_read(owner) { panic("neighbor changed") }
+  select_bit(owner, 64)
+  if !pin_read(owner) { panic("update was lost") }
+}
+
+fn main() -> Void {
+  let input = bits()
+  let i = 0
+  while i < 130 {
+    push(input, i == 129)
+    i += 1
+  }
+  let last = len(input) - 1
+  match pin_at(input, last) {
+    Ok(owner) => { flip(owner) }
+    Err(why) => { panic(why) }
+  }
+  if get_or(input, 64, true) { panic("source was modified") }
+  print("pinned-bool-ok")
+}

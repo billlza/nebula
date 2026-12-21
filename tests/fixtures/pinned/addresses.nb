@@ -1,0 +1,8 @@
+import std::pin
+fn pass() {
+  let address = 4096
+  pin_at(address, 0)
+  pin_read(address)
+  pin_write(address, 1)
+  pin_select(address, 0)
+}

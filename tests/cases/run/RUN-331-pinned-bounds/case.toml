@@ -1,0 +1,7 @@
+id = "RUN-331-pinned-bounds"
+suite = "run"
+command = "run"
+source = "fixtures/pinned/bounds.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["pinned-bounds-ok"]

@@ -1,0 +1,19 @@
+fn choose<'a, 'b>(ref 'a total: Int, ref shared 'b step: Int) -> Fn() -> Int {
+  return fn[shared total, copy step]() -> Int {
+    total = total + step
+    step += 1
+    return total
+  }
+}
+fn main() {
+  let n = 38
+  let delta = 1
+  let first = choose(n, delta)
+  let second = first
+  expect_eq(first(), 39)
+  expect_eq(second(), 40)
+  expect_eq(first(), 42)
+  expect_eq(n, 38)
+  expect_eq(delta, 1)
+  print("owned-combined-ok")
+}

@@ -1,0 +1,15 @@
+fn make<'a>(ref shared 'a mutable: Int) -> Fn() -> Int {
+  return fn[shared mutable]() -> Int { mutable += 1 return mutable }
+}
+fn main() -> Void {
+  let n = 39
+  let ref mutable = n
+  mutable += 1
+  let nebula_local_mutable = 1
+  let class = make(mutable)
+  let template = class
+  expect_eq(class(), 41)
+  expect_eq(template(), 42)
+  expect_eq(mutable + nebula_local_mutable, 41)
+  print("owned-keyword-ok")
+}

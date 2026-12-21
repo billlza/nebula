@@ -1,0 +1,7 @@
+id = "RUN-336-pinned-async"
+suite = "run"
+command = "run"
+source = "fixtures/pinned/async.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["pinned-async-ok"]

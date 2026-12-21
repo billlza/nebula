@@ -1,11 +1,23 @@
 #pragma once
 
-#include "frontend/types.hpp"
+#include "frontend/builtin_types.hpp"
 
 #include <unordered_set>
 #include <vector>
 
 namespace nebula::frontend {
+
+// Never infer ownership from a missing nominal definition. Dynamic
+// receivers and native handles may hide storage outside their visible fields.
+inline bool owned_component(const Ty& ty, const auto& structs, const auto& enums) {
+  if (is_copy_scalar(ty) || ty.kind == Ty::Kind::Void || ty.kind == Ty::Kind::TypeParam) return true;
+  if (!ty.qualified_name || ty.borrowed_record) return false;
+  const auto& name = *ty.qualified_name;
+  if (name.package_name == "std") return matches_std_name(ty.qualified_name, "result", "Result");
+  if (ty.kind == Ty::Kind::Enum) return enums.contains(name);
+  return ty.kind == Ty::Kind::Struct && structs.contains(name) &&
+         !is_non_constructible_runtime_backed_struct(name) && !is_nebula_db_postgres_handle_struct_name(name);
+}
 
 // Walk the declared layout as well as explicit type arguments. Visiting each
 // nominal definition once also handles a recursive enum containing a callback.

@@ -1,0 +1,26 @@
+id = "CHK-626-owned-bad-handle"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/owned_bad_handle.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T260"
+severity = "error"
+line = 5
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/owned_bad_handle.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T260"
+severity = "error"
+line = 5

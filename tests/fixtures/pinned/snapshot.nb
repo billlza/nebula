@@ -1,0 +1,44 @@
+import std::pin
+import std::result
+import std::vec
+
+fn strings() -> Vec<String> { return Vec() }
+
+fn snapshot() -> Result<Pinned<String>, String> {
+  let input = strings()
+  push(input, "start")
+  push(input, "middle")
+  push(input, "end")
+  let owner = pin_at(input, 1)?
+  let i = 0
+  while i < 128 {
+    push(input, "reallocated")
+    i += 1
+  }
+  pin_write(owner, "updated")
+  if get_or(input, 1, "missing") != "middle" { panic("source changed") }
+  return Ok(owner)
+}
+
+fn check(ref owner: Pinned<String>, index: Int, expected: String) {
+  match pin_select(owner, index) {
+    Ok(_) => { if pin_read(owner) != expected { panic("wrong slot") } }
+    Err(why) => { panic(why) }
+  }
+}
+
+fn main() -> Void {
+  match snapshot() {
+    Ok(owner) => {
+      check(owner, 2, "end")
+      check(owner, 0, "start")
+      check(owner, 1, "updated")
+      match pin_select(owner, 3) {
+        Ok(_) => { panic("snapshot grew") }
+        Err(_) => { if pin_read(owner) != "updated" { panic("selection changed") } }
+      }
+    }
+    Err(message) => { panic(message) }
+  }
+  print("pinned-snapshot-ok")
+}

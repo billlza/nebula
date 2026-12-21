@@ -1,0 +1,10 @@
+module main
+import std::task
+async fn bad() {
+  let x = 0
+  let one = async fn[ref x]() { x += 1 }
+  let two = async fn[ref x]() { x += 2 }
+  let a = one()
+  let b = two()
+  await join_threaded(a, b)
+}

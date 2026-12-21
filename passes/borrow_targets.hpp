@@ -2,6 +2,7 @@
 
 #include "nir/visit.hpp"
 #include "passes/callback_uses.hpp"
+#include "passes/thread_loans.hpp"
 
 #include <optional>
 #include <string>
@@ -26,6 +27,8 @@ class BorrowTargets {
   std::unordered_map<std::string, const Function*> functions_;
   std::unordered_map<const Function*, std::vector<std::string>> fields_;
   CallbackUses callbacks_;
+  const nir::Program& program_;
+  mutable std::optional<ThreadLoans> threads_;
 
   static bool rooted(const Expr& value, nir::VarId input, Projection& paths) {
     if (const auto* var = std::get_if<Expr::VarRef>(&value.node); var && var->var == input) {
@@ -94,7 +97,7 @@ class BorrowTargets {
   }
 
 public:
-  explicit BorrowTargets(const nir::Program& program) {
+  explicit BorrowTargets(const nir::Program& program) : program_(program) {
     bool borrowing_closures = false;
     for (const auto& item : program.items) {
       if (const auto* fn = std::get_if<Function>(&item.node)) {
@@ -146,6 +149,11 @@ public:
 
   const Function* resolve(const Expr::Call& call) const {
     return call.kind == nir::CallKind::Direct ? lookup(nir::call_target_identity(call)) : nullptr;
+  }
+
+  std::optional<ThreadLoans::Issue> thread_issue(const Function& worker, const Expr::Call& call) const {
+    if (!threads_) threads_.emplace(program_);
+    return threads_->check(worker, call, [&](const auto& nested) { return resolve(nested); });
   }
 
   bool calls_only(const Function& fn, std::size_t i) const {

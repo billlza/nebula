@@ -1,0 +1,6 @@
+import std::pin
+fn blocked(owner: Pinned<Int>) {
+  let read = fn[ref shared owner]() -> Int { return pin_read(owner) }
+  pin_write(owner, 3)
+  expect_eq(read(), 3)
+}

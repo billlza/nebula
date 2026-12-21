@@ -1,0 +1,21 @@
+module main
+import std::task
+import lib::worker
+
+struct Saved { next: Fn() -> Int }
+
+async fn main() {
+  let x = 40
+  let y = 42
+  let saved = Saved(capture(x))
+  let a = advance(x)
+  let b = fetch(y)
+  let result = await join_threaded(a, b)
+  let first = saved.next
+  let second = saved.next
+  expect_eq(x, 41)
+  expect_eq(result, 42)
+  expect_eq(first(), 41)
+  expect_eq(second(), 42)
+  print("worker-loan-ok")
+}

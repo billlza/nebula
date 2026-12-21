@@ -1,0 +1,21 @@
+module worker
+import std::task
+
+fn increment(n: Int) -> Int { return n + 1 }
+
+async fn advance<'a>(ref 'a x: Int) {
+  await yield_now()
+  x = increment(x)
+}
+
+async fn fetch<'a, T>(ref shared 'a input: T) -> T {
+  await yield_now()
+  return input
+}
+
+fn capture<'a>(ref shared 'a x: Int) -> Fn() -> Int {
+  return fn[shared x]() -> Int {
+    x = increment(x)
+    return x
+  }
+}

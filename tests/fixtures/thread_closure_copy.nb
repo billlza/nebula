@@ -1,0 +1,16 @@
+module main
+import std::task
+async fn main() {
+  let step = 1
+  let x = 41
+  let y = 41
+  let left = async fn[copy step, ref x]() { await yield_now() x += step }
+  let right = async fn[copy step, ref y]() { await yield_now() y += step }
+  let a = left()
+  let b = right()
+  step = 0
+  await join_threaded(a, b)
+  expect_eq(x, 42)
+  expect_eq(y, 42)
+  print("thread-closure-copy-ok")
+}

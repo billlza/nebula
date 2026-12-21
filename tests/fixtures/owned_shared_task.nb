@@ -1,0 +1,14 @@
+module main
+import std::task
+fn make(n: Int) -> Fn() -> Future<Int> {
+  return async fn[shared n]() -> Int { await yield_now() n += 1 return n }
+}
+async fn main() {
+  let f = make(40)
+  let g = f
+  let t = spawn(f())
+  f = make(0)
+  expect_eq(await t, 41)
+  expect_eq(await g(), 42)
+  print("owned-shared-task-ok")
+}

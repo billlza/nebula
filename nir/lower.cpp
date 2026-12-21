@@ -469,7 +469,7 @@ static void append_lowered_program_items(Program& out, const nebula::frontend::T
             // Params are in scope for the function body.
             for (const auto& p : n.params) {
               f.params.push_back({p.span, ctx.declare(p.name, p.binding_id), p.is_ref,
-                                  p.name, p.ty, p.shared});
+                                  p.name, p.ty, p.shared, p.shared_capture});
             }
             if (!n.is_extern && n.body.has_value()) {
               f.body = lower_block(*n.body, ctx);

@@ -1,0 +1,44 @@
+import std::pin
+import std::result
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+
+fn create(index: Int) -> Result<Pinned<Int>, String> {
+  let source = ints()
+  push(source, 10)
+  push(source, 20)
+  push(source, 30)
+  return pin_at(source, index)
+}
+
+fn relay(owner: Pinned<Int>) -> Pinned<Int> {
+  pin_write(owner, 42)
+  return owner
+}
+
+fn check_copy(owner: Pinned<Int>) -> Void {
+  let copy = owner
+  pin_write(copy, 7)
+  expect_eq(pin_read(owner), 20)
+  expect_eq(pin_read(copy), 7)
+  let next = relay(owner)
+  expect_eq(pin_read(next), 42)
+  expect_eq(pin_read(owner), 20)
+  copy = next
+  pin_write(copy, 11)
+  expect_eq(pin_read(next), 42)
+  expect_eq(pin_read(copy), 11)
+}
+
+fn main() -> Void {
+  match create(1) {
+    Ok(owner) => {
+      expect_eq(pin_read(owner), 20)
+      check_copy(owner)
+      expect_eq(pin_read(owner), 20)
+    }
+    Err(message) => { panic(message) }
+  }
+  print("pinned-transfer-ok")
+}

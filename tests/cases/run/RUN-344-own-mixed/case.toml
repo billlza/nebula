@@ -1,0 +1,7 @@
+id = "RUN-344-own-mixed"
+suite = "run"
+command = "run"
+source = "fixtures/own_mixed.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["own-mixed-ok"]

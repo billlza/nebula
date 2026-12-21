@@ -1,0 +1,11 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+struct View { x: Int ref key: Int = self.x }
+async fn bad() {
+  let s = shared View(0)
+  let alias = s
+  let first = bump(s.x)
+  let second = bump(alias.key)
+  await join_threaded(first, second)
+}

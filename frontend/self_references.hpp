@@ -75,7 +75,12 @@ struct StructInfo {
 // layouts are complete, including definitions in later source units.
 class SelfTypeUses {
   std::unordered_set<QualifiedName, QualifiedNameHash> owners_;
-  std::vector<std::pair<Ty, Span>> uses_;
+  struct Use {
+    Ty type;
+    Span span;
+    bool pinned;
+  };
+  std::vector<Use> uses_;
 
 public:
   void declare(const QualifiedName& name, const Struct& st) {
@@ -84,17 +89,22 @@ public:
   }
 
   void observe(const QualifiedName& name, const std::vector<Ty>& args, Span span) {
-    if (!owners_.contains(name)) return;
+    const bool pinned = is_pinned_name(name);
+    if (!pinned && !owners_.contains(name)) return;
     for (const auto& arg : args) {
-      if (arg.kind != Ty::Kind::TypeParam && !is_copy_scalar(arg)) uses_.emplace_back(arg, span);
+      if (arg.kind != Ty::Kind::TypeParam && !is_copy_scalar(arg)) uses_.push_back({arg, span, pinned});
     }
   }
 
   void validate(const auto& structs, const auto& enums, const auto& error) {
-    for (const auto& [arg, span] : uses_) {
-      if (layout_contains(arg, structs, enums, [](const Ty& ty, bool) {
-            return invalid_copy(ty, CopyUse::SelfReference);
-          }))
+    for (const auto& [arg, span, pinned] : uses_) {
+      if (!layout_contains(arg, structs, enums, [&](const Ty& ty, bool) {
+            return pinned ? invalid_pinned_component(ty, structs, enums)
+                          : invalid_copy(ty, CopyUse::SelfReference);
+          })) continue;
+      if (pinned)
+        error("NBL-T270", "unsupported pinned element type: " + ty_to_string(arg), span);
+      else
         error("NBL-T242", "unsupported self-referencing type argument: " + ty_to_string(arg), span);
     }
     uses_.clear();

@@ -1,0 +1,8 @@
+import std::pin
+import std::task
+struct Hidden { task: Task<Int> }
+enum Late { Job(Hidden) Nothing(Void) }
+fn missing(owner: Pinned<Void>) {}
+fn callback(owner: Pinned<Fn() -> Int>) {}
+fn nested(owner: Pinned<Late>) {}
+fn pending(owner: Pinned<Future<Int>>) {}

@@ -1,0 +1,6 @@
+module main
+import std::task
+fn bad() -> Fn() -> Future<Void> {
+  let job = yield_now()
+  return fn[copy job]() -> Future<Void> { return job }
+}

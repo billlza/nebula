@@ -1,0 +1,28 @@
+import std::pin
+import std::result
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+fn saved(owner: Pinned<Int>) -> Fn() -> Int {
+  return fn() -> Int { return pin_read(owner) }
+}
+fn modify(ref owner: Pinned<Int>) {
+  let update = fn[ref owner]() { pin_write(owner, 42) }
+  update()
+  let read = fn[ref shared owner]() -> Int { return pin_read(owner) }
+  expect_eq(read(), 42)
+}
+fn main() -> Void {
+  let input = ints()
+  push(input, 10)
+  match pin_at(input, 0) {
+    Ok(owner) => {
+      let snapshot = saved(owner)
+      modify(owner)
+      expect_eq(snapshot(), 10)
+      expect_eq(pin_read(owner), 42)
+    }
+    Err(why) => { panic(why) }
+  }
+  print("pinned-captures-ok")
+}

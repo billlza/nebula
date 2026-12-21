@@ -1,0 +1,14 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+async fn inspect<'a>(ref shared 'a value: Int) { let copy = value }
+async fn read<'a>(ref shared 'a value: Int) -> Int { await yield_now() return value }
+async fn main() {
+  let n = 42
+  let a = inspect(n)
+  let b = read(n)
+  let v = await join_threaded(a, b)
+  n = 0
+  expect_eq(v, 42)
+  print("thread-same-read-ok")
+}

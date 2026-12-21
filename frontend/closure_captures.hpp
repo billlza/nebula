@@ -46,13 +46,15 @@ public:
   }
 };
 
-// Explicit loans change how existing free bindings are captured. Unlisted
+enum class CopyUse { Capture, SelfReference, OwnedResult, CaptureStorage, PinnedStorage };
+
+// The list selects a policy for an existing free binding. Unlisted
 // values still snapshot and a shadowing parameter cannot satisfy the list.
 inline void bind_captures(const Function& fn, std::vector<TParam> captures,
                           TExpr::Closure& closure, TFunction& body, const auto& check_copy,
                           const auto& read, const auto& error) {
-  std::unordered_map<std::string, const CaptureLoan*> requested;
-  for (const auto& loan : fn.capture_loans) {
+  std::unordered_map<std::string, const CaptureSpec*> requested;
+  for (const auto& loan : fn.capture_specs) {
     if (!requested.emplace(loan.name, &loan).second)
       error("NBL-T185", "duplicate capture: " + loan.name, loan.span);
   }
@@ -60,30 +62,40 @@ inline void bind_captures(const Function& fn, std::vector<TParam> captures,
   for (auto& param : captures) {
     auto mode = CaptureMode::Snapshot;
     if (const auto found = requested.find(param.name); found != requested.end()) {
-      if (param.ty.kind == Ty::Kind::Callable || is_task_ty(param.ty) || is_future_ty(param.ty))
-        error("NBL-T185", "cannot borrow a callable or an async handle: " + param.name, param.span);
-      param.shared = found->second->shared;
-      mode = param.shared ? CaptureMode::Shared : CaptureMode::Exclusive;
-      body.borrows.bounded.push_back(body.params.size());
-      body.borrows.scoped_async = fn.is_async;
+      mode = found->second->mode;
+      if (is_capture_loan(mode)) {
+        if (param.ty.kind == Ty::Kind::Callable || is_async_handle(param.ty))
+          error("NBL-T185", "cannot borrow a callable or an async handle: " + param.name, param.span);
+        param.shared = mode == CaptureMode::Shared;
+        body.borrows.scoped_async = fn.is_async;
+      }
+      param.shared_capture = mode == CaptureMode::SharedState;
+      // The lifted body must never retain references into its environment.
+      if (!fn.is_async || is_capture_loan(mode) || param.shared_capture)
+        body.borrows.bounded.push_back(body.params.size());
       requested.erase(found);
     } else if (param.is_ref) {
       error("NBL-T141", "cannot capture ref binding: " + param.name, param.span);
     }
     // Move-only resources must stay out of all capture environments,
     // including generic records instantiated after the literal.
-    if (!check_copy(param.ty))
-      error("NBL-T142", "cannot copy a task or future into a closure: " + param.name, param.span);
+    const auto use = takes_owned_copy(mode) ? CopyUse::CaptureStorage : CopyUse::Capture;
+    if (!check_copy(param.ty, use)) {
+      if (takes_owned_copy(mode))
+        error("NBL-T260", "capture needs independent storage: " + param.name, param.span);
+      else
+        error("NBL-T142", "cannot copy a task or future into a closure: " + param.name, param.span);
+    }
     auto operand = make_var_ref_expr(param.name, param.ty, param.span, param.binding_id);
     read(*operand, param.span);
     closure.captures.push_back(std::move(operand));
-    if (!fn.capture_loans.empty()) closure.modes.push_back(mode);
+    if (!fn.capture_specs.empty()) closure.modes.push_back(mode);
     // Public arguments precede the environment in all escape summaries.
     // A suspended invocation owns its snapshots and borrows explicit loans.
-    param.is_ref = !fn.is_async || mode != CaptureMode::Snapshot;
+    param.is_ref = !fn.is_async || is_capture_loan(mode) || param.shared_capture;
     body.params.push_back(std::move(param));
   }
-  for (const auto& loan : fn.capture_loans) {
+  for (const auto& loan : fn.capture_specs) {
     if (requested.contains(loan.name))
       error("NBL-T185", "capture does not name a free binding: " + loan.name, loan.span);
   }
@@ -107,18 +119,8 @@ inline void check_native_callbacks(const auto& programs, const auto& structs, co
   }
 }
 
-enum class CopyUse { Capture, SelfReference, OwnedResult };
-
-// Never infer ownership from a missing nominal definition. Dynamic
-// receivers and native handles may hide storage outside their visible fields.
-inline bool owned_component(const Ty& ty, const auto& structs, const auto& enums) {
-  if (is_copy_scalar(ty) || ty.kind == Ty::Kind::Void || ty.kind == Ty::Kind::TypeParam) return true;
-  if (!ty.qualified_name || ty.borrowed_record) return false;
-  const auto& name = *ty.qualified_name;
-  if (name.package_name == "std") return matches_std_name(ty.qualified_name, "result", "Result");
-  if (ty.kind == Ty::Kind::Enum) return enums.contains(name);
-  return ty.kind == Ty::Kind::Struct && structs.contains(name) &&
-         !is_non_constructible_runtime_backed_struct(name) && !is_nebula_db_postgres_handle_struct_name(name);
+inline bool invalid_pinned_component(const Ty& ty, const auto& structs, const auto& enums) {
+  return ty.kind == Ty::Kind::Void || !owned_component(ty, structs, enums);
 }
 
 inline bool invalid_copy(const Ty& ty, CopyUse use) {
@@ -154,20 +156,29 @@ public:
     if (!types.empty()) callers_[callee].push_back({caller, std::move(types), std::move(span)});
   }
 
+  void require(const QualifiedName& owner, const std::string& parameter, CopyUse use) {
+    if (required_[owner][use].insert(parameter).second)
+      pending_.push_back({owner, parameter, use});
+  }
+
   bool copyable(const QualifiedName& owner, const Ty& value, const auto& structs, const auto& enums,
                 CopyUse use = CopyUse::Capture) {
     if (is_copy_scalar(value)) return true;
     std::vector<const Ty*> parameters;
     if (layout_contains(value, structs, enums, [&](const Ty& ty, bool in_caller) {
           if (in_caller && ty.kind == Ty::Kind::TypeParam) parameters.push_back(&ty);
+          if (use == CopyUse::CaptureStorage) {
+            // Copying a pinned owner duplicates the complete block and
+            // rebinds the interior pointer. Still validate its payload.
+            if (ty.qualified_name && is_pinned_name(*ty.qualified_name)) return false;
+            return ty.kind == Ty::Kind::Void || !owned_component(ty, structs, enums);
+          }
+          if (use == CopyUse::PinnedStorage) return invalid_pinned_component(ty, structs, enums);
           if (use == CopyUse::OwnedResult) return !owned_component(ty, structs, enums);
           return invalid_copy(ty, use);
         })) return false;
     // Do not impose partial obligations for an already rejected layout.
-    for (const auto* param : parameters) {
-      if (required_[owner][use].insert(param->name).second)
-        pending_.push_back({owner, param->name, use});
-    }
+    for (const auto* param : parameters) require(owner, param->name, use);
     return true;
   }
 

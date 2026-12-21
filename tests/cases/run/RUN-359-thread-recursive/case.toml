@@ -1,0 +1,7 @@
+id = "RUN-359-thread-recursive"
+suite = "run"
+command = "run"
+source = "fixtures/thread_recursive.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["thread-recursive-ok"]

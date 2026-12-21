@@ -1,0 +1,5 @@
+import std::pin
+import std::net
+struct Line { stream: TcpStream }
+fn nested(owner: Pinned<Line>) {}
+fn handle(owner: Pinned<TcpListener>) {}

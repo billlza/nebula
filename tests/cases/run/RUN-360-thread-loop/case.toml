@@ -1,0 +1,7 @@
+id = "RUN-360-thread-loop"
+suite = "run"
+command = "run"
+source = "fixtures/thread_loop.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["thread-loop-ok"]

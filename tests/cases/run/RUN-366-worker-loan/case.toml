@@ -1,0 +1,22 @@
+id = "RUN-366-worker-loan"
+suite = "run"
+description = "Check a concrete cross-package worker and a stored callback after joining"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/worker_loan work/worker_loan"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/worker_loan/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/worker_loan/app"
+args = ["--mode", "release", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["worker-loan-ok"]

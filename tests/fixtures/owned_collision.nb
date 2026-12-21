@@ -1,0 +1,11 @@
+fn make(__nb_owner_1: Int) -> Fn() -> Int {
+  return fn[shared __nb_owner_1]() -> Int {
+    __nb_owner_1 += 1
+    return __nb_owner_1
+  }
+}
+fn main() {
+  let next = make(41)
+  expect_eq(next(), 42)
+  print("owned-collision-ok")
+}

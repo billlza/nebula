@@ -1,0 +1,31 @@
+import std::pin
+import std::result
+import std::vec
+
+struct Packet { slot: Pinned<Int> }
+fn ints() -> Vec<Int> { return Vec() }
+fn check(owner: Pinned<Int>) {
+  let first = shared Packet(owner)
+  let alias = first
+  pin_write(alias.slot, 40)
+  expect_eq(pin_read(first.slot), 40)
+  let only = unique Packet(owner)
+  pin_write(only.slot, 41)
+  expect_eq(pin_read(only.slot), 41)
+  region local {
+    let copy = Packet(owner)
+    pin_write(copy.slot, 42)
+    expect_eq(pin_read(copy.slot), 42)
+  }
+  expect_eq(pin_read(owner), 1)
+}
+
+fn main() -> Void {
+  let input = ints()
+  push(input, 1)
+  match pin_at(input, 0) {
+    Ok(owner) => { check(owner) }
+    Err(why) => { panic(why) }
+  }
+  print("pinned-placement-ok")
+}

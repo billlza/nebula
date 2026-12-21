@@ -1,0 +1,7 @@
+id = "RUN-362-thread-nested"
+suite = "run"
+command = "run"
+source = "fixtures/thread_nested.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["thread-nested-ok"]

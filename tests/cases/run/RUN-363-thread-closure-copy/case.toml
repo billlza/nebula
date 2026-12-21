@@ -1,0 +1,7 @@
+id = "RUN-363-thread-closure-copy"
+suite = "run"
+command = "run"
+source = "fixtures/thread_closure_copy.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["thread-closure-copy-ok"]

@@ -1,0 +1,11 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+async fn bad() {
+  let x = 0
+  let y = 0
+  let f = bump(x)
+  let g = bump(y)
+  let combined = join_threaded(f, g)
+  await combined
+}

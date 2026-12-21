@@ -1,0 +1,40 @@
+import std::pin
+import std::result
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+
+fn out_of_range(ref shared input: Vec<Int>, index: Int) {
+  match pin_at(input, index) {
+    Ok(_) => { panic("accepted an invalid initial index") }
+    Err(why) => { if why != "pin: index out of range" { panic(why) } }
+  }
+}
+
+fn unchanged(ref owner: Pinned<Int>, index: Int) {
+  match pin_select(owner, index) {
+    Ok(_) => { panic("accepted an invalid selection") }
+    Err(why) => { if why != "pin: index out of range" { panic(why) } }
+  }
+  expect_eq(pin_read(owner), 42)
+}
+
+fn main() -> Void {
+  let v = ints()
+  out_of_range(v, 0)
+  push(v, 41)
+  push(v, 42)
+  out_of_range(v, -1)
+  out_of_range(v, 2)
+  out_of_range(v, 9223372036854775807)
+  let last = len(v) - 1
+  match pin_at(v, last) {
+    Ok(owner) => {
+      unchanged(owner, -1)
+      unchanged(owner, 2)
+      unchanged(owner, 9223372036854775807)
+    }
+    Err(message) => { panic(message) }
+  }
+  print("pinned-bounds-ok")
+}

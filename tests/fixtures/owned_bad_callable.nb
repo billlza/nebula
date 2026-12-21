@@ -1,0 +1,4 @@
+struct Action { run: Fn() -> Int }
+fn bad(x: Action) -> Fn() -> Action {
+  return fn[copy x]() -> Action { return x }
+}

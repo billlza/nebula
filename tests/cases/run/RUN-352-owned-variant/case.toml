@@ -1,0 +1,7 @@
+id = "RUN-352-owned-variant"
+suite = "run"
+command = "run"
+source = "fixtures/owned_variant.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["owned-variant-ok"]

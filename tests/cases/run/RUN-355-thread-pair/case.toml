@@ -1,0 +1,7 @@
+id = "RUN-355-thread-pair"
+suite = "run"
+command = "run"
+source = "fixtures/thread_pair.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["thread-pair-ok"]

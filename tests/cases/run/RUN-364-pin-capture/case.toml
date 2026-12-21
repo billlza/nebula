@@ -1,0 +1,7 @@
+id = "RUN-364-pin-capture"
+suite = "run"
+command = "run"
+source = "fixtures/pin_capture.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["pin-capture-ok"]

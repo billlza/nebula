@@ -1,0 +1,7 @@
+id = "RUN-346-owned-combined"
+suite = "run"
+command = "run"
+source = "fixtures/owned_combined.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["owned-combined-ok"]

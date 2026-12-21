@@ -1,0 +1,19 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+struct Message<T> { payload: T }
+async fn read<'a, T>(ref shared 'a source: Message<T>) -> T {
+  await yield_now()
+  return source.payload
+}
+async fn main() {
+  let n = 41
+  let word = Message("long string sent to the result side across an isolated scheduler")
+  let side = bump(n)
+  let result = read(word)
+  let answer = await join_threaded(side, result)
+  word.payload = "changed"
+  if answer == word.payload { expect_eq(0, 1) }
+  expect_eq(n, 42)
+  print("thread-generic-ok")
+}

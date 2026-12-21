@@ -5,7 +5,11 @@
 #include "runtime/file_io.hpp"
 #include "runtime/http_route.hpp"
 #include "runtime/json_encoding.hpp"
+#include "runtime/pinned.hpp"
 #include "runtime/region_allocator.hpp"
+#include "runtime/scoped_threads.hpp"
+#include "runtime/shared_capture.hpp"
+#include "runtime/vec.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1785,13 +1789,6 @@ public:
   Awaiter operator co_await() & { return Awaiter{std::exchange(handle_, {})}; }
 };
 
-struct ScopedJoinFailure : std::exception {
-  std::exception_ptr left, right;
-  ScopedJoinFailure(std::exception_ptr a, std::exception_ptr b) noexcept
-      : left(std::move(a)), right(std::move(b)) {}
-  const char* what() const noexcept override { return "both scoped tasks failed"; }
-};
-
 // Two independently queued children share one lexical owner. Start the
 // result child first. Even failure to enqueue its sibling must join it
 // before returning control (and borrowed storage) to the parent.
@@ -1833,9 +1830,7 @@ Task<T> spawn(Future<T> future) {
 }
 
 template <typename T>
-Task<T> join(Task<T> task) {
-  return task;
-}
+Task<T> join(Task<T> task) { return task; }
 
 template <typename T>
 decltype(auto) block_on(Future<T> future) {
@@ -1849,6 +1844,14 @@ decltype(auto) block_on(Future<T> future) {
     scheduler.run_until([&future]() { return future.done(); });
   }
   return future.consume_result();
+}
+
+// Both children are cold. Each block_on owns an isolated scheduler.
+// No parent continuation can race the worker or destroy its inputs.
+template <typename T>
+Future<T> join_threaded(Future<void> side, Future<T> result) {
+  co_return run_thread_pair([&] { block_on(std::move(side)); },
+                            [&] { return block_on(std::move(result)); });
 }
 
 struct YieldAwaitable {
@@ -2250,42 +2253,17 @@ inline Result<std::int64_t, std::string> socket_addr_port_value(SocketAddr addr)
   return socket_addr_port(std::move(addr));
 }
 
-// Contiguous, growable vector backing std::vec::Vec<T>. The Nebula-level type
-// `Vec<T>` is mapped to this template; its operations lower to the free
-// functions below.
 template <class T>
-struct Vec {
-  // `data` is mutable so a growable vector can be modelled under Nebula's
-  // immutable-by-default `let` bindings (there is no `let mut`); each Vec value
-  // still owns an independent backing store, so value semantics are preserved.
-  mutable std::vector<T> data;
-};
-
-// `value`/`fallback` are in a non-deduced context (std::type_identity_t) so the
-// element type T is fixed by the vector alone; a literal argument (e.g. a string
-// literal) is then implicitly converted to T instead of forcing a conflicting
-// deduction.
-template <class T>
-inline void vec_push(const Vec<T>& v, std::type_identity_t<T> value) {
-  v.data.push_back(std::move(value));
+inline Result<Pinned<T>, std::string> pin_at(const Vec<T>& values, std::int64_t index) {
+  auto owner = Pinned<T>::at(values, index);
+  if (!owner) return err_result<Pinned<T>>("pin: index out of range");
+  return ok_result(std::move(*owner));
 }
 
 template <class T>
-inline std::int64_t vec_len(const Vec<T>& v) {
-  return static_cast<std::int64_t>(v.data.size());
-}
-
-template <class T>
-inline bool vec_is_empty(const Vec<T>& v) {
-  return v.data.empty();
-}
-
-template <class T>
-inline T vec_get_or(const Vec<T>& v, std::int64_t index, std::type_identity_t<T> fallback) {
-  if (index < 0 || static_cast<std::size_t>(index) >= v.data.size()) {
-    return fallback;
-  }
-  return v.data[static_cast<std::size_t>(index)];
+inline Result<void, std::string> pin_select(Pinned<T>& owner, std::int64_t index) {
+  if (!owner.select(index)) return err_void_result("pin: index out of range");
+  return ok_void_result();
 }
 
 inline std::string json_escape_string(std::string_view text) {

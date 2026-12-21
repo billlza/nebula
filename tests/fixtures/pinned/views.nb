@@ -1,0 +1,38 @@
+import std::pin
+import std::result
+import std::vec
+
+struct Pair {
+  left: Pinned<Int>
+  right: Pinned<Int>
+  ref view: Pinned<Int> = self.left
+  ref shared inspect: Pinned<Int> = self.view
+}
+fn ints() -> Vec<Int> { return Vec() }
+fn sum(ref shared a: Pinned<Int>, ref shared b: Pinned<Int>) -> Int {
+  return pin_read(a) + pin_read(b)
+}
+
+fn check(ref pair: Pair) {
+  let ref target = pair.view
+  pin_write(pair.right, 22)
+  pin_write(target, 20)
+  let ref shared shared_view = pair.inspect
+  expect_eq(sum(shared_view, pair.left), 40)
+  expect_eq(sum(pair.inspect, pair.right), 42)
+}
+
+fn main() -> Void {
+  let input = ints()
+  push(input, 1)
+  match pin_at(input, 0) {
+    Ok(owner) => {
+      let pair = Pair(owner, owner)
+      check(pair)
+      expect_eq(pin_read(owner), 1)
+      expect_eq(pin_read(pair.inspect), 20)
+    }
+    Err(why) => { panic(why) }
+  }
+  print("pinned-views-ok")
+}

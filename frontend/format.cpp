@@ -59,12 +59,14 @@ std::string render_function_signature(const Function& fn) {
   if (fn.is_extern) sig << "extern ";
   if (fn.is_async) sig << "async ";
   sig << (fn.name.empty() ? "fn" : "fn ") << fn.name;
-  if (!fn.capture_loans.empty()) {
+  if (!fn.capture_specs.empty()) {
     sig << "[";
-    for (std::size_t i = 0; i < fn.capture_loans.size(); ++i) {
-      const auto& loan = fn.capture_loans[i];
+    for (std::size_t i = 0; i < fn.capture_specs.size(); ++i) {
+      const auto& capture = fn.capture_specs[i];
       if (i) sig << ", ";
-      sig << ref_prefix(loan.shared) << loan.name;
+      if (is_capture_loan(capture.mode)) sig << ref_prefix(capture.mode == CaptureMode::Shared);
+      else sig << (capture.mode == CaptureMode::Copy ? "copy " : "shared ");
+      sig << capture.name;
     }
     sig << "]";
   }

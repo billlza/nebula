@@ -1,0 +1,32 @@
+module main
+import std::pin
+import std::result
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+
+fn counter<'a>(ref shared 'a owner: Pinned<Int>) -> Fn() -> Int {
+  return fn[shared owner]() -> Int {
+    let next = pin_read(owner) + 1
+    pin_write(owner, next)
+    return pin_read(owner)
+  }
+}
+
+fn main() {
+  let items = ints()
+  push(items, 4)
+  push(items, 40)
+  match pin_at(items, 1) {
+    Ok(owner) => {
+      let step = counter(owner)
+      let copy = step
+      pin_write(owner, 0)
+      expect_eq(step(), 41)
+      expect_eq(copy(), 42)
+      expect_eq(pin_read(owner), 0)
+    }
+    Err(message) => { panic(message) }
+  }
+  print("pin-capture-ok")
+}

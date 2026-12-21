@@ -1,0 +1,3 @@
+fn bad(x: Int) -> Fn() -> Int {
+  return fn[copy x, shared x]() -> Int { return x }
+}

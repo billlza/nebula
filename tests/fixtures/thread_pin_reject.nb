@@ -1,0 +1,11 @@
+module main
+import std::pin
+import std::task
+async fn side<'a>(ref 'a n: Int) { n += 1 }
+async fn touch<'a>(ref shared 'a p: Pinned<Int>) -> Int { return pin_read(p) }
+async fn bad(p: Pinned<Int>) {
+  let x = 0
+  let a = side(x)
+  let b = touch(p)
+  await join_threaded(a, b)
+}

@@ -51,9 +51,9 @@ struct TExpr {
     std::vector<TExprPtr> captures;
     // Empty for an ordinary value closure. Otherwise one mode per capture.
     std::vector<CaptureMode> modes;
-    bool scoped() const { return !modes.empty(); }
+    bool scoped() const { return has_capture_loans(modes); }
     CaptureMode mode(std::size_t index) const {
-      return scoped() ? modes.at(index) : CaptureMode::Snapshot;
+      return !modes.empty() ? modes.at(index) : CaptureMode::Snapshot;
     }
   };
   struct Call {
@@ -265,6 +265,7 @@ struct TParam {
   Ty ty = Ty::Unknown();
   LocalBindingId binding_id = kInvalidLocalBindingId;
   bool shared = false;
+  bool shared_capture = false;
 };
 
 struct TFunction {

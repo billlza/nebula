@@ -1,0 +1,7 @@
+id = "RUN-367-owned-keyword"
+suite = "run"
+command = "run"
+source = "fixtures/owned_keyword.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["owned-keyword-ok"]

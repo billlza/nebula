@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -13,7 +14,19 @@ struct LoanSource {
   std::string path; // Empty for the whole input.
 };
 
-enum class CaptureMode { Snapshot, Shared, Exclusive };
+enum class CaptureMode { Snapshot, Shared, Exclusive, Copy, SharedState };
+
+constexpr bool is_capture_loan(CaptureMode mode) {
+  return mode == CaptureMode::Shared || mode == CaptureMode::Exclusive;
+}
+
+constexpr bool takes_owned_copy(CaptureMode mode) {
+  return mode == CaptureMode::Copy || mode == CaptureMode::SharedState;
+}
+
+inline bool has_capture_loans(const std::vector<CaptureMode>& modes) {
+  return std::ranges::any_of(modes, is_capture_loan);
+}
 
 struct BorrowContract {
   bool scoped_async = false;

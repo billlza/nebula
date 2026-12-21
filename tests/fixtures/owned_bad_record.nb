@@ -1,0 +1,4 @@
+struct Ref<'a> { ref 'a value: Int }
+fn bad<'a>(ref input: Ref<'a>) -> Fn() -> Int {
+  return fn[shared input]() -> Int { return input.value }
+}

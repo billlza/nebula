@@ -1,0 +1,7 @@
+id = "RUN-339-pinned-placement"
+suite = "run"
+command = "run"
+source = "fixtures/pinned/placement.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release", "--strict-region"]
+expect_rc = 0
+expect_stdout_contains = ["pinned-placement-ok"]

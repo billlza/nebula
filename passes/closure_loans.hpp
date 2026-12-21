@@ -25,7 +25,7 @@ class ClosureLoans {
       const auto *body = functions_.lookup(literal->target.display_name());
       if (!body || body->is_async || !literal->scoped()) return false;
       for (std::size_t i = 0; i < literal->captures.size(); ++i) {
-        if (literal->mode(i) == Mode::Snapshot) continue;
+        if (!is_capture_loan(literal->mode(i))) continue;
         auto source = aliases_.place(*literal->captures[i]);
         if (!source) return false;
         use(std::move(*source), literal->mode(i) == Mode::Shared);

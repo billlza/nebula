@@ -1,0 +1,7 @@
+import std::pin
+@export
+@abi_c
+fn carry(owner: Pinned<Int>) -> Int { return pin_read(owner) }
+@export
+@abi_c
+fn output(x: Int) -> Pinned<Int> { return output(x) }

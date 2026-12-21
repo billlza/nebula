@@ -1,0 +1,4 @@
+fn bad(x: Int) -> Fn() -> Int {
+  let y = 10
+  return fn[ref y, shared x]() -> Int { return x + y }
+}

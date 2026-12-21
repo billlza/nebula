@@ -98,7 +98,7 @@ class LocalLoans {
             lifetime_error(diagnostics_, "NBL-T186", "bind a borrowing closure to a local name",
                            e.span, stmt.span);
           for (std::size_t i = 0; i < part.captures.size(); ++i) {
-            if (part.mode(i) == frontend::CaptureMode::Snapshot) continue;
+            if (!is_capture_loan(part.mode(i))) continue;
             const auto* operand = part.captures[i].get();
             permitted.insert(operand);
             if (part.mode(i) == frontend::CaptureMode::Exclusive) writes.insert(operand);
@@ -122,17 +122,21 @@ class LocalLoans {
                            e.span, stmt.span);
           if (part.kind == nir::CallKind::Indirect && scoped_.contains(part.callee_var))
             access({part.callee_var, {part.callee, std::nullopt}}, e.span, false);
-          if (nir::is_direct_std_call(part, "task", "join_scoped")) {
+          if (nir::is_scoped_join(part)) {
             // Distinct local handles keep both source sets live at this
             // statement. HandleFlow enforces one consume along each path.
             if (!awaited.contains(&e) || part.args.size() != 2 ||
                 !std::ranges::all_of(part.args, [](const auto& arg) {
                   return std::holds_alternative<Expr::VarRef>(arg->node);
                 })) {
-              lifetime_error(diagnostics_, "NBL-T253", "directly await join_scoped on two named futures",
+              lifetime_error(diagnostics_, "NBL-T253", "directly await " + part.callee + " on two named futures",
                              e.span, stmt.span);
             } else {
-              for (const auto& arg : part.args) awaited.insert(arg.get());
+              for (const auto& arg : part.args) {
+                if (nir::is_direct_std_call(part, "task", "join_threaded"))
+                  scoped_.check_worker(cfg, *arg, e.span);
+                awaited.insert(arg.get());
+              }
             }
           }
           const bool scoped_call = scoped_.is_async_call(part);

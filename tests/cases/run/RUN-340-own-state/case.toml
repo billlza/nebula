@@ -1,0 +1,7 @@
+id = "RUN-340-own-state"
+suite = "run"
+command = "run"
+source = "fixtures/own_state.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["own-state-ok"]

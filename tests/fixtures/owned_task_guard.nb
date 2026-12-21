@@ -1,0 +1,16 @@
+module main
+import std::task
+async fn main() {
+  let x = 40
+  let total = 0
+  let update = async fn[ref x, shared total]() {
+    await yield_now()
+    total += 1
+    x += total
+  }
+  await update()
+  await update()
+  expect_eq(x, 43)
+  expect_eq(total, 0)
+  print("owned-task-guard-ok")
+}

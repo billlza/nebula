@@ -1,0 +1,4 @@
+import std::pin
+fn invalid(ref owner: Pinned<Int>) -> ref Int {
+  return pin_read(owner)
+}

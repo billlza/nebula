@@ -1,6 +1,11 @@
 #include "runtime/nebula_runtime.hpp"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
+#include <stdexcept>
+#include <thread>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -91,6 +96,114 @@ Future<bool> paired(bool left, bool right) {
   co_return correct && trace == expected;
 }
 
+// A serialized implementation cannot satisfy this rendezvous. Bound
+// the wait so a regression fails instead of hanging the test process.
+struct Rendezvous {
+  std::mutex mutex;
+  std::condition_variable changed;
+  unsigned arrived = 0;
+  std::thread::id first;
+  nebula::rt::Scheduler* scheduler = nullptr;
+  bool independent = false;
+
+  bool meet() {
+    std::unique_lock guard(mutex);
+    if (++arrived == 1) {
+      first = std::this_thread::get_id();
+      scheduler = &current_scheduler();
+      return changed.wait_for(guard, std::chrono::seconds(10), [&] { return arrived == 2; }) && independent;
+    }
+    independent = first != std::this_thread::get_id() && scheduler != &current_scheduler();
+    changed.notify_one();
+    return independent;
+  }
+};
+
+Future<void> worker(Rendezvous& rendezvous, int& output, bool fail) {
+  co_await YieldAwaitable{};
+  if (rendezvous.meet()) output = 21;
+  co_await YieldAwaitable{};
+  if (fail) throw ChildFailure{};
+}
+
+Future<int> result_worker(Rendezvous& rendezvous, int& output, bool fail) {
+  co_await worker(rendezvous, output, fail);
+  co_return output;
+}
+
+Future<bool> threaded(bool left, bool right) {
+  Rendezvous rendezvous;
+  const auto* parent = &current_scheduler();
+  const auto thread = std::this_thread::get_id();
+  int a = 0, b = 0;
+  bool correct = false;
+  try {
+    auto n = co_await nebula::rt::join_threaded(worker(rendezvous, a, left),
+                                                result_worker(rendezvous, b, right));
+    correct = !left && !right && a + n == 42;
+  } catch (const ChildFailure&) {
+    correct = left != right;
+  } catch (const nebula::rt::ScopedJoinFailure& both) {
+    correct = left && right && both.left && both.right && both.left != both.right;
+  }
+  co_return correct && a == 21 && b == 21 && parent == &current_scheduler() &&
+            thread == std::this_thread::get_id();
+}
+
+bool capture_lifetime() {
+  using nebula::rt::borrow_capture;
+  auto cell = nebula::rt::make_capture(40);
+  auto other = cell;
+  std::weak_ptr weak(cell);
+  bool rejected = false;
+  try {
+    auto loan = borrow_capture(cell);
+    ++loan.get();
+    auto nested = borrow_capture(other);
+    ++nested.get();
+  } catch (const std::logic_error&) {
+    rejected = true;
+  }
+  {
+    auto recovered = borrow_capture(other);
+    cell.reset();
+    other.reset();
+    if (weak.expired() || ++recovered.get() != 42) return false;
+  }
+  return rejected && weak.expired();
+}
+
+using Cell = std::shared_ptr<nebula::rt::SharedCapture<int>>;
+
+Future<int> suspend_with_loan(Cell cell, bool fail) {
+  auto guard = nebula::rt::borrow_capture(std::move(cell));
+  co_await YieldAwaitable{};
+  if (fail) throw ChildFailure{};
+  co_return ++guard.get();
+}
+
+Future<bool> shared_invocation() {
+  auto cell = nebula::rt::make_capture(40);
+  auto task = nebula::rt::spawn(suspend_with_loan(cell, false));
+  co_await YieldAwaitable{};
+  bool conflict = false;
+  try {
+    auto nested = nebula::rt::borrow_capture(cell);
+    ++nested.get();
+  } catch (const std::logic_error&) {
+    conflict = true;
+  }
+  if (co_await task != 41 || !conflict) co_return false;
+  try {
+    co_await suspend_with_loan(cell, true);
+    co_return false;
+  } catch (const ChildFailure&) {
+    // The throwing frame must release the guard before the next call.
+    if (cell.use_count() != 1) co_return false;
+  }
+  co_return co_await suspend_with_loan(std::move(cell), false) == 42;
+}
+
 Future<void> interrupted(std::shared_ptr<int> owner) {
   current_scheduler().schedule_action([] { throw ChildFailure{}; });
   co_await suspended(std::move(owner));
@@ -127,6 +240,12 @@ int main() {
   check("failed side waits for result", block_on(paired(true, false)));
   check("failed result waits for side", block_on(paired(false, true)));
   check("both exceptions preserved", block_on(paired(true, true)));
+  check("native thread rendezvous", block_on(threaded(false, false)));
+  check("worker failure", block_on(threaded(true, false)));
+  check("result failure", block_on(threaded(false, true)));
+  check("paired thread exceptions", block_on(threaded(true, true)));
+  check("shared capture reentry and release", capture_lifetime());
+  check("suspended shared invocation", block_on(shared_invocation()));
   check("interrupted scheduler and pending child", restored(false));
   check("interrupted scheduler and pending pair", restored(true));
   return failures == 0 ? 0 : 1;

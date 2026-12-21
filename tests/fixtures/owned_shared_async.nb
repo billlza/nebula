@@ -1,0 +1,19 @@
+module main
+import std::task
+fn build<'a>(ref shared 'a n: Int) -> Fn() -> Future<Int> {
+  return async fn[shared n]() -> Int { await yield_now() n += 1 return n }
+}
+async fn main() {
+  let x = 40
+  let f = build(x)
+  let g = f
+  let p = f()
+  let q = g()
+  f = build(x)
+  g = build(x)
+  x = 0
+  expect_eq(await p, 41)
+  expect_eq(await q, 42)
+  expect_eq(x, 0)
+  print("owned-shared-async-ok")
+}

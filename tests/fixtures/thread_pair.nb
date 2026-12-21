@@ -1,0 +1,15 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+async fn advance<'a>(ref 'a x: Int) -> Int { await yield_now() x += 2 return x }
+async fn main() {
+  let p = 40
+  let q = 40
+  let side = bump(p)
+  let result = advance(q)
+  let answer = await join_threaded(side, result)
+  expect_eq(p, 41)
+  expect_eq(q, 42)
+  expect_eq(answer, 42)
+  print("thread-pair-ok")
+}

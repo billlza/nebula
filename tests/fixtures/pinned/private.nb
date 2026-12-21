@@ -1,0 +1,3 @@
+import std::pin
+fn leak(ref owner: Pinned<Int>) -> Int { return owner.selected }
+fn forge(ref owner: Pinned<Int>) { owner.index = 42 }

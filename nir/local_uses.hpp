@@ -49,7 +49,7 @@ void visit_local_reads(const nir::Expr& expr, const Visit& visit, ReadKind kind 
           }
         } else if constexpr (std::is_same_v<N, Expr::Closure>) {
           for (std::size_t i = 0; i < node.captures.size(); ++i) {
-            const bool loan = node.mode(i) != frontend::CaptureMode::Snapshot;
+            const bool loan = is_capture_loan(node.mode(i));
             visit_local_reads(*node.captures[i], visit, loan ? ReadKind::ByReference : ReadKind::Value);
           }
         } else if constexpr (std::is_same_v<N, Expr::Construct>) {

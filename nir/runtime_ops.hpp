@@ -7,7 +7,7 @@
 
 namespace nebula::nir {
 
-enum class RuntimeAsyncCallKind : std::uint8_t { None, Spawn, Join, JoinScoped, BlockOn, Timeout };
+enum class RuntimeAsyncCallKind : std::uint8_t { None, Spawn, Join, JoinScoped, JoinThreaded, BlockOn, Timeout };
 
 inline bool is_direct_std_call(const Expr::Call& call, std::string_view module_name,
                                std::string_view local_name) {
@@ -19,11 +19,16 @@ inline bool is_direct_std_call(const Expr::Call& call, std::string_view module_n
 
 inline RuntimeAsyncCallKind classify_runtime_async_call(const Expr::Call& call) {
   if (is_direct_std_call(call, "task", "spawn")) return RuntimeAsyncCallKind::Spawn;
+  if (is_direct_std_call(call, "task", "join_threaded")) return RuntimeAsyncCallKind::JoinThreaded;
   if (is_direct_std_call(call, "task", "join_scoped")) return RuntimeAsyncCallKind::JoinScoped;
   if (is_direct_std_call(call, "task", "join")) return RuntimeAsyncCallKind::Join;
   if (is_direct_std_call(call, "task", "block_on")) return RuntimeAsyncCallKind::BlockOn;
   if (is_direct_std_call(call, "time", "timeout")) return RuntimeAsyncCallKind::Timeout;
   return RuntimeAsyncCallKind::None;
+}
+
+inline bool is_scoped_join(const Expr::Call& call) {
+  return is_direct_std_call(call, "task", "join_scoped") || is_direct_std_call(call, "task", "join_threaded");
 }
 
 // Only mark a target when every String parameter accepts a view. Other
@@ -42,6 +47,12 @@ inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
     const auto views = [](const char* target) { return RuntimeStdCall{target, true}; };
     if (qualified->module_name == "bench") {
       if (qualified->local_name == "black_box") return "nebula::rt::black_box";
+    }
+    if (qualified->module_name == "pin") {
+      if (qualified->local_name == "pin_at") return "nebula::rt::pin_at";
+      if (qualified->local_name == "pin_read") return "nebula::rt::pin_read";
+      if (qualified->local_name == "pin_write") return "nebula::rt::pin_write";
+      if (qualified->local_name == "pin_select") return "nebula::rt::pin_select";
     }
     if (qualified->module_name == "vec") {
       if (qualified->local_name == "push") return "nebula::rt::vec_push";
@@ -137,6 +148,7 @@ inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
 
   switch (classify_runtime_async_call(call)) {
   case RuntimeAsyncCallKind::Spawn: return "nebula::rt::spawn";
+  case RuntimeAsyncCallKind::JoinThreaded: return "nebula::rt::join_threaded";
   case RuntimeAsyncCallKind::JoinScoped: return "nebula::rt::join_scoped";
   case RuntimeAsyncCallKind::Join: return "nebula::rt::join";
   case RuntimeAsyncCallKind::BlockOn: return "nebula::rt::block_on";

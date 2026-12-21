@@ -70,9 +70,9 @@ struct Expr {
     std::vector<ExprPtr> captures;
     // Empty for an ordinary value closure. Otherwise one mode per capture.
     std::vector<frontend::CaptureMode> modes;
-    bool scoped() const { return !modes.empty(); }
+    bool scoped() const { return has_capture_loans(modes); }
     frontend::CaptureMode mode(std::size_t index) const {
-      return scoped() ? modes.at(index) : frontend::CaptureMode::Snapshot;
+      return !modes.empty() ? modes.at(index) : frontend::CaptureMode::Snapshot;
     }
   };
   struct Call {
@@ -249,6 +249,7 @@ struct Param {
   std::string name;
   Ty ty = Ty::Unknown();
   bool shared = false;
+  bool shared_capture = false;
 };
 
 struct Field {

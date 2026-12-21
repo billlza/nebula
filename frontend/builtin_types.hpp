@@ -80,8 +80,19 @@ inline bool is_nebula_db_postgres_handle_struct_name(const QualifiedName& name) 
          name.local_name == "ResultSet" || name.local_name == "Row";
 }
 
+inline bool is_pinned_name(const QualifiedName& name) {
+  return name.package_name == "std" && name.module_name == "pin" && name.local_name == "Pinned";
+}
+
+inline bool is_pinned_operation(const QualifiedName& name) {
+  return name.package_name == "std" && name.module_name == "pin" &&
+         (name.local_name == "pin_at" || name.local_name == "pin_read" ||
+          name.local_name == "pin_write" || name.local_name == "pin_select");
+}
+
 inline bool is_non_constructible_runtime_backed_struct(const QualifiedName& name) {
   if (name.package_name == "std") {
+    if (is_pinned_name(name)) return true;
     if (name.module_name == "bytes" && name.local_name == "Bytes") return true;
     if (name.module_name == "json" && name.local_name == "Json") return true;
     if (name.module_name == "json" && name.local_name == "JsonArrayBuilder") return true;

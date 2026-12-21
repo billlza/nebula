@@ -1,0 +1,15 @@
+module main
+import std::task
+struct Action { run: Fn() -> Int }
+struct Wrap { action: Action }
+async fn ignored<'a>(ref 'a n: Int, payload: Wrap) { n += 1 }
+async fn bump<'a>(ref 'a y: Int) { y += 1 }
+async fn bad() {
+  let cb = fn() -> Int { return 42 }
+  let value = Wrap(Action(cb))
+  let x = 0
+  let y = 0
+  let left = ignored(x, value)
+  let right = bump(y)
+  await join_threaded(left, right)
+}

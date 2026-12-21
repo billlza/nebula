@@ -1,0 +1,4 @@
+extern fn retain(ref x: Int) -> Void
+fn bad(x: Int) -> Fn() -> Void {
+  return fn[shared x]() { retain(x) }
+}

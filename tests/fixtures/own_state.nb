@@ -1,0 +1,13 @@
+fn saved<'a>(ref shared 'a n: Int) -> Fn() -> Int {
+  return fn[shared n]() -> Int { n = n + 1 return n }
+}
+fn main() -> Void {
+  let n = 40
+  let next = saved(n)
+  n = 0
+  let copy = next
+  expect_eq(next(), 41)
+  expect_eq(copy(), 42)
+  expect_eq(n, 0)
+  print("own-state-ok")
+}

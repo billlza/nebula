@@ -1,0 +1,21 @@
+import std::pin
+import std::vec
+import std::result
+import std::task
+fn freeze<T>(ref shared v: Vec<T>) -> Result<Pinned<T>, String> { return pin_at(v, 0) }
+fn relay<A>(ref shared v: Vec<A>) -> Result<Pinned<A>, String> { return freeze(v) }
+fn run(ref values: Vec<Future<Int>>) {
+  let problem = relay(values)
+}
+
+struct Holder<T> { slot: Pinned<T> }
+enum Maybe<T> { Nothing(Void) Some(Holder<T>) }
+enum Tag<T> { Else(T) Active(Pinned<T>) }
+fn fail<T>(value: T) -> Result<Pinned<T>, String> { return Err("no owner") }
+fn empty<T>(value: T) -> Maybe<T> { return Nothing() }
+async fn number() -> Int { return 42 }
+fn branches() {
+  let failed = fail(number())
+  let unreachable = empty(number())
+  let alternate = Else(number())
+}

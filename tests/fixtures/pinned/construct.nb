@@ -1,0 +1,3 @@
+import std::pin
+fn fake() { let owner = Pinned() }
+fn address() { let owner = Pinned(4096) }

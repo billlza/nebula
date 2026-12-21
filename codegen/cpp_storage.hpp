@@ -1,5 +1,6 @@
 #pragma once
 
+#include "codegen/symbol_names.hpp"
 #include "passes/return_storage.hpp"
 
 #include <string>
@@ -59,7 +60,9 @@ public:
   bool deferred(nir::VarId id) const { return !deferred_.empty() && deferred_.contains(id); }
 
   std::string read(nir::VarId id, const std::string& name) const {
-    return deferred(id) ? name + ".value()" : name;
+    auto local = cpp_local_name(id, name);
+    if (deferred(id)) local += ".value()";
+    return local;
   }
 };
 

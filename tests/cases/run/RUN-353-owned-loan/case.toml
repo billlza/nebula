@@ -1,0 +1,7 @@
+id = "RUN-353-owned-loan"
+suite = "run"
+command = "run"
+source = "fixtures/owned_loan.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["owned-loan-ok"]

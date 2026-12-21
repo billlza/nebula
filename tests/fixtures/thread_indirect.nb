@@ -1,0 +1,12 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+async fn run<'a>(ref 'a n: Int, cb: Fn() -> Int) { n += cb() }
+async fn main() {
+  let x = 40
+  let y = 41
+  let cb = fn() -> Int { return 1 }
+  let first = run(x, cb)
+  let second = bump(y)
+  await join_threaded(first, second)
+}

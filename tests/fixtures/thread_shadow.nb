@@ -1,0 +1,6 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+async fn bad(x: Future<Void>, y: Future<Void>) {
+  await join_threaded(x, y)
+}

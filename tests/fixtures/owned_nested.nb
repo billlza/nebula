@@ -1,0 +1,17 @@
+fn make<'a>(ref shared 'a n: Int) -> Fn() -> Fn() -> Int {
+  return fn[copy n]() -> Fn() -> Int {
+    return fn[shared n]() -> Int { n += 1 return n }
+  }
+}
+fn main() {
+  let n = 40
+  let gen = make(n)
+  n = 0
+  let f = gen()
+  let a = f
+  expect_eq(a(), 41)
+  expect_eq(f(), 42)
+  let b = gen()
+  expect_eq(b(), 41)
+  print("owned-nested-ok")
+}

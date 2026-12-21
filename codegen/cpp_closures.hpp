@@ -1,5 +1,6 @@
 #pragma once
 
+#include "codegen/symbol_names.hpp"
 #include "nir/ir.hpp"
 
 #include <string>
@@ -27,6 +28,22 @@ inline std::string closure_target(const std::string &name, const std::vector<std
   return target + ">";
 }
 
+inline std::string capture_owner(const nir::Param& p) {
+  return "__nb_owner_" + std::to_string(p.var);
+}
+
+// Hold the owner in the lifted function itself. An async frame takes
+// its own strong reference before initial suspension and acquires its
+// mutable loan only on first resume. Unwinding releases both.
+inline void open_captures(auto& out, const nir::Function& fn) {
+  for (const auto& p : fn.params) {
+    if (!p.shared_capture) continue;
+    const auto guard = "__nb_loan_" + std::to_string(p.var);
+    out.line("auto ", guard, " = nebula::rt::borrow_capture(std::move(", capture_owner(p), "));");
+    out.line("auto& ", cpp_local_name(p.var, p.name), " = ", guard, ".get();");
+  }
+}
+
 struct ClosureOperands {
   std::string captures;
   std::string parameters;
@@ -52,11 +69,12 @@ inline ClosureOperands closure_operands(const frontend::Ty &ty, const nir::Expr:
     const auto name = "__nb_capture_" + std::to_string(i);
     if (i)
       captures += ", ";
-    if (closure.mode(i) != frontend::CaptureMode::Snapshot)
-      captures += "&";
-    captures += name + " = " + operand(*closure.captures[i]);
-    if (!args.empty())
-      args += ", ";
+    const auto mode = closure.mode(i);
+    if (is_capture_loan(mode)) captures += "&";
+    const auto value = operand(*closure.captures[i]);
+    if (!args.empty()) args += ", ";
+    captures += name + " = ";
+    captures += mode == frontend::CaptureMode::SharedState ? "nebula::rt::make_capture(" + value + ")" : value;
     args += name;
   }
   return {std::move(captures), std::move(params), std::move(args)};

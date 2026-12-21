@@ -1,0 +1,16 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+async fn both<'a, 'b>(ref 'a x: Int, ref 'b y: Int) {
+  let a = bump(x)
+  let b = bump(y)
+  await join_threaded(a, b)
+}
+async fn main() {
+  let x = 41
+  let y = 41
+  await both(x, y)
+  expect_eq(x, 42)
+  expect_eq(y, 42)
+  print("thread-nested-ok")
+}

@@ -1,0 +1,7 @@
+id = "RUN-338-pinned-relocation"
+suite = "run"
+command = "run"
+source = "fixtures/pinned/relocation.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["pinned-relocation-ok"]

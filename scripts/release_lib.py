@@ -41,7 +41,11 @@ RUNTIME_HEADER_PATHS = (
     "include/runtime/json_encoding.hpp",
     "include/runtime/native_socket.hpp",
     "include/runtime/nebula_runtime.hpp",
+    "include/runtime/pinned.hpp",
     "include/runtime/region_allocator.hpp",
+    "include/runtime/scoped_threads.hpp",
+    "include/runtime/shared_capture.hpp",
+    "include/runtime/vec.hpp",
 )
 
 

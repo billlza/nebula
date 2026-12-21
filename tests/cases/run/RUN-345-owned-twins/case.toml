@@ -1,0 +1,7 @@
+id = "RUN-345-owned-twins"
+suite = "run"
+command = "run"
+source = "fixtures/owned_twins.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["owned-twins-ok"]

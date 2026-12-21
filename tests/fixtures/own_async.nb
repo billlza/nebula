@@ -1,0 +1,15 @@
+module main
+import std::task
+fn read<'a>(ref shared 'a n: Int) -> Fn() -> Future<Int> {
+  return async fn[copy n]() -> Int { await yield_now() return n }
+}
+async fn main() -> Void {
+  let n = 42
+  let f = read(n)
+  n = 0
+  let pending = f()
+  f = read(n)
+  expect_eq(await pending, 42)
+  expect_eq(await f(), 0)
+  print("own-async-ok")
+}

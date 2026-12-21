@@ -1,0 +1,20 @@
+import std::pin
+fn exclusive(ref owner: Pinned<Int>) {
+  let ref active = owner
+  pin_read(owner)
+  pin_write(active, 7)
+}
+fn readers(ref owner: Pinned<Int>) {
+  let ref shared active = owner
+  pin_select(owner, 0)
+  pin_read(active)
+}
+
+struct Envelope { data: Pinned<Int> }
+fn alias(owner: Pinned<Int>) {
+  let p = shared Envelope(owner)
+  let q = p
+  let ref shared active = q.data
+  pin_write(p.data, 7)
+  expect_eq(pin_read(active), 7)
+}

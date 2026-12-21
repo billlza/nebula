@@ -32,7 +32,9 @@ fn main() -> Void {
   Named functions and other module symbols do not need an environment slot.
 - The body starts a fresh return, loop, borrow and unsafe context. An enclosing
   unsafe block cannot authorize an unsafe call inside a literal.
-- An outer `ref` parameter requires an [explicit capture loan](scoped_borrows.md).
+- An outer `ref` parameter requires an explicit capture. Use a
+  [loan](scoped_borrows.md) to access its original storage or take an
+  [owned copy](#owned-captures) to keep the value after the call.
   A synchronous literal can accept its own
   mutable reference. For example, `fn(ref n: Int) { n = n + amount }` has type
   `Fn(ref Int) -> Void`. Calls use the usual exclusive borrow rules. A known
@@ -44,6 +46,55 @@ fn main() -> Void {
 - Snapshot captures must be copyable. The checker conservatively rejects tasks and
   futures in a captured type, its type arguments or its declared fields and
   payloads. This requirement propagates through forwarded generic parameters.
+
+## Owned captures
+
+These experimental hosted capture modes can escape through an ordinary
+`Fn`, including a return, a record field, an enum payload or a higher-order
+function. The environment owns its state. The source only has to survive
+the initial read.
+
+```nebula
+fn saved<'a>(ref shared 'a n: Int) -> Fn() -> Int {
+  return fn[shared n]() -> Int { n += 1 return n }
+}
+
+fn main() {
+  let x = 40
+  let first = saved(x)
+  let second = first
+  x = 0
+  expect_eq(first(), 41)
+  expect_eq(second(), 42)
+  expect_eq(x, 0)
+}
+```
+
+| List entry | On creation | After copying the callable |
+| --- | --- | --- |
+| `copy x` | Read `x` into private storage | Copies evolve independently |
+| `shared x` | Initialize one owned cell from `x` | Copies refer to that same cell |
+| `ref shared x` | Borrow the original place for reading | Limited to the proved loan |
+| `ref x` | Borrow the original place exclusively | Limited to the proved loan |
+
+Two evaluations of `fn[shared x]` create two distinct cells. Sharing the
+state of one callable requires copying that callable. An unlisted free
+variable keeps its ordinary snapshot semantics. A list may combine all
+four modes. Any remaining loan still constrains the entire environment.
+
+Explicit copies must own their data. The checker recursively examines
+fields, enum payloads and generic substitutions, including intermediate
+wrappers. A borrowed record, callable, task, future or opaque native
+resource cannot be smuggled into a cell. A [pinned owner](pinned_references.md)
+uses its deep-copy constructor. Taking an explicit copy of a scalar
+projection only reads that scalar.
+
+Each invocation takes exclusive access to its shared cells. Recursive or
+overlapping access to a cell raises a hosted `std::logic_error` before the
+body runs. A caller that starts overlapping tasks must handle a failed
+invocation at its host exception boundary. Prefer awaiting the first
+invocation before starting the next. The guard never waits on a lock or
+leaves a cell locked after unwinding.
 
 ## Asynchronous closures
 
@@ -70,10 +121,13 @@ async fn main() -> Void {
 }
 ```
 
-There are two copies to consider. Creating the callable snapshots its
-captures. Calling it passes owned values to a separate coroutine frame
-before the initial suspension. A pending future survives replacement or
-destruction of the callable. Writes to a capture affect only that invocation.
+For ordinary snapshots and `copy` entries, creation copies the input and
+each invocation takes another copy into its coroutine frame. Writes to
+those captures affect only that invocation. For `shared` entries the frame
+holds the cell from creation of the future and borrows it exclusively
+on first resume. The guard spans suspensions, including nested awaits.
+Dropping a cold future releases its owner without acquiring the guard.
+A pending future survives replacement or destruction of the callable.
 A later invocation starts from the stored snapshot.
 
 An unrestricted async function or literal rejects `ref` parameters with
@@ -119,6 +173,7 @@ or installed-release support is implied.
 | NBL-T141 | Implicit capture of a reference parameter |
 | NBL-T142 | Copying a task or future into a closure |
 | NBL-T143 | Native callback ABI mixed with emitted closures |
+| NBL-T260 | Independent storage cannot be proved for an explicit copy or shared cell |
 
 `RUN-140` through `RUN-143` exercise value snapshots, mutation, nested
 literals, generic forwarding, region promotion and a [combined example](../tests/fixtures/closure_combined.nb)

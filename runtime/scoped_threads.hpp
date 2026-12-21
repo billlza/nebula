@@ -1,0 +1,49 @@
+#pragma once
+
+#include <exception>
+#include <optional>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <variant>
+
+namespace nebula::rt {
+
+struct ScopedJoinFailure : std::exception {
+  std::exception_ptr left, right;
+  ScopedJoinFailure(std::exception_ptr a, std::exception_ptr b) noexcept
+      : left(std::move(a)), right(std::move(b)) {}
+  const char* what() const noexcept override { return "both scoped tasks failed"; }
+};
+
+// Only the worker writes left_failure. Joining it synchronizes both
+// the exception and all writes to borrowed data before the caller reads.
+template <class Side, class Result>
+auto run_thread_pair(Side side, Result result) {
+  using T = std::invoke_result_t<Result&>;
+  std::optional<std::conditional_t<std::is_void_v<T>, std::monostate, T>> value;
+  std::exception_ptr left_failure, right_failure;
+  std::thread worker([&] {
+    try {
+      side();
+    } catch (...) {
+      left_failure = std::current_exception();
+    }
+  });
+  try {
+    if constexpr (std::is_void_v<T>)
+      result();
+    else
+      value.emplace(result());
+  } catch (...) {
+    right_failure = std::current_exception();
+  }
+  worker.join();
+  if (left_failure && right_failure)
+    throw ScopedJoinFailure(std::move(left_failure), std::move(right_failure));
+  if (left_failure) std::rethrow_exception(left_failure);
+  if (right_failure) std::rethrow_exception(right_failure);
+  if constexpr (!std::is_void_v<T>) return std::move(value).value();
+}
+
+} // namespace nebula::rt

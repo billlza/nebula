@@ -1,0 +1,7 @@
+id = "RUN-361-thread-same-read"
+suite = "run"
+command = "run"
+source = "fixtures/thread_same_read.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["thread-same-read-ok"]

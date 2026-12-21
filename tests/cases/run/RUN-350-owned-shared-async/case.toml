@@ -1,0 +1,7 @@
+id = "RUN-350-owned-shared-async"
+suite = "run"
+command = "run"
+source = "fixtures/owned_shared_async.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["owned-shared-async-ok"]

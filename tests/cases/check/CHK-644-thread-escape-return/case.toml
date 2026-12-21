@@ -1,0 +1,66 @@
+id = "CHK-644-thread-escape-return"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/thread_escape_return.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T253"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 9
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/thread_escape_return.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T253"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 9

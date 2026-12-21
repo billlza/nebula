@@ -145,7 +145,8 @@ Each invocation still copies unlisted snapshots into its own frame.
 
 A borrowed future must be awaited directly or assigned to a local that
 has an await site. A directly awaited `join_scoped` can consume two such
-locals. Copying, reassignment, ordinary argument passing, returning,
+locals, as can a [threaded join](#borrow-across-a-native-thread) with
+additional transfer checks. Copying, reassignment, ordinary argument passing, returning,
 spawning, blocking on the future and applying a timeout are rejected. A control-flow path may exit
 without starting it. Dropping the cold handle destroys the frame and cannot
 start the body. A detached operation would require a separate proof of the
@@ -191,6 +192,54 @@ These guarantees apply to exceptions and ordinary completion. A fatal
 runtime panic aborts the process. No cross-thread loan, cancellation or
 execution order is promised.
 
+## Borrow across a native thread
+
+The hosted runtime provides experimental `await join_threaded(side, result)`.
+Both arguments must be distinct local futures with explicit scoped loans.
+Each child starts once, and the result comes from the second child.
+
+```nebula
+module main
+import std::task
+
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+
+async fn main() {
+  let x = 41
+  let y = 41
+  let left = bump(x)
+  let right = bump(y)
+  await join_threaded(left, right)
+  expect_eq(x + y, 84)
+}
+```
+
+The first child runs on a new native thread and the second runs on the
+calling thread. Each has its own scheduler. The parent scheduler pauses
+until both children finish. Joining synchronizes the worker's writes and
+exception with the caller. A failed second child still waits for the
+worker, and `ScopedJoinFailure` retains both failures if both children
+throw. Thread creation failure propagates without starting either child.
+A child that never completes prevents the join from returning. Prefer
+`join_scoped` for cooperative work that needs the parent scheduler.
+
+The checker follows each future to its original async function or known
+borrowing literal. Its reachable direct calls must be available for
+inspection. Scalars, strings and plain records of transferable data are
+supported, including concrete arguments to generic workers. Independent
+fields may be written concurrently. Shared read access to one location
+is allowed. Overlapping writes through different handles are rejected.
+The [native tests](../tests/cpp/runtime_lifetimes_test.cpp) require both
+threads to reach a bounded rendezvous with different thread identities
+and schedulers.
+
+The initial subset excludes untracked futures, nested worker creation,
+native and indirect calls, callable fields, pinned storage, opaque
+resources, enums, and closures with shared cells or unresolved generic
+environments. `yield_now` is the supported standard operation within a
+worker. A join cannot escape through a return, a stored future, a timeout
+or a detached task.
+
 ## Consuming a handle
 
 Awaiting a named `Future` or `Task`, or transferring it by value, consumes
@@ -224,11 +273,14 @@ side effects.
 | NBL-T251 | Capture has no root in an eligible input |
 | NBL-T252 | Generic result lacks a value ownership proof at this call |
 | NBL-T253 | Scoped join requires two named handles and a direct await |
+| NBL-T262 | Threaded join lacks a known scoped future |
+| NBL-T263 | A worker argument, capture, result or reachable call is not proven transferable |
 
 The existing overlap, read-only, suspension and retention diagnostics also
-apply. [Generic return checks](lifetimes.md#generic-value-results) run
-through intermediate wrappers. Arbitrarily stored callbacks, raw interior
-pointers and detached tasks borrowing a parent remain outside this model.
+apply. [Owned captures](closures.md#owned-captures) can be stored when no
+external loans remain. [Generic return checks](lifetimes.md#generic-value-results) run
+through intermediate wrappers. Arbitrarily stored loans, raw interior pointers and detached tasks
+borrowing a parent remain outside this model.
 
 See [cross-package calls](../tests/fixtures/scoped/app/src/main.nb),
 [disjoint pending calls](../tests/fixtures/async_sibling.nb),

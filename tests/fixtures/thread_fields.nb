@@ -1,0 +1,13 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+struct Pair { left: Int right: Int ref view: Int = self.left }
+async fn main() {
+  let p = Pair(41, 41)
+  let left = bump(p.view)
+  let right = bump(p.right)
+  await join_threaded(left, right)
+  expect_eq(p.left, 42)
+  expect_eq(p.right, 42)
+  print("thread-fields-ok")
+}

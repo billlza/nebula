@@ -135,7 +135,7 @@ static DepSet eval_expr(const Expr& e,
         } else if constexpr (std::is_same_v<N, Expr::Construct> ||
                              std::is_same_v<N, Expr::Closure>) {
           DepSet out = dep_none(nparams);
-          nir::for_each_expr_child(n, [&](const Expr& child) { out.join(evaluate(child)); });
+          detail::add_dependencies(out, n, evaluate);
           return out;
         } else if constexpr (std::is_same_v<N, Expr::Binary>) {
           DepSet out = evaluate(*n.lhs);
@@ -167,7 +167,7 @@ static DepSet eval_expr(const Expr& e,
 
           // Argument evaluation above includes any nested retention.
           if (detail::host_value_call(n, e.ty)) return dep_none(nparams);
-          if (nir::is_direct_std_call(n, "task", "join_scoped") && arg_deps.size() == 2)
+          if (nir::is_scoped_join(n) && arg_deps.size() == 2)
             return arg_deps.back(); // Only the result child contributes a value.
           const auto target = detail::resolve_call_target(n, call_resolution);
           const auto sit = target.has_value() ? summaries.find(*target) : summaries.end();

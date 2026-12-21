@@ -1,0 +1,10 @@
+import std::pin
+import std::vec
+import std::result
+struct Box<T> { item: T }
+fn wrap<T>(ref shared v: Vec<Box<T>>) -> Result<Pinned<Box<T>>, String> {
+  return pin_at(v, 0)
+}
+fn f(ref data: Vec<Box<Fn(Int) -> Int>>) {
+  let owner = wrap(data)
+}

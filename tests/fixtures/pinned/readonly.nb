@@ -1,0 +1,5 @@
+import std::pin
+fn replace(ref shared owner: Pinned<Int>) {
+  pin_write(owner, 42)
+  pin_select(owner, 0)
+}

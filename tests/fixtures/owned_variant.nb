@@ -1,0 +1,18 @@
+enum Action { Ready(Fn() -> Int) Empty(Void) }
+fn create<'a>(ref shared 'a x: Int) -> Action {
+  return Ready(fn[shared x]() -> Int { x += 1 return x })
+}
+fn main() {
+  let n = 40
+  let saved = create(n)
+  n = 0
+  match saved {
+    Ready(cb) => {
+      expect_eq(cb(), 41)
+      let copy = cb
+      expect_eq(copy(), 42)
+    }
+    Empty => { expect_eq(0, 1) }
+  }
+  print("owned-variant-ok")
+}

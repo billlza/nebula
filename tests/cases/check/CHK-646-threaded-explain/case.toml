@@ -1,0 +1,25 @@
+id = "CHK-646-threaded-explain"
+suite = "check"
+description = "Explain a scoped native worker separately from a cooperative task pair"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+file="$NEBULA_REPO_ROOT/tests/fixtures/thread_pair.nb"
+"$NEBULA_BINARY" explain "$file" --file "$file" --format json > work/explain.json
+python3 - <<'CHECK'
+import json
+from pathlib import Path
+
+data = json.loads(Path("work/explain.json").read_text(encoding="utf-8"))
+worker, = [e for e in data["async"] if e["kind"] == "join_threaded"]
+if (worker["task_boundary"], worker["allocation"], worker["line"]) != (
+    True, "thread-and-coroutine-frame", 10
+):
+    raise AssertionError(worker)
+print("thread-boundary-ok")
+CHECK
+'''
+expect_rc = 0
+expect_stdout_contains = ["thread-boundary-ok"]

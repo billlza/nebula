@@ -1,0 +1,11 @@
+module main
+import std::task
+struct Pair { x: Int y: Int }
+async fn bump<'a>(ref 'a n: Int) { n += 1 }
+async fn bad() {
+  let p = Pair(1, 2)
+  let f = bump(p.x)
+  let g = bump(p.y)
+  p = Pair(2, 3)
+  await join_threaded(f, g)
+}

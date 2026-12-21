@@ -1,0 +1,12 @@
+struct Box<T> { value: T }
+fn saved<'s, T>(ref shared 's item: Box<T>) -> Fn() -> T {
+  let ref shared x = item.value
+  return fn[copy x]() -> T { return x }
+}
+fn main() -> Void {
+  let b = Box("capture a string whose backing allocation outlives the source")
+  let f = saved(b)
+  b.value = "changed"
+  if f() == b.value { expect_eq(0, 1) }
+  print("own-value-ok")
+}

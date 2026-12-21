@@ -1,0 +1,56 @@
+id = "CHK-607-pinned-hidden"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/pinned/hidden.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 18
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 19
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 20
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/pinned/hidden.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 18
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 19
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 20

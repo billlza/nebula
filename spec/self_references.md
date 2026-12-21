@@ -27,6 +27,10 @@ fn main() -> Void {
 }
 ```
 
+For an element chosen at run time, see [pinned element references](pinned_references.md).
+A pinned block keeps a private pointer while a self-relative field resolves
+its declared path on the current receiver.
+
 ## Declaration and storage
 
 A view has a name, a type and a fixed path starting with `self.`. Every

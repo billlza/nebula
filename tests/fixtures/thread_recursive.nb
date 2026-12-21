@@ -1,0 +1,18 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a n: Int) { await yield_now() n += 1 }
+fn sum(n: Int) -> Int {
+  if n <= 0 { return 0 }
+  return 1 + sum(n - 1)
+}
+async fn run<'a>(ref 'a n: Int) { n += sum(2) }
+async fn main() {
+  let x = 40
+  let y = 41
+  let first = run(x)
+  let second = bump(y)
+  await join_threaded(first, second)
+  expect_eq(x, 42)
+  expect_eq(y, 42)
+  print("thread-recursive-ok")
+}

@@ -1,0 +1,7 @@
+id = "RUN-334-pinned-generic"
+suite = "run"
+command = "run"
+source = "fixtures/pinned/generic.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["pinned-generic-ok"]

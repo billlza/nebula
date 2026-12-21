@@ -1,0 +1,7 @@
+id = "RUN-337-pinned-captures"
+suite = "run"
+command = "run"
+source = "fixtures/pinned/captures.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["pinned-captures-ok"]

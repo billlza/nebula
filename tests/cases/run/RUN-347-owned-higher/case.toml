@@ -1,0 +1,7 @@
+id = "RUN-347-owned-higher"
+suite = "run"
+command = "run"
+source = "fixtures/owned_higher.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["owned-higher-ok"]

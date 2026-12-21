@@ -1,0 +1,11 @@
+import std::pin
+import std::task
+async fn read<'a>(ref shared 'a owner: Pinned<Int>) -> Int {
+  await yield_now()
+  return pin_read(owner)
+}
+async fn blocked(owner: Pinned<Int>) {
+  let pending = read(owner)
+  pin_select(owner, 0)
+  expect_eq(await pending, 1)
+}

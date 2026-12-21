@@ -1,0 +1,7 @@
+import std::pin
+fn erase() {
+  let factory = pin_at
+  let read = pin_read
+  let write = pin_write
+  let select = pin_select
+}

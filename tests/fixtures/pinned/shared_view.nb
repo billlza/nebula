@@ -1,0 +1,6 @@
+import std::pin
+struct Envelope { data: Pinned<Int> ref shared current: Pinned<Int> = self.data }
+fn change(ref e: Envelope) {
+  pin_write(e.current, 1)
+  pin_select(e.current, 1)
+}

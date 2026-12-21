@@ -1,0 +1,13 @@
+fn compose(f: Fn() -> Int) -> Fn() -> Int { return fn() -> Int { return f() } }
+fn build() -> Fn() -> Int {
+  let start = 40
+  let f = fn[shared start]() -> Int { start += 1 return start }
+  return compose(f)
+}
+fn main() {
+  let factory = build()
+  let f = factory
+  expect_eq(f(), 41)
+  expect_eq(factory(), 42)
+  print("owned-higher-ok")
+}

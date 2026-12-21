@@ -102,3 +102,20 @@ expect_rc = 0
 kind = "shell"
 run = "bin=$(cat work/release_asset/BINARY_NAME) && cmd=${bin%.exe} && PATH=\"$PWD/work/install-root/bin:$PATH\" $cmd --version > work/install-path.out 2>&1 && grep -F \"nebula v$(cat work/release_asset/VERSION.txt)\" work/install-path.out >/dev/null"
 expect_rc = 0
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+bin=$(cat work/release_asset/BINARY_NAME)
+test -f work/install-root/share/nebula/std/pin.nb
+for header in vec pinned shared_capture scoped_threads; do
+  test -f "work/install-root/include/runtime/$header.hpp"
+done
+cp fixtures/pin_shared_async.nb fixtures/thread_pair.nb work/
+cd work
+"install-root/bin/$bin" run pin_shared_async.nb --profile deep --warnings-as-errors --out-dir pinned-out
+"install-root/bin/$bin" run thread_pair.nb --profile deep --warnings-as-errors --out-dir threaded-out
+'''
+expect_rc = 0
+expect_stdout_contains = ["pin-shared-async-ok", "thread-pair-ok"]

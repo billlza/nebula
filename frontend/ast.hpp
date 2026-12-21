@@ -1,5 +1,6 @@
 #pragma once
 
+#include "frontend/borrow_contract.hpp"
 #include "frontend/source.hpp"
 
 #include <cstdint>
@@ -268,14 +269,14 @@ struct Constraint {
   Type interface_type;
 };
 
-struct CaptureLoan {
+struct CaptureSpec {
   Span span;
   std::string name;
-  bool shared;
+  CaptureMode mode;
 };
 
 struct Function {
-  std::vector<CaptureLoan> capture_loans;
+  std::vector<CaptureSpec> capture_specs;
   Span span{};
   std::vector<std::string> annotations;
   std::string name;

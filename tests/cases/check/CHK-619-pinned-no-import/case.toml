@@ -1,0 +1,26 @@
+id = "CHK-619-pinned-no-import"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/pinned/no_import.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T052"
+severity = "error"
+line = 3
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/pinned/no_import.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T052"
+severity = "error"
+line = 3

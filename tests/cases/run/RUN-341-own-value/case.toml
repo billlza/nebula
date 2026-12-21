@@ -1,0 +1,7 @@
+id = "RUN-341-own-value"
+suite = "run"
+command = "run"
+source = "fixtures/own_value.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["own-value-ok"]

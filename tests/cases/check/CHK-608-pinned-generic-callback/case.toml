@@ -1,0 +1,26 @@
+id = "CHK-608-pinned-generic-callback"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/pinned/generic_callback.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 9
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/pinned/generic_callback.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 9

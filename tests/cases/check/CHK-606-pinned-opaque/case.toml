@@ -1,0 +1,36 @@
+id = "CHK-606-pinned-opaque"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/pinned/opaque.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 5
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/pinned/opaque.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T270"
+severity = "error"
+line = 5

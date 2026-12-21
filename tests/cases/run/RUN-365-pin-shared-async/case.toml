@@ -1,0 +1,7 @@
+id = "RUN-365-pin-shared-async"
+suite = "run"
+command = "run"
+source = "fixtures/pin_shared_async.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["pin-shared-async-ok"]

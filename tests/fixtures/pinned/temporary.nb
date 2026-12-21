@@ -1,0 +1,8 @@
+import std::pin
+import std::vec
+fn ints() -> Vec<Int> { return Vec() }
+fn duplicate(owner: Pinned<Int>) -> Pinned<Int> { return owner }
+fn invalid(ref owner: Pinned<Int>) {
+  pin_at(ints(), 0)
+  pin_write(duplicate(owner), 2)
+}

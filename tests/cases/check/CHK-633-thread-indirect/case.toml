@@ -1,0 +1,26 @@
+id = "CHK-633-thread-indirect"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/thread_indirect.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T263"
+severity = "error"
+line = 11
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/thread_indirect.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T263"
+severity = "error"
+line = 11

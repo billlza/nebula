@@ -1,0 +1,33 @@
+import std::pin
+import std::result
+import std::vec
+
+enum Kind { Number(Int) Blank(Void) }
+struct Item<T> { id: Int payload: T ref label: Int = self.id }
+fn items() -> Vec<Item<Kind>> { return Vec() }
+fn snapshot<T>(ref shared items: Vec<T>, i: Int) -> Result<Pinned<T>, String> {
+  return pin_at(items, i)
+}
+fn read<T>(ref shared owner: Pinned<T>) -> T { return pin_read(owner) }
+fn replace<T>(ref owner: Pinned<T>, next: T) { pin_write(owner, next) }
+
+fn inspect(ref owner: Pinned<Item<Kind>>) {
+  let copy = read(owner)
+  copy.label = 42
+  expect_eq(read(owner).id, 41)
+  replace(owner, copy)
+  let item = read(owner)
+  expect_eq(item.label, 42)
+  expect_eq(match item.payload { Number(n) => n Blank => 0 }, 7)
+}
+
+fn main() -> Void {
+  let input = items()
+  push(input, Item(41, Number(7)))
+  match snapshot(input, 0) {
+    Ok(owner) => { inspect(owner) }
+    Err(why) => { panic(why) }
+  }
+  expect_eq(get_or(input, 0, Item(0, Blank())).label, 41)
+  print("pinned-generic-ok")
+}

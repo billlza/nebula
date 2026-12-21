@@ -1,0 +1,7 @@
+id = "RUN-357-thread-fields"
+suite = "run"
+command = "run"
+source = "fixtures/thread_fields.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["thread-fields-ok"]

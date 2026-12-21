@@ -1,0 +1,29 @@
+import std::pin
+import std::result
+import std::task
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+async fn change<'a>(ref 'a owner: Pinned<Int>, value: Int) {
+  await yield_now()
+  pin_write(owner, value)
+}
+async fn read<'a>(ref shared 'a owner: Pinned<Int>) -> Int {
+  await yield_now()
+  return pin_read(owner)
+}
+
+async fn main() -> Void {
+  let input = ints()
+  push(input, 7)
+  match pin_at(input, 0) {
+    Ok(owner) => {
+      let pending = change(owner, 42)
+      await pending
+      let value = await read(owner)
+      expect_eq(value, 42)
+    }
+    Err(why) => { panic(why) }
+  }
+  print("pinned-async-ok")
+}

@@ -1,0 +1,5 @@
+import std::pin
+fn nested(ref owner: Pinned<Int>) {
+  pin_write(owner, pin_read(owner))
+  pin_select(owner, pin_read(owner))
+}

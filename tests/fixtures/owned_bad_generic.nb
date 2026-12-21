@@ -1,0 +1,4 @@
+struct Box<T> { item: T }
+fn capture<T>(x: T) -> Fn() -> T { return fn[shared x]() -> T { return x } }
+fn relay<U>(v: U) -> Fn() -> U { return capture(v) }
+fn bad() { let f = relay(Box(fn() -> Int { return 1 })) }

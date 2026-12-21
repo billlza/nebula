@@ -1,0 +1,7 @@
+id = "RUN-343-own-async"
+suite = "run"
+command = "run"
+source = "fixtures/own_async.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["own-async-ok"]

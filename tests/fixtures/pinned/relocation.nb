@@ -1,0 +1,35 @@
+import std::pin
+import std::result
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+fn owners() -> Vec<Pinned<Int>> { return Vec() }
+fn collect(owner: Pinned<Int>) -> Vec<Pinned<Int>> {
+  let results = owners()
+  let i = 0
+  while i < 80 {
+    pin_write(owner, i)
+    push(results, owner)
+    i += 1
+  }
+  return results
+}
+
+fn main() -> Void {
+  let input = ints()
+  push(input, 999)
+  match pin_at(input, 0) {
+    Ok(owner) => {
+      let many = collect(owner)
+      let first = get_or(many, 0, owner)
+      let middle = get_or(many, 42, owner)
+      let last = get_or(many, 79, owner)
+      expect_eq(pin_read(first), 0)
+      expect_eq(pin_read(middle), 42)
+      expect_eq(pin_read(last), 79)
+      expect_eq(pin_read(owner), 999)
+    }
+    Err(why) => { panic(why) }
+  }
+  print("pinned-relocation-ok")
+}

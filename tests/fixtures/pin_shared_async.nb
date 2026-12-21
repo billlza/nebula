@@ -1,0 +1,35 @@
+module main
+import std::pin
+import std::result
+import std::task
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+fn acquire() -> Result<Pinned<Int>, String> {
+  let items = ints()
+  push(items, 21)
+  push(items, 42)
+  return pin_at(items, 0)
+}
+fn reader<'a>(ref shared 'a owner: Pinned<Int>) -> Fn() -> Future<Int> {
+  return async fn[copy owner]() -> Int {
+    await yield_now()
+    match pin_select(owner, 1) {
+      Ok(_) => { return pin_read(owner) }
+      Err(message) => { panic(message) return 0 }
+    }
+  }
+}
+async fn main() {
+  match acquire() {
+    Ok(owner) => {
+      let read = reader(owner)
+      let pending = read()
+      pin_write(owner, 0)
+      expect_eq(await pending, 42)
+      expect_eq(pin_read(owner), 0)
+    }
+    Err(message) => { panic(message) }
+  }
+  print("pin-shared-async-ok")
+}

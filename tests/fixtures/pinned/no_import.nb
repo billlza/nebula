@@ -1,0 +1,4 @@
+import std::vec
+fn invalid(ref v: Vec<Int>) {
+  let owner = pin_at(v, 0)
+}
