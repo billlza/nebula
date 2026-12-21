@@ -1,0 +1,7 @@
+id = "RUN-312-escape-outlives"
+suite = "run"
+command = "run"
+source = "fixtures/escape_outlives.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["escape-outlives-ok"]

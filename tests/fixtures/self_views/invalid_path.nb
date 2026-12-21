@@ -1,0 +1,4 @@
+struct Data { key: Bool }
+struct Missing { data: Data ref view: Int = self.data.missing }
+struct Wrong { value: Int ref view: Int = self.value.id }
+struct Sealed<T> { value: T ref view: Int = self.value.id }

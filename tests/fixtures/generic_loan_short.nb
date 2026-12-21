@@ -1,0 +1,4 @@
+struct Pair<T> { left: T right: T }
+fn pick<'a, 'b, T>(ref shared 'a first: Pair<T>, ref shared 'b second: Pair<T>) -> ref shared 'a T {
+  return second.left
+}

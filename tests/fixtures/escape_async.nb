@@ -1,0 +1,5 @@
+module main
+import std::task
+fn delayed<'a>(ref 'a x: Int) -> Fn<'a>() -> Future<Int> {
+  return async fn[ref x]() -> Int { await yield_now() return x }
+}

@@ -104,6 +104,8 @@ callback's ABI silently.
 
 A [borrowing literal](scoped_borrows.md) binds selected variables by
 reference in a local lambda and keeps its other captures private.
+A named factory can [return that environment](scoped_borrows.md#return-a-borrowing-closure)
+with an explicit lifetime list on the result, such as `Fn<'a>() -> Int`.
 Anonymous generic parameters and direct invocation of a literal expression
 remain unavailable.
 Bind the callable to a name before calling it. No new freestanding, C ABI

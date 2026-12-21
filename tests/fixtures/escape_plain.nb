@@ -1,0 +1,1 @@
+fn unclear<'a>(ref 'a n: Int, next: Fn() -> Int) -> Fn<'a>() -> Int { return next }

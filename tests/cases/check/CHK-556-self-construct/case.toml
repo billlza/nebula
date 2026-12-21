@@ -1,0 +1,56 @@
+id = "CHK-556-self-construct"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/construct.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T060"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T061"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T165"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T246"
+severity = "error"
+line = 6
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/construct.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T060"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T061"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T165"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T246"
+severity = "error"
+line = 6

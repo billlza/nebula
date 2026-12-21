@@ -7,7 +7,7 @@
 
 namespace nebula::nir {
 
-enum class RuntimeAsyncCallKind : std::uint8_t { None, Spawn, Join, BlockOn, Timeout };
+enum class RuntimeAsyncCallKind : std::uint8_t { None, Spawn, Join, JoinScoped, BlockOn, Timeout };
 
 inline bool is_direct_std_call(const Expr::Call& call, std::string_view module_name,
                                std::string_view local_name) {
@@ -19,6 +19,7 @@ inline bool is_direct_std_call(const Expr::Call& call, std::string_view module_n
 
 inline RuntimeAsyncCallKind classify_runtime_async_call(const Expr::Call& call) {
   if (is_direct_std_call(call, "task", "spawn")) return RuntimeAsyncCallKind::Spawn;
+  if (is_direct_std_call(call, "task", "join_scoped")) return RuntimeAsyncCallKind::JoinScoped;
   if (is_direct_std_call(call, "task", "join")) return RuntimeAsyncCallKind::Join;
   if (is_direct_std_call(call, "task", "block_on")) return RuntimeAsyncCallKind::BlockOn;
   if (is_direct_std_call(call, "time", "timeout")) return RuntimeAsyncCallKind::Timeout;
@@ -136,6 +137,7 @@ inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
 
   switch (classify_runtime_async_call(call)) {
   case RuntimeAsyncCallKind::Spawn: return "nebula::rt::spawn";
+  case RuntimeAsyncCallKind::JoinScoped: return "nebula::rt::join_scoped";
   case RuntimeAsyncCallKind::Join: return "nebula::rt::join";
   case RuntimeAsyncCallKind::BlockOn: return "nebula::rt::block_on";
   case RuntimeAsyncCallKind::Timeout: return "nebula::rt::timeout";

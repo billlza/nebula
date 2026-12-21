@@ -116,7 +116,7 @@ void collect_expr_facts(const Expr& expr, AsyncFunctionFacts& facts) {
           }
           const auto async_kind = nebula::nir::classify_runtime_async_call(node);
           if (async_kind == RuntimeAsyncCallKind::Spawn || async_kind == RuntimeAsyncCallKind::Join ||
-              async_kind == RuntimeAsyncCallKind::Timeout) {
+              async_kind == RuntimeAsyncCallKind::JoinScoped || async_kind == RuntimeAsyncCallKind::Timeout) {
             facts.async_calls.push_back({async_kind, expr.span});
           }
           for (const auto& arg : node.args) collect_expr_facts(*arg, facts);
@@ -183,6 +183,12 @@ AsyncExplainEntry make_async_call_entry(const AsyncFunctionFacts& facts,
     entry.allocation = "task-state";
     entry.reason =
         "spawn moves the future handle into TaskStateImpl and schedules that task-owned state";
+    break;
+  case RuntimeAsyncCallKind::JoinScoped:
+    entry.kind = "join_scoped";
+    entry.summary = "scoped task pair";
+    entry.allocation = "coroutine-frame";
+    entry.reason = "schedule both futures and restore the parent only after both finish";
     break;
   case RuntimeAsyncCallKind::Join:
     entry.kind = "join";

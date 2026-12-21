@@ -1,0 +1,8 @@
+module main
+import std::task
+struct Hidden<T> { value: T }
+fn read<'a, T>(ref shared 'a x: T) -> T { return x }
+fn bad() -> Void {
+  let h = Hidden(yield_now())
+  let k = read(h)
+}

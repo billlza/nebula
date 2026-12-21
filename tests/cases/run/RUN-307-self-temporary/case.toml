@@ -1,0 +1,7 @@
+id = "RUN-307-self-temporary"
+suite = "run"
+command = "run"
+source = "fixtures/self_views/temporary.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["self-temporary-ok"]

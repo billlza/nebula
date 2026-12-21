@@ -1,0 +1,5 @@
+module packet
+struct Data<T> { id: T tag: Int }
+struct Packet<T> { data: Data<T> ref item: T = self.data.id ref shared inspect: T = self.item }
+fn make<T>(value: T) -> Packet<T> { return Packet(Data(value, 0)) }
+fn project<T>(ref input: Packet<T>) -> ref T { return input.item }

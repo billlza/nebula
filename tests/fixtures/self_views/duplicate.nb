@@ -1,0 +1,3 @@
+struct Collision { value: Int ref value: Int = self.value }
+struct Duplicate { x: Int ref a: Int = self.x ref shared a: Int = self.x }
+struct Fields { x: Int x: Int ref v: Int = self.x }

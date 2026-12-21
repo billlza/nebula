@@ -1,0 +1,10 @@
+module main
+import std::task
+struct Packet { x: Int ref item: Int = self.x ref shared reader: Int = self.item }
+async fn read<'a>(ref shared 'a x: Int) -> Int { return x }
+async fn main() -> Void {
+  let p = Packet(41)
+  let pending = read(p.reader)
+  p.item += 1
+  expect_eq(await pending, 41)
+}

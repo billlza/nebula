@@ -1,0 +1,26 @@
+id = "CHK-564-escape-wrapper"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/escape_wrapper.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T251"
+severity = "error"
+line = 4
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/escape_wrapper.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T251"
+severity = "error"
+line = 4

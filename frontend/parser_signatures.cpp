@@ -130,6 +130,16 @@ Type Parser::parse_type() {
   t.name = name.lexeme;
   t.span = name.span;
 
+  if (t.name == "Fn" && at(TokenKind::Less) && peek(1).kind == TokenKind::Apostrophe) {
+    bump();
+    do {
+      if (!at(TokenKind::Apostrophe)) throw ParseError("expected a capture lifetime", peek().span);
+      t.lifetimes.push_back(parse_lifetime());
+    } while (match(TokenKind::Comma));
+    const auto& end = expect(TokenKind::Greater, "closing lifetime bracket");
+    t.span.end = end.span.end;
+    if (!at(TokenKind::LParen)) return t;
+  }
   if ((t.name == "Fn" || t.name == "UnsafeFn") && at(TokenKind::LParen)) {
     t.is_unsafe_callable = (t.name == "UnsafeFn");
     expect(TokenKind::LParen, "`(`");
@@ -169,16 +179,29 @@ Struct Parser::parse_struct(std::vector<std::string> annotations) {
   while (!at(TokenKind::RBrace)) {
     Field f;
     const auto& start = peek().span;
-    if (match(TokenKind::KwRef)) {
+    const bool by_ref = match(TokenKind::KwRef);
+    if (by_ref) {
       f.shared = match(TokenKind::KwShared);
       f.lifetime = parse_lifetime();
-      if (f.lifetime.empty()) throw ParseError("ref field requires a lifetime", peek().span);
     }
     const Token& fstart = expect(TokenKind::Ident, "field name");
     expect(TokenKind::Colon, "`:`");
     f.name = fstart.lexeme;
     f.type = parse_type();
     f.span = parser_values::make_span(start.start, f.type.span.end, start.source_path);
+    if (by_ref && f.lifetime.empty()) {
+      if (!match(TokenKind::Equal))
+        throw ParseError("ref field requires a lifetime or a self path", fstart.span);
+      const auto& root = expect(TokenKind::Ident, "self");
+      if (root.lexeme != "self") throw ParseError("expected self as the field owner", root.span);
+      expect(TokenKind::Dot, "`.`");
+      do {
+        const auto& member = expect(TokenKind::Ident, "field name");
+        if (!f.self_path.empty()) f.self_path.push_back('.');
+        f.self_path += member.lexeme;
+        f.span.end = member.span.end;
+      } while (match(TokenKind::Dot));
+    }
     fields.push_back(std::move(f));
     (void)match(TokenKind::Comma); // permissive optional comma
   }

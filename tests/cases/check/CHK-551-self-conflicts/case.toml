@@ -1,0 +1,73 @@
+id = "CHK-551-self-conflicts"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/conflicts.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T091"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 11
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/conflicts.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T090"
+severity = "error"
+line = 9
+
+[[steps.expect_diag]]
+code = "NBL-T091"
+severity = "error"
+line = 10
+
+[[steps.expect_diag]]
+code = "NBL-T092"
+severity = "error"
+line = 11
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/ref_field_distinct_ok.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0

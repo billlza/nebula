@@ -1,0 +1,4 @@
+struct Pair<'a> { ref 'a field: Int }
+fn leak<'a>(ref p: Pair<'a>) -> Fn<'a>() -> Int {
+  return fn[ref shared p]() -> Int { return p.field }
+}

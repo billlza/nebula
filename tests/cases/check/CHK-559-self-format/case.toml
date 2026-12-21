@@ -1,0 +1,24 @@
+id = "CHK-559-self-format"
+suite = "check"
+description = "Preserve ownership, access mode and field names when formatting twice"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cp fixtures/self_views/format.nb work/format.nb
+"$NEBULA_BINARY" fmt work/format.nb
+grep -F 'ref item: T = self.data.id' work/format.nb
+grep -F 'ref shared read: T = self.item' work/format.nb
+cp work/format.nb work/first.nb
+"$NEBULA_BINARY" fmt work/format.nb
+cmp work/first.nb work/format.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/format.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0

@@ -1,0 +1,1 @@
+struct Bad { x: Int ref view: Int = other.x }

@@ -1,0 +1,46 @@
+id = "CHK-544-self-external"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/external.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T242"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T242"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T175"
+severity = "error"
+line = 3
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/external.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T242"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T242"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T175"
+severity = "error"
+line = 3

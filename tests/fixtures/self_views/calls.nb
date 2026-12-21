@@ -1,0 +1,12 @@
+struct Data { x: Int }
+struct Packet { d: Data ref shared inspect: Data = self.d }
+struct Link<'a> { ref 'a slot: Int }
+fn Data_reset(ref self: Data) { self.x = 0 }
+fn change(ref x: Int) { x = 1 }
+fn bad(ref p: Packet) {
+  p.inspect.reset()
+  change(p.inspect.x)
+  let link = Link(p.inspect.x)
+  let f = change
+  f(p.inspect.x)
+}

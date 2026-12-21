@@ -1,0 +1,3 @@
+fn leak<'a>(ref shared 'a n: Int) -> Fn<'a>() -> Int {
+  return fn[ref n]() -> Int { n = n + 1 return n }
+}

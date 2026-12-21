@@ -1,6 +1,7 @@
 #pragma once
 
 #include "passes/scoped_values.hpp"
+#include "nir/runtime_ops.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -68,6 +69,9 @@ class LocalLoans {
     nir::visit_statement_parts(stmt, [&](const Expr& expr) {
       nir::walk_expr(expr, [&](const Expr& e, const auto& part) {
         using N = std::decay_t<decltype(part)>;
+        const bool closure_return = function_.borrows.closure_result && &e == &expr &&
+                                    std::holds_alternative<Stmt::Return>(stmt.node);
+        const bool named = binding && !binding->is_ref && binding->value.get() == &e;
         if (e.ty.borrowed_record) {
           const bool create = std::is_same_v<N, Expr::Construct> || std::is_same_v<N, Expr::Call>;
           const bool root = &expr == &e;
@@ -82,7 +86,7 @@ class LocalLoans {
             const bool handle = frontend::is_async_handle(e.ty);
             const bool by_ref = handle && references.contains(&e);
             scoped_.access(cfg, node, place->base_var, e.span, awaited.contains(&e),
-                           callbacks.contains(&e), handle ? &*place : nullptr, by_ref);
+                           callbacks.contains(&e) || closure_return, handle ? &*place : nullptr, by_ref);
             access(std::move(*place), e.span, (handle && !by_ref) || writes.contains(&e));
           }
         } else if constexpr (std::is_same_v<N, Expr::Await>) {
@@ -90,7 +94,7 @@ class LocalLoans {
           awaited.insert(part.inner.get());
         } else if constexpr (std::is_same_v<N, Expr::Closure>) {
           if (!part.scoped()) return;
-          if (!binding || binding->value.get() != &e || binding->is_ref)
+          if (!named && !closure_return)
             lifetime_error(diagnostics_, "NBL-T186", "bind a borrowing closure to a local name",
                            e.span, stmt.span);
           for (std::size_t i = 0; i < part.captures.size(); ++i) {
@@ -113,11 +117,26 @@ class LocalLoans {
           }
         } else if constexpr (std::is_same_v<N, Expr::Call>) {
           const auto* callee = functions_.resolve(part);
+          if (callee && callee->borrows.closure_result && !named && !closure_return)
+            lifetime_error(diagnostics_, "NBL-T186", "a borrowed factory result needs a local binding or declared lifetime",
+                           e.span, stmt.span);
           if (part.kind == nir::CallKind::Indirect && scoped_.contains(part.callee_var))
             access({part.callee_var, {part.callee, std::nullopt}}, e.span, false);
+          if (nir::is_direct_std_call(part, "task", "join_scoped")) {
+            // Distinct local handles keep both source sets live at this
+            // statement. HandleFlow enforces one consume along each path.
+            if (!awaited.contains(&e) || part.args.size() != 2 ||
+                !std::ranges::all_of(part.args, [](const auto& arg) {
+                  return std::holds_alternative<Expr::VarRef>(arg->node);
+                })) {
+              lifetime_error(diagnostics_, "NBL-T253", "directly await join_scoped on two named futures",
+                             e.span, stmt.span);
+            } else {
+              for (const auto& arg : part.args) awaited.insert(arg.get());
+            }
+          }
           const bool scoped_call = scoped_.is_async_call(part);
-          if (scoped_call && !awaited.contains(&e) &&
-              !(binding && !binding->is_ref && binding->value.get() == &e)) {
+          if (scoped_call && !awaited.contains(&e) && !named) {
             lifetime_error(diagnostics_, "NBL-T187", "await this borrowed future or bind it locally",
                            e.span, stmt.span);
           }
@@ -209,7 +228,7 @@ public:
         }
       }
       if (const auto* ret = std::get_if<Stmt::Return>(&stmt.node);
-          ret && ret->value && function_.borrows.returns_loan()) sources_.check_return(*ret->value);
+          ret && ret->value && function_.borrows.returns_loan()) scoped_.check_return(function_, *ret->value);
       auto& point = points[node.id];
       collect(cfg, node, point, retained);
       if (let && point.suspension && sources_.slots(let->var))

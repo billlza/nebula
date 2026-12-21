@@ -1,0 +1,1 @@
+fn dup<'a>(ref 'a n: Int) -> Fn<'a, 'a>() -> Int { return fn[ref shared n]() -> Int { return n } }

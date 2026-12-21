@@ -1,0 +1,36 @@
+id = "CHK-575-escape-shared-mutate"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/escape_shared_mutate.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 2
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/escape_shared_mutate.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T182"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 2

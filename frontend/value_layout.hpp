@@ -33,7 +33,11 @@ inline bool layout_contains(const Ty& root, const auto& structs, const auto& enu
       for (const auto& field : it->second.fields) work.push_back({&field.ty, false});
     }
     if (auto it = enums.find(*type->qualified_name); it != enums.end()) {
-      for (const auto& variant : it->second.variants) work.push_back({&variant.payload, false});
+      // A zero-argument tag contributes no stored value. An explicit Void
+      // field or type argument is still visited by the paths above.
+      for (const auto& variant : it->second.variants) {
+        if (variant.payload.kind != Ty::Kind::Void) work.push_back({&variant.payload, false});
+      }
     }
   }
   return false;

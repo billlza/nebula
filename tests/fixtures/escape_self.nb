@@ -1,0 +1,13 @@
+struct Meter<T> { value: T ref key: T = self.value }
+fn read<'a, T>(ref shared 'a x: Meter<T>) -> Fn<'a>() -> T {
+  let ref shared key = x.key
+  return fn[ref shared key]() -> T { return key }
+}
+fn main() -> Void {
+  let m = Meter(42)
+  let f = read(m)
+  expect_eq(f(), 42)
+  m.key = 1
+  expect_eq(m.value, 1)
+  print("escape-self-ok")
+}

@@ -5,6 +5,7 @@
 #include "frontend/builtin_types.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -67,8 +68,10 @@ public:
 inline BorrowContract resolve_lifetimes(const Function& fn, const std::vector<Ty>& params,
                                         const Ty& result, const auto& error) {
   BorrowContract contract;
-  if (fn.lifetimes.empty() && fn.outlives.empty() && !fn.returns_ref && !result.borrowed_record &&
-      !has_record_parameter(params) &&
+  contract.closure_result = fn.return_type && fn.return_type->callable_ret &&
+                            !fn.return_type->lifetimes.empty();
+  if (!contract.closure_result && fn.lifetimes.empty() && fn.outlives.empty() &&
+      !fn.returns_ref && !result.borrowed_record && !has_record_parameter(params) &&
       std::ranges::none_of(fn.params, [](const auto& p) { return p.shared || !p.lifetime.empty(); }))
     return contract;
   contract.scoped_async = fn.is_async && !fn.lifetimes.empty() && !fn.returns_ref &&
@@ -79,6 +82,11 @@ inline BorrowContract resolve_lifetimes(const Function& fn, const std::vector<Ty
       fn.name == "main" || !fn.annotations.empty() || !fn.constraints.empty()) {
     error("NBL-T160", "borrow contracts require a named function and explicit async loans", fn.span);
     return contract;
+  }
+  if (contract.closure_result && (fn.is_async || fn.returns_ref || !result.callable_ret ||
+      is_async_handle(*result.callable_ret))) {
+    error("NBL-T250", "borrowed closures require a synchronous factory and an owned result", fn.span);
+    return {};
   }
   if (fn.returns_ref && invalid_record_field(result, true))
     error("NBL-T160", "this result type cannot be borrowed", fn.span);
@@ -113,6 +121,11 @@ inline BorrowContract resolve_lifetimes(const Function& fn, const std::vector<Ty
 
   std::vector<std::string> outputs;
   if (fn.returns_ref) outputs.push_back(fn.result_lifetime);
+  if (contract.closure_result) {
+    outputs = fn.return_type->lifetimes;
+    if (std::unordered_set<std::string>(outputs.begin(), outputs.end()).size() != outputs.size())
+      error("NBL-T250", "duplicate capture lifetime in callable result", fn.return_type->span);
+  }
   if (result.borrowed_record) {
     const auto& names = fn.return_type->lifetimes;
     if (result.borrowed_record->slots.empty() ||
@@ -133,6 +146,7 @@ inline BorrowContract resolve_lifetimes(const Function& fn, const std::vector<Ty
   // fields with the same lifetime share one group and one traversal.
   constexpr std::size_t max_sources = 65536;
   std::size_t total = 0;
+  const auto key = [](const LoanSource& s) { return std::tie(s.parameter, s.path); };
   for (const auto& name : outputs) {
     const auto [it, fresh] = groups.emplace(name, groups.size());
     contract.output_groups.push_back(it->second);
@@ -158,11 +172,22 @@ inline BorrowContract resolve_lifetimes(const Function& fn, const std::vector<Ty
       }
       if (!relations.contains(name) || sources.empty())
         error("NBL-T162", "no ref input supplies return lifetime: '" + name, fn.span);
-      std::ranges::sort(sources, [](const auto& a, const auto& b) {
-        return std::tie(a.parameter, a.path) < std::tie(b.parameter, b.path);
-      });
+      std::ranges::sort(sources, {}, key);
     }
     for (const auto& source : sources) suppliers[source.parameter] = true;
+  }
+  // A callable has a single environment. Overlapping outlives chains
+  // must not multiply its live loans at every call site.
+  if (contract.closure_result && contract.groups.size() > 1) {
+    auto& all = contract.groups.front();
+    all.reserve(total);
+    for (std::size_t i = 1; i < contract.groups.size(); ++i)
+      std::ranges::move(contract.groups[i], std::back_inserter(all));
+    std::ranges::sort(all, {}, key);
+    const auto duplicates = std::ranges::unique(all, {}, key);
+    all.erase(duplicates.begin(), duplicates.end());
+    contract.groups.resize(1);
+    contract.output_groups = {0};
   }
   for (auto i : references) {
     if (suppliers[i]) contract.result_sources.push_back(i);

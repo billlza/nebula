@@ -1,0 +1,8 @@
+struct Data { x: Int ref current: Int = self.x }
+struct Packet { d: Data ref shared inspect: Data = self.d }
+fn bad(ref p: Packet) {
+  p.inspect.x = 1
+  p.inspect.current += 1
+  let ref alias = p.inspect.x
+  p.inspect = Data(2)
+}

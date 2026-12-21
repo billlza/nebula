@@ -1,6 +1,7 @@
 #include "passes/escape_analysis.hpp"
 
 #include "passes/escape_summary.hpp"
+#include "nir/runtime_ops.hpp"
 #include "nir/visit.hpp"
 #include "passes/escape_target.hpp"
 #include "passes/forward_dataflow.hpp"
@@ -93,10 +94,7 @@ struct ArmScope {
   const ArmScope* outer;
 
   bool binds(VarId var) const {
-    for (const auto& item : arm.bindings) {
-      if (item.binding.var == var) return true;
-    }
-    return false;
+    return std::ranges::any_of(arm.bindings, [&](const auto& item) { return item.binding.var == var; });
   }
 };
 
@@ -169,6 +167,8 @@ static DepSet eval_expr(const Expr& e,
 
           // Argument evaluation above includes any nested retention.
           if (detail::host_value_call(n, e.ty)) return dep_none(nparams);
+          if (nir::is_direct_std_call(n, "task", "join_scoped") && arg_deps.size() == 2)
+            return arg_deps.back(); // Only the result child contributes a value.
           const auto target = detail::resolve_call_target(n, call_resolution);
           const auto sit = target.has_value() ? summaries.find(*target) : summaries.end();
           const bool summary_known = sit != summaries.end();
@@ -270,14 +270,13 @@ static InternalFuncSummary analyze_function(
             (void)eval_expr(*st.expr, env, summaries, call_resolution, escaped_states, nparams);
           } else if constexpr (std::is_same_v<S, Stmt::Return>) {
             const auto d = eval_expr(*st.value, env, summaries, call_resolution, escaped_states, nparams);
-            // Scalar results copy out of their source. Keep provenance during
-            // evaluation: a nested call can still retain the original storage,
-            // and aggregate construction and field writes need the full flow.
+            // Discharge a return edge only after evaluating nested calls.
+            // Generic value returns require a proof for every substitution.
             if (f.borrows.returns_loan()) {
               // Checked by LocalLoans. Returning a loan does not retain it
               // in the callee, even when the pointee is a scalar.
               for (auto index : f.borrows.result_sources) return_deps.set(index);
-            } else if (!frontend::is_copy_scalar(st.value->ty)) {
+            } else if (!f.borrows.owned_result && !frontend::is_copy_scalar(st.value->ty)) {
               return_deps.join(d);
               mark_state_from_dep(d, escaped_states, EscapeState::KnownMayEscape);
             }

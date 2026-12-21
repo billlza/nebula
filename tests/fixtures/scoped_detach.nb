@@ -1,0 +1,10 @@
+module main
+import std::task
+async fn step<'a>(ref 'a n: Int) { n = n + 1 }
+async fn bad() {
+  let x = 0
+  let f = step(x)
+  let g = yield_now()
+  let job = spawn(join_scoped(f, g))
+  await job
+}

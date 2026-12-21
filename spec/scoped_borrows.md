@@ -33,9 +33,10 @@ fn main() -> Void {
   within its scope. The last reachable call ends its loans on each path.
   A later iteration may extend them over a loop edge. A local alias cannot
   convert a shared source to exclusive access.
-- Do not return the closure, copy it to another variable, replace its
-  binding, store it in an aggregate or capture the closure itself. An
-  inner literal may explicitly reborrow a variable from an outer one.
+- A synchronous factory can [return a checked loan](#return-a-borrowing-closure).
+  Other copies, reassignment, aggregate storage and capturing a borrowed
+  closure are rejected. An inner literal may explicitly reborrow a
+  variable from an outer one.
 - A synchronous function may receive this closure in a by-value `Fn`
   parameter when the compiler proves that every use invokes it directly
   or forwards it to another such parameter. The proof follows qualified
@@ -47,6 +48,43 @@ fn main() -> Void {
 The hosted backend emits a local lambda with references for the selected
 bindings. A direct local call does not allocate a type-erased closure
 wrapper. Crossing a verified `Fn` parameter may still create such a wrapper.
+
+## Return a borrowing closure
+
+```nebula
+fn counter<'a>(ref 'a n: Int, step: Int) -> Fn<'a>() -> Int {
+  return fn[ref n]() -> Int { n = n + step return n }
+}
+
+fn main() -> Void {
+  let n = 38
+  let advance = counter(n, 2)
+  expect_eq(advance(), 40)
+  expect_eq(advance(), 42)
+  expect_eq(n, 42)
+}
+```
+
+The environment carries an exclusive loan of `n` and an owned copy of
+`step`. The caller may access `n` again after the final call. For read-only
+access, use `ref shared` in both the input and the capture. A mutable input
+reserves exclusive access at the caller even if the literal only reads it.
+
+A named, synchronous function may return a literal, its local binding, or
+another factory's checked result. The compiler follows reborrows to their
+original places and checks each capture against the named input lifetimes
+and [outlives relations](lifetimes.md). A local wrapper cannot escape by
+reference. A reference to one of its externally borrowed fields can.
+The example [in a package](../tests/fixtures/returned_loans/app/src/main.nb)
+also uses a [self reference](self_references.md).
+
+`Fn<'x, 'y>(Int) -> Int` protects the union of the declared sources. A
+branch may use only a subset. Callers must keep every candidate live.
+Use a field argument to restrict a loan to that part of an object.
+The lifetime list is valid only on a function result. Bind the returned
+value before calling it or passing it to a verified callback parameter.
+Erasing it into a plain return type, an async closure or a future is
+unsupported. Returning the environment can allocate a callable wrapper.
 
 ## Borrow for one future
 
@@ -106,8 +144,9 @@ capture prevents another invocation while the previous loan is live.
 Each invocation still copies unlisted snapshots into its own frame.
 
 A borrowed future must be awaited directly or assigned to a local that
-has an await site. It cannot be copied, reassigned, passed to a function,
-returned, spawned, blocked on or timed out. A control-flow path may exit
+has an await site. A directly awaited `join_scoped` can consume two such
+locals. Copying, reassignment, ordinary argument passing, returning,
+spawning, blocking on the future and applying a timeout are rejected. A control-flow path may exit
 without starting it. Dropping the cold handle destroys the frame and cannot
 start the body. A detached operation would require a separate proof of the
 lifetime of every input.
@@ -117,6 +156,40 @@ borrowed call. A read-only local alias of an owned scalar or string in
 the same async frame may also survive suspension. The compiler still
 rejects ordinary unbounded exclusive aliases across suspension, borrowed
 record initializers that suspend and unproved external storage.
+
+## Schedule two children
+
+```nebula
+module main
+import std::task
+
+async fn bump<'a>(ref 'a x: Int) { await yield_now() x = x + 1 }
+
+async fn main() -> Void {
+  let x = 20
+  let y = 20
+  let p = bump(x)
+  let q = bump(y)
+  await join_scoped(p, q)
+  expect_eq(x + y, 42)
+}
+```
+
+`await join_scoped(side, result)` consumes two named futures of types
+`Future<Void>` and `Future<T>`. It yields the second child's value, which
+may also be `Void`. The handles must be distinct. Both sets of loans
+stay live until the join. The children can read the same shared source
+or exclusively borrow disjoint fields. Neither can write a field borrowed
+by the other. The parent cannot store, detach or time out the join.
+
+The hosted scheduler queues the children independently on the same thread.
+An operation waiting for I/O stays suspended until its original wakeup.
+Both children finish before the join returns or propagates an exception.
+If both throw, the hosted runtime retains both exception pointers in
+`ScopedJoinFailure`. A nonterminating child can keep the join suspended.
+These guarantees apply to exceptions and ordinary completion. A fatal
+runtime panic aborts the process. No cross-thread loan, cancellation or
+execution order is promised.
 
 ## Consuming a handle
 
@@ -147,12 +220,15 @@ side effects.
 | NBL-T187 | Borrowed future escapes, is ignored or has no await site |
 | NBL-T188 | A path may await a borrowed future twice |
 | NBL-T189 | An async handle is already consumed or cannot be moved from borrowed storage |
+| NBL-T250 | Unsupported or unproven borrowing closure result |
+| NBL-T251 | Capture has no root in an eligible input |
+| NBL-T252 | Generic result lacks a value ownership proof at this call |
+| NBL-T253 | Scoped join requires two named handles and a direct await |
 
 The existing overlap, read-only, suspension and retention diagnostics also
-apply. The compiler can conservatively reject a generic return when the
-declaration cannot establish that it carries no borrowed storage. This
-model does not support arbitrary escaping callbacks, self-referential
-containers or loans passed to independently scheduled tasks.
+apply. [Generic return checks](lifetimes.md#generic-value-results) run
+through intermediate wrappers. Arbitrarily stored callbacks, raw interior
+pointers and detached tasks borrowing a parent remain outside this model.
 
 See [cross-package calls](../tests/fixtures/scoped/app/src/main.nb),
 [disjoint pending calls](../tests/fixtures/async_sibling.nb),

@@ -1,0 +1,6 @@
+struct Direct { ref x: Int = self.x }
+struct Pair {
+  ref left: Int = self.right
+  ref right: Int = self.left
+}
+struct Transitive { p: Pair ref view: Int = self.p.left }

@@ -1,0 +1,7 @@
+id = "RUN-301-self-transfer"
+suite = "run"
+command = "run"
+source = "fixtures/self_views/transfer.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["self-transfer-ok"]

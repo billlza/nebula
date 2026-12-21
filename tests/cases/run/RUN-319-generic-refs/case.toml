@@ -1,0 +1,7 @@
+id = "RUN-319-generic-refs"
+suite = "run"
+command = "run"
+source = "fixtures/generic_refs.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["generic-refs-ok"]

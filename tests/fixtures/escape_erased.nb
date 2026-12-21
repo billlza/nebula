@@ -1,0 +1,12 @@
+fn factory<'a>(ref shared 'a x: Int) -> Fn<'a>() -> Int {
+  return fn[ref shared x]() -> Int { return x }
+}
+fn erased() -> Fn() -> Int {
+  let x = 3
+  return factory(x)
+}
+fn copied() -> Fn() -> Int {
+  let x = 4
+  let f = factory(x)
+  return f
+}

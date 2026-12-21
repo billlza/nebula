@@ -1,0 +1,12 @@
+fn choose<'a, 'b>(flag: Bool, ref shared 'a x: Int, ref shared 'b y: Int) -> Fn<'a, 'b>() -> Int {
+  if flag { return fn[ref shared x]() -> Int { return x } }
+  return fn[ref shared y]() -> Int { return y }
+}
+fn bad() -> Int {
+  let x = 41
+  let y = 42
+  let f = choose(false, x, y)
+  x = 0
+  y = 0
+  return f()
+}

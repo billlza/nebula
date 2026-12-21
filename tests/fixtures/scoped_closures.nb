@@ -1,0 +1,15 @@
+module main
+import std::task
+async fn main() -> Void {
+  let source = 20
+  let a = 1
+  let b = 1
+  let left = async fn[ref a, ref shared source]() { await yield_now() a = a + source }
+  let right = async fn[ref b, ref shared source]() { await yield_now() b = b + source }
+  let f = left()
+  let g = right()
+  await join_scoped(f, g)
+  source = a + b
+  expect_eq(source, 42)
+  print("scoped-closures-ok")
+}

@@ -1,0 +1,18 @@
+struct Data { text: String }
+struct Packet { d: Data ref contents: Data = self.d ref shared name: String = self.contents.text }
+fn make(ref calls: Int) -> Packet {
+  calls += 1
+  return Packet(Data("value"))
+}
+fn main() -> Void {
+  let count = 0
+  if make(count).name != "value" { panic("temporary") }
+  expect_eq(count, 1)
+  let p = make(count)
+  let original = p.name
+  p.contents.text = "after"
+  if original != "value" { panic("snapshot") }
+  if p.name != "after" { panic("update") }
+  expect_eq(count, 2)
+  print("self-temporary-ok")
+}

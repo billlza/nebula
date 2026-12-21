@@ -1,0 +1,10 @@
+module main
+import std::task
+struct Counter { count: Int ref access: Int = self.count }
+async fn increase<'a>(ref 'a x: Int) { x = x + 1 }
+async fn bad() {
+  let c = Counter(0)
+  let f = increase(c.access)
+  let g = increase(c.count)
+  await join_scoped(f, g)
+}

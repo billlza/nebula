@@ -35,6 +35,7 @@ ReturnType      ::= "->" [ Borrow Lifetime? ] Type
 Struct          ::= "struct" Ident RecordParams? "{" { Field } "}"
 RecordParams    ::= TypeParamList | "<" Lifetime { "," Lifetime } { "," Ident } ">"
 Field           ::= [ Borrow Lifetime ] Ident ":" Type
+                  | Borrow Ident ":" Type "=" "self" "." Ident { "." Ident }
 
 Enum            ::= "enum" Ident TypeParamList? "{" Variant { Variant } "}"
 Variant         ::= Ident "(" Type ")"
@@ -144,7 +145,8 @@ Type            ::= Ident
 
 TypeParamList   ::= "<" Ident { "," Ident } ">"
 
-FnType          ::= "Fn" "(" CallbackParams? ")" "->" Type
+// Capture lifetimes are accepted only on a named synchronous function result.
+FnType          ::= "Fn" [ "<" Lifetime { "," Lifetime } ">" ] "(" CallbackParams? ")" "->" Type
 UnsafeFnType    ::= "UnsafeFn" "(" CallbackParams? ")" "->" Type
 CallbackParams  ::= [ "ref" ] Type { "," [ "ref" ] Type }
 TypeList        ::= Type { "," Type }

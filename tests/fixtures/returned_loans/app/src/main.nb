@@ -1,0 +1,16 @@
+module main
+import std::task
+import lib::returned
+import relay
+
+async fn main() -> Void {
+  let m = Meter(20)
+  let read = forward(m)
+  let v = read()
+  let step = advance(m.reading)
+  let other = snapshot(v)
+  let old = await join_scoped(step, other)
+  expect_eq(old, 20)
+  expect_eq(m.data, 21)
+  print("returned-loans-ok")
+}

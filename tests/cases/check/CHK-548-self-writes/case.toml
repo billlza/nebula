@@ -1,0 +1,56 @@
+id = "CHK-548-self-writes"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/writes.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T244"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T244"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T244"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T244"
+severity = "error"
+line = 7
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/writes.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T244"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T244"
+severity = "error"
+line = 5
+
+[[steps.expect_diag]]
+code = "NBL-T244"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T244"
+severity = "error"
+line = 7

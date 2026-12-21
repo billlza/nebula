@@ -1,0 +1,10 @@
+struct Box<T> { value: T }
+struct Twin<T> { first: Box<T> second: Box<T> }
+fn project<'a, T>(ref shared 'a p: Twin<T>) -> ref shared 'a T { return p.second.value }
+fn main() -> Void {
+  let p = Twin(Box(1), Box(40))
+  let ref shared read = project(p)
+  p.first.value = 2
+  expect_eq(read + p.first.value, 42)
+  print("generic-refs-ok")
+}

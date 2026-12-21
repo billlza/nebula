@@ -1,0 +1,16 @@
+struct Box<'a> { ref 'a value: Int }
+fn watch<'a>(ref b: Box<'a>) -> Fn<'a>() -> Int {
+  let ref n = b.value
+  return fn[ref n]() -> Int { n = n + 1 return n }
+}
+fn relay<'a>(ref 'a x: Int) -> Fn<'a>() -> Int {
+  let b = Box(x)
+  return watch(b)
+}
+fn main() -> Void {
+  let n = 41
+  let f = relay(n)
+  expect_eq(f(), 42)
+  expect_eq(n, 42)
+  print("escape-record-ok")
+}

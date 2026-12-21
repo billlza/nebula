@@ -1,0 +1,13 @@
+struct Cell<T> { value: T }
+fn view<'a, T>(ref shared 'a source: Cell<T>) -> Fn<'a>() -> T {
+  let ref shared x = source.value
+  return fn[ref shared x]() -> T { return x }
+}
+fn main() -> Void {
+  let c = Cell("copied after a returned closure read a projected field")
+  let f = view(c)
+  let value = f()
+  c.value = "updated"
+  if value == c.value { expect_eq(0, 1) }
+  print("generic-escaping-ok")
+}

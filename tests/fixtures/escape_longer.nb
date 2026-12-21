@@ -1,0 +1,3 @@
+fn bad<'a, 'b>(ref shared 'a x: Int, ref shared 'b y: Int) -> Fn<'a>() -> Int where 'a: 'b {
+  return fn[ref shared y]() -> Int { return y }
+}

@@ -1,0 +1,5 @@
+module main
+import std::task
+struct Packet { x: Int ref item: Int = self.x ref shared reader: Int = self.item }
+async fn update<'a>(ref 'a x: Int) { x = 2 }
+async fn bad<'a>(ref 'a p: Packet) { await update(p.reader) }

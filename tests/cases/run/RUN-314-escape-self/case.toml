@@ -1,0 +1,7 @@
+id = "RUN-314-escape-self"
+suite = "run"
+command = "run"
+source = "fixtures/escape_self.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["escape-self-ok"]

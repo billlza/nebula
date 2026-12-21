@@ -1,0 +1,18 @@
+struct Data { x: Int y: Int }
+struct Packet { data: Data ref item: Int = self.data.x ref shared peek: Int = self.item }
+struct Link<'a> { ref 'a slot: Int }
+fn Packet_bump<'a>(ref 'a self: Packet) { self.item += 1 }
+fn project(ref p: Packet) -> ref Int { return p.item }
+fn read(ref shared p: Packet) -> ref shared Int { return p.peek }
+fn main() -> Void {
+  let p = Packet(Data(19, 0))
+  p.bump()
+  let ref x = project(p)
+  p.data.y = 20
+  x += 1
+  let link = Link(p.item)
+  link.slot += 1
+  let ref shared y = read(p)
+  expect_eq(y + p.data.y, 42)
+  print("self-loans-ok")
+}

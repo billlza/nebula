@@ -7,6 +7,10 @@ provider and Nebula adapter compile separately. A compiler change that updates
 both ends of a lookup can pass a same-version test while breaking existing
 hosts. The frozen header and adapter let each end meet its historical peer.
 
+To run retained binaries or a compiler from an earlier signed release,
+see [binary replay](released_abi.md). ABI-050 rebuilds the historical
+sources. ABI-070 is the same-build control for the replay tool.
+
 ## What the test checks
 
 The [host](../tests/cases/abi/ABI-050-host-v1-history/host.c) checks the

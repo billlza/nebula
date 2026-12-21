@@ -1,0 +1,7 @@
+id = "RUN-329-sibling-read"
+suite = "run"
+command = "run"
+source = "fixtures/sibling_read.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["sibling-read-ok"]

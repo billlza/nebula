@@ -1,0 +1,36 @@
+id = "CHK-553-self-aliases"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/aliases.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T171"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/aliases.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T171"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8

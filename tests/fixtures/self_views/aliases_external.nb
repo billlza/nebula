@@ -1,0 +1,9 @@
+struct Slot<'a> { ref 'a x: Int }
+struct Packet<T> { value: T ref item: T = self.value }
+fn indirect<T>(value: T) -> Packet<T> { return Packet(value) }
+fn bad() {
+  let x = 1
+  let s = Slot(x)
+  let direct = Packet(s)
+  let hidden = indirect(s)
+}

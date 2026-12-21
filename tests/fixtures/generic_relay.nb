@@ -1,0 +1,20 @@
+struct Box<T> { value: T }
+struct Pair<T> { x: T y: T }
+enum Pick<T> { Found(Box<T>) Empty(Void) }
+fn route<'a, U>(ref shared 'a p: Pair<U>) -> Pick<U> { return choose(p.y, true) }
+fn choose<'b, V>(ref shared 'b n: V, flag: Bool) -> Pick<V> {
+  return match flag {
+    true => Found(Box(n)),
+    false => Empty,
+  }
+}
+fn main() -> Void {
+  let a = Pair(20, 42)
+  let p = route(a)
+  a.y = 0
+  match p {
+    Found(b) => { expect_eq(b.value, 42) }
+    Empty => { expect_eq(0, 1) }
+  }
+  print("generic-relay-ok")
+}

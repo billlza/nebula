@@ -1,0 +1,59 @@
+id = "CHK-558-self-bounds"
+suite = "check"
+description = "Bound normalized storage paths and generic substitution before lowering"
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -W error - <<'PY'
+from pathlib import Path
+
+def chain(depth):
+    declarations = ["struct S1 { x: Int ref v: Int = self.x }"]
+    for i in range(2, depth + 1):
+        declarations.append(f"struct S{i} {{ s: S{i-1} ref v: Int = self.s.v }}")
+    return "\n".join(declarations) + "\n"
+
+for depth in (128, 129):
+    Path(f"work/depth{depth}.nb").write_text(chain(depth), encoding="utf-8")
+
+lines = ["struct Pair<A, B> { left: A right: B }", "struct S1<T> { end: T }"]
+for i in range(2, 24):
+    lines.append(f"struct S{i}<T> {{ next: S{i-1}<Pair<T, T>> }}")
+path = "self.root" + ".next" * 22 + ".end"
+lines.append("struct Excess { root: S23<Int> ref view: Int = " + path + " }")
+Path("work/excess.nb").write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/depth128.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/depth129.nb"
+args = ["--profile", "deep", "--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T245"
+severity = "error"
+line = 129
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/excess.nb"
+args = ["--profile", "deep", "--diag-format", "json"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T245"
+severity = "error"
+line = 25

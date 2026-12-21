@@ -187,6 +187,8 @@ public:
     }
   }
 
+  bool declared_capture(const BorrowPlace &root) const { return valid_input(root, 0); }
+
   void owned_value(VarId id, const frontend::Ty& ty) {
     if (function_.is_async && frontend::is_copy_scalar(ty)) frame_values_.insert(id);
   }

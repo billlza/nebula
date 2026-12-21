@@ -1,0 +1,3 @@
+struct Data { x: Int ref shared read: Int = self.x }
+struct Inside { d: Data ref mutable: Int = self.d.read }
+struct Outer { d: Data ref shared reader: Data = self.d ref item: Int = self.reader.x }

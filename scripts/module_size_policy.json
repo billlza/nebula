@@ -226,7 +226,7 @@
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 3079
+      "maximum_logical_lines": 3066
     },
     {
       "path": "nir/cfg_ir.cpp",
@@ -234,7 +234,7 @@
     },
     {
       "path": "nir/lower.cpp",
-      "maximum_logical_lines": 499
+      "maximum_logical_lines": 495
     },
     {
       "path": "official/nebula-app-local/src/substrate.nb",
@@ -306,7 +306,7 @@
     },
     {
       "path": "runtime/nebula_runtime.hpp",
-      "maximum_logical_lines": 5472
+      "maximum_logical_lines": 5444
     },
     {
       "path": "scripts/app_platform_bench.py",

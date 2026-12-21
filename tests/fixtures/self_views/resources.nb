@@ -1,0 +1,7 @@
+module main
+import std::task
+struct Nested { pending: Future<Int> }
+struct Direct { field: Task<Int> ref item: Task<Int> = self.field }
+struct Indirect { data: Nested tag: Int ref view: Int = self.tag }
+struct Callback { data: Fn() -> Int ref invoke: Fn() -> Int = self.data }
+struct Missing { data: Void ref item: Void = self.data }

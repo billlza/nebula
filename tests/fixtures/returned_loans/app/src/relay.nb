@@ -1,0 +1,6 @@
+module relay
+import lib::returned
+
+fn forward<'b, U>(ref shared 'b m: Meter<U>) -> Fn<'b>() -> U {
+  return view(m)
+}

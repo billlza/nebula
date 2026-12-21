@@ -1,0 +1,14 @@
+fn choose<'a, 'b>(ref shared 'a a: Int, ref shared 'b b: Int, left: Bool) -> Fn<'a, 'b>() -> Int {
+  if left { return fn[ref shared a]() -> Int { return a } }
+  return fn[ref shared b]() -> Int { return b }
+}
+fn main() -> Void {
+  let x = 19
+  let y = 23
+  let a = choose(x, y, true)
+  let b = choose(x, y, false)
+  expect_eq(a() + b(), 42)
+  x = 0
+  y = 1
+  print("escape-branch-factory-ok")
+}

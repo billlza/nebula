@@ -49,7 +49,8 @@ struct Syntax {
     return a.name == b.name && a.is_ref == b.is_ref && a.shared == b.shared && a.lifetime == b.lifetime && same(a.type, b.type);
   }
   static bool same(const Field &a, const Field &b) {
-    return a.name == b.name && a.shared == b.shared && a.lifetime == b.lifetime && same(a.type, b.type);
+    return a.name == b.name && a.shared == b.shared && a.lifetime == b.lifetime &&
+           a.self_path == b.self_path && same(a.type, b.type);
   }
   static bool same(const Variant &a, const Variant &b) {
     return a.name == b.name && same(a.payload, b.payload);

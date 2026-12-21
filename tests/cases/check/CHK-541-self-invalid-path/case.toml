@@ -1,0 +1,94 @@
+id = "CHK-541-self-invalid-path"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/invalid_path.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T080"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T081"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T081"
+severity = "error"
+line = 4
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/invalid_path.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T080"
+severity = "error"
+line = 2
+
+[[steps.expect_diag]]
+code = "NBL-T081"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T081"
+severity = "error"
+line = 4
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/path_syntax.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-PAR900"
+severity = "error"
+line = 1
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/path_syntax.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-PAR900"
+severity = "error"
+line = 1
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/expression.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-PAR900"
+severity = "error"
+line = 1
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/expression.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-PAR900"
+severity = "error"
+line = 1

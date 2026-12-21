@@ -1,0 +1,6 @@
+struct Pair { x: Int y: Int }
+fn bump<'a>(ref 'a n: Int) -> Int { n = n + 1 return n }
+fn bad() -> Int {
+  let p = Pair(1, 40)
+  return bump(p.x) + p.x
+}

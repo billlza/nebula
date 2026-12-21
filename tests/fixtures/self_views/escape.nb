@@ -1,0 +1,10 @@
+struct Packet { x: Int ref item: Int = self.x }
+fn leak(ref input: Int) -> ref Int {
+  let p = Packet(input)
+  return p.item
+}
+fn borrowed(ref shared p: Packet) -> ref Int { return p.item }
+fn local(ref p: Packet) -> ref Int {
+  let ref shared reader = p.item
+  return reader
+}

@@ -1656,8 +1656,12 @@ struct FutureAwaiter {
   bool await_suspend(std::coroutine_handle<> parent) {
     auto& promise = handle.promise();
     promise.continuation = parent;
-    if (promise.scheduler == nullptr) promise.scheduler = &current_scheduler();
-    promise.scheduler->schedule_handle(handle);
+    // A scoped sibling can already be queued or suspended on I/O.
+    // In that case install only the continuation, never a second resume.
+    if (!promise.scheduler) {
+      promise.scheduler = &current_scheduler();
+      promise.scheduler->schedule_handle(handle);
+    }
     return true;
   }
 
@@ -1669,17 +1673,48 @@ struct FutureAwaiter {
 };
 
 template <typename T>
+struct FutureResult {
+  std::optional<T> value;
+  std::exception_ptr error;
+
+  template <typename U>
+  void return_value(U&& result) {
+    value.emplace(std::forward<U>(result));
+  }
+
+  void unhandled_exception() { error = std::current_exception(); }
+
+  T take_result() {
+    if (error) std::rethrow_exception(error);
+    if (!value.has_value()) panic("async future completed without a value");
+    T out = std::move(*value);
+    value.reset();
+    return out;
+  }
+};
+
+template <>
+struct FutureResult<void> {
+  std::exception_ptr error;
+
+  void return_void() {}
+  void unhandled_exception() { error = std::current_exception(); }
+
+  void take_result() {
+    if (error) std::rethrow_exception(error);
+  }
+};
+
+template <typename T>
 class Future {
 public:
-  struct promise_type {
+  struct promise_type : FutureResult<T> {
     using value_type = T;
     using handle_type = std::coroutine_handle<promise_type>;
 
     Scheduler* scheduler = nullptr;
     std::coroutine_handle<> continuation{};
     TaskStateBase* task_state = nullptr;
-    std::optional<T> value;
-    std::exception_ptr error;
 
     Future get_return_object() { return Future(handle_type::from_promise(*this)); }
     std::suspend_always initial_suspend() noexcept { return {}; }
@@ -1704,20 +1739,6 @@ public:
 
     FinalAwaiter final_suspend() noexcept { return {}; }
 
-    template <typename U>
-    void return_value(U&& result) {
-      value.emplace(std::forward<U>(result));
-    }
-
-    void unhandled_exception() { error = std::current_exception(); }
-
-    T take_result() {
-      if (error) std::rethrow_exception(error);
-      if (!value.has_value()) panic("async future completed without a value");
-      T out = std::move(*value);
-      value.reset();
-      return out;
-    }
   };
 
   using handle_type = std::coroutine_handle<promise_type>;
@@ -1747,9 +1768,9 @@ public:
   bool done() const { return !handle_ || handle_.done(); }
 
   void start(Scheduler& scheduler) {
-    if (!handle_) return;
-    handle_.promise().scheduler = &scheduler;
+    if (!handle_ || handle_.promise().scheduler) panic("future must start exactly once");
     scheduler.schedule_handle(std::coroutine_handle<>(handle_));
+    handle_.promise().scheduler = &scheduler;
   }
 
   using Awaiter = FutureAwaiter<promise_type>;
@@ -1764,91 +1785,35 @@ public:
   Awaiter operator co_await() & { return Awaiter{std::exchange(handle_, {})}; }
 };
 
-template <>
-class Future<void> {
-public:
-  struct promise_type {
-    using value_type = void;
-    using handle_type = std::coroutine_handle<promise_type>;
-
-    Scheduler* scheduler = nullptr;
-    std::coroutine_handle<> continuation{};
-    TaskStateBase* task_state = nullptr;
-    std::exception_ptr error;
-
-    Future get_return_object() { return Future(handle_type::from_promise(*this)); }
-    std::suspend_always initial_suspend() noexcept { return {}; }
-
-    struct FinalAwaiter {
-      bool await_ready() const noexcept { return false; }
-
-      template <typename Promise>
-      void await_suspend(std::coroutine_handle<Promise> handle) noexcept {
-        auto& promise = handle.promise();
-        if (promise.task_state != nullptr) {
-          promise.task_state->scheduler = promise.scheduler;
-          promise.task_state->schedule_waiters();
-        }
-        if (promise.continuation && promise.scheduler != nullptr) {
-          promise.scheduler->schedule_handle(promise.continuation);
-        }
-      }
-
-      void await_resume() const noexcept {}
-    };
-
-    FinalAwaiter final_suspend() noexcept { return {}; }
-    void return_void() {}
-    void unhandled_exception() { error = std::current_exception(); }
-
-    void take_result() {
-      if (error) std::rethrow_exception(error);
-    }
-  };
-
-  using handle_type = std::coroutine_handle<promise_type>;
-
-private:
-  handle_type handle_{};
-
-public:
-  Future() = default;
-  explicit Future(handle_type handle) : handle_(handle) {}
-  Future(const Future&) = delete;
-  Future& operator=(const Future&) = delete;
-
-  Future(Future&& other) noexcept : handle_(std::exchange(other.handle_, {})) {}
-
-  Future& operator=(Future&& other) noexcept {
-    if (this == &other) return *this;
-    if (handle_) handle_.destroy();
-    handle_ = std::exchange(other.handle_, {});
-    return *this;
-  }
-
-  ~Future() {
-    if (handle_) handle_.destroy();
-  }
-
-  bool done() const { return !handle_ || handle_.done(); }
-
-  void start(Scheduler& scheduler) {
-    if (!handle_) return;
-    handle_.promise().scheduler = &scheduler;
-    scheduler.schedule_handle(std::coroutine_handle<>(handle_));
-  }
-
-  using Awaiter = FutureAwaiter<promise_type>;
-  handle_type release() { return std::exchange(handle_, {}); }
-
-  void consume_result() {
-    if (!handle_) panic("future has no coroutine state");
-    return Awaiter{release()}.await_resume();
-  }
-
-  Awaiter operator co_await() && { return Awaiter{std::exchange(handle_, {})}; }
-  Awaiter operator co_await() & { return Awaiter{std::exchange(handle_, {})}; }
+struct ScopedJoinFailure : std::exception {
+  std::exception_ptr left, right;
+  ScopedJoinFailure(std::exception_ptr a, std::exception_ptr b) noexcept
+      : left(std::move(a)), right(std::move(b)) {}
+  const char* what() const noexcept override { return "both scoped tasks failed"; }
 };
+
+// Two independently queued children share one lexical owner. Start the
+// result child first. Even failure to enqueue its sibling must join it
+// before returning control (and borrowed storage) to the parent.
+template <typename T>
+Future<T> join_scoped(Future<void> side, Future<T> result) {
+  result.start(current_scheduler());
+  std::exception_ptr failure;
+  try {
+    co_await side;
+  } catch (...) {
+    failure = std::current_exception();
+  }
+  if (failure) {
+    try {
+      co_await result;
+    } catch (...) {
+      throw ScopedJoinFailure(std::move(failure), std::current_exception());
+    }
+    std::rethrow_exception(failure);
+  }
+  co_return co_await result;
+}
 
 template <typename T>
 Task<T> spawn(Future<T> future) {

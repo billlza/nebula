@@ -1,0 +1,5 @@
+module main
+import std::task
+async fn bad() {
+  await join_scoped(yield_now(), yield_now())
+}

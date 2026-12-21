@@ -1,0 +1,25 @@
+struct Packet { n: Int ref view: Int = self.n }
+fn build(value: Int) -> Packet {
+  let p = Packet(value)
+  p.view += 1
+  return p
+}
+fn relay(p: Packet) -> Packet {
+  p.view += 1
+  return p
+}
+fn main() -> Void {
+  let owner = build(40)
+  let copy = owner
+  copy.view = 7
+  expect_eq(owner.view, 41)
+  expect_eq(copy.n, 7)
+  let next = relay(owner)
+  expect_eq(next.view, 42)
+  expect_eq(owner.n, 41)
+  copy = next
+  copy.view += 1
+  expect_eq(copy.n, 43)
+  expect_eq(next.n, 42)
+  print("self-transfer-ok")
+}

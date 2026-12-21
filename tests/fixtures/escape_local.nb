@@ -1,0 +1,9 @@
+fn bad<'a>(ref 'a x: Int) -> Fn<'a>() -> Int {
+  let y = x
+  return fn[ref y]() -> Int { y = y + 1 return y }
+}
+fn forwarded<'a>(ref 'a x: Int) -> Fn<'a>() -> Int {
+  let y = x
+  let f = fn[ref shared y]() -> Int { return y }
+  return f
+}

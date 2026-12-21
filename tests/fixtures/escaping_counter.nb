@@ -1,0 +1,15 @@
+fn counter<'a>(ref 'a n: Int, step: Int) -> Fn<'a>() -> Int {
+  return fn[ref n]() -> Int { n = n + step return n }
+}
+fn forwarded<'s>(ref 's x: Int) -> Fn<'s>() -> Int {
+  let next = counter(x, 2)
+  return next
+}
+fn main() -> Void {
+  let n = 38
+  let advance = forwarded(n)
+  expect_eq(advance(), 40)
+  expect_eq(advance(), 42)
+  expect_eq(n, 42)
+  print("escaping-counter-ok")
+}

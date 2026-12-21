@@ -1,0 +1,7 @@
+id = "RUN-323-scoped-branch"
+suite = "run"
+command = "run"
+source = "fixtures/scoped_branch.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["scoped-branch-ok"]

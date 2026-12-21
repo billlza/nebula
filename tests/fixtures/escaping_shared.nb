@@ -1,0 +1,14 @@
+fn sum<'x, 'y>(ref shared 'x x: Int, ref shared 'y y: Int) -> Fn<'x, 'y>(Int) -> Int {
+  let f = fn[ref shared x, ref shared y](offset: Int) -> Int { return x + y + offset }
+  return f
+}
+fn main() -> Void {
+  let x = 20
+  let y = 21
+  let add = sum(x, y)
+  expect_eq(x + y, 41)
+  expect_eq(add(1), 42)
+  x = 21
+  expect_eq(x + y, 42)
+  print("escaping-shared-ok")
+}

@@ -1,0 +1,10 @@
+fn get<'a>(ref shared 'a n: Int) -> Fn<'a>() -> Int {
+  return fn[ref shared n]() -> Int { return n }
+}
+fn bad() -> Int {
+  let x = 20
+  let y = 42
+  let f = get(x)
+  f = get(y)
+  return f()
+}

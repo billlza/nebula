@@ -1,0 +1,11 @@
+struct Pair { x: Int y: Int }
+fn read<'a>(ref shared 'a x: Int) -> Fn<'a>() -> Int {
+  return fn[ref shared x]() -> Int { return x }
+}
+fn bad() -> Int {
+  let p = shared Pair(1, 2)
+  let alias = p
+  let f = read(p.x)
+  alias.x = 3
+  return f()
+}

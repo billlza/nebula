@@ -1,0 +1,6 @@
+fn read<'a, T>(ref shared 'a x: T) -> T { return x }
+fn bad() -> Int {
+  let f = fn() -> Int { return 42 }
+  let g = read(f)
+  return g()
+}

@@ -12,6 +12,7 @@
 #include "frontend/interfaces.hpp"
 #include "frontend/lifetimes.hpp"
 #include "frontend/return_paths.hpp"
+#include "frontend/self_references.hpp"
 #include "frontend/statement_borrows.hpp"
 #include "frontend/struct_cycles.hpp"
 #include "frontend/record_layout.hpp"
@@ -43,13 +44,6 @@ using units::build_unit_info;
 using units::describe_symbol;
 using units::is_visible_in_unit;
 using units::qualify;
-
-struct StructInfo {
-  Span span{};
-  std::vector<std::string> type_params;
-  std::vector<TField> fields;
-  std::shared_ptr<const BorrowedRecord> layout;
-};
 
 struct EnumInfo {
   Span span{};
@@ -125,6 +119,11 @@ private:
     collect_ui_sigs();
     validate_c_abi_annotations();
     typecheck_type_bodies();
+    const auto report = [&](auto code, auto message, auto span) {
+      error(code, std::move(message), span);
+    };
+    resolve_self_references(structs_, enums_, report);
+    self_types_.validate(structs_, enums_, report);
     check_struct_cycles(structs_, [&](const auto& name, const auto& span) {
       error("NBL-S101", "analyzable strong ownership cycle is not allowed in safe subset: " +
                          describe_symbol(name), span);
@@ -186,21 +185,21 @@ private:
       }
       current_unit_ = nullptr;
       dynamic_.emit(result.programs, structs_, enums_);
-      copies_.validate(structs_, enums_, [&](const auto& name, const auto& span) {
-        error("NBL-T142", "cannot copy a task or future into a closure in " + name.local_name, span);
+      copies_.validate(structs_, enums_, [&](const auto& name, const auto& span, CopyUse use) {
+        if (use == CopyUse::OwnedResult)
+          error("NBL-T252", "cannot prove ownership of generic result in " + name.local_name, span);
+        else if (use == CopyUse::SelfReference)
+          error("NBL-T242", "unsupported self-referencing storage in " + name.local_name, span);
+        else
+          error("NBL-T142", "cannot copy a task or future into a closure in " + name.local_name, span);
       });
-      if (emits_closures_ || dynamic_.uses_host_callbacks()) {
-        for (const auto& program : result.programs) {
-          for (const auto& item : program.items) {
-            const auto* fn = std::get_if<TFunction>(&item.node);
-            if (fn && fn->is_extern && contains_callable(*fn, structs_, enums_)) {
-              error("NBL-T143", "native callback ABI cannot carry closure values: " + fn->name, fn->span);
-            }
-          }
-        }
-      }
+      if (emits_closures_ || dynamic_.uses_host_callbacks())
+        check_native_callbacks(result.programs, structs_, enums_, [&](const auto& fn) {
+          error("NBL-T143", "native callback ABI cannot carry closure values: " + fn.name, fn.span);
+        });
     }
 
+    self_types_.validate(structs_, enums_, report);
     result.diags = std::move(committed_.diags);
     return result;
   }
@@ -218,6 +217,7 @@ private:
       }};
 
   DynamicInterfaces dynamic_{interfaces_, opt_.no_std};
+  SelfTypeUses self_types_;
   std::unordered_map<QualifiedName, StructInfo, QualifiedNameHash> structs_;
   std::unordered_map<QualifiedName, EnumInfo, QualifiedNameHash> enums_;
   std::unordered_map<QualifiedName, FuncSigInfo, QualifiedNameHash> funcs_;
@@ -245,6 +245,7 @@ private:
   Ty current_ret_ = Ty::Void();
   Ty current_surface_ret_ = Ty::Void();
   bool saw_return_ = false;
+  bool returns_mutable_ref_ = false;
   bool in_unsafe_fn_ = false;
   int unsafe_depth_ = 0;
   int loop_depth_ = 0;
@@ -512,66 +513,23 @@ private:
     }
   }
 
-  static const TField* find_struct_field(const StructInfo& info, std::string_view name) {
-    for (const auto& field : info.fields) {
-      if (field.name == name) return &field;
-    }
-    return nullptr;
+  std::optional<Ty> resolve_field_path(const Ty& base_ty, const std::string& base_name,
+                                       std::string_view path, Span span, std::string& storage,
+                                       bool& readonly) {
+    return walk_field_path(base_ty, base_name, path, span,
+      [&](const Ty& ty) { return lookup_struct_info(ty); },
+      [&](auto code, auto message, auto where) { error(code, std::move(message), where); },
+      [&](const Ty& owner, const TField& field, const SelfView* view) {
+        if (view && !probe_ && !owner.type_args.empty() &&
+            !copies_.copyable(enclosing_function_, owner, structs_, enums_, CopyUse::SelfReference))
+          error("NBL-T242", "unsupported self-referencing storage: " + field.name, span);
+        storage = append_field_path(std::move(storage), view ? view->storage : field.name);
+        readonly |= view && field.shared;
+      });
   }
 
-  static Ty instantiate_struct_field_type(const Ty& owner, const StructInfo& info,
-                                           const TField& field) {
-    if (info.type_params.empty()) return field.ty;
-    const auto bindings = generics::bind_type_params(info.type_params, owner.type_args);
-    return generics::substitute_type_params(field.ty, bindings);
-  }
-
-  std::optional<Ty> resolve_field_path(const Ty& base_ty,
-                                       const std::string& base_name,
-                                       std::string_view field_path,
-                                       Span span) {
-    std::optional<Ty> result;
-    std::size_t start = 0;
-    while (true) {
-      const auto& owner = result ? *result : base_ty;
-      if (owner.kind != Ty::Kind::Struct) {
-        if (owner.kind != Ty::Kind::Unknown) {
-          auto label = base_name;
-          if (start != 0) label += "." + std::string(field_path.substr(0, start - 1));
-          error("NBL-T081", "field access on non-struct value: " + label, span);
-        }
-        return std::nullopt;
-      }
-
-      const auto dot = field_path.find('.', start);
-      const auto segment = field_path.substr(start, dot - start);
-      const auto* info = lookup_struct_info(owner);
-      const auto* field = info ? find_struct_field(*info, segment) : nullptr;
-      if (!field) {
-        error("NBL-T080", "unknown field: " + owner.name + "." + std::string(segment), span);
-        return std::nullopt;
-      }
-      result = instantiate_struct_field_type(owner, *info, *field);
-      if (dot == std::string_view::npos) return result;
-      start = dot + 1;
-    }
-  }
-
-  static std::string append_field_path(std::string lhs, std::string_view rhs) {
-    if (rhs.empty()) return lhs;
-    if (!lhs.empty()) lhs.push_back('.');
-    lhs += rhs;
-    return lhs;
-  }
-
-  // Rooted accesses collapse into one typed reference. A temporary base stays
-  // intact because the result still has to evaluate it.
-  static std::optional<TExpr::FieldRef> take_rooted_field_access(TExpr& base) {
-    if (auto* var = std::get_if<TExpr::VarRef>(&base.node)) {
-      return TExpr::FieldRef{std::move(var->name), {}, var->binding_id};
-    }
-    if (auto* field = std::get_if<TExpr::FieldRef>(&base.node)) return std::move(*field);
-    return std::nullopt;
+  void require_writable_view(const TExpr& value) {
+    if (readonly_view(value)) error("NBL-T244", "cannot mutably borrow a shared self view", value.span);
   }
 
   static bool is_ref_lvalue(const TExpr& e) {
@@ -580,6 +538,7 @@ private:
   }
 
   TExprPtr typecheck_expr_for_ref_binding(const Expr& e) {
+    if (suppress_borrow_read_checks_) return typecheck_expr(e);
     // Only rooted lvalues defer their read until the receiver mode is known.
     // A temporary may itself read a binding borrowed by an earlier argument.
     const Expr* root = &e;
@@ -836,6 +795,7 @@ private:
       error("NBL-T063", "ref parameter requires an lvalue argument", arg.span);
       return;
     }
+    if (!shared) require_writable_view(arg);
     effects().borrows.borrow(arg, borrow_span, call, shared);
   }
 
@@ -957,6 +917,9 @@ private:
   void install_std_symbols() {
     register_std_function("task", "spawn", {"T"}, {future_ty(Ty::TypeParam("T"))},
                           task_ty(Ty::TypeParam("T")));
+    register_std_function("task", "join_scoped", {"T"},
+                          {future_ty(Ty::Void()), future_ty(Ty::TypeParam("T"))},
+                          future_ty(Ty::TypeParam("T")));
     register_std_function("task", "join", {"T"}, {task_ty(Ty::TypeParam("T"))},
                           task_ty(Ty::TypeParam("T")));
     register_std_function("task", "block_on", {"T"}, {future_ty(Ty::TypeParam("T"))},
@@ -1116,7 +1079,8 @@ private:
                   return;
                 }
                 auto layout = layouts.declare(n, report);
-                structs_.insert({qualified, StructInfo{n.span, n.type_params, {}, std::move(layout)}});
+                self_types_.declare(qualified, n);
+                structs_.insert({qualified, StructInfo{n.span, n.type_params, {}, std::move(layout), {}}});
                 struct_names_[n.name].push_back(qualified);
               } else if constexpr (std::is_same_v<N, Enum>) {
                 const QualifiedName qualified = qualify(unit, n.name);
@@ -1152,9 +1116,10 @@ private:
   }
 
   Ty resolve_type(const Type& syn, const std::vector<std::string>* type_params,
-                  bool signature = false) {
+                  bool signature = false, bool function_result = false) {
     auto ty = resolve_value_type(syn, type_params);
-    if (!syn.lifetimes.empty() && !ty.borrowed_record)
+    if (!syn.lifetimes.empty() && !ty.borrowed_record &&
+        !(function_result && syn.callable_ret && !syn.is_unsafe_callable))
       error("NBL-T174", "lifetime arguments require a record with ref fields", syn.span);
     if (ty.borrowed_record && !syn.lifetimes.empty() && syn.lifetimes.size() != ty.borrowed_record->arity)
       error("NBL-T180", "lifetime count mismatch for " + syn.name, syn.span);
@@ -1257,6 +1222,7 @@ private:
       args.push_back(resolve_type(arg_syn, type_params));
     }
     if (is_struct) {
+      if (!probe_) self_types_.observe(resolved->qualified_name, args, syn.span);
       return Ty::Struct(syn.name, std::move(args), resolved->qualified_name,
                           structs_.at(resolved->qualified_name).layout);
     }
@@ -1278,7 +1244,7 @@ private:
       sig.params.push_back(resolve_type(p.type, &params, true));
       sig.params_ref.push_back(p.is_ref);
     }
-    sig.body_ret = fn.return_type ? resolve_type(*fn.return_type, &params, true) : Ty::Void();
+    sig.body_ret = fn.return_type ? resolve_type(*fn.return_type, &params, true, true) : Ty::Void();
     sig.borrows = resolve_lifetimes(fn, sig.params, sig.body_ret, [&](auto code, auto message, auto span) {
       error(code, std::move(message), span);
     });
@@ -1391,21 +1357,11 @@ private:
                 const QualifiedName qualified = qualify(unit, n.name);
                 auto itst = structs_.find(qualified);
                 if (itst == structs_.end()) return;
-                StructInfo& info = itst->second;
-                info.fields.clear();
-                info.fields.reserve(n.fields.size());
-                for (const auto& f : n.fields) {
-                  TField tf;
-                  tf.span = f.span;
-                  tf.name = f.name;
-                  tf.is_ref = !f.lifetime.empty();
-                  tf.shared = f.shared;
-                  const bool nested = info.layout && !f.type.lifetimes.empty();
-                  tf.ty = resolve_type(f.type, &info.type_params, nested);
-                  if (info.layout && !nested && invalid_record_field(tf.ty, tf.is_ref))
-                    error("NBL-T175", "unsupported field type in borrowed record: " + f.name, f.span);
-                  info.fields.push_back(std::move(tf));
-                }
+                itst->second.define(n, [&](const Type& type, const auto* params, bool nested) {
+                  return resolve_type(type, params, nested);
+                }, [&](auto code, auto message, auto span) {
+                  error(code, std::move(message), span);
+                });
               } else if constexpr (std::is_same_v<N, Enum>) {
                 const QualifiedName qualified = qualify(unit, n.name);
                 auto iten = enums_.find(qualified);
@@ -1610,6 +1566,7 @@ private:
     const auto* previous_params = current_type_params_;
     current_type_params_ = &sig.type_params;
     auto out = check_function_body(fn, sig, false);
+    prove_owned_result(out, sig.body_ret);
     current_type_params_ = previous_params;
     if (fn.constraints.empty() || instance) {
       for (auto& lifted : lifted_functions_) {
@@ -1623,12 +1580,20 @@ private:
   }
 
   ClosureCaptures captures_;
-  ClosureCopies copies_;
+  CopyRequirements copies_;
   QualifiedName enclosing_function_;
   const std::vector<std::string>* current_type_params_ = nullptr;
   std::vector<TFunction> lifted_functions_;
   std::size_t closure_count_ = 0;
   bool emits_closures_ = false;
+
+  void prove_owned_result(TFunction& fn, const Ty& result) {
+    auto& contract = fn.borrows;
+    if (!contract.bounded.empty() && !contract.returns_loan() && !is_copy_scalar(result) &&
+        result.kind != Ty::Kind::Void)
+      contract.owned_result = copies_.copyable(enclosing_function_, result, structs_, enums_,
+                                              CopyUse::OwnedResult);
+  }
 
   TExprPtr typecheck_closure(const Function& fn) {
     auto result = std::make_unique<TExpr>();
@@ -1654,6 +1619,7 @@ private:
       [&](const Ty& type) { return copies_.copyable(enclosing_function_, type, structs_, enums_); },
       [&](const TExpr& value, Span span) { effects().borrows.read(value, span); },
       [&](auto code, auto message, auto span) { error(code, message, span); });
+    prove_owned_result(body, sig.body_ret);
     lifted_functions_.push_back(std::move(body));
     result->node = std::move(closure);
     return result;
@@ -1685,6 +1651,7 @@ private:
 
     auto previous_ret = std::move(current_ret_);
     const bool previous_return = saw_return_;
+    const bool previous_mutable_ref = std::exchange(returns_mutable_ref_, fn.returns_ref && !fn.returns_shared);
     const bool previous_suppress = std::exchange(suppress_borrow_read_checks_, false);
     const bool prev_in_unsafe_fn = in_unsafe_fn_;
     const int prev_unsafe_depth = unsafe_depth_;
@@ -1741,6 +1708,7 @@ private:
     in_async_context_ = prev_in_async_context;
     current_ret_ = std::move(previous_ret);
     saw_return_ = previous_return;
+    returns_mutable_ref_ = previous_mutable_ref;
     suppress_borrow_read_checks_ = previous_suppress;
     return out;
   }
@@ -1806,7 +1774,10 @@ private:
                 field_ty = instantiate_struct_field_type(ty, *info, *member);
               }
             } else {
-              error("NBL-T080", "unknown field: " + ty.name + "." + field.name, field.span);
+              if (info->view(field.name))
+                error("NBL-T246", "destructure the stored field of a self view", field.span);
+              else
+                error("NBL-T080", "unknown field: " + ty.name + "." + field.name, field.span);
               valid = false;
             }
           }
@@ -2213,6 +2184,7 @@ private:
             st.value = std::move(v);
             st.is_ref = n.is_ref;
             st.shared = n.shared;
+            if (n.is_ref && !n.shared) require_writable_view(*st.value);
             if (n.is_ref && ((!is_ref_lvalue(*st.value) &&
                               !std::holds_alternative<TExpr::Call>(st.value->node)) ||
                              st.ty.kind == Ty::Kind::Callable || st.ty.kind == Ty::Kind::Void ||
@@ -2224,6 +2196,7 @@ private:
           } else if constexpr (std::is_same_v<N, Stmt::Return>) {
             auto v = typecheck_expr_with_expected(
                 *n.value, current_ret_.kind == Ty::Kind::Void ? nullptr : &current_ret_);
+            if (returns_mutable_ref_) require_writable_view(*v);
             if (current_ret_.kind == Ty::Kind::Void) {
               error("NBL-T031", "cannot return a value from a void function", s.span);
             } else if (!ty_equal(v->ty, current_ret_) && v->ty.kind != Ty::Kind::Unknown) {
@@ -2265,7 +2238,7 @@ private:
             const auto* base_binding = lookup_binding(n.base, s.span);
             TStmt::AssignField st;
             st.base = n.base;
-            st.field = n.field;
+            bool readonly = false;
             st.ty = Ty::Unknown();
             st.base_binding_id = base_binding ? base_binding->binding_id : kInvalidBindingId;
 
@@ -2277,14 +2250,16 @@ private:
                 const auto& lhs = *std::get<TExpr::Binary>(st.value->node).lhs;
                 const auto& target = std::get<TExpr::FieldRef>(lhs.node);
                 if (target.base_binding_id != st.base_binding_id || target.base != n.base ||
-                    target.field != n.field) {
+                    !compound_target_matches(n)) {
                   throw std::logic_error("compound field assignment has inconsistent targets");
                 }
+                st.field = target.field;
+                readonly = target.readonly_view;
                 st.ty = lhs.ty;
               }
             } else {
               if (base_binding) {
-                auto ty = resolve_field_path(base_binding->ty, n.base, n.field, s.span);
+                auto ty = resolve_field_path(base_binding->ty, n.base, n.field, s.span, st.field, readonly);
                 if (ty) st.ty = std::move(*ty);
               }
               st.value = typecheck_expr_with_expected(*n.value, &st.ty);
@@ -2293,8 +2268,9 @@ private:
             if (!base_binding) {
               error("NBL-T083", "invalid assignment target: " + n.base + "." + n.field, s.span);
             } else {
+              if (readonly) error("NBL-T244", "cannot write through a shared self view", s.span);
               if (!suppress_borrow_read_checks_)
-                effects().borrows.write(st.base_binding_id, {n.base, n.field}, s.span);
+                effects().borrows.write(st.base_binding_id, {n.base, st.field}, s.span);
               if (st.ty.kind != Ty::Kind::Unknown && st.value->ty.kind != Ty::Kind::Unknown &&
                   !ty_equal(st.value->ty, st.ty)) {
                 error("NBL-T082",
@@ -2826,23 +2802,25 @@ private:
             out->ty = Ty::Unknown();
             out->node = TExpr::VarRef{n.ident, std::nullopt, kInvalidBindingId};
           } else if constexpr (std::is_same_v<N, Expr::Field>) {
-            auto base = typecheck_expr(*n.base);
+            auto base = typecheck_expr_for_ref_binding(*n.base);
             auto rooted = take_rooted_field_access(*base);
             std::string access_label;
             if (base->ty.kind != Ty::Kind::Struct && base->ty.kind != Ty::Kind::Unknown) {
               access_label = rooted ? append_field_path(rooted->base, rooted->field)
                                     : describe_expr_brief(*n.base);
             }
-            auto ty = resolve_field_path(base->ty, access_label, n.field, e.span);
+            std::string temporary;
+            bool readonly = false;
+            auto& path = rooted ? rooted->field : temporary;
+            auto ty = resolve_field_path(base->ty, access_label, n.field, e.span, path, readonly);
             out->ty = ty ? std::move(*ty) : Ty::Unknown();
 
             if (rooted) {
-              if (!rooted->field.empty()) rooted->field.push_back('.');
-              rooted->field += n.field;
+              rooted->readonly_view |= readonly;
               out->node = std::move(*rooted);
               if (!suppress_borrow_read_checks_) effects().borrows.read(*out, e.span);
             } else {
-              out->node = TExpr::TempFieldRef{std::move(base), n.field};
+              out->node = TExpr::TempFieldRef{std::move(base), std::move(temporary)};
             }
           } else if constexpr (std::is_same_v<N, Expr::MethodCall>) {
             auto self = typecheck_expr_for_ref_binding(*n.base);
@@ -3177,6 +3155,9 @@ private:
 
               for (std::size_t i = 0; i < args.size() && i < fields.size(); ++i) {
                 const Ty expected_field_ty = generics::substitute_type_params(fields[i].ty, inferred);
+                if (!probe_ && !st_info.views.empty() &&
+                    !copies_.copyable(enclosing_function_, args[i]->ty, structs_, enums_, CopyUse::SelfReference))
+                  error("NBL-T242", "unsupported self-referencing storage: " + fields[i].name, args[i]->span);
                 if (st_info.layout && !fields[i].ty.borrowed_record &&
                     invalid_record_field(args[i]->ty, fields[i].is_ref))
                   error("NBL-T175", "invalid type for borrowed record field", args[i]->span);

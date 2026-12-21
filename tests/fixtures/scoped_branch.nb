@@ -1,0 +1,18 @@
+module main
+import std::task
+async fn bump<'a>(ref 'a x: Int) { await yield_now() x = x + 21 }
+async fn main() -> Void {
+  let x = 0
+  let y = 0
+  let i = 0
+  while i < 2 {
+    let p = bump(x)
+    let q = bump(y)
+    if i == 0 { await join_scoped(p, q) }
+    else { await join_scoped(q, p) }
+    i = i + 1
+  }
+  expect_eq(x, 42)
+  expect_eq(y, 42)
+  print("scoped-branch-ok")
+}

@@ -1,0 +1,7 @@
+module main
+import std::task
+struct Packet<T> { value: T ref shared inspect: T = self.value }
+struct Pending { job: Future<Int> }
+struct Stored { x: Packet<Pending> }
+fn bad(ref x: Packet<Fn() -> Int>) {}
+async fn leak(p: Packet<Future<Int>>) -> Int { return await p.inspect }

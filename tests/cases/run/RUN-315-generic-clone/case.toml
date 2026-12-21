@@ -1,0 +1,7 @@
+id = "RUN-315-generic-clone"
+suite = "run"
+command = "run"
+source = "fixtures/generic_clone.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["generic-clone-ok"]

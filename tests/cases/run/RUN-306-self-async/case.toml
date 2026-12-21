@@ -1,0 +1,7 @@
+id = "RUN-306-self-async"
+suite = "run"
+command = "run"
+source = "fixtures/self_views/async.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["self-async-ok"]

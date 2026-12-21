@@ -46,14 +46,8 @@ struct Ctx {
 static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx);
 static void append_lowered_program_items(Program& out, const nebula::frontend::TProgram& t);
 
-static nebula::frontend::QualifiedName qualified_name(std::string package_name,
-                                                      std::string module_name,
-                                                      std::string local_name) {
-  nebula::frontend::QualifiedName name;
-  name.package_name = std::move(package_name);
-  name.module_name = std::move(module_name);
-  name.local_name = std::move(local_name);
-  return name;
+static frontend::QualifiedName qualified_name(std::string package, std::string module, std::string name) {
+  return {std::move(package), std::move(module), std::move(name)};
 }
 
 static nebula::frontend::QualifiedName std_json_name(std::string local_name) {
@@ -119,7 +113,9 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
   auto out = std::make_unique<Expr>();
   out->span = e.span;
   out->ty = e.ty;
-  if (e.ty.borrowed_record || frontend::is_async_handle(e.ty)) ctx.has_local_refs = true;
+  if (e.ty.borrowed_record || frontend::is_async_handle(e.ty) ||
+      (e.ty.kind == Ty::Kind::Callable && std::holds_alternative<frontend::TExpr::Call>(e.node)))
+    ctx.has_local_refs = true;
 
   std::visit(
       [&](auto&& n) {

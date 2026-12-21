@@ -1,0 +1,21 @@
+id = "RUN-308-self-packages"
+suite = "run"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/self_views work/self_views"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/self_views/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/self_views/app"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["self-packages-ok"]

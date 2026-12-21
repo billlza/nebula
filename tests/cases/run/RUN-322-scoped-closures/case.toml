@@ -1,0 +1,7 @@
+id = "RUN-322-scoped-closures"
+suite = "run"
+command = "run"
+source = "fixtures/scoped_closures.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["scoped-closures-ok"]

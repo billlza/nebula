@@ -1,0 +1,36 @@
+id = "CHK-562-escape-overlap"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/escape_overlap.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/escape_overlap.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 7
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 8

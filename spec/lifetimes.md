@@ -41,6 +41,27 @@ these contracts. Local loans cannot be passed to a retaining callee.
 [Scoped closures and async calls](scoped_borrows.md) allow explicit
 capture loans and check which sources may survive suspension.
 
+## Generic value results
+
+A bounded function can copy a value from an input when the entire result
+has value semantics. The check covers named functions, async body results
+and lifted closures. It walks the declared fields, enum payloads and type
+arguments. Recursive definitions are visited once. Type parameters that
+affect the result create obligations for callers, including wrappers that
+rename parameters or supply a nested type. Each function, parameter and
+kind of obligation is propagated once, even across cycles.
+
+For example, [a nested copy](../tests/fixtures/generic_clone.nb) and
+[a recursive enum](../tests/fixtures/generic_recursive_copy.nb) remain
+usable after the input changes. A hidden callback, resource handle,
+borrowed record or opaque interface lacks this proof. The checker accepts
+ordinary value types and the standard `Result` with proven payloads.
+A generic substitution that violates the requirement reports `NBL-T252`.
+Returning a reference still requires a matching source. Returning a
+[borrowing closure](scoped_borrows.md#return-a-borrowing-closure) requires
+a lifetime list. A nested call can retain an input regardless of the type
+of the final expression. Such calls keep the ordinary retention check.
+
 ## Read-only loans
 
 ```nebula

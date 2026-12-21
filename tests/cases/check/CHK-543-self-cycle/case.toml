@@ -1,0 +1,56 @@
+id = "CHK-543-self-cycle"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/cycle.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T243"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-T243"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T243"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T243"
+severity = "error"
+line = 6
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/self_views/cycle.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T243"
+severity = "error"
+line = 1
+
+[[steps.expect_diag]]
+code = "NBL-T243"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T243"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T243"
+severity = "error"
+line = 6

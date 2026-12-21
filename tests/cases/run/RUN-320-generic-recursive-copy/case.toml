@@ -1,0 +1,7 @@
+id = "RUN-320-generic-recursive-copy"
+suite = "run"
+command = "run"
+source = "fixtures/generic_recursive_copy.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["generic-recursive-copy-ok"]

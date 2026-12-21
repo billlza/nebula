@@ -1,0 +1,39 @@
+id = "ABI-070-binary-replay"
+suite = "abi"
+description = "Swap independently staged v1 libraries beneath unchanged C11 and C++20 hosts as a same-build control"
+
+[[steps]]
+kind = "shell"
+timeout = 300
+run = '''
+set -eu
+python3 -W error "$NEBULA_REPO_ROOT/scripts/verify_released_abi.py" \
+  --binary "$NEBULA_BINARY" same-build >work/replay.json
+python3 -W error - <<'PY'
+import json
+import re
+from pathlib import Path
+
+report = json.loads(Path("work/replay.json").read_bytes())
+if (report["mode"], report["prior_library_origin"], report["prior_host_origin"]) != (
+    "same-build", "built-with-current-compiler", "rebuilt-from-source"
+):
+    raise AssertionError("incorrect source attribution")
+rows = report["runs"]
+hosts = ["prior-c11", "prior-c++20", "fresh-c11", "fresh-c++20"]
+expected = {(host, side, n) for host in hosts for side, n in (("old", 1), ("new", 2))}
+if len(rows) != 8 or {(r["host"], r["library"], r["revision"]) for r in rows} != expected:
+    raise AssertionError("incomplete host and library matrix")
+for field, names in (("host", hosts), ("library", ["old", "new"])):
+    for name in names:
+        digests = {r[field + "_sha256"] for r in rows if r[field] == name}
+        if len(digests) != 1 or not re.fullmatch("[a-f0-9]{64}", digests.pop()):
+            raise AssertionError(f"expected a single image for {name}")
+if len({r["library_sha256"] for r in rows}) != 2:
+    raise AssertionError("same library in both positions")
+print(json.dumps(report, indent=2))
+print("same-build control verified all eight combinations")
+PY
+'''
+expect_rc = 0
+expect_stdout_contains = ["same-build control verified all eight combinations"]

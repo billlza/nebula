@@ -1,0 +1,7 @@
+id = "RUN-318-generic-escaping"
+suite = "run"
+command = "run"
+source = "fixtures/generic_escaping.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["generic-escaping-ok"]

@@ -1,0 +1,7 @@
+id = "RUN-304-self-loans"
+suite = "run"
+command = "run"
+source = "fixtures/self_views/loans.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["self-loans-ok"]

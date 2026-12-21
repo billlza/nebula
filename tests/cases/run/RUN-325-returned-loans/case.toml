@@ -1,0 +1,22 @@
+id = "RUN-325-returned-loans"
+suite = "run"
+description = "Return a generic projected borrow across a package and join disjoint loans"
+
+[[steps]]
+kind = "shell"
+run = "cp -R fixtures/returned_loans work/returned_loans"
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "fetch"
+args = ["work/returned_loans/app"]
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+source = "work/returned_loans/app"
+args = ["--mode", "release", "--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["returned-loans-ok"]

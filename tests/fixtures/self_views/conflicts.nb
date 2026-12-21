@@ -1,0 +1,13 @@
+struct Data { id: Int }
+struct Packet { data: Data ref item: Int = self.data.id ref next: Int = self.item }
+fn both(ref a: Int, ref b: Int) {}
+fn parent(ref a: Data, ref b: Int) {}
+fn read(x: Int, ref b: Int) {}
+fn bad(ref p: Packet) {
+  both(p.item, p.data.id)
+  both(p.item, p.next)
+  parent(p.data, p.next)
+  read(p.item, p.data.id)
+  let n = bump(p.next) + p.data.id
+}
+fn bump(ref value: Int) -> Int { value += 1 return value }

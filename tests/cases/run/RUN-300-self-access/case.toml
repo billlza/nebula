@@ -1,0 +1,7 @@
+id = "RUN-300-self-access"
+suite = "run"
+command = "run"
+source = "fixtures/self_views/access.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["self-access-ok"]

@@ -1,0 +1,10 @@
+struct Point { x: Int }
+struct Container<T> { value: T }
+fn read<'a, T>(ref shared 'a x: T) -> T { return x }
+fn main() -> Void {
+  let original = shared Container(Point(42))
+  let copy = read(original)
+  original.value.x = 0
+  expect_eq(copy.value.x, 42)
+  print("generic-deep-clone-ok")
+}

@@ -1,0 +1,13 @@
+module main
+import std::task
+struct Packet<T> { data: T ref value: T = self.data }
+struct Layer<T> { payload: T }
+fn pack<T>(value: T) -> Packet<T> { return Packet(value) }
+fn wrap<T>(value: T) -> Packet<Layer<T>> { return pack(Layer(value)) }
+async fn number() -> Int { return 1 }
+fn one() -> Int { return 1 }
+fn bad() -> Void {
+  let direct = Packet(number())
+  let hidden = wrap(number())
+  let callable = pack(one)
+}

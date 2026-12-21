@@ -1,0 +1,7 @@
+id = "RUN-303-self-disjoint"
+suite = "run"
+command = "run"
+source = "fixtures/self_views/disjoint.nb"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release"]
+expect_rc = 0
+expect_stdout_contains = ["self-disjoint-ok"]

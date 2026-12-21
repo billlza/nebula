@@ -1,0 +1,17 @@
+struct Packet { x: Int ref item: Int = self.x }
+fn project(ref input: Packet) -> ref Int { return input.item }
+fn conflict(ref p: Packet) -> Int {
+  let ref borrower = project(p)
+  p.x = 1
+  return borrower
+}
+fn reverse(ref p: Packet) -> Int {
+  let ref shared reader = p.x
+  p.item = 4
+  return reader
+}
+fn replace(ref p: Packet) -> Int {
+  let ref alias = p.item
+  p = Packet(1)
+  return alias
+}

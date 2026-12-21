@@ -1,0 +1,7 @@
+struct Data<T>{id:T}
+struct Packet<T>{ data:Data<T>,ref item:T=self.data.id, ref shared read:T=self.item }
+fn main() -> Void {
+  let packet=Packet(Data(40))
+  packet.item+=2
+  expect_eq(packet.read,42)
+}

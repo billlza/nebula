@@ -1,0 +1,3 @@
+module relay
+import lib::packet
+fn select_id(ref input: Packet<Int>) -> ref Int { return project(input) }

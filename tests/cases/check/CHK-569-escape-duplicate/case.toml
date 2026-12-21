@@ -1,0 +1,26 @@
+id = "CHK-569-escape-duplicate"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/escape_duplicate.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T250"
+severity = "error"
+line = 1
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/escape_duplicate.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T250"
+severity = "error"
+line = 1

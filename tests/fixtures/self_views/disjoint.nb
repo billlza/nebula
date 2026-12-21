@@ -1,0 +1,18 @@
+struct Data { left: Int right: Int }
+struct Packet {
+  pair: Data
+  ref lhs: Int = self.pair.left
+  ref rhs: Int = self.pair.right
+  ref shared first: Int = self.lhs
+}
+fn change(ref left: Int, ref right: Int) { left += 1 right += 1 }
+fn add(ref dest: Int, other: Int) { dest += other }
+fn sum(ref shared a: Int, ref shared b: Int) -> Int { return a + b }
+fn main() -> Void {
+  let owner = Packet(Data(19, 21))
+  change(owner.lhs, owner.rhs)
+  expect_eq(sum(owner.first, owner.pair.left), 40)
+  add(owner.lhs, owner.pair.right)
+  expect_eq(owner.first, 42)
+  print("self-disjoint-ok")
+}

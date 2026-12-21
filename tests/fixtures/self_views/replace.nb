@@ -1,0 +1,15 @@
+struct Data { x: Int }
+struct Packet { payload: Data ref item: Int = self.payload.x }
+struct Pair { packet: Packet ref leaf: Int = self.packet.item }
+fn main() -> Void {
+  let p = Pair(Packet(Data(0)))
+  p.packet.payload = Data(39)
+  expect_eq(p.leaf, 39)
+  p.packet = Packet(Data(41))
+  p.leaf += 1
+  let { packet: { payload: { x } } } = p
+  expect_eq(x, 42)
+  p = Pair(Packet(Data(1)))
+  expect_eq(p.leaf, 1)
+  print("self-replace-ok")
+}

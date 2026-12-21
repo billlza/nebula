@@ -1,0 +1,12 @@
+module main
+import std::task
+async fn relay<'a, T>(ref shared 'a x: T) -> T { await yield_now() return x }
+async fn main() {
+  let s = "preserve this nontrivial string across two independent scheduled calls"
+  let f = yield_now()
+  let g = relay(s)
+  let copied = await join_scoped(f, g)
+  s = "changed"
+  if copied == s { expect_eq(1, 0) }
+  print("scoped-task-ownership-ok")
+}

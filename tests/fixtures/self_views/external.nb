@@ -1,0 +1,3 @@
+struct Link<'a> { ref 'a x: Int }
+struct Mixed<'a> { ref 'a from: Int ref view: Int = self.from }
+struct Borrowed { link: Link ref view: Int = self.link.x }

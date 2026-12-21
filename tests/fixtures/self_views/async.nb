@@ -1,0 +1,23 @@
+module main
+import std::task
+
+struct Packet { x: Int y: Int ref item: Int = self.x ref shared view: Int = self.x }
+async fn advance<'a>(ref 'a x: Int) {
+  await yield_now()
+  x += 1
+}
+async fn read<'a>(ref shared 'a x: Int) -> Int {
+  await yield_now()
+  return x
+}
+async fn main() -> Void {
+  let p = Packet(39, 0)
+  let update = fn[ref p]() { p.item += 1 }
+  update()
+  let pending = advance(p.item)
+  p.y = 1
+  await pending
+  let observed = await read(p.view)
+  expect_eq(observed + p.y, 42)
+  print("self-async-ok")
+}

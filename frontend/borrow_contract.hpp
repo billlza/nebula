@@ -31,9 +31,11 @@ struct BorrowContract {
   std::vector<std::size_t> result_sources;
 
   bool record_result = false;
+  bool closure_result = false;
+  bool owned_result = false; // All reachable return layouts have value semantics.
 
   bool returns_loan() const { return !result_sources.empty(); }
-  bool returns_ref() const { return returns_loan() && !record_result; }
+  bool returns_ref() const { return returns_loan() && !record_result && !closure_result; }
 };
 
 } // namespace nebula::frontend

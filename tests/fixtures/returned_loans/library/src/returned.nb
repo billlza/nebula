@@ -1,0 +1,19 @@
+module returned
+import std::task
+
+struct Meter<T> { data: T ref reading: T = self.data }
+
+fn view<'a, T>(ref shared 'a input: Meter<T>) -> Fn<'a>() -> T {
+  let ref shared x = input.reading
+  return fn[ref shared x]() -> T { return x }
+}
+
+async fn advance<'a>(ref 'a n: Int) {
+  await yield_now()
+  n = n + 1
+}
+
+async fn snapshot<'a, T>(ref shared 'a source: T) -> T {
+  await yield_now()
+  return source
+}

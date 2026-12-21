@@ -1,0 +1,8 @@
+struct Hidden<T> { value: T }
+fn clone<'a, T>(ref shared 'a x: T) -> T { return x }
+fn relay<'b, U>(ref shared 'b y: U) -> U { return clone(y) }
+fn bad() -> Fn() -> Int {
+  let box = Hidden(fn() -> Int { return 2 })
+  let copy = relay(box)
+  return copy.value
+}

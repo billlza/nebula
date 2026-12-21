@@ -247,6 +247,7 @@ struct Field {
   std::string lifetime;
   std::string name;
   Type type;
+  std::string self_path; // Non-empty for a view declared with "= self.<path>".
 };
 
 struct Variant {

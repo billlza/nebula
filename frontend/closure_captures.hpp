@@ -97,10 +97,40 @@ inline bool contains_callable(const TFunction& fn, const auto& structs, const au
   });
 }
 
-// Generic calls can precede the closure they instantiate, and a wrapper may
-// rename a type parameter. Propagate only the parameters actually captured.
-// Each (function, parameter) enters the queue at most once, including cycles.
-class ClosureCopies {
+inline void check_native_callbacks(const auto& programs, const auto& structs, const auto& enums,
+                                   const auto& report) {
+  for (const auto& program : programs) {
+    for (const auto& item : program.items) {
+      const auto* fn = std::get_if<TFunction>(&item.node);
+      if (fn && fn->is_extern && contains_callable(*fn, structs, enums)) report(*fn);
+    }
+  }
+}
+
+enum class CopyUse { Capture, SelfReference, OwnedResult };
+
+// Never infer ownership from a missing nominal definition. Dynamic
+// receivers and native handles may hide storage outside their visible fields.
+inline bool owned_component(const Ty& ty, const auto& structs, const auto& enums) {
+  if (is_copy_scalar(ty) || ty.kind == Ty::Kind::Void || ty.kind == Ty::Kind::TypeParam) return true;
+  if (!ty.qualified_name || ty.borrowed_record) return false;
+  const auto& name = *ty.qualified_name;
+  if (name.package_name == "std") return matches_std_name(ty.qualified_name, "result", "Result");
+  if (ty.kind == Ty::Kind::Enum) return enums.contains(name);
+  return ty.kind == Ty::Kind::Struct && structs.contains(name) &&
+         !is_non_constructible_runtime_backed_struct(name) && !is_nebula_db_postgres_handle_struct_name(name);
+}
+
+inline bool invalid_copy(const Ty& ty, CopyUse use) {
+  if (is_async_handle(ty)) return true;
+  return use == CopyUse::SelfReference &&
+         (ty.borrowed_record || ty.kind == Ty::Kind::Void || ty.kind == Ty::Kind::Callable);
+}
+
+// Generic calls can precede the body they instantiate, and a wrapper may
+// rename a type parameter. Each (function, parameter, use) enters the queue
+// at most once, including cycles.
+class CopyRequirements {
   using Bindings = std::unordered_map<std::string, Ty>;
   struct Call {
     QualifiedName caller;
@@ -110,29 +140,35 @@ class ClosureCopies {
   struct Requirement {
     QualifiedName function;
     std::string parameter;
+    CopyUse use;
   };
 
   std::unordered_map<QualifiedName, std::vector<Call>, QualifiedNameHash> callers_;
-  std::unordered_map<QualifiedName, std::unordered_set<std::string>, QualifiedNameHash> required_;
+  using Parameters = std::unordered_map<CopyUse, std::unordered_set<std::string>>;
+  std::unordered_map<QualifiedName, Parameters, QualifiedNameHash> required_;
   std::deque<Requirement> pending_;
 
 public:
   void record_call(const QualifiedName& caller, const QualifiedName& callee, Bindings types, Span span) {
-    // Scalar and callable arguments carry no move-only type or dependent layout.
-    std::erase_if(types, [](const auto& entry) {
-      const auto kind = entry.second.kind;
-      return kind != Ty::Kind::TypeParam && kind != Ty::Kind::Struct && kind != Ty::Kind::Enum;
-    });
+    std::erase_if(types, [](const auto& entry) { return is_copy_scalar(entry.second); });
     if (!types.empty()) callers_[callee].push_back({caller, std::move(types), std::move(span)});
   }
 
-  bool copyable(const QualifiedName& owner, const Ty& value, const auto& structs, const auto& enums) {
-    return !layout_contains(value, structs, enums, [&](const Ty& ty, bool in_caller) {
-      if (in_caller && ty.kind == Ty::Kind::TypeParam && required_[owner].insert(ty.name).second) {
-        pending_.push_back({owner, ty.name});
-      }
-      return is_task_ty(ty) || is_future_ty(ty);
-    });
+  bool copyable(const QualifiedName& owner, const Ty& value, const auto& structs, const auto& enums,
+                CopyUse use = CopyUse::Capture) {
+    if (is_copy_scalar(value)) return true;
+    std::vector<const Ty*> parameters;
+    if (layout_contains(value, structs, enums, [&](const Ty& ty, bool in_caller) {
+          if (in_caller && ty.kind == Ty::Kind::TypeParam) parameters.push_back(&ty);
+          if (use == CopyUse::OwnedResult) return !owned_component(ty, structs, enums);
+          return invalid_copy(ty, use);
+        })) return false;
+    // Do not impose partial obligations for an already rejected layout.
+    for (const auto* param : parameters) {
+      if (required_[owner][use].insert(param->name).second)
+        pending_.push_back({owner, param->name, use});
+    }
+    return true;
   }
 
   void validate(const auto& structs, const auto& enums, const auto& report) {
@@ -143,8 +179,9 @@ public:
       if (callers == callers_.end()) continue;
       for (const auto& call : callers->second) {
         const auto type = call.types.find(requirement.parameter);
-        if (type != call.types.end() && !copyable(call.caller, type->second, structs, enums)) {
-          report(requirement.function, call.span);
+        if (type != call.types.end() &&
+            !copyable(call.caller, type->second, structs, enums, requirement.use)) {
+          report(requirement.function, call.span, requirement.use);
         }
       }
     }

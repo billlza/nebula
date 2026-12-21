@@ -1,0 +1,8 @@
+struct Holder { cb: Fn() -> Int }
+fn f<'a>(ref shared 'a n: Int) -> Fn<'a>() -> Int {
+  return fn[ref shared n]() -> Int { return n }
+}
+fn erase() -> Holder {
+  let x = 42
+  return Holder(f(x))
+}

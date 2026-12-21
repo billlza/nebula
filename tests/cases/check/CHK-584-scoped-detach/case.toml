@@ -1,0 +1,46 @@
+id = "CHK-584-scoped-detach"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/scoped_detach.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T253"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 8
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/scoped_detach.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T253"
+severity = "error"
+line = 8
+
+[[steps.expect_diag]]
+code = "NBL-T187"
+severity = "error"
+line = 8

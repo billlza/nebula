@@ -71,6 +71,7 @@ struct TExpr {
     std::string base;
     std::string field;
     LocalBindingId base_binding_id = kInvalidLocalBindingId;
+    bool readonly_view = false;
   };
   struct TempFieldRef {
     TExprPtr base;

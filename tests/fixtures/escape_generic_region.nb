@@ -1,0 +1,12 @@
+struct Point { x: Int }
+fn get<'a>(ref shared 'a x: Int) -> Fn<'a>() -> Int {
+  return fn[ref shared x]() -> Int { return x }
+}
+fn main() -> Void {
+  region demo {
+    let p = Point(42)
+    let read = get(p.x)
+    expect_eq(read(), 42)
+  }
+  print("escape-generic-region-ok")
+}

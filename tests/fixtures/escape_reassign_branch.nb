@@ -1,0 +1,13 @@
+fn watch<'a>(ref shared 'a x: Int) -> Fn<'a>() -> Int {
+  return fn[ref shared x]() -> Int { return x }
+}
+fn bad() -> Int {
+  let x = 2
+  let f = watch(x)
+  let i = 0
+  while i < 2 {
+    i = i + f()
+    x = 3
+  }
+  return i
+}

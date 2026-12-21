@@ -1,0 +1,7 @@
+id = "RUN-327-escape-branch-factory"
+suite = "run"
+command = "run"
+source = "fixtures/escape_branch_factory.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["escape-branch-factory-ok"]

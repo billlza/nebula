@@ -12,10 +12,19 @@
 
 namespace nebula::frontend {
 
+static std::string format_parameters(const std::vector<std::string>& types,
+                                     const std::vector<std::string>& lifetimes = {}) {
+  std::string text;
+  for (const auto& name : lifetimes) text += (text.empty() ? "<'" : ", '") + name;
+  for (const auto& name : types) text += (text.empty() ? "<" : ", ") + name;
+  if (!text.empty()) text += ">";
+  return text;
+}
+
 std::string render_source_type(const Type& ty) {
   if (ty.callable_ret) {
     std::ostringstream s;
-    s << (ty.is_unsafe_callable ? "UnsafeFn(" : "Fn(");
+    s << (ty.is_unsafe_callable ? "UnsafeFn" : "Fn") << format_parameters({}, ty.lifetimes) << "(";
     for (std::size_t i = 0; i < ty.callable_params.size(); ++i) {
       if (i) s << ", ";
       if (ty.callable_params_ref.at(i)) s << "ref ";
@@ -37,15 +46,6 @@ std::string render_source_type(const Type& ty) {
     out += ">";
   }
   return out;
-}
-
-static std::string format_parameters(const std::vector<std::string>& types,
-                                     const std::vector<std::string>& lifetimes = {}) {
-  std::string text;
-  for (const auto& name : lifetimes) text += (text.empty() ? "<'" : ", '") + name;
-  for (const auto& name : types) text += (text.empty() ? "<" : ", ") + name;
-  if (!text.empty()) text += ">";
-  return text;
 }
 
 std::string render_struct_signature(const Struct& st) {
@@ -387,9 +387,12 @@ struct Formatter {
             indent += 1;
             if constexpr (std::is_same_v<N, Struct>) {
               for (const auto& field : n.fields) {
-                const auto prefix = field.lifetime.empty() ? "" :
-                    ref_prefix(field.shared) + ("'" + field.lifetime + " ");
-                line(prefix + field.name + ": " + render_source_type(field.type));
+                std::string text;
+                if (!field.lifetime.empty() || !field.self_path.empty()) text = ref_prefix(field.shared);
+                if (!field.lifetime.empty()) text += "'" + field.lifetime + " ";
+                text += field.name + ": " + render_source_type(field.type);
+                if (!field.self_path.empty()) text += " = self." + field.self_path;
+                line(text);
               }
             } else {
               for (const auto& variant : n.variants)

@@ -1,0 +1,14 @@
+struct Cell<T> { head: T tail: List<T> }
+enum List<T> { Nil(Void) Cons(Cell<T>) }
+fn cons<T>(v: T, tail: List<T>) -> List<T> { return Cons(Cell(v, tail)) }
+fn read<'a, T>(ref shared 'a list: List<T>) -> List<T> { return list }
+fn main() -> Void {
+  let saved = cons(42, Nil)
+  let copy = read(saved)
+  saved = cons(0, Nil)
+  match copy {
+    Cons(c) => { expect_eq(c.head, 42) }
+    Nil => { expect_eq(1, 0) }
+  }
+  print("generic-recursive-copy-ok")
+}

@@ -1,0 +1,27 @@
+struct Pair<A, B> { left: A right: B ref second: B = self.right }
+struct Nest<T> {
+  ref shared read: T = self.item
+  ref item: T = self.pair.second
+  pair: Pair<Bool, T>
+}
+struct Outer<T> { inner: Nest<T> ref middle: Nest<T> = self.inner }
+enum Maybe<T> { Found(T) Empty(Void) }
+fn store<'a, T>(ref 'a ptr: Outer<T>, value: T) -> ref shared 'a T {
+  ptr.middle.item = value
+  return ptr.inner.read
+}
+fn main() -> Void {
+  let x = Outer(Nest(Pair(false, 1)))
+  expect_eq(store(x, 42), 42)
+  expect_eq(x.inner.pair.right, 42)
+  x.middle.item += 1
+  expect_eq(x.middle.read, 43)
+  let text = Outer(Nest(Pair(true, "before")))
+  if store(text, "after") != "after" { panic("wrong substitution") }
+  let option = Nest(Pair(false, Found(42)))
+  let number = match option.read { Found(n) => n Empty => 0 }
+  expect_eq(number, 42)
+  option.item = Empty()
+  expect_eq(match option.read { Found(n) => n Empty => 1 }, 1)
+  print("self-generic-ok")
+}

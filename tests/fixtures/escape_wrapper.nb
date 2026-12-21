@@ -1,0 +1,5 @@
+struct View<'a> { ref 'a x: Int }
+fn bad<'a>(ref 'a n: Int) -> Fn<'a>() -> Int {
+  let local = View(n)
+  return fn[ref shared local]() -> Int { return local.x }
+}

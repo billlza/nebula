@@ -1,0 +1,26 @@
+id = "CHK-578-generic-bad-resource"
+suite = "check"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/generic_bad_resource.nb"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T252"
+severity = "error"
+line = 7
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "fixtures/generic_bad_resource.nb"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T252"
+severity = "error"
+line = 7

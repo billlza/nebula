@@ -1,0 +1,10 @@
+struct Packet { x: Int ref item: Int = self.x }
+fn update(ref a: Int, ref b: Int) {}
+fn main() -> Void {
+  let p = shared Packet(2)
+  let alias = p
+  update(p.item, alias.x)
+  let ref item = alias.item
+  p.x = 7
+  expect_eq(item, 7)
+}

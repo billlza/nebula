@@ -1,0 +1,23 @@
+id = "CHK-592-format-closure-lifetimes"
+suite = "check"
+description = "Formatting preserves each closure loan and the second pass is stable"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+cp fixtures/escaping_shared.nb work/format.nb
+"$NEBULA_BINARY" fmt work/format.nb
+grep -F -- "-> Fn<'x, 'y>(Int) -> Int" work/format.nb
+cp work/format.nb work/before.nb
+"$NEBULA_BINARY" fmt work/format.nb
+cmp work/before.nb work/format.nb
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "check"
+source = "work/format.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0

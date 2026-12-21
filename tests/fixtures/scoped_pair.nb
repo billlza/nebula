@@ -1,0 +1,18 @@
+module main
+import std::task
+async fn add<'a>(ref 'a n: Int, x: Int) { await yield_now() n = n + x }
+async fn update<'a>(ref 'a n: Int) -> Int { await yield_now() n = n + 2 return n }
+async fn run<'a, 'b>(ref 'a x: Int, ref 'b y: Int) -> Int {
+  let first = add(x, 1)
+  let other = update(y)
+  return await join_scoped(first, other)
+}
+async fn main() -> Void {
+  let x = 40
+  let y = 40
+  let z = await run(x, y)
+  expect_eq(z, 42)
+  expect_eq(x, 41)
+  expect_eq(y, 42)
+  print("scoped-pair-ok")
+}

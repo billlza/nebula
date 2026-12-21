@@ -1,0 +1,14 @@
+struct Pair<T> { left: T right: T }
+struct Group<T> { pair: Pair<T> }
+fn snapshot<'a, T>(ref shared 'a x: T) -> T { return x }
+fn duplicate<'a, T>(ref shared 'a source: T) -> Group<T> {
+  return Group(Pair(snapshot(source), source))
+}
+fn main() -> Void {
+  let value = "a long string independently copied into two generic members"
+  let saved = duplicate(value)
+  value = "changed"
+  if saved.pair.left == value { expect_eq(1, 0) }
+  if saved.pair.right != saved.pair.left { expect_eq(1, 0) }
+  print("generic-clone-ok")
+}

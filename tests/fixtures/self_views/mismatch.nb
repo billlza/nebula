@@ -1,0 +1,5 @@
+struct Data<T> { value: T }
+struct Wrong<T> { data: Data<T> ref item: Int = self.data.value }
+struct First { id: Int }
+struct Second { id: Int }
+struct Bad { data: Second ref view: First = self.data }

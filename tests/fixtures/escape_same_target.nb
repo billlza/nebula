@@ -1,0 +1,10 @@
+struct Meter { value: Int ref key: Int = self.value }
+fn watch<'a>(ref shared 'a n: Int) -> Fn<'a>() -> Int {
+  return fn[ref shared n]() -> Int { return n }
+}
+fn bad() -> Int {
+  let m = Meter(0)
+  let f = watch(m.key)
+  m.value = 1
+  return f()
+}

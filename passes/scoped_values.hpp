@@ -1,6 +1,7 @@
 #pragma once
 
 #include "passes/handle_flow.hpp"
+#include "passes/closure_loans.hpp"
 #include "frontend/builtin_types.hpp"
 
 #include <algorithm>
@@ -10,8 +11,8 @@
 
 namespace nebula::passes::detail {
 
-// A borrowed environment has no transferable Fn type. Likewise a cold
-// future borrowing a caller's storage may be consumed only by that caller.
+// A borrowed environment may cross a return only through checked sources.
+// A cold future borrowing a caller's storage must be consumed by that caller.
 // Keep these facts on binding IDs, never on a name or an erased signature.
 class ScopedValues {
   using Expr = nir::Expr;
@@ -31,6 +32,7 @@ class ScopedValues {
   std::vector<frontend::Diagnostic> &diagnostics_;
   std::unordered_map<VarId, Entry> entries_;
   HandleFlow handles_;
+  ClosureLoans closures_;
 
   void reject(const Entry &entry, const frontend::Span &use, const nir::Cfg &cfg) const {
     const bool future = entry.kind == Kind::Future;
@@ -44,9 +46,17 @@ class ScopedValues {
 public:
   ScopedValues(const BorrowTargets &targets, const StorageAliases &aliases, LoanSources &sources,
                std::vector<frontend::Diagnostic> &diagnostics)
-      : functions_(targets), aliases_(aliases), sources_(sources), diagnostics_(diagnostics) {}
+      : functions_(targets), aliases_(aliases), sources_(sources), diagnostics_(diagnostics),
+        closures_(targets, aliases, sources) {}
 
   bool contains(VarId id) const { return entries_.contains(id); }
+
+  void check_return(const nir::Function &fn, const Expr &value) {
+    if (fn.borrows.closure_result)
+      closures_.check(fn, value, diagnostics_);
+    else
+      sources_.check_return(value);
+  }
 
   bool is_async_call(const Expr::Call &call) const {
     if (call.kind == nir::CallKind::Indirect) {
@@ -86,8 +96,17 @@ public:
     }
 
     const auto *call = std::get_if<Expr::Call>(&rhs);
-    if (!call || !is_async_call(*call))
+    if (!call) return;
+    const auto *target = functions_.resolve(*call);
+    if (target && target->borrows.closure_result) {
+      if (closures_.bind(binding))
+        entries_.emplace(binding.var, Entry{Kind::Closure, node.id, {}});
+      else
+        lifetime_error(diagnostics_, "NBL-T251", "factory requires rooted capture inputs",
+                       binding.value->span, node.stmt->span);
       return;
+    }
+    if (!is_async_call(*call)) return;
     entries_.emplace(binding.var, Entry{Kind::Future, node.id, {}});
     if (call->kind == nir::CallKind::Indirect) {
       // Borrow the closure exclusively if any capture is mutable. Carry

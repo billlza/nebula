@@ -1,0 +1,17 @@
+struct Item { count: Int ref current: Int = self.count }
+fn main() -> Void {
+  let a = shared Item(40)
+  let b = a
+  b.current = 41
+  expect_eq(a.count, 41)
+  let single = unique Item(40)
+  single.current += 2
+  expect_eq(single.count, 42)
+  region work {
+    let local = Item(40)
+    let ref inside = local.current
+    inside += 2
+    expect_eq(local.count, 42)
+  }
+  print("self-placement-ok")
+}

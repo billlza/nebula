@@ -1,0 +1,6 @@
+fn factory<'a, 'b>(ref 'a x: Int, ref 'b y: Int) -> Fn<'a>() -> Int {
+  return fn[ref y]() -> Int { y = y + 1 return y }
+}
+fn relay<'a, 'b>(ref 'a x: Int, ref 'b y: Int) -> Fn<'a>() -> Int {
+  return factory(y, x)
+}

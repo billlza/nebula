@@ -194,7 +194,8 @@ private:
               // environments alive until the future's last use.
               const auto* closure = std::get_if<Expr::Closure>(&node.value->node);
               const bool future = frontend::is_future_ty(node.ty);
-              if (node.is_ref || node.ty.borrowed_record || future || (closure && closure->scoped())) {
+              if (node.is_ref || node.ty.borrowed_record || future ||
+                  (closure && closure->scoped()) || node.ty.kind == frontend::Ty::Kind::Callable) {
                 visit_local_reads(*node.value, [&](VarId id, ReadKind kind) {
                   read(id, kind);
                   if (kind == ReadKind::ByReference || (future && kind == ReadKind::Callee))

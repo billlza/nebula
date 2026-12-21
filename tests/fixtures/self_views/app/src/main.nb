@@ -1,0 +1,14 @@
+module main
+import lib::packet
+import relay
+
+struct Data<T> { local: T }
+
+fn main() -> Void {
+  let p = make(40)
+  let ref id = select_id(p)
+  p.data.tag = 1
+  id += 1
+  expect_eq(p.inspect + p.data.tag, 42)
+  print("self-packages-ok")
+}

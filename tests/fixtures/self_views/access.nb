@@ -1,0 +1,17 @@
+struct Data { id: Int }
+struct Packet {
+  ref view: Int = self.data.id
+  data: Data
+  ref shared inspect: Int = self.data.id
+  tag: Int
+}
+fn main() -> Void {
+  let p = Packet(Data(40), 1)
+  p.view += p.tag
+  expect_eq(p.data.id, 41)
+  p.data.id = 42
+  expect_eq(p.inspect, 42)
+  p.view = 43
+  expect_eq(p.inspect, 43)
+  print("self-access-ok")
+}

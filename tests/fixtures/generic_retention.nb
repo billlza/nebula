@@ -1,0 +1,3 @@
+struct Holder<T> { data: T }
+extern fn keep(ref n: Int) -> Int
+fn bad<'a>(ref 'a n: Int) -> Holder<Int> { return Holder(keep(n)) }

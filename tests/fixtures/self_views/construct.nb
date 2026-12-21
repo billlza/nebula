@@ -1,0 +1,7 @@
+struct Packet { x: Int ref item: Int = self.x }
+fn bad() {
+  let p = Packet(1, 2)
+  let q = Packet("wrong")
+  let ref dangling = Packet(1).item
+  let { item } = p
+}

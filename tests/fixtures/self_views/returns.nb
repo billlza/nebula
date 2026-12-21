@@ -1,0 +1,4 @@
+struct Packet { n: Int ref shared inspect: Int = self.n }
+struct Read<'a> { ref 'a x: Int }
+fn leak(ref p: Packet) -> ref Int { return p.inspect }
+fn wrap(ref p: Packet) -> Read { return Read(p.inspect) }

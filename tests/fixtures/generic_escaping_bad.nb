@@ -1,0 +1,7 @@
+fn reader<'a, T>(ref shared 'a x: T) -> Fn<'a>() -> T {
+  return fn[ref shared x]() -> T { return x }
+}
+fn bad() -> Void {
+  let f = fn() -> Int { return 1 }
+  let read = reader(f)
+}

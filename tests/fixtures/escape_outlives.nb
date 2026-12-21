@@ -1,0 +1,12 @@
+fn shorten<'long, 'short>(ref shared 'long value: Int, ref shared 'short end: Int) -> Fn<'short>() -> Int where 'long: 'short {
+  return fn[ref shared value]() -> Int { return value }
+}
+fn apply(f: Fn() -> Int) -> Int { return f() }
+fn main() -> Void {
+  let n = 42
+  let marker = 2
+  let f = shorten(n, marker)
+  expect_eq(apply(f), 42)
+  n = 0
+  print("escape-outlives-ok")
+}
