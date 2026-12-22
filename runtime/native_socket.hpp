@@ -38,12 +38,12 @@ inline bool native_socket_valid(NativeSocket fd) {
 #endif
 }
 
-inline void close_native_socket(NativeSocket fd) {
-  if (!native_socket_valid(fd)) return;
+inline int close_native_socket(NativeSocket fd) {
+  if (!native_socket_valid(fd)) return 0;
 #if defined(_WIN32)
-  closesocket(fd);
+  return closesocket(fd) == 0 ? 0 : WSAGetLastError();
 #else
-  close(fd);
+  return close(fd) == 0 ? 0 : errno;
 #endif
 }
 
@@ -89,7 +89,7 @@ inline bool set_socket_nonblocking(NativeSocket fd) {
   if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return false;
 #if defined(__APPLE__)
   int no_sigpipe = 1;
-  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
+  if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe)) != 0) return false;
 #endif
   return true;
 #endif

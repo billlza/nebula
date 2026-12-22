@@ -1,0 +1,15 @@
+id = "TST-418-tls-active-close"
+suite = "test"
+description = "Closing a TLS listener wakes pending accepts without disrupting an established connection, and abort interrupts a pending read"
+
+[preconditions]
+platforms = ["linux", "macos"]
+tools = ["openssl"]
+reason = "requires the hosted POSIX TLS packages and OpenSSL for a local test CA"
+
+[[steps]]
+kind = "shell"
+timeout = 600
+run = 'python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-418-tls-active-close/verify.py"'
+expect_rc = 0
+expect_stdout_contains = ["tls-active-close-ok"]

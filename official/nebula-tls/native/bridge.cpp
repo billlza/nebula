@@ -511,7 +511,8 @@ bool socket_error_indicates_peer_drop(int err) {
 #endif
 }
 
-bool tls_server_handshake_dropped_before_auth(int rc, const TlsServerStreamState& state) {
+template <typename StreamState>
+bool tls_peer_disconnected(int rc, const StreamState& state) {
   if (rc == MBEDTLS_ERR_SSL_CONN_EOF || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ||
       rc == MBEDTLS_ERR_NET_CONN_RESET) {
     return true;
@@ -842,6 +843,14 @@ std::string http_over_tls_protocol_error(const std::string& alpn_protocol) {
   return "";
 }
 
+bool tls_wait_needed(int rc) {
+  return rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE;
+}
+
+IoAwaitable tls_wait(const std::shared_ptr<SocketHandle>& handle, int rc) {
+  return {handle, rc == MBEDTLS_ERR_SSL_WANT_READ ? Reactor::Interest::Read : Reactor::Interest::Write};
+}
+
 template <typename StatePtr>
 Future<Result<Bytes, std::string>> tls_stream_read_async(StatePtr state,
                                                          std::int64_t max_bytes,
@@ -866,12 +875,9 @@ Future<Result<Bytes, std::string>> tls_stream_read_async(StatePtr state,
     if (rc == 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
       co_return nebula::rt::ok_result(Bytes{});
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Read};
-      continue;
-    }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Write};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(state->handle, rc);
+      if (!io) co_return err_result<Bytes>(io.message(closed_message));
       continue;
     }
     co_return err_result<Bytes>("tls read failed: " + mbedtls_error_string(rc));
@@ -895,12 +901,9 @@ Future<Result<std::int64_t, std::string>> tls_stream_write_async(StatePtr state,
     if (rc > 0) {
       co_return nebula::rt::ok_result<std::int64_t>(rc);
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Read};
-      continue;
-    }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Write};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(state->handle, rc);
+      if (!io) co_return err_result<std::int64_t>(io.message(closed_message));
       continue;
     }
     co_return err_result<std::int64_t>("tls write failed: " + mbedtls_error_string(rc));
@@ -923,12 +926,9 @@ Future<Result<void, std::string>> tls_stream_write_all_async(StatePtr state,
       offset += static_cast<std::size_t>(rc);
       continue;
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Read};
-      continue;
-    }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Write};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(state->handle, rc);
+      if (!io) co_return nebula::rt::err_void_result(io.message(closed_message));
       continue;
     }
     co_return nebula::rt::err_void_result("tls write failed: " + mbedtls_error_string(rc));
@@ -938,24 +938,30 @@ Future<Result<void, std::string>> tls_stream_write_all_async(StatePtr state,
 
 template <typename StatePtr>
 Future<Result<void, std::string>> tls_stream_close_async(StatePtr state, const char* closed_message) {
-  if (state == nullptr || state->handle == nullptr) {
+  if (state == nullptr || state->handle == nullptr || !state->handle->valid()) {
     co_return nebula::rt::ok_void_result();
   }
+  std::string failure;
   while (true) {
     const int rc = mbedtls_ssl_close_notify(&state->ssl);
     if (rc == 0) break;
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Read};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(state->handle, rc);
+      if (!io) {
+        failure = io.message(closed_message);
+        break;
+      }
       continue;
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Write};
-      continue;
-    }
+    // A disconnected peer no longer needs notification. Other failures
+    // must reach the caller, but must never skip local descriptor release.
+    if (!tls_peer_disconnected(rc, *state)) failure = "tls close failed: " + mbedtls_error_string(rc);
     break;
   }
-  (void)closed_message;
-  co_return nebula::rt::close_socket_handle(state->handle);
+  auto closed = nebula::rt::close_socket_handle(state->handle);
+  if (failure.empty()) co_return closed;
+  if (result_is_err(closed)) failure += ", " + result_err_move(closed);
+  co_return nebula::rt::err_void_result(std::move(failure));
 }
 
 template <typename StatePtr>
@@ -1116,12 +1122,9 @@ Future<Result<TlsClientStream, std::string>> tls_handshake_client_async(TcpStrea
   while (true) {
     rc = mbedtls_ssl_handshake(&state->ssl);
     if (rc == 0) break;
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Read};
-      continue;
-    }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Write};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(state->handle, rc);
+      if (!io) co_return err_result<TlsClientStream>(io.message("tls stream is closed"));
       continue;
     }
     co_return err_result<TlsClientStream>("tls handshake failed: " + mbedtls_error_string(rc));
@@ -1187,15 +1190,13 @@ Future<TlsServerHandshakeOutcome> tls_handshake_server_async(
   while (true) {
     rc = mbedtls_ssl_handshake(&state->ssl);
     if (rc == 0) break;
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Read};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(state->handle, rc);
+      if (!io) co_return TlsServerHandshakeOutcome{
+          TlsServerHandshakeOutcomeKind::Fatal, {}, io.message("tls stream is closed")};
       continue;
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Write};
-      continue;
-    }
-    if (tls_server_handshake_dropped_before_auth(rc, *state)) {
+    if (tls_peer_disconnected(rc, *state)) {
       auto _ = nebula::rt::close_socket_handle(state->handle);
       (void)_;
       co_return TlsServerHandshakeOutcome{
@@ -1281,12 +1282,9 @@ Future<Result<HttpClientResponse, std::string>> tls_read_http_response_async(
       if (ready) co_return nebula::rt::ok_result(std::move(*ready));
       continue;
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{self.state->handle->fd, Reactor::Interest::Read};
-      continue;
-    }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{self.state->handle->fd, Reactor::Interest::Write};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(self.state->handle, rc);
+      if (!io) co_return err_result<HttpClientResponse>(io.message("tls stream is closed"));
       continue;
     }
     co_return err_result<HttpClientResponse>("tls read failed: " + mbedtls_error_string(rc));
@@ -1322,12 +1320,9 @@ Future<Result<HttpRequest, std::string>> tls_read_http_request_async(TlsServerSt
     if (rc == 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
       co_return err_result<HttpRequest>("unexpected EOF while reading HTTP message");
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{self.state->handle->fd, Reactor::Interest::Read};
-      continue;
-    }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{self.state->handle->fd, Reactor::Interest::Write};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(self.state->handle, rc);
+      if (!io) co_return err_result<HttpRequest>(io.message("tls stream is closed"));
       continue;
     }
     co_return err_result<HttpRequest>("tls read failed: " + mbedtls_error_string(rc));
@@ -1350,12 +1345,9 @@ Future<Result<void, std::string>> tls_write_http_payload_async(StreamStatePtr st
       offset += static_cast<std::size_t>(rc);
       continue;
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Read};
-      continue;
-    }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Write};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(state->handle, rc);
+      if (!io) co_return nebula::rt::err_void_result(io.message(closed_message));
       continue;
     }
     co_return nebula::rt::err_void_result("tls write failed: " + mbedtls_error_string(rc));
@@ -1823,12 +1815,9 @@ Future<Result<std::size_t, std::string>> read_more_async(StatePtr state,
     if (rc == 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
       co_return nebula::rt::ok_result<std::size_t>(0);
     }
-    if (rc == MBEDTLS_ERR_SSL_WANT_READ) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Read};
-      continue;
-    }
-    if (rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
-      co_await IoAwaitable{state->handle->fd, Reactor::Interest::Write};
+    if (tls_wait_needed(rc)) {
+      const auto io = co_await tls_wait(state->handle, rc);
+      if (!io) co_return err_result<std::size_t>(io.message(closed_message));
       continue;
     }
     co_return err_result<std::size_t>("tls read failed: " + mbedtls_error_string(rc));
@@ -3743,8 +3732,9 @@ Future<Result<TlsServerStream, std::string>> __nebula_tls_listener_accept(TlsSer
   while (true) {
     auto accepted = co_await nebula::rt::accept_stream(TcpListener{listener.state->handle});
     if (result_is_err(accepted)) {
-      co_return err_result<TlsServerStream>(
-          result_err_move(accepted));
+      auto message = result_err_move(accepted);
+      if (message == "listener is closed") message = "tls listener is closed";
+      co_return err_result<TlsServerStream>(std::move(message));
     }
     auto stream =
         result_ok_move(accepted);
@@ -3767,8 +3757,9 @@ Future<Result<TlsServerStream, std::string>> __nebula_tls_listener_accept_timeou
     auto accepted =
         co_await nebula::rt::accept_stream_timeout(TcpListener{listener.state->handle}, timeout_ms);
     if (result_is_err(accepted)) {
-      co_return err_result<TlsServerStream>(
-          result_err_move(accepted));
+      auto message = result_err_move(accepted);
+      if (message == "listener is closed") message = "tls listener is closed";
+      co_return err_result<TlsServerStream>(std::move(message));
     }
     auto stream =
         result_ok_move(accepted);

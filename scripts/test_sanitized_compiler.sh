@@ -25,6 +25,7 @@ cases=(
   nebula-crypto-storage-tests
   nebula-runtime-json-tests
   nebula-runtime-http-tests
+  nebula-runtime-reactor-tests
   nebula-benchmark-report-tests
   nebula-project-inputs-tests
   nebula-artifact-metadata-tests

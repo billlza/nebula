@@ -157,24 +157,7 @@ add_test(
   COMMAND nebula-hosted-artifact-transaction-tests
 )
 
-foreach(component IN ITEMS result bytes json http file_io lifetimes pinned)
-  set(runtime_test "nebula-runtime-${component}-tests")
-  add_executable(${runtime_test} tests/cpp/runtime_${component}_test.cpp)
-  target_include_directories(${runtime_test} PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
-  nebula_enable_project_warnings(${runtime_test})
-  add_test(NAME ${runtime_test} COMMAND ${runtime_test})
-endforeach()
-unset(runtime_test)
-# Exercise the hosted C++23 string writer. The HTTP suite uses the same join
-# routine in the compiler's C++20 mode.
-if("cxx_std_23" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
-  target_compile_features(nebula-runtime-bytes-tests PRIVATE cxx_std_23)
-endif()
-set_tests_properties(nebula-runtime-http-tests PROPERTIES TIMEOUT 45)
-if(WIN32)
-  target_link_libraries(nebula-runtime-http-tests PRIVATE ws2_32)
-  target_link_libraries(nebula-runtime-lifetimes-tests PRIVATE ws2_32)
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/NebulaRuntimeTests.cmake")
 
 add_executable(nebula-ui-patch-reference-tests tests/cpp/ui_patch_reference_test.cpp)
 target_include_directories(nebula-ui-patch-reference-tests PRIVATE

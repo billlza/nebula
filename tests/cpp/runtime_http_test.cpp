@@ -115,7 +115,6 @@ T require_ok(Result<T, std::string> value) {
 bool check_rejected_request_close() {
   // Use the backend service template's 8 KiB limit and the TST-190 request.
   // Queue the complete request before the server starts reading it.
-  ensure_socket_runtime_initialized();
   const auto listener = require_ok(block_on(bind_listener(require_ok(ipv4("127.0.0.1", 0)))));
   const auto address = require_ok(listener_local_addr(listener));
   const auto client = require_ok(block_on(connect_stream(address)));

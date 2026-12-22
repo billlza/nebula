@@ -1,0 +1,82 @@
+module main
+import std::bytes
+import std::fs
+import std::net
+import std::result
+import std::task
+import tls::client
+import tlss::server
+
+async fn close_listener(listener: TlsListener) -> Result<Bool, String> {
+  // Let both accept paths reach their waits on the same scheduler.
+  let pending = spawn(TlsListener_accept(listener))
+  let timed = spawn(TlsListener_accept_timeout(listener, 30000))
+  await yield_now()
+  TlsListener_close(listener)?
+  TlsListener_close(listener)?
+  match await join(pending) {
+    Ok(_) => { return Err("unexpected second connection") }
+    Err(message) => { print(message) }
+  }
+  match await join(timed) {
+    Ok(_) => { return Err("unexpected connection from timed accept") }
+    Err(message) => { print(message) }
+  }
+  return Ok(true)
+}
+
+async fn abort_read(server: TlsServerStream, client: TlsClientStream) -> Result<Bool, String> {
+  let reading = spawn(TlsServerStream_read(server, 1))
+  await yield_now()
+  TlsServerStream_abort(server)?
+  TlsServerStream_abort(server)?
+  match await join(reading) {
+    Ok(_) => { return Err("aborted read returned data or EOF") }
+    Err(message) => { print(message) }
+  }
+  TlsClientStream_abort(client)?
+  return Ok(true)
+}
+
+async fn transfer_during_close(listener: TlsListener,
+                               client: TlsClientStream,
+                               server: TlsServerStream) -> Result<Bool, String> {
+  let reply = spawn(TlsClientStream_read(client, 1))
+  let closed = await close_listener(listener)
+  closed?
+  // The already accepted stream must still serve the waiting client.
+  let sent = await TlsServerStream_write_all(server, from_string("x"))
+  sent?
+  let data = (await join(reply))?
+  if to_string(data) != "x" { return Err("established connection lost its payload") }
+  return Ok(true)
+}
+
+async fn exercise(listener: TlsListener, config: ClientConfig) -> Result<Bool, String> {
+  let addr = TlsListener_local_addr(listener)?
+  let first = spawn(TlsListener_accept(listener))
+  let client = (await dial(addr, "localhost", config))?
+  let server = (await join(first))?
+  if !TlsClientStream_peer_verified(client) { return Err("unverified TLS peer") }
+
+  let transferred = await transfer_during_close(listener, client, server)
+  transferred?
+  return await abort_read(server, client)
+}
+
+async fn loopback() -> Result<Bool, String> {
+  let identity = server_identity_from_pem_files("server.pem", "server.key")?
+  let config = client_config_from_ca_pem_text(read_string("ca.pem")?)?
+  let listener = (await bind_host("127.0.0.1", 0, server_config(identity)))?
+  return await exercise(listener, config)
+}
+
+async fn main() -> Int {
+  match await loopback() {
+    Ok(_) => { return 0 }
+    Err(message) => {
+      print(message)
+      return 1
+    }
+  }
+}

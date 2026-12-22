@@ -282,7 +282,7 @@
     },
     {
       "path": "official/nebula-tls/native/bridge.cpp",
-      "maximum_logical_lines": 3622
+      "maximum_logical_lines": 3609
     },
     {
       "path": "official/nebula-ui/src/headless.nb",
@@ -306,7 +306,7 @@
     },
     {
       "path": "runtime/nebula_runtime.hpp",
-      "maximum_logical_lines": 5433
+      "maximum_logical_lines": 5193
     },
     {
       "path": "scripts/app_platform_bench.py",

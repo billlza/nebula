@@ -6,6 +6,7 @@
 #include "runtime/http_route.hpp"
 #include "runtime/json_encoding.hpp"
 #include "runtime/pinned.hpp"
+#include "runtime/reactor.hpp"
 #include "runtime/region_allocator.hpp"
 #include "runtime/scoped_threads.hpp"
 #include "runtime/shared_capture.hpp"
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <initializer_list>
 #include <iostream>
 #include <memory>
@@ -53,11 +55,6 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#if defined(__APPLE__)
-#include <sys/event.h>
-#else
-#include <sys/epoll.h>
-#endif
 
 extern char** environ;
 #endif
@@ -359,18 +356,24 @@ inline typename Result<void, E>::Err result_err_variant_move(Result<void, E>& re
   return std::get<typename Result<void, E>::Err>(std::move(result.data));
 }
 
-inline void ensure_socket_runtime_initialized() {
+// Only network operations initialize Winsock. A failed initialization
+// returns to that operation and does not poison a subsequent attempt.
+[[nodiscard]] inline int ensure_socket_runtime_initialized() {
 #if defined(_WIN32)
-  static bool initialized = []() {
-    WSADATA data{};
-    const int rc = WSAStartup(MAKEWORD(2, 2), &data);
-    if (rc != 0) {
-      panic("failed to initialize Winsock: " + std::to_string(rc));
-    }
-    return true;
-  }();
-  (void)initialized;
+  struct StartupError { int code; };
+  try {
+    static const bool initialized = [] {
+      WSADATA data{};
+      const int rc = WSAStartup(MAKEWORD(2, 2), &data);
+      if (rc != 0) throw StartupError{rc};
+      return true;
+    }();
+    (void)initialized;
+  } catch (const StartupError& error) {
+    return error.code;
+  }
 #endif
+  return 0;
 }
 
 struct WakeSocketPair {
@@ -717,7 +720,8 @@ struct ProcessOutput {
 
 inline Result<SocketAddr, std::string> make_socketaddr_ipv4(const std::string& host,
                                                             std::int64_t port) {
-  ensure_socket_runtime_initialized();
+  if (const int code = ensure_socket_runtime_initialized())
+    return typename Result<SocketAddr, std::string>::Err{"socket initialization failed: " + socket_error_message(code)};
   if (port < 0 || port > 65535) {
     return typename Result<SocketAddr, std::string>::Err{"port out of range"};
   }
@@ -747,7 +751,8 @@ inline std::string addrinfo_error_message(int code) {
 
 inline Result<SocketAddr, std::string> resolve_socketaddr_blocking(const std::string& host,
                                                                    std::int64_t port) {
-  ensure_socket_runtime_initialized();
+  if (const int code = ensure_socket_runtime_initialized())
+    return typename Result<SocketAddr, std::string>::Err{"socket initialization failed: " + socket_error_message(code)};
   if (port < 0 || port > 65535) {
     return typename Result<SocketAddr, std::string>::Err{"port out of range"};
   }
@@ -800,17 +805,9 @@ inline Result<int, std::string> socketaddr_family(const SocketAddr& addr) {
   return typename Result<int, std::string>::Ok{family};
 }
 
-inline void configure_wake_socket(NativeSocket fd) {
-  if (!native_socket_valid(fd)) return;
-  set_socket_nonblocking(fd);
-#if defined(__APPLE__)
-  int no_sigpipe = 1;
-  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
-#endif
-}
-
 inline Result<WakeSocketPair, std::string> create_wake_socket_pair() {
-  ensure_socket_runtime_initialized();
+  if (const int code = ensure_socket_runtime_initialized())
+    return typename Result<WakeSocketPair, std::string>::Err{"socket initialization failed: " + socket_error_message(code)};
 #if defined(_WIN32)
   NativeSocket listener = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (!native_socket_valid(listener)) {
@@ -856,8 +853,11 @@ inline Result<WakeSocketPair, std::string> create_wake_socket_pair() {
         "wake reader accept failed: " + socket_error_message(last_socket_error_code())};
   }
   listener_guard.reset();
-  configure_wake_socket(reader);
-  configure_wake_socket(writer);
+  if (!set_socket_nonblocking(reader) || !set_socket_nonblocking(writer)) {
+    const int error = last_socket_error_code();
+    close_native_socket(reader);
+    return typename Result<WakeSocketPair, std::string>::Err{"wake socket setup failed: " + socket_error_message(error)};
+  }
   WakeSocketPair out{};
   out.reader = reader;
   out.writer = writer;
@@ -869,58 +869,17 @@ inline Result<WakeSocketPair, std::string> create_wake_socket_pair() {
     return typename Result<WakeSocketPair, std::string>::Err{
         "wake socketpair failed: " + socket_error_message(last_socket_error_code())};
   }
-  configure_wake_socket(fds[0]);
-  configure_wake_socket(fds[1]);
+  if (!set_socket_nonblocking(fds[0]) || !set_socket_nonblocking(fds[1])) {
+    const int error = last_socket_error_code();
+    close_native_socket(fds[0]);
+    close_native_socket(fds[1]);
+    return typename Result<WakeSocketPair, std::string>::Err{"wake socket setup failed: " + socket_error_message(error)};
+  }
   WakeSocketPair out{};
   out.reader = fds[0];
   out.writer = fds[1];
   return typename Result<WakeSocketPair, std::string>::Ok{out};
 #endif
-}
-
-inline void notify_wake_socket(NativeSocket fd) {
-  if (!native_socket_valid(fd)) return;
-  const char byte = 1;
-  while (true) {
-#if defined(_WIN32)
-    const int rc = ::send(fd, &byte, 1, 0);
-#else
-    const ssize_t rc =
-        ::send(fd, &byte, 1,
-#if defined(MSG_NOSIGNAL)
-               MSG_NOSIGNAL
-#else
-               0
-#endif
-        );
-#endif
-    if (rc > 0) return;
-    const int err = last_socket_error_code();
-    if (socket_error_is_interrupted(err)) continue;
-    return;
-  }
-}
-
-inline Result<void, std::string> wait_for_wake_socket(const std::shared_ptr<SocketHandle>& handle) {
-  std::string error;
-  auto wake = require_open_handle(handle, "resolver wake", error);
-  if (!wake) return err_void_result(std::move(error));
-
-  while (true) {
-    char buffer[32];
-#if defined(_WIN32)
-    const int rc = ::recv(wake->fd, buffer, static_cast<int>(sizeof(buffer)), 0);
-#else
-    const ssize_t rc = ::recv(wake->fd, buffer, sizeof(buffer), 0);
-#endif
-    if (rc > 0 || rc == 0) return ok_void_result();
-    const int err = last_socket_error_code();
-    if (socket_error_is_interrupted(err)) continue;
-    if (socket_error_is_would_block(err)) {
-      return err_void_result("resolver wake pending");
-    }
-    return err_void_result("resolver wake failed: " + socket_error_message(err));
-  }
 }
 
 inline Result<SocketAddr, std::string> socket_name_of(NativeSocket fd, bool peer) {
@@ -969,260 +928,6 @@ inline Result<std::int64_t, std::string> socket_addr_port(SocketAddr addr) {
       static_cast<std::int64_t>(ntohs(ipv4->sin_port))};
 }
 
-class Reactor {
-public:
-  enum class Interest : std::uint8_t { Read, Write };
-  using Handle = std::coroutine_handle<>;
-
-private:
-  struct WaitSet {
-    std::vector<Handle> read;
-    std::vector<Handle> write;
-  };
-
-#if !defined(_WIN32)
-  struct InterestMask {
-    bool read = false;
-    bool write = false;
-  };
-#endif
-
-  std::unordered_map<NativeSocket, WaitSet> waiters_;
-
-#if defined(__APPLE__)
-  int queue_fd_ = -1;
-  std::unordered_map<NativeSocket, InterestMask> registered_;
-#elif defined(_WIN32)
-  // WSAPoll rebuilds interest tables on demand.
-#else
-  int poll_fd_ = -1;
-  std::unordered_map<NativeSocket, InterestMask> registered_;
-#endif
-
-public:
-  Reactor() {
-    ensure_socket_runtime_initialized();
-#if defined(__APPLE__)
-    queue_fd_ = kqueue();
-    if (queue_fd_ < 0) panic("failed to create kqueue reactor");
-#elif !defined(_WIN32)
-    poll_fd_ = epoll_create1(EPOLL_CLOEXEC);
-    if (poll_fd_ < 0) panic("failed to create epoll reactor");
-#endif
-  }
-
-  ~Reactor() {
-#if defined(__APPLE__)
-    if (queue_fd_ >= 0) close(queue_fd_);
-#elif !defined(_WIN32)
-    if (poll_fd_ >= 0) close(poll_fd_);
-#endif
-  }
-
-  bool has_waiters() const { return !waiters_.empty(); }
-
-  void add_waiter(NativeSocket fd, Interest interest, Handle handle) {
-    if (!native_socket_valid(fd)) {
-      if (handle && !handle.done()) handle.resume();
-      return;
-    }
-    auto& entry = waiters_[fd];
-    auto& bucket = (interest == Interest::Read) ? entry.read : entry.write;
-    bucket.push_back(handle);
-    update_registration(fd);
-  }
-
-  std::vector<Handle> cancel(NativeSocket fd) {
-    std::vector<Handle> ready;
-    auto it = waiters_.find(fd);
-    if (it == waiters_.end()) return ready;
-    ready.insert(ready.end(), it->second.read.begin(), it->second.read.end());
-    ready.insert(ready.end(), it->second.write.begin(), it->second.write.end());
-    waiters_.erase(it);
-    update_registration(fd);
-    return ready;
-  }
-
-  std::vector<Handle> poll(std::optional<std::chrono::milliseconds> timeout) {
-    if (waiters_.empty()) return {};
-#if defined(_WIN32)
-    return poll_windows(timeout);
-#elif defined(__APPLE__)
-    return poll_kqueue(timeout);
-#else
-    return poll_epoll(timeout);
-#endif
-  }
-
-private:
-#if defined(_WIN32)
-  std::vector<Handle> poll_windows(std::optional<std::chrono::milliseconds> timeout) {
-    std::vector<WSAPOLLFD> pollfds;
-    std::vector<NativeSocket> keys;
-    pollfds.reserve(waiters_.size());
-    keys.reserve(waiters_.size());
-    for (const auto& [fd, waits] : waiters_) {
-      short events = 0;
-      if (!waits.read.empty()) events |= POLLRDNORM;
-      if (!waits.write.empty()) events |= POLLWRNORM;
-      if (events == 0) continue;
-      WSAPOLLFD entry{};
-      entry.fd = fd;
-      entry.events = events;
-      pollfds.push_back(entry);
-      keys.push_back(fd);
-    }
-    if (pollfds.empty()) return {};
-    const int timeout_ms =
-        timeout.has_value() ? static_cast<int>(std::max<std::int64_t>(0, timeout->count())) : -1;
-    const int rc = WSAPoll(pollfds.data(), static_cast<ULONG>(pollfds.size()), timeout_ms);
-    if (rc <= 0) return {};
-    std::vector<Handle> ready;
-    for (std::size_t i = 0; i < pollfds.size(); ++i) {
-      const short revents = pollfds[i].revents;
-      if (revents == 0) continue;
-      auto it = waiters_.find(keys[i]);
-      if (it == waiters_.end()) continue;
-      const bool wake_read = (revents & (POLLRDNORM | POLLERR | POLLHUP | POLLNVAL)) != 0;
-      const bool wake_write = (revents & (POLLWRNORM | POLLERR | POLLHUP | POLLNVAL)) != 0;
-      if (wake_read) {
-        ready.insert(ready.end(), it->second.read.begin(), it->second.read.end());
-        it->second.read.clear();
-      }
-      if (wake_write) {
-        ready.insert(ready.end(), it->second.write.begin(), it->second.write.end());
-        it->second.write.clear();
-      }
-      if (it->second.read.empty() && it->second.write.empty()) waiters_.erase(it);
-    }
-    return ready;
-  }
-#elif defined(__APPLE__)
-  std::vector<Handle> poll_kqueue(std::optional<std::chrono::milliseconds> timeout) {
-    constexpr int kMaxEvents = 64;
-    struct kevent events[kMaxEvents];
-    timespec ts{};
-    timespec* ts_ptr = nullptr;
-    if (timeout.has_value()) {
-      const auto count = std::max<std::int64_t>(0, timeout->count());
-      ts.tv_sec = static_cast<time_t>(count / 1000);
-      ts.tv_nsec = static_cast<long>((count % 1000) * 1000000);
-      ts_ptr = &ts;
-    }
-    const int rc = kevent(queue_fd_, nullptr, 0, events, kMaxEvents, ts_ptr);
-    if (rc <= 0) return {};
-    std::vector<Handle> ready;
-    for (int i = 0; i < rc; ++i) {
-      const auto fd = static_cast<NativeSocket>(events[i].ident);
-      auto it = waiters_.find(fd);
-      if (it == waiters_.end()) continue;
-      const bool is_read = events[i].filter == EVFILT_READ;
-      const bool is_write = events[i].filter == EVFILT_WRITE;
-      const bool wake_read = is_read || (events[i].flags & EV_ERROR) != 0 || (events[i].flags & EV_EOF) != 0;
-      const bool wake_write = is_write || (events[i].flags & EV_ERROR) != 0;
-      if (wake_read) {
-        ready.insert(ready.end(), it->second.read.begin(), it->second.read.end());
-        it->second.read.clear();
-      }
-      if (wake_write) {
-        ready.insert(ready.end(), it->second.write.begin(), it->second.write.end());
-        it->second.write.clear();
-      }
-      if (it->second.read.empty() && it->second.write.empty()) {
-        waiters_.erase(it);
-      }
-      update_registration(fd);
-    }
-    return ready;
-  }
-#else
-  std::vector<Handle> poll_epoll(std::optional<std::chrono::milliseconds> timeout) {
-    constexpr int kMaxEvents = 64;
-    epoll_event events[kMaxEvents];
-    const int timeout_ms =
-        timeout.has_value() ? static_cast<int>(std::max<std::int64_t>(0, timeout->count())) : -1;
-    const int rc = epoll_wait(poll_fd_, events, kMaxEvents, timeout_ms);
-    if (rc <= 0) return {};
-    std::vector<Handle> ready;
-    for (int i = 0; i < rc; ++i) {
-      const auto fd = static_cast<NativeSocket>(events[i].data.fd);
-      auto it = waiters_.find(fd);
-      if (it == waiters_.end()) continue;
-      const bool wake_read = (events[i].events & (EPOLLIN | EPOLLERR | EPOLLHUP)) != 0;
-      const bool wake_write = (events[i].events & (EPOLLOUT | EPOLLERR | EPOLLHUP)) != 0;
-      if (wake_read) {
-        ready.insert(ready.end(), it->second.read.begin(), it->second.read.end());
-        it->second.read.clear();
-      }
-      if (wake_write) {
-        ready.insert(ready.end(), it->second.write.begin(), it->second.write.end());
-        it->second.write.clear();
-      }
-      if (it->second.read.empty() && it->second.write.empty()) {
-        waiters_.erase(it);
-      }
-      update_registration(fd);
-    }
-    return ready;
-  }
-#endif
-
-  void update_registration(NativeSocket fd) {
-#if defined(_WIN32)
-    (void)fd;
-#else
-    const auto it = waiters_.find(fd);
-    const bool want_read = it != waiters_.end() && !it->second.read.empty();
-    const bool want_write = it != waiters_.end() && !it->second.write.empty();
-    auto reg_it = registered_.find(fd);
-    const bool has_reg = reg_it != registered_.end();
-    const bool has_read = has_reg && reg_it->second.read;
-    const bool has_write = has_reg && reg_it->second.write;
-    if (want_read == has_read && want_write == has_write) return;
-
-#if defined(__APPLE__)
-    std::vector<struct kevent> changes;
-    changes.reserve(4);
-    auto add_change = [&](short filter, unsigned short flags) {
-      struct kevent change{};
-      EV_SET(&change, static_cast<uintptr_t>(fd), filter, flags, 0, 0, nullptr);
-      changes.push_back(change);
-    };
-    if (has_read && !want_read) add_change(EVFILT_READ, EV_DELETE);
-    if (has_write && !want_write) add_change(EVFILT_WRITE, EV_DELETE);
-    if (!has_read && want_read) add_change(EVFILT_READ, EV_ADD | EV_ENABLE);
-    if (!has_write && want_write) add_change(EVFILT_WRITE, EV_ADD | EV_ENABLE);
-    if (!changes.empty() && kevent(queue_fd_, changes.data(), static_cast<int>(changes.size()), nullptr, 0,
-                                   nullptr) != 0) {
-      panic("failed to update kqueue registration");
-    }
-#else
-    if (!want_read && !want_write) {
-      if (has_reg) {
-        epoll_ctl(poll_fd_, EPOLL_CTL_DEL, fd, nullptr);
-      }
-    } else {
-      epoll_event ev{};
-      if (want_read) ev.events |= EPOLLIN;
-      if (want_write) ev.events |= EPOLLOUT;
-      ev.events |= EPOLLERR | EPOLLHUP;
-      ev.data.fd = fd;
-      const int op = has_reg ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
-      if (epoll_ctl(poll_fd_, op, fd, &ev) != 0) {
-        panic("failed to update epoll registration");
-      }
-    }
-#endif
-
-    if (!want_read && !want_write) {
-      if (has_reg) registered_.erase(fd);
-    } else {
-      registered_[fd] = InterestMask{want_read, want_write};
-    }
-#endif
-  }
-};
-
 struct TaskStateBase;
 
 class Scheduler {
@@ -1252,6 +957,12 @@ private:
   std::vector<std::shared_ptr<TaskStateBase>> tasks_;
   TaskStateBase* completed_ = nullptr;
   Reactor reactor_;
+  unsigned actions_since_poll_ = 0;
+
+  void poll_io(std::optional<std::chrono::milliseconds> timeout) {
+    actions_since_poll_ = 0;
+    reactor_.poll(timeout, [&](auto handle) { schedule_handle(handle); });
+  }
 
 public:
   void schedule_action(Action action) { ready_.push_back(std::move(action)); }
@@ -1266,8 +977,8 @@ public:
   void start_task(std::shared_ptr<TaskStateBase> task, std::coroutine_handle<> handle);
   void complete(TaskStateBase& task) noexcept;
 
-  void cancel_socket_waiters(NativeSocket fd) {
-    for (auto handle : reactor_.cancel(fd)) schedule_handle(handle);
+  int cancel_socket_waiters(NativeSocket fd) {
+    return reactor_.cancel(fd, [&](auto handle) { schedule_handle(handle); });
   }
 
   void schedule_after(Duration delay, Action action) {
@@ -1281,6 +992,11 @@ public:
 
   void pump_once() {
     reap_completed_tasks();
+    // An always-runnable task must not prevent a pending socket from
+    // becoming runnable. Preserve FIFO order for work already queued.
+    constexpr unsigned poll_interval = 64;
+    if (!ready_.empty() && reactor_.has_waiters() && ++actions_since_poll_ >= poll_interval)
+      poll_io(std::chrono::milliseconds{0});
     while (ready_.empty()) {
       fire_due_timers();
       if (!ready_.empty()) break;
@@ -1290,7 +1006,7 @@ public:
         const auto now = Clock::now();
         const auto deadline = timers_.top().deadline;
         const auto delta = deadline > now ? deadline - now : Clock::duration::zero();
-        timeout = std::chrono::duration_cast<std::chrono::milliseconds>(delta);
+        timeout = std::chrono::ceil<std::chrono::milliseconds>(delta);
       }
 
       if (!reactor_.has_waiters()) {
@@ -1301,7 +1017,7 @@ public:
         continue;
       }
 
-      for (auto handle : reactor_.poll(timeout)) schedule_handle(handle);
+      poll_io(timeout);
     }
 
     Action action = std::move(ready_.front());
@@ -1505,25 +1221,46 @@ inline Result<void, std::string> fs_create_dir_all(const std::string& path) {
 
 inline Result<void, std::string> close_socket_handle(const std::shared_ptr<SocketHandle>& handle) {
   if (!handle || !handle->valid()) return ok_void_result();
-  const NativeSocket fd = std::exchange(handle->fd, kInvalidNativeSocket);
-  if (g_current_scheduler != nullptr) g_current_scheduler->cancel_socket_waiters(fd);
-  const int error = handle->rejected_http_frame ? finish_rejected_http_stream(fd) : 0;
-  close_native_socket(fd);
-  if (error != 0) return err_void_result("HTTP stream shutdown failed: " + socket_error_message(error));
-  return ok_void_result();
+  // Invalidate aliases before publishing any completion. A local guard
+  // also closes the descriptor if scheduling a continuation throws.
+  SocketHandle closing(std::exchange(handle->fd, kInvalidNativeSocket));
+  const int removal = g_current_scheduler ? g_current_scheduler->cancel_socket_waiters(closing.fd) : 0;
+  const int shutdown_error = handle->rejected_http_frame ? finish_rejected_http_stream(closing.fd) : 0;
+  const int close_error = close_native_socket(std::exchange(closing.fd, kInvalidNativeSocket));
+  if (!removal && !shutdown_error && !close_error) return ok_void_result();
+  std::string errors;
+  const auto append = [&](int code, const char* label) {
+    if (!code) return;
+    if (!errors.empty()) errors += ", ";
+    errors += label + socket_error_message(code);
+  };
+  append(removal, "socket deregistration failed: ");
+  append(shutdown_error, "HTTP stream shutdown failed: ");
+  append(close_error, "socket close failed: ");
+  return err_void_result(std::move(errors));
 }
 
-struct IoAwaitable {
-  NativeSocket fd = kInvalidNativeSocket;
-  Reactor::Interest interest = Reactor::Interest::Read;
+class IoAwaitable {
+  std::shared_ptr<SocketHandle> owner_;
+  NativeSocket fd_;
+  Reactor::Interest interest_;
+  IoOutcome result_;
+
+public:
+  IoAwaitable(std::shared_ptr<SocketHandle> owner, Reactor::Interest interest)
+      : owner_(std::move(owner)), fd_(owner_ ? owner_->fd : kInvalidNativeSocket), interest_(interest) {}
 
   bool await_ready() const noexcept { return false; }
 
-  void await_suspend(std::coroutine_handle<> handle) {
-    current_scheduler().reactor().add_waiter(fd, interest, handle);
+  bool await_suspend(std::coroutine_handle<> handle) {
+    return current_scheduler().reactor().add_waiter(fd_, interest_, handle, result_);
   }
 
-  void await_resume() const noexcept {}
+  [[nodiscard]] IoOutcome await_resume() const noexcept {
+    // A ready continuation can still lose its socket before it runs.
+    if (result_.kind == IoOutcome::Ready && (!owner_ || owner_->fd != fd_)) return {IoOutcome::Closed};
+    return result_;
+  }
 };
 
 struct TaskStateBase {
@@ -1897,7 +1634,8 @@ inline std::shared_ptr<SocketHandle> require_open_handle(const std::shared_ptr<S
 }
 
 inline Future<Result<TcpListener, std::string>> bind_listener(SocketAddr addr) {
-  ensure_socket_runtime_initialized();
+  if (const int code = ensure_socket_runtime_initialized())
+    co_return typename Result<TcpListener, std::string>::Err{"socket initialization failed: " + socket_error_message(code)};
   auto family = socketaddr_family(addr);
   if (result_is_err(family)) {
     co_return err_result<TcpListener>(
@@ -1933,7 +1671,8 @@ inline Future<Result<TcpListener, std::string>> bind_listener(SocketAddr addr) {
 }
 
 inline Future<Result<TcpStream, std::string>> connect_stream(SocketAddr addr) {
-  ensure_socket_runtime_initialized();
+  if (const int code = ensure_socket_runtime_initialized())
+    co_return typename Result<TcpStream, std::string>::Err{"socket initialization failed: " + socket_error_message(code)};
   auto family = socketaddr_family(addr);
   if (result_is_err(family)) {
     co_return err_result<TcpStream>(
@@ -1960,7 +1699,8 @@ inline Future<Result<TcpStream, std::string>> connect_stream(SocketAddr addr) {
     if (!socket_error_is_would_block(err)) {
       co_return err_result<TcpStream>("connect failed: " + socket_error_message(err));
     }
-    co_await IoAwaitable{fd, Reactor::Interest::Write};
+    if (const auto io = co_await IoAwaitable{guard, Reactor::Interest::Write}; !io)
+      co_return err_result<TcpStream>(io.message("stream is closed"));
     int so_error = 0;
     SocketLength so_len = static_cast<SocketLength>(sizeof(so_error));
     if (getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_error), &so_len) != 0) {
@@ -1976,42 +1716,47 @@ inline Future<Result<TcpStream, std::string>> connect_stream(SocketAddr addr) {
   co_return ok_result(TcpStream{std::move(guard)});
 }
 
-inline Future<Result<SocketAddr, std::string>> resolve_socketaddr(std::string host, std::int64_t port) {
-  struct ResolveState {
-    Result<SocketAddr, std::string> result =
-        typename Result<SocketAddr, std::string>::Err{"resolve did not complete"};
-  };
+// The socket carries only a wakeup. The future publishes the result or
+// exception across threads, even when the awaiting task goes away first.
+using ResolveTask = std::packaged_task<Result<SocketAddr, std::string>()>;
 
+inline Future<Result<SocketAddr, std::string>> run_resolver(ResolveTask work) {
   auto wake_pair = create_wake_socket_pair();
-  if (result_is_err(wake_pair)) {
-    co_return err_result<SocketAddr>(
-        result_err_move(wake_pair));
-  }
+  if (result_is_err(wake_pair)) co_return err_result<SocketAddr>(result_err_move(wake_pair));
   auto pair = result_ok_move(wake_pair);
-  auto reader = std::shared_ptr<SocketHandle>(new SocketHandle(pair.reader));
-  auto writer = std::shared_ptr<SocketHandle>(new SocketHandle(pair.writer));
-  auto state = std::make_shared<ResolveState>();
-
-  std::thread([state, writer, host = std::move(host), port]() mutable {
-    state->result = resolve_socketaddr_blocking(host, port);
-    notify_wake_socket(writer->fd);
-    close_socket_handle(writer);
-  }).detach();
-
-  while (true) {
-    auto wake_result = wait_for_wake_socket(reader);
-    if (result_is_ok(wake_result)) break;
-    auto error = result_err_move(wake_result);
-    if (error == "resolver wake pending") {
-      co_await IoAwaitable{reader->fd, Reactor::Interest::Read};
-      continue;
-    }
-    close_socket_handle(reader);
-    co_return err_result<SocketAddr>(std::move(error));
+  SocketHandle input(pair.reader), output(pair.writer);
+  auto reader = std::make_shared<SocketHandle>(std::move(input));
+  auto answer = work.get_future();
+  std::thread worker;
+  try {
+    worker = std::thread([resolve = std::move(work), writer = std::move(output)]() mutable {
+      resolve();
+      // EOF wakes the reader without a second, fallible send operation.
+      writer = SocketHandle{};
+    });
+    worker.detach();
+  } catch (const std::system_error& error) {
+    if (worker.joinable()) worker.join();
+    co_return err_result<SocketAddr>(std::string("resolver thread failed: ") + error.what());
   }
 
-  close_socket_handle(reader);
-  co_return std::move(state->result);
+  if (answer.wait_for(std::chrono::seconds{0}) != std::future_status::ready) {
+    const auto io = co_await IoAwaitable{reader, Reactor::Interest::Read};
+    if (!io) co_return err_result<SocketAddr>(io.message("resolver wake is closed"));
+    if (answer.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
+      co_return err_result<SocketAddr>("resolver wake without a completed result");
+  }
+  try {
+    co_return answer.get();
+  } catch (const std::exception& error) {
+    co_return err_result<SocketAddr>(std::string("resolver worker failed: ") + error.what());
+  }
+}
+
+inline Future<Result<SocketAddr, std::string>> resolve_socketaddr(std::string host, std::int64_t port) {
+  return run_resolver(ResolveTask{[host = std::move(host), port] {
+    return resolve_socketaddr_blocking(host, port);
+  }});
 }
 
 inline Future<Result<TcpStream, std::string>> connect_stream_host(std::string host, std::int64_t port) {
@@ -2052,7 +1797,8 @@ inline Future<Result<TcpStream, std::string>> accept_stream(TcpListener listener
     if (!socket_error_is_would_block(err)) {
       co_return err_result<TcpStream>("accept failed: " + socket_error_message(err));
     }
-    co_await IoAwaitable{handle->fd, Reactor::Interest::Read};
+    if (const auto io = co_await IoAwaitable{handle, Reactor::Interest::Read}; !io)
+      co_return err_result<TcpStream>(io.message("listener is closed"));
   }
 }
 
@@ -2131,7 +1877,8 @@ inline Future<Result<Bytes, std::string>> read_stream(TcpStream stream, std::int
     if (!socket_error_is_would_block(err)) {
       co_return err_result<Bytes>("read failed: " + socket_error_message(err));
     }
-    co_await IoAwaitable{handle->fd, Reactor::Interest::Read};
+    if (const auto io = co_await IoAwaitable{handle, Reactor::Interest::Read}; !io)
+      co_return err_result<Bytes>(io.message("stream is closed"));
   }
 }
 
@@ -2158,7 +1905,8 @@ inline Future<Result<std::int64_t, std::string>> write_stream(TcpStream stream, 
     if (!socket_error_is_would_block(err)) {
       co_return err_result<std::int64_t>("write failed: " + socket_error_message(err));
     }
-    co_await IoAwaitable{handle->fd, Reactor::Interest::Write};
+    if (const auto io = co_await IoAwaitable{handle, Reactor::Interest::Write}; !io)
+      co_return err_result<std::int64_t>(io.message("stream is closed"));
   }
 }
 
@@ -2185,7 +1933,8 @@ inline Future<Result<void, std::string>> write_stream_all(TcpStream stream, Byte
     if (!socket_error_is_would_block(err)) {
       co_return err_void_result("write_all failed: " + socket_error_message(err));
     }
-    co_await IoAwaitable{handle->fd, Reactor::Interest::Write};
+    if (const auto io = co_await IoAwaitable{handle, Reactor::Interest::Write}; !io)
+      co_return err_void_result(io.message("stream is closed"));
   }
   co_return ok_void_result();
 }
@@ -5263,7 +5012,8 @@ inline Future<Result<HttpRequestReader, std::string>> read_http_request_frame(
     if (!socket_error_is_would_block(err)) {
       co_return err_result<HttpRequestReader>("HTTP read failed: " + socket_error_message(err));
     }
-    co_await IoAwaitable{handle->fd, Reactor::Interest::Read};
+    if (const auto io = co_await IoAwaitable{handle, Reactor::Interest::Read}; !io)
+      co_return err_result<HttpRequestReader>(io.message("stream is closed"));
   }
 }
 
@@ -5347,7 +5097,8 @@ inline Future<Result<HttpClientResponse, std::string>> http_read_response_with_c
     if (!socket_error_is_would_block(err)) {
       co_return err_result<HttpClientResponse>("HTTP read failed: " + socket_error_message(err));
     }
-    co_await IoAwaitable{handle->fd, Reactor::Interest::Read};
+    if (const auto io = co_await IoAwaitable{handle, Reactor::Interest::Read}; !io)
+      co_return err_result<HttpClientResponse>(io.message("stream is closed"));
   }
 }
 
