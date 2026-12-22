@@ -9,7 +9,10 @@ StartLimitAction=none
 [Service]
 Type=notify
 NotifyAccess=main
-Environment=NEBULA_SYSTEMD_WATCHDOG=1
+Environment=NEBULA_SYSTEMD_WATCHDOG=1 NEBULA_SYSTEMD_FDSTORE=1
+FileDescriptorStoreMax=1
+FileDescriptorStorePreserve=restart
+NonBlocking=yes
 TimeoutStartSec=90s
 TimeoutStopSec=30s
 WatchdogSec=90s

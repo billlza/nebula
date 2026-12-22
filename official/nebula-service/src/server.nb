@@ -119,22 +119,10 @@ fn announce_listener_bound(cfg: ServiceConfig, listener: TcpListener) -> Void {
 }
 
 async fn bind_listener(cfg: ServiceConfig) -> Result<TcpListener, String> {
-  match ipv4(cfg.bind_host, cfg.port) {
-    Ok(addr) => {
-      match await bind(addr) {
-        Ok(listener) => {
-          announce_listener_bound(cfg, listener)
-          return Ok(listener)
-        }
-        Err(msg) => {
-          return Err(msg)
-        }
-      }
-    }
-    Err(msg) => {
-      return Err(msg)
-    }
-  }
+  let addr = ipv4(cfg.bind_host, cfg.port)?
+  let listener = (await __nebula_service_bind_listener(addr))?
+  announce_listener_bound(cfg, listener)
+  return Ok(listener)
 }
 
 fn is_timeout_error(msg: String) -> Bool {

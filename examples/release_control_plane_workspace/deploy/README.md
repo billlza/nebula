@@ -7,6 +7,9 @@ They intentionally stay narrow and Linux-first:
 - `systemd/release-control-plane.service`
   - independent supervision of one prebuilt worker with progress notifications,
     cgroup v2 memory and task limits and a bounded restart policy
+  - systemd 254+ keeps a single TCP listener across automatic restarts.
+    Verify the [stored listener](../../../docs/backend_operator_guide.md#listener-recovery)
+    and HTTP readiness before routing traffic
   - rebuild the matching worker before switching the unit to notify mode
   - stderr goes to the observe log stream
 - `systemd/release-control-plane.env.example`

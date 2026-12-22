@@ -1,0 +1,272 @@
+#pragma once
+
+#if !defined(_WIN32)
+#include "runtime/native_socket.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace nebula::rt::posix_process {
+
+struct Endpoint {
+  int fd = -1;
+  Endpoint() = default;
+  Endpoint(const Endpoint&) = delete;
+  Endpoint& operator=(const Endpoint&) = delete;
+  ~Endpoint() { close(); }
+
+  int close() noexcept {
+    if (fd < 0 || ::close(std::exchange(fd, -1)) == 0) return 0;
+    return errno;
+  }
+
+  // Even a caller with a closed standard stream must not have one
+  // redirection overwrite the source of the next one.
+  int make_private() {
+    if (fd <= STDERR_FILENO) {
+      const int copy = ::fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+      if (copy < 0) return errno;
+      const int error = close();
+      fd = copy;
+      return error;
+    }
+#if !defined(__linux__)
+    if (::fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) return errno;
+#endif
+    return 0;
+  }
+};
+
+struct Channel {
+  Endpoint parent;
+  Endpoint child;
+
+  int open(bool input) {
+    int pair[2];
+    // A private socket for stdin allows per-send SIGPIPE protection.
+    // Changing the process signal disposition would affect sibling tasks.
+#if defined(__linux__)
+    const int rc = input ? ::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)
+                         : ::pipe2(pair, O_CLOEXEC);
+#else
+    const int rc = input ? ::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) : ::pipe(pair);
+#endif
+    if (rc != 0) return errno;
+    parent.fd = pair[0];
+    child.fd = pair[1];
+    if (int error = parent.make_private()) return error;
+    if (int error = child.make_private()) return error;
+    const int flags = ::fcntl(parent.fd, F_GETFL);
+    if (flags < 0 || ::fcntl(parent.fd, F_SETFL, flags | O_NONBLOCK) < 0) return errno;
+#if defined(__APPLE__)
+    const int enabled = 1;
+    if (input && ::setsockopt(parent.fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) < 0)
+      return errno;
+#endif
+    return 0;
+  }
+};
+
+struct Capture {
+  Endpoint& stream;
+  std::string& text;
+  std::size_t cap;
+
+  int receive() {
+    char bytes[8192];
+    // Bound even a continuously writable producer to one turn so that
+    // stderr, input and the monotonic deadline all make progress.
+    for (int i = 0; i < 8; ++i) {
+      const auto count = ::read(stream.fd, bytes, sizeof(bytes));
+      if (count == 0) return stream.close();
+      if (count < 0) {
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return errno;
+      }
+      if (text.size() < cap)
+        text.append(bytes, std::min(cap - text.size(), static_cast<std::size_t>(count)));
+    }
+    return 0;
+  }
+};
+
+class Child {
+  using Clock = std::chrono::steady_clock;
+  pid_t pid_ = -1;
+  Channel input_, output_, error_;
+
+  int configure(posix_spawn_file_actions_t& actions, posix_spawnattr_t& attributes,
+                const std::string& cwd) {
+    if (!cwd.empty()) {
+#if defined(__APPLE__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
+      if (int rc = ::posix_spawn_file_actions_addchdir(&actions, cwd.c_str())) return rc;
+#elif defined(__APPLE__) || (defined(__GLIBC__) && __GLIBC__ == 2 && __GLIBC_MINOR__ >= 34)
+      if (int rc = ::posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str())) return rc;
+#else
+      return ENOTSUP;
+#endif
+    }
+    const int sources[] = {input_.child.fd, output_.child.fd, error_.child.fd};
+    for (int i = 0; i < 3; ++i) {
+      if (int rc = ::posix_spawn_file_actions_adddup2(&actions, sources[i], i)) return rc;
+    }
+    // Keep the caller's process group. A nested run must remain subject
+    // to the outer CLI timeout and to the service manager's group cleanup.
+#if defined(__APPLE__)
+    return ::posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+#else
+    (void)attributes;
+#if defined(__GLIBC__) && __GLIBC__ == 2 && __GLIBC_MINOR__ >= 34
+    return ::posix_spawn_file_actions_addclosefrom_np(&actions, 3);
+#else
+    return ENOTSUP;
+#endif
+#endif
+  }
+
+  int observe(int& status) noexcept {
+    const auto rc = ::waitpid(pid_, &status, WNOHANG);
+    if (rc < 0) {
+      const int error = errno;
+      if (error == ECHILD) pid_ = -1;
+      return error;
+    }
+    if (rc == pid_) pid_ = -1;
+    return 0;
+  }
+
+  int send_input(std::string_view& pending) {
+    const auto count = ::send(input_.parent.fd, pending.data(),
+                              std::min<std::size_t>(pending.size(), 65536), socket_send_flags());
+    if (count < 0) {
+      if (errno == EPIPE || errno == ECONNRESET) return input_.parent.close();
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+      return errno;
+    }
+    if (count == 0) return EIO;
+    pending.remove_prefix(static_cast<std::size_t>(count));
+    return pending.empty() ? input_.parent.close() : 0;
+  }
+
+public:
+  Child() = default;
+  Child(const Child&) = delete;
+  Child& operator=(const Child&) = delete;
+  ~Child() { (void)stop(); }
+
+  // No allocation after spawn is needed to terminate or reap the direct
+  // child, even when appending captured output throws.
+  int stop() noexcept {
+    if (pid_ < 0) return 0;
+    int status = 0;
+    const auto end = Clock::now() + std::chrono::seconds(2);
+    bool sent = false;
+    do {
+      const int rc = observe(status);
+      if (rc == EINTR) continue;
+      if (rc || pid_ < 0) return rc;
+      if (!sent) {
+        if (::kill(pid_, SIGKILL) != 0 && errno != ESRCH) return errno;
+        sent = true;
+      }
+      ::poll(nullptr, 0, 1);
+    } while (Clock::now() < end);
+    return ETIMEDOUT;
+  }
+
+  int start(const std::string& program, bool search, const std::string& cwd,
+            char* const* args, char* const* env) {
+    // Automatic reaping would remove the only stable child identity.
+    struct sigaction disposition{};
+    if (::sigaction(SIGCHLD, nullptr, &disposition) != 0) return errno;
+    if (disposition.sa_handler == SIG_IGN || (disposition.sa_flags & SA_NOCLDWAIT)) return ECHILD;
+    if (int rc = input_.open(true)) return rc;
+    if (int rc = output_.open(false)) return rc;
+    if (int rc = error_.open(false)) return rc;
+    posix_spawn_file_actions_t actions{};
+    posix_spawnattr_t attributes{};
+    if (int rc = ::posix_spawn_file_actions_init(&actions)) return rc;
+    int rc = ::posix_spawnattr_init(&attributes);
+    if (rc == 0) {
+      rc = configure(actions, attributes, cwd);
+      if (rc == 0) {
+        pid_t child = -1;
+        rc = search ? ::posix_spawnp(&child, program.c_str(), &actions, &attributes, args, env)
+                    : ::posix_spawn(&child, program.c_str(), &actions, &attributes, args, env);
+        if (rc == 0) pid_ = child;
+      }
+      const int released = ::posix_spawnattr_destroy(&attributes);
+      if (rc == 0) rc = released;
+    }
+    const int released = ::posix_spawn_file_actions_destroy(&actions);
+    if (rc) return rc;
+    if (released) return released;
+    if (int error = input_.child.close()) return error;
+    if (int error = output_.child.close()) return error;
+    return error_.child.close();
+  }
+
+  int collect(std::string_view input, std::int64_t timeout_ms, int& status, bool& timed_out,
+              std::string& out, std::size_t out_cap, std::string& err, std::size_t err_cap) {
+    using namespace std::chrono;
+    const auto start = Clock::now();
+    Capture output{output_.parent, out, out_cap};
+    Capture errors{error_.parent, err, err_cap};
+    if (input.empty()) {
+      if (int rc = input_.parent.close()) return rc;
+    }
+    Clock::time_point cleanup_end{};
+    for (;;) {
+      if (pid_ > 0) {
+        const int rc = observe(status);
+        if (rc && rc != EINTR) return rc;
+      }
+      if (pid_ < 0 && output.stream.fd < 0 && errors.stream.fd < 0) return 0;
+      const auto now = Clock::now();
+      // Compare elapsed time instead of adding an arbitrary Int to the clock.
+      const auto left = timeout_ms - duration_cast<milliseconds>(now - start).count();
+      if (left <= 0 && !timed_out) {
+        if (pid_ < 0) return ETIMEDOUT; // A descendant kept a capture open.
+        timed_out = true;
+        if (::kill(pid_, SIGKILL) != 0 && errno != ESRCH) return errno;
+        cleanup_end = now + seconds(2);
+      }
+      if (timed_out && now >= cleanup_end) return ETIMEDOUT;
+      std::array<pollfd, 3> fds{{{input_.parent.fd, POLLOUT, 0},
+                                 {output.stream.fd, POLLIN, 0},
+                                 {errors.stream.fd, POLLIN, 0}}};
+      const int wait_ms = timed_out || (fds[1].fd < 0 && fds[2].fd < 0)
+                              ? 1 : static_cast<int>(std::min<std::int64_t>(left, 50));
+      if (::poll(fds.data(), fds.size(), wait_ms) < 0) {
+        if (errno == EINTR) continue;
+        return errno;
+      }
+      if (fds[0].revents) {
+        if (int rc = send_input(input)) return rc;
+      }
+      if (fds[1].revents) {
+        if (int rc = output.receive()) return rc;
+      }
+      if (fds[2].revents) {
+        if (int rc = errors.receive()) return rc;
+      }
+    }
+  }
+};
+
+} // namespace nebula::rt::posix_process
+#endif

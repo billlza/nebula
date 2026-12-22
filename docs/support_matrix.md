@@ -11,8 +11,9 @@ Primary 1.0 authoring target:
 
 - small-to-medium CLI / system tools
 - file-oriented utilities using bundled `std`, including `std::fs`
-- process-oriented internal tooling using preview `std::process` on macOS/Linux, with argv-based
-  execution, timeout, and capped output; Windows process parity is not claimed
+- process-oriented internal tooling using preview [`std::process`](../spec/fault_containment.md#subprocesses)
+  on macOS and Linux with glibc 2.34 or later, with argv execution, descriptor isolation,
+  timeout and capped output. Windows process parity is not claimed.
 
 Installed GA surface:
 

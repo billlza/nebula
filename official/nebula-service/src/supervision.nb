@@ -1,9 +1,12 @@
 module supervision
 import std::net
 import std::result
+import std::task
 import std::time
 import config
 import drain
+
+extern fn __nebula_service_bind_listener(addr: SocketAddr) -> Future<Result<TcpListener, String>>
 
 extern fn __nebula_service_watchdog_start(listener: TcpListener,
                                             poll_ms: Int,

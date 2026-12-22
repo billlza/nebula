@@ -27,6 +27,7 @@ cases=(
   nebula-runtime-http-tests
   nebula-runtime-reactor-tests
   nebula-runtime-region-tests
+  nebula-runtime-process-tests
   nebula-benchmark-report-tests
   nebula-project-inputs-tests
   nebula-artifact-metadata-tests

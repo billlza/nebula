@@ -174,7 +174,7 @@ resource group. Rebuild the worker with the matching service package before
 installing this unit. An older binary cannot send readiness or heartbeats.
 Upgrade or roll back the unit and executable together.
 
-This opt-in Linux deployment example uses systemd and cgroup v2. It applies
+This opt-in Linux deployment example uses systemd 254 or later and cgroup v2. It applies
 to the HTTP loops `serve_requests_until_drained` and
 `serve_requests_result_until_drained`. The default runtime and the separate
 TLS listener have no automatic manager integration. This example does not
@@ -201,9 +201,40 @@ expand the supported platform matrix.
   heartbeats before the hard limit is reached.
 - The worker checks for finite positive `memory.high < memory.max`, zero
   `memory.swap.max`, `memory.oom.group=1` and a finite positive `pids.max`.
+  The same conditions are checked again before each heartbeat. If the
+  check fails the serving loop returns an error. The sample exits nonzero.
+  This check does not detect every change between two valid sets of limits.
   Confirm the actual values under the unit's `ControlGroup` in
   `/sys/fs/cgroup`. The manager terminates remaining group members on
   failure. Avoid competing restart loops in the application and shell.
+
+#### Listener recovery
+
+The example enables `NEBULA_SYSTEMD_FDSTORE=1` and reserves one slot in
+[systemd's file descriptor store](https://systemd.io/FILE_DESCRIPTOR_STORE/).
+Use `service::server::bind_listener` with a fixed IPv4 address and port.
+On cold start the worker requests a backlog of 128 and sends only the
+listening socket to the manager before reporting readiness. Confirm that
+the manager received it. Sending a notification gives no receipt.
+
+```sh
+systemctl show release-control-plane.service -p NFileDescriptorStore -p FileDescriptorStorePreserve
+systemd-analyze fdstore release-control-plane.service
+```
+
+Expect one entry called `nebula-http` and preservation mode `restart`.
+The replacement validates the PID, descriptor count and name, listening
+state, nonblocking TCP type, address and port. Invalid handoff fails
+startup. Keep the unit's notification and descriptor environment under
+manager control. To change the endpoint, drain traffic, stop the unit,
+confirm release of the old listener, then start with the new configuration.
+
+The kernel can queue connections that the old worker hasn't accepted
+yet. The replacement can serve them without a client reconnect. Queue
+capacity and client deadlines still apply. A TCP connect alone can now
+succeed during restart. Verify an HTTP response before routing traffic.
+Already accepted connections can fail. A full stop or exhausted restart
+budget releases the stored listener without socket activation.
 
 #### Recovery and shutdown
 

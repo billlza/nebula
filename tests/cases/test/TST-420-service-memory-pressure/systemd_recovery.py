@@ -35,9 +35,14 @@ def wait_for(check, reason, seconds=12):
 
 
 def run(*args):
-    return subprocess.run(
-        args, check=True, text=True, capture_output=True, timeout=15
-    ).stdout.strip()
+    result = subprocess.run(
+        args, check=False, text=True, capture_output=True, timeout=15
+    )
+    require(
+        result.returncode == 0,
+        f"{args[0]} failed ({result.returncode}): {result.stderr}",
+    )
+    return result.stdout.strip()
 
 
 def status(name):
@@ -46,7 +51,7 @@ def status(name):
         "show",
         name,
         "-p",
-        "MainPID,NRestarts,ActiveState,Result,WatchdogTimestampMonotonic,ControlGroup",
+        "MainPID,NRestarts,ActiveState,Result,WatchdogTimestampMonotonic,ControlGroup,NFileDescriptorStore",
     )
     return dict(line.split("=", 1) for line in out.splitlines())
 
@@ -104,6 +109,8 @@ class Unit:
         properties = [
             "Type=notify",
             "NotifyAccess=main",
+            "FileDescriptorStoreMax=1",
+            "FileDescriptorStorePreserve=restart",
             "KillMode=control-group",
             "NoNewPrivileges=yes",
             "LimitCORE=0",
@@ -125,6 +132,7 @@ class Unit:
         ]
         environment = [
             "NEBULA_SYSTEMD_WATCHDOG=1",
+            "NEBULA_SYSTEMD_FDSTORE=1",
             "NEBULA_BIND_HOST=127.0.0.1",
             f"NEBULA_PORT={self.port}",
             "NEBULA_PANIC_TO_500=1",
@@ -152,6 +160,9 @@ class Unit:
         st = status(self.name)
         check_limits(Path("/sys/fs/cgroup") / st["ControlGroup"].lstrip("/"), self.name)
         require(st["ActiveState"] == "active", "no READY notification")
+        require(
+            st["NFileDescriptorStore"] == "1", f"manager did not retain listener: {st}"
+        )
         self.health()
         return self
 
@@ -185,9 +196,34 @@ class Unit:
             int(current["NRestarts"]) == int(before["NRestarts"]) + 1,
             "unbounded restart",
         )
+        require(current["NFileDescriptorStore"] == "1", "listener store lost")
         self.health()
         print(cause, before["MainPID"], "->", current["MainPID"], flush=True)
         return current
+
+    @contextlib.contextmanager
+    def queued_request(self):
+        # Wait for the main process to stop before connecting. The worker
+        # cannot have accepted this connection. Send only once, with no
+        # client retry or reconnect, then read from the very same socket.
+        pid = status(self.name)["MainPID"]
+        self.signal("STOP")
+        wait_for(
+            lambda: "\nState:\tT" in Path(f"/proc/{pid}/status").read_text(),
+            "worker never stopped",
+        )
+        with socket.create_connection(("127.0.0.1", self.port), timeout=2) as conn:
+            conn.sendall(
+                b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            )
+            yield
+            with http.client.HTTPResponse(conn) as response:
+                response.begin()
+                require(
+                    response.status == 200 and b"test-worker" in response.read(),
+                    "replacement did not serve the queued request",
+                )
+        print("same queued connection served after replacement", flush=True)
 
     def stop(self):
         if status(self.name)["ActiveState"] != "inactive":
@@ -217,10 +253,11 @@ def exercise(program, base):
             "idle service did not report progress",
         )
         print("idle heartbeats confirmed", flush=True)
-        victim.signal("STOP")
-        current = victim.replaced(ready, "stalled worker", witness)
-        victim.signal("KILL")
-        current = victim.replaced(current, "worker killed", witness)
+        with victim.queued_request():
+            current = victim.replaced(ready, "stalled worker", witness)
+        with victim.queued_request():
+            victim.signal("KILL")
+            current = victim.replaced(current, "worker killed", witness)
         victim.signal("KILL")
         current = victim.replaced(current, "last permitted restart", witness)
         victim.signal("KILL")
@@ -246,8 +283,30 @@ def exercise(program, base):
         require(
             status(victim.name)["ActiveState"] == "failed", "restart storm continued"
         )
-        print("restart budget stopped crash loop", flush=True)
+        require(
+            status(victim.name)["NFileDescriptorStore"] == "0",
+            "failed unit retained socket",
+        )
+        print("restart budget stopped crash loop and released listener", flush=True)
         witness.health()
+
+        # Tighten only the transient fixture's hard limit to equal its
+        # high threshold. The running worker must revoke its own health
+        # report before the manager's watchdog would expire.
+        drift = start()
+        run(*CONTROL, "set-property", "--runtime", drift.name, "MemoryMax=60M")
+        wait_for(
+            lambda: (
+                "watchdog owner or cgroup limits lost"
+                in run(
+                    "journalctl", "--user", "--no-pager", "--quiet", "-u", drift.name
+                )
+            ),
+            "continued heartbeats without a memory safety margin",
+        )
+        drift.stop()
+        witness.health()
+        print("lost cgroup protection rejected on heartbeat", flush=True)
 
         limited = start(pressure=True)
         current = status(limited.name)
@@ -257,11 +316,13 @@ def exercise(program, base):
             str(helper) in (group / "cgroup.procs").read_text().split(),
             "helper outside worker group",
         )
-        (limited.root / "pressure").touch()
-        wait_for(
-            lambda: not (limited.root / "arm-pressure").exists(), "helper did not run"
-        )
-        limited.replaced(current, "cgroup pressure", witness)
+        with limited.queued_request():
+            (limited.root / "pressure").touch()
+            wait_for(
+                lambda: not (limited.root / "arm-pressure").exists(),
+                "helper did not run",
+            )
+            limited.replaced(current, "cgroup pressure", witness)
         require(
             str(helper) not in (group / "cgroup.procs").read_text().split(),
             "old helper survived",
@@ -287,6 +348,10 @@ def exercise(program, base):
         require(
             status(witness.name)["ActiveState"] == "inactive", "planned stop restarted"
         )
+        with socket.socket() as released:
+            released.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            released.bind(("127.0.0.1", witness.port))
+            released.listen(1)
         print("independent service retained its PID and honored shutdown", flush=True)
 
 

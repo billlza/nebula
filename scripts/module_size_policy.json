@@ -270,7 +270,7 @@
     },
     {
       "path": "official/nebula-service/src/server.nb",
-      "maximum_logical_lines": 1713
+      "maximum_logical_lines": 1701
     },
     {
       "path": "official/nebula-service/src/tls.nb",
@@ -306,7 +306,7 @@
     },
     {
       "path": "runtime/nebula_runtime.hpp",
-      "maximum_logical_lines": 5185
+      "maximum_logical_lines": 4998
     },
     {
       "path": "scripts/app_platform_bench.py",

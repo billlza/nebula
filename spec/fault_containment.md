@@ -62,6 +62,33 @@ system resolver, or recovery from process abort, allocator exhaustion,
 corrupted memory or kernel failure. Independent protection against a process
 failure requires a separate fault boundary outside that process.
 
+## Subprocesses
+
+Preview `std::process` uses `posix_spawn` with explicit standard streams.
+The parent prepares arguments and environment before launch. Setting a
+working directory, passing environment overrides and resolving a program
+through the parent's PATH work together. Use an explicit absolute executable
+for deterministic selection. Arguments with embedded NUL bytes are rejected.
+Darwin uses close-on-exec by default for the spawn. Linux builds require the
+glibc 2.34 close-from action. A missing descriptor boundary fails the launch.
+
+The parent alternates bounded reads and writes, retains the configured prefix
+of each output, and keeps timing capture after the direct child exits. An
+early stdin close cannot send SIGPIPE to the caller. A deadline with a live
+child requests SIGKILL and allows up to two seconds to observe termination
+and drain output. A surviving writer after the deadline of an already exited
+child, a failed wait or an incomplete drain produces an error. On failure
+the owner makes a bounded cleanup attempt for a remaining direct child.
+The caller must own its child statuses. Automatic SIGCHLD reaping is rejected.
+
+Nested tools stay in the enclosing process group. The CLI or service
+manager can therefore stop the group together. A standalone `std::process`
+call controls only its direct child. Use the outer supervisor for tools
+that start descendants. The API is synchronous and does not sandbox
+untrusted programs. `nebula-runtime-process-tests` checks the actual
+descriptor boundary, closed standard streams, early reader exit, continuous
+output, a retained pipe and successful reuse after failure.
+
 ## Hosted worker failures
 
 The [bounded run mode](tooling_cli.md#bounded-hosted-execution) contains
@@ -76,8 +103,13 @@ for a full message. This bound does not limit the total number of readers
 or the size of a complete application message.
 
 An escaping `std::bad_alloc` reaches the hosted main boundary. The runtime
-attempts a fixed diagnostic and exits with status 71. Request panic
-recovery does not allocate a replacement HTTP response on this path.
+attempts a fixed diagnostic and calls `std::_Exit(71)`. No user exit
+callback or buffered stream flush runs at this boundary. POSIX skips a
+non-writable stderr and blocks SIGPIPE on the exiting thread. A readiness
+sample cannot guarantee that a later write completes, especially with
+competing writers, a stalled filesystem or synchronous Windows output.
+Keep an external deadline. Request panic recovery does not allocate a
+replacement HTTP response on this path.
 A program can also return 71 explicitly. Kernel OOM kills, failed exception
 unwinding and hard signals can bypass this boundary entirely.
 
@@ -85,7 +117,7 @@ The ordinary regression suite includes `TST-419-supervised-run` and
 `TST-420-service-memory-pressure`. The latter injects an allocation
 exception in a real HTTP handler. To test actual kernel pressure and
 supervisor decisions, use a disposable Linux VM with a non-root user,
-systemd user manager, readable user journal, delegated cgroup v2 memory
+systemd 254 or later user manager, readable user journal, delegated cgroup v2 memory
 and PID controllers and the normal Nebula build prerequisites. Run these
 commands from the repository root with a fresh temporary directory.
 
@@ -102,6 +134,11 @@ The opt-in test creates transient user units with unique names, checks
 their active limits, stalls and kills only its fixture, drives a capped
 child into group OOM and checks the journal for the cause. It uses
 shorter deadlines for stall detection and a 64 MiB memory ceiling for
-the test units. A separate service must answer requests while the failed
-worker is replaced, keep its PID and honor an intentional stop. This test
-does not modify an installed service or run in the default CI matrix.
+the test units. After confirming that the worker has stopped, the test
+queues one HTTP request and reads the response on that same TCP connection
+after watchdog expiry, SIGKILL and a kernel OOM in separate trials. It
+also tightens a disposable unit's memory maximum to remove the gap above
+its high threshold. The next heartbeat must reject this change. A separate
+service must answer requests during replacement, keep its PID and honor
+an intentional stop. This test does not modify an installed service or run
+in the default CI matrix.

@@ -6,6 +6,7 @@
 #include "runtime/http_route.hpp"
 #include "runtime/json_encoding.hpp"
 #include "runtime/pinned.hpp"
+#include "runtime/posix_process.hpp"
 #include "runtime/reactor.hpp"
 #include "runtime/region_allocator.hpp"
 #include "runtime/scoped_threads.hpp"
@@ -51,6 +52,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -98,18 +100,26 @@ inline void set_test_harness_active(bool active) {
   std::abort();
 }
 
-// Avoid constructing a diagnostic string or a JSON response under
-// memory pressure. The process status is authoritative if stderr is lost.
-inline int allocation_failure_exit() noexcept {
+// The allocator, buffered streams and user exit handlers may all depend
+// on the failing component. Make one best-effort report before immediate exit.
+[[noreturn]] inline int allocation_failure_exit() noexcept {
   static constexpr char message[] = "nebula: memory allocation failed\n";
 #if defined(_WIN32)
   DWORD written = 0;
   ::WriteFile(::GetStdHandle(STD_ERROR_HANDLE), message, sizeof(message) - 1, &written, nullptr);
 #else
-  const auto written = ::write(STDERR_FILENO, message, sizeof(message) - 1);
-  (void)written;
+  // Do not change the shared file description's flags. Skip a blocked
+  // pipe, and block SIGPIPE on this exiting thread if its reader goes away.
+  pollfd sink{STDERR_FILENO, POLLOUT, 0};
+  sigset_t blocked{};
+  if (::poll(&sink, 1, 0) == 1 && sink.revents == POLLOUT &&
+      sigemptyset(&blocked) == 0 && sigaddset(&blocked, SIGPIPE) == 0 &&
+      ::pthread_sigmask(SIG_BLOCK, &blocked, nullptr) == 0) {
+    const auto written = ::write(STDERR_FILENO, message, sizeof(message) - 1);
+    (void)written;
+  }
 #endif
-  return 71;
+  std::_Exit(71);
 }
 
 [[noreturn]] inline void panic(const std::string& msg) {
@@ -803,7 +813,7 @@ inline Result<WakeSocketPair, std::string> create_wake_socket_pair() {
     return typename Result<WakeSocketPair, std::string>::Err{
         "wake listener socket failed: " + socket_error_message(last_socket_error_code())};
   }
-  auto listener_guard = std::shared_ptr<SocketHandle>(new SocketHandle(listener));
+  SocketHandle listener_guard(listener);
 
   sockaddr_in bind_addr{};
   bind_addr.sin_family = AF_INET;
@@ -830,7 +840,7 @@ inline Result<WakeSocketPair, std::string> create_wake_socket_pair() {
     return typename Result<WakeSocketPair, std::string>::Err{
         "wake writer socket failed: " + socket_error_message(last_socket_error_code())};
   }
-  auto writer_guard = std::shared_ptr<SocketHandle>(new SocketHandle(writer));
+  SocketHandle writer_guard(writer);
   if (::connect(writer, reinterpret_cast<const sockaddr*>(&listen_addr), listen_len) != 0) {
     return typename Result<WakeSocketPair, std::string>::Err{
         "wake writer connect failed: " + socket_error_message(last_socket_error_code())};
@@ -841,7 +851,7 @@ inline Result<WakeSocketPair, std::string> create_wake_socket_pair() {
     return typename Result<WakeSocketPair, std::string>::Err{
         "wake reader accept failed: " + socket_error_message(last_socket_error_code())};
   }
-  listener_guard.reset();
+  listener_guard = SocketHandle{};
   if (!set_socket_nonblocking(reader) || !set_socket_nonblocking(writer)) {
     const int error = last_socket_error_code();
     close_native_socket(reader);
@@ -850,7 +860,7 @@ inline Result<WakeSocketPair, std::string> create_wake_socket_pair() {
   WakeSocketPair out{};
   out.reader = reader;
   out.writer = writer;
-  writer_guard->fd = kInvalidNativeSocket;
+  writer_guard.fd = kInvalidNativeSocket;
   return typename Result<WakeSocketPair, std::string>::Ok{out};
 #else
   int fds[2] = {-1, -1};
@@ -1622,7 +1632,7 @@ inline std::shared_ptr<SocketHandle> require_open_handle(const std::shared_ptr<S
   return {};
 }
 
-inline Future<Result<TcpListener, std::string>> bind_listener(SocketAddr addr) {
+inline Future<Result<TcpListener, std::string>> bind_listener(SocketAddr addr, int backlog = SOMAXCONN) {
   if (const int code = ensure_socket_runtime_initialized())
     co_return typename Result<TcpListener, std::string>::Err{"socket initialization failed: " + socket_error_message(code)};
   auto family = socketaddr_family(addr);
@@ -1631,13 +1641,17 @@ inline Future<Result<TcpListener, std::string>> bind_listener(SocketAddr addr) {
         result_err_move(family));
   }
 
-  NativeSocket fd =
-      ::socket(result_ok_ref(family), SOCK_STREAM, IPPROTO_TCP);
+#if defined(__linux__)
+  constexpr int kind = SOCK_STREAM | SOCK_CLOEXEC;
+#else
+  constexpr int kind = SOCK_STREAM;
+#endif
+  NativeSocket fd = ::socket(result_ok_ref(family), kind, IPPROTO_TCP);
   if (!native_socket_valid(fd)) {
     co_return err_result<TcpListener>("socket failed: " + socket_error_message(last_socket_error_code()));
   }
 
-  auto guard = std::shared_ptr<SocketHandle>(new SocketHandle(fd));
+  auto guard = std::make_shared<SocketHandle>(SocketHandle(fd));
   int reuse = 1;
 #if defined(_WIN32)
   setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
@@ -1652,7 +1666,7 @@ inline Future<Result<TcpListener, std::string>> bind_listener(SocketAddr addr) {
     const int err = last_socket_error_code();
     co_return err_result<TcpListener>("bind failed: " + socket_error_message(err));
   }
-  if (::listen(fd, SOMAXCONN) != 0) {
+  if (::listen(fd, backlog) != 0) {
     const int err = last_socket_error_code();
     co_return err_result<TcpListener>("listen failed: " + socket_error_message(err));
   }
@@ -1674,7 +1688,7 @@ inline Future<Result<TcpStream, std::string>> connect_stream(SocketAddr addr) {
     co_return err_result<TcpStream>("socket failed: " + socket_error_message(last_socket_error_code()));
   }
 
-  auto guard = std::shared_ptr<SocketHandle>(new SocketHandle(fd));
+  auto guard = std::make_shared<SocketHandle>(SocketHandle(fd));
   if (!set_socket_nonblocking(fd)) {
     const int err = last_socket_error_code();
     co_return err_result<TcpStream>("failed to configure stream nonblocking: " + socket_error_message(err));
@@ -1774,7 +1788,7 @@ inline Future<Result<TcpStream, std::string>> accept_stream(TcpListener listener
     NativeSocket client_fd =
         ::accept(handle->fd, reinterpret_cast<sockaddr*>(&client_addr), &client_len);
     if (native_socket_valid(client_fd)) {
-      auto client = std::shared_ptr<SocketHandle>(new SocketHandle(client_fd));
+      auto client = std::make_shared<SocketHandle>(SocketHandle(client_fd));
       if (!set_socket_nonblocking(client_fd)) {
         const int err = last_socket_error_code();
         close_socket_handle(client);
@@ -1812,7 +1826,7 @@ inline Future<Result<TcpStream, std::string>> accept_stream_timeout(TcpListener 
     const NativeSocket client_fd =
         ::accept(handle->fd, reinterpret_cast<sockaddr*>(&client_addr), &client_len);
     if (native_socket_valid(client_fd)) {
-      auto client = std::shared_ptr<SocketHandle>(new SocketHandle(client_fd));
+      auto client = std::make_shared<SocketHandle>(SocketHandle(client_fd));
       if (!set_socket_nonblocking(client_fd)) {
         const int err = last_socket_error_code();
         close_socket_handle(client);
@@ -3111,86 +3125,6 @@ inline Result<ProcessOutput, std::string> process_run(ProcessCommand) {
   return err_result<ProcessOutput>("std::process is not supported on Windows in this preview");
 }
 #else
-struct ProcessPipeSet {
-  int stdin_read = -1;
-  int stdin_write = -1;
-  int stdout_read = -1;
-  int stdout_write = -1;
-  int stderr_read = -1;
-  int stderr_write = -1;
-  int exec_error_read = -1;
-  int exec_error_write = -1;
-};
-
-inline void close_fd_if_open(int& fd) {
-  if (fd >= 0) {
-    close(fd);
-    fd = -1;
-  }
-}
-
-inline Result<void, std::string> make_pipe_pair(int& read_fd, int& write_fd, std::string_view label) {
-  int fds[2] = {-1, -1};
-  if (pipe(fds) != 0) {
-    return err_void_result(std::string("failed to create process ") + std::string(label) + " pipe: " +
-                           std::strerror(errno));
-  }
-  read_fd = fds[0];
-  write_fd = fds[1];
-  return ok_void_result();
-}
-
-inline Result<void, std::string> set_fd_nonblocking(int fd, std::string_view label) {
-  const int flags = fcntl(fd, F_GETFL, 0);
-  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) {
-    return err_void_result(std::string("failed to configure process ") + std::string(label) +
-                           " nonblocking: " + std::strerror(errno));
-  }
-  return ok_void_result();
-}
-
-inline Result<void, std::string> set_fd_cloexec(int fd, std::string_view label) {
-  const int flags = fcntl(fd, F_GETFD, 0);
-  if (flags < 0 || fcntl(fd, F_SETFD, flags | FD_CLOEXEC) != 0) {
-    return err_void_result(std::string("failed to configure process ") + std::string(label) +
-                           " close-on-exec: " + std::strerror(errno));
-  }
-  return ok_void_result();
-}
-
-inline Result<void, std::string> process_prepare_parent_pipes(ProcessPipeSet& pipes) {
-  auto rc = make_pipe_pair(pipes.stdin_read, pipes.stdin_write, "stdin");
-  if (result_is_err(rc)) return rc;
-  rc = make_pipe_pair(pipes.stdout_read, pipes.stdout_write, "stdout");
-  if (result_is_err(rc)) return rc;
-  rc = make_pipe_pair(pipes.stderr_read, pipes.stderr_write, "stderr");
-  if (result_is_err(rc)) return rc;
-  rc = make_pipe_pair(pipes.exec_error_read, pipes.exec_error_write, "exec-error");
-  if (result_is_err(rc)) return rc;
-  rc = set_fd_cloexec(pipes.exec_error_write, "exec-error");
-  if (result_is_err(rc)) return rc;
-  rc = set_fd_nonblocking(pipes.stdin_write, "stdin");
-  if (result_is_err(rc)) return rc;
-  rc = set_fd_nonblocking(pipes.stdout_read, "stdout");
-  if (result_is_err(rc)) return rc;
-  rc = set_fd_nonblocking(pipes.stderr_read, "stderr");
-  if (result_is_err(rc)) return rc;
-  rc = set_fd_nonblocking(pipes.exec_error_read, "exec-error");
-  if (result_is_err(rc)) return rc;
-  return ok_void_result();
-}
-
-inline void process_close_all(ProcessPipeSet& pipes) {
-  close_fd_if_open(pipes.stdin_read);
-  close_fd_if_open(pipes.stdin_write);
-  close_fd_if_open(pipes.stdout_read);
-  close_fd_if_open(pipes.stdout_write);
-  close_fd_if_open(pipes.stderr_read);
-  close_fd_if_open(pipes.stderr_write);
-  close_fd_if_open(pipes.exec_error_read);
-  close_fd_if_open(pipes.exec_error_write);
-}
-
 inline bool process_text_has_nul(std::string_view text) {
   return text.find('\0') != std::string_view::npos;
 }
@@ -3206,10 +3140,10 @@ inline Result<void, std::string> validate_process_command(const ProcessCommand& 
   return ok_void_result();
 }
 
-inline std::vector<char*> process_argv_ptrs(const std::string& program, std::vector<std::string>& args) {
+inline std::vector<char*> process_argv_ptrs(std::string& program, std::vector<std::string>& args) {
   std::vector<char*> argv;
   argv.reserve(args.size() + 2);
-  argv.push_back(const_cast<char*>(program.c_str()));
+  argv.push_back(program.data());
   for (auto& arg : args) argv.push_back(arg.data());
   argv.push_back(nullptr);
   return argv;
@@ -3240,158 +3174,6 @@ inline std::vector<std::string> inherited_environment_with_overrides(const std::
   return env;
 }
 
-inline void process_child_exec(ProcessCommand command,
-                               std::vector<std::string> args,
-                               std::vector<std::string> env_overrides,
-                               ProcessPipeSet pipes) {
-  dup2(pipes.stdin_read, STDIN_FILENO);
-  dup2(pipes.stdout_write, STDOUT_FILENO);
-  dup2(pipes.stderr_write, STDERR_FILENO);
-  close_fd_if_open(pipes.stdin_read);
-  close_fd_if_open(pipes.stdin_write);
-  close_fd_if_open(pipes.stdout_read);
-  close_fd_if_open(pipes.stdout_write);
-  close_fd_if_open(pipes.stderr_read);
-  close_fd_if_open(pipes.stderr_write);
-  close_fd_if_open(pipes.exec_error_read);
-
-  if (!command.cwd.empty() && chdir(command.cwd.c_str()) != 0) {
-    const int err = errno;
-    write(pipes.exec_error_write, &err, sizeof(err));
-    _exit(127);
-  }
-
-  auto argv = process_argv_ptrs(command.program, args);
-  auto env_values = command.inherit_env ? inherited_environment_with_overrides(env_overrides)
-                                        : std::move(env_overrides);
-  auto envp = process_env_ptrs(env_values);
-  if (command.program.find('/') == std::string::npos && command.inherit_env) {
-    execvp(command.program.c_str(), argv.data());
-  } else {
-    execve(command.program.c_str(), argv.data(), envp.data());
-  }
-  const int err = errno;
-  write(pipes.exec_error_write, &err, sizeof(err));
-  _exit(127);
-}
-
-inline void append_capped(std::string& out, const char* data, std::size_t len, std::int64_t cap) {
-  if (cap <= 0) return;
-  const auto current = static_cast<std::int64_t>(out.size());
-  if (current >= cap) return;
-  const auto room = static_cast<std::size_t>(cap - current);
-  out.append(data, std::min(room, len));
-}
-
-inline bool read_process_pipe(int fd, std::string& out, std::int64_t cap) {
-  char buffer[4096];
-  while (true) {
-    const ssize_t rc = read(fd, buffer, sizeof(buffer));
-    if (rc > 0) {
-      append_capped(out, buffer, static_cast<std::size_t>(rc), cap);
-      continue;
-    }
-    if (rc == 0) return true;
-    if (errno == EAGAIN || errno == EWOULDBLOCK) return false;
-    return true;
-  }
-}
-
-inline bool write_process_stdin(int fd, const std::string& input, std::size_t& offset) {
-  while (offset < input.size()) {
-    const ssize_t rc = write(fd, input.data() + offset, input.size() - offset);
-    if (rc > 0) {
-      offset += static_cast<std::size_t>(rc);
-      continue;
-    }
-    if (rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return false;
-    return true;
-  }
-  return true;
-}
-
-inline Result<ProcessOutput, std::string> process_run_parent(ProcessCommand command,
-                                                             pid_t child,
-                                                             ProcessPipeSet& pipes) {
-  close_fd_if_open(pipes.stdin_read);
-  close_fd_if_open(pipes.stdout_write);
-  close_fd_if_open(pipes.stderr_write);
-  close_fd_if_open(pipes.exec_error_write);
-
-  std::string stdout_data;
-  std::string stderr_data;
-  bool stdout_closed = false;
-  bool stderr_closed = false;
-  bool exec_error_closed = false;
-  std::optional<int> exec_error;
-  std::size_t stdin_offset = 0;
-  bool stdin_closed = command.stdin.data.empty();
-  if (stdin_closed) close_fd_if_open(pipes.stdin_write);
-
-  int status = 0;
-  bool child_done = false;
-  bool timed_out = false;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(command.timeout_ms);
-
-  while (!child_done || !stdout_closed || !stderr_closed || !exec_error_closed) {
-    std::vector<pollfd> fds;
-    if (!stdin_closed) fds.push_back(pollfd{pipes.stdin_write, POLLOUT, 0});
-    if (!stdout_closed) fds.push_back(pollfd{pipes.stdout_read, POLLIN | POLLHUP, 0});
-    if (!stderr_closed) fds.push_back(pollfd{pipes.stderr_read, POLLIN | POLLHUP, 0});
-    if (!exec_error_closed) fds.push_back(pollfd{pipes.exec_error_read, POLLIN | POLLHUP, 0});
-
-    const auto now = std::chrono::steady_clock::now();
-    if (!child_done && now >= deadline) {
-      timed_out = true;
-      kill(child, SIGKILL);
-    }
-    const auto wait_left = deadline > now ? std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count() : 0;
-    const int timeout = child_done ? 10 : static_cast<int>(std::min<std::int64_t>(wait_left, 50));
-    if (!fds.empty()) poll(fds.data(), fds.size(), timeout);
-
-    if (!stdin_closed) {
-      if (write_process_stdin(pipes.stdin_write, command.stdin.data, stdin_offset)) {
-        stdin_closed = true;
-        close_fd_if_open(pipes.stdin_write);
-      }
-    }
-    if (!stdout_closed && read_process_pipe(pipes.stdout_read, stdout_data, command.max_stdout_bytes)) {
-      stdout_closed = true;
-      close_fd_if_open(pipes.stdout_read);
-    }
-    if (!stderr_closed && read_process_pipe(pipes.stderr_read, stderr_data, command.max_stderr_bytes)) {
-      stderr_closed = true;
-      close_fd_if_open(pipes.stderr_read);
-    }
-    if (!exec_error_closed) {
-      int err = 0;
-      const ssize_t rc = read(pipes.exec_error_read, &err, sizeof(err));
-      if (rc == static_cast<ssize_t>(sizeof(err))) exec_error = err;
-      if (rc == 0 || (rc < 0 && errno != EAGAIN && errno != EWOULDBLOCK) || exec_error.has_value()) {
-        exec_error_closed = true;
-        close_fd_if_open(pipes.exec_error_read);
-      }
-    }
-    if (!child_done) {
-      const pid_t waited = waitpid(child, &status, WNOHANG);
-      if (waited == child) child_done = true;
-    }
-  }
-
-  if (!child_done) waitpid(child, &status, 0);
-  process_close_all(pipes);
-  if (exec_error.has_value()) {
-    return err_result<ProcessOutput>(std::string("process exec failed: ") + std::strerror(*exec_error));
-  }
-  const std::int64_t exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-  const std::int64_t signal = WIFSIGNALED(status) ? WTERMSIG(status) : 0;
-  return ok_result(ProcessOutput(exit_code,
-                                 signal,
-                                 timed_out,
-                                 Bytes{std::move(stdout_data)},
-                                 Bytes{std::move(stderr_data)}));
-}
-
 inline Result<ProcessOutput, std::string> process_run(ProcessCommand command) {
   auto valid = validate_process_command(command);
   if (result_is_err(valid)) {
@@ -3408,24 +3190,36 @@ inline Result<ProcessOutput, std::string> process_run(ProcessCommand command) {
         result_err_move(env_result));
   }
 
-  ProcessPipeSet pipes;
-  auto pipe_status = process_prepare_parent_pipes(pipes);
-  if (result_is_err(pipe_status)) {
-    process_close_all(pipes);
-    return err_result<ProcessOutput>(result_err_ref(pipe_status));
+  auto& args = result_ok_ref(args_result);
+  for (const auto& arg : args) {
+    if (process_text_has_nul(arg)) return err_result<ProcessOutput>("process argument contains NUL");
   }
-
-  auto args = result_ok_move(args_result);
-  auto env = result_ok_move(env_result);
-  const pid_t child = fork();
-  if (child < 0) {
-    process_close_all(pipes);
-    return err_result<ProcessOutput>(std::string("process fork failed: ") + std::strerror(errno));
+  auto env = command.inherit_env ? inherited_environment_with_overrides(result_ok_ref(env_result))
+                                 : result_ok_move(env_result);
+  auto argv = process_argv_ptrs(command.program, args);
+  auto envp = process_env_ptrs(env);
+  const bool search = command.inherit_env && command.program.find('/') == std::string::npos;
+  posix_process::Child child;
+  ProcessOutput out;
+  int status = 0;
+  int error = child.start(command.program, search, command.cwd, argv.data(), envp.data());
+  const char* operation = "process spawn failed: ";
+  if (!error) {
+    operation = "process wait or capture failed: ";
+    error = child.collect(command.stdin.data, command.timeout_ms, status, out.timed_out,
+                          out.stdout.data, static_cast<std::size_t>(command.max_stdout_bytes),
+                          out.stderr.data, static_cast<std::size_t>(command.max_stderr_bytes));
   }
-  if (child == 0) {
-    process_child_exec(std::move(command), std::move(args), std::move(env), pipes);
+  if (error) {
+    const int cleanup = child.stop();
+    std::string detail = std::string(operation) + std::strerror(error);
+    if (cleanup) detail += std::string(", child cleanup failed: ") + std::strerror(cleanup);
+    return err_result<ProcessOutput>(std::move(detail));
   }
-  return process_run_parent(std::move(command), child, pipes);
+  if (WIFEXITED(status)) out.exit_code = WEXITSTATUS(status);
+  else if (WIFSIGNALED(status)) out.signal = WTERMSIG(status);
+  else return err_result<ProcessOutput>("unexpected child status");
+  return ok_result(std::move(out));
 }
 #endif
 

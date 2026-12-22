@@ -1,4 +1,8 @@
-foreach(component IN ITEMS result bytes json http file_io lifetimes pinned reactor region)
+set(runtime_components result bytes json http file_io lifetimes pinned reactor region)
+if(UNIX)
+  list(APPEND runtime_components process)
+endif()
+foreach(component IN LISTS runtime_components)
   set(runtime_test "nebula-runtime-${component}-tests")
   add_executable(${runtime_test} tests/cpp/runtime_${component}_test.cpp)
   target_include_directories(${runtime_test} PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})
@@ -6,6 +10,10 @@ foreach(component IN ITEMS result bytes json http file_io lifetimes pinned react
   add_test(NAME ${runtime_test} COMMAND ${runtime_test})
 endforeach()
 unset(runtime_test)
+unset(runtime_components)
+if(UNIX)
+  set_tests_properties(nebula-runtime-process-tests PROPERTIES TIMEOUT 30)
+endif()
 # Exercise the hosted C++23 string writer. The HTTP suite uses the same join
 # routine in the compiler's C++20 mode.
 if("cxx_std_23" IN_LIST CMAKE_CXX_COMPILE_FEATURES)

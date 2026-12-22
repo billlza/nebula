@@ -16,8 +16,12 @@ service = Path(os.environ["NEBULA_REPO_ROOT"]) / "official/nebula-service"
 (root / "src").mkdir(parents=True)
 shutil.copyfile(Path(__file__).with_name("main.nb"), root / "src/main.nb")
 (root / "pressure.cpp").write_text(
-    """#include <new>
-void __test_exhaust_allocation() { throw std::bad_alloc(); }
+    """#include <cstdlib>
+#include <new>
+void __test_exhaust_allocation() {
+  if (std::atexit([] { std::_Exit(99); }) != 0) std::_Exit(98);
+  throw std::bad_alloc();
+}
 """,
     encoding="utf-8",
 )
@@ -51,7 +55,7 @@ sentinel = root / "stop"
 env = {
     k: v
     for k, v in os.environ.items()
-    if not k.startswith(("NEBULA_", "WATCHDOG_", "NOTIFY_SOCKET"))
+    if not k.startswith(("NEBULA_", "WATCHDOG_", "NOTIFY_SOCKET", "LISTEN_", "FDSTORE"))
 }
 env.update(
     NEBULA_BIND_HOST="127.0.0.1",
@@ -61,14 +65,14 @@ env.update(
 )
 
 
-def check_bad_config(flag, reason):
+def check_bad_config(flag, reason, **extra):
     result = subprocess.run(
         [program],
         check=False,
         capture_output=True,
         cwd=root,
         text=True,
-        env=dict(env, NEBULA_SYSTEMD_WATCHDOG=flag),
+        env=dict(env, NEBULA_SYSTEMD_WATCHDOG=flag, **extra),
         timeout=8,
     )
     assert result.returncode == 1 and reason in result.stdout, (
@@ -79,6 +83,75 @@ def check_bad_config(flag, reason):
 
 check_bad_config("yes", "NEBULA_SYSTEMD_WATCHDOG expects 0 or 1")
 check_bad_config("1", "watchdog owner" if sys.platform == "linux" else "requires Linux")
+
+
+check_bad_config(
+    "0", "NEBULA_SYSTEMD_FDSTORE expects 0 or 1", NEBULA_SYSTEMD_FDSTORE="yes"
+)
+check_bad_config(
+    "1",
+    "main watchdog process and one slot"
+    if sys.platform == "linux"
+    else "requires Linux",
+    NEBULA_SYSTEMD_FDSTORE="1",
+)
+
+
+def check_inheritance():
+    # Exercise exec with a real fd 3 in the fixture, without changing
+    # descriptors in the test runner. No cgroup or manager is needed here.
+    helper = """
+import os, socket, sys
+kind, program = sys.argv[1:]
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    listener.setblocking(False)
+    if listener.fileno() != 3:
+        os.dup2(listener.fileno(), 3)
+    os.set_inheritable(3, True)
+    owner = str(os.getpid())
+    port = listener.getsockname()[1]
+    os.environ.update(
+        NEBULA_PORT=str(port if kind != "endpoint" else port % 65535 + 1),
+        LISTEN_PID=owner if kind != "owner" else "0",
+        LISTEN_FDS="1" if kind != "count" else "2",
+        LISTEN_FDNAMES="nebula-http" if kind != "name" else "other",
+        FDSTORE="1", WATCHDOG_PID=owner, WATCHDOG_USEC="1",
+    )
+    os.execv(program, [program])
+"""
+    for kind, reason in (
+        ("owner", "invalid systemd listener"),
+        ("name", "invalid systemd listener"),
+        ("count", "invalid systemd listener"),
+        ("endpoint", "does not match"),
+        ("disabled", "unexpected systemd listener"),
+        ("valid", "watchdog window is too short"),
+    ):
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", helper, kind, program],
+            cwd=root,
+            env=dict(
+                env,
+                NEBULA_SYSTEMD_WATCHDOG="1",
+                NEBULA_SYSTEMD_FDSTORE="0" if kind == "disabled" else "1",
+            ),
+            timeout=8,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 1 and reason in result.stdout, (
+            kind,
+            result.stdout,
+            result.stderr,
+        )
+        assert ("listener_bound" in result.stderr) == (kind == "valid"), kind
+
+
+if sys.platform == "linux":
+    check_inheritance()
 
 
 def request(path):

@@ -47,8 +47,8 @@ source_kind = "path"
 source_hint = "../../official/nebula-service"
 resolved_rev = ""
 manifest_hash = "b21197fb95eca918"
-source_fingerprint = "d0701b7df71476d5"
-integrity_fingerprint = "b8ff854e7e5b7701"
+source_fingerprint = "cecffac3bd76c713"
+integrity_fingerprint = "e68b18a93cfca469"
 is_root = 0
 native_cxx_sources = ["native/bridge.cpp"]
 dependencies = ["observe=nebula-observe", "tlss=nebula-tls-server"]
