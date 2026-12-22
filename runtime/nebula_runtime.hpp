@@ -98,6 +98,20 @@ inline void set_test_harness_active(bool active) {
   std::abort();
 }
 
+// Avoid constructing a diagnostic string or a JSON response under
+// memory pressure. The process status is authoritative if stderr is lost.
+inline int allocation_failure_exit() noexcept {
+  static constexpr char message[] = "nebula: memory allocation failed\n";
+#if defined(_WIN32)
+  DWORD written = 0;
+  ::WriteFile(::GetStdHandle(STD_ERROR_HANDLE), message, sizeof(message) - 1, &written, nullptr);
+#else
+  const auto written = ::write(STDERR_FILENO, message, sizeof(message) - 1);
+  (void)written;
+#endif
+  return 71;
+}
+
 [[noreturn]] inline void panic(const std::string& msg) {
   std::cerr << "nebula panic: " << msg << "\n";
   std::abort();
@@ -355,31 +369,6 @@ template <typename E>
 inline typename Result<void, E>::Err result_err_variant_move(Result<void, E>& result) {
   return std::get<typename Result<void, E>::Err>(std::move(result.data));
 }
-
-// Only network operations initialize Winsock. A failed initialization
-// returns to that operation and does not poison a subsequent attempt.
-[[nodiscard]] inline int ensure_socket_runtime_initialized() {
-#if defined(_WIN32)
-  struct StartupError { int code; };
-  try {
-    static const bool initialized = [] {
-      WSADATA data{};
-      const int rc = WSAStartup(MAKEWORD(2, 2), &data);
-      if (rc != 0) throw StartupError{rc};
-      return true;
-    }();
-    (void)initialized;
-  } catch (const StartupError& error) {
-    return error.code;
-  }
-#endif
-  return 0;
-}
-
-struct WakeSocketPair {
-  NativeSocket reader = kInvalidNativeSocket;
-  NativeSocket writer = kInvalidNativeSocket;
-};
 
 inline Result<void, std::string> ok_void_result();
 inline Result<void, std::string> err_void_result(std::string message);
@@ -1094,7 +1083,7 @@ inline Result<std::int64_t, std::string> parse_env_int(const std::string& text) 
       return err_result<std::int64_t>("environment variable is not a valid Int");
     }
     return ok_result<std::int64_t>(value);
-  } catch (const std::exception&) {
+  } catch (const std::logic_error&) {
     return err_result<std::int64_t>("environment variable is not a valid Int");
   }
 }
@@ -1748,6 +1737,8 @@ inline Future<Result<SocketAddr, std::string>> run_resolver(ResolveTask work) {
   }
   try {
     co_return answer.get();
+  } catch (const std::bad_alloc&) {
+    throw;
   } catch (const std::exception& error) {
     co_return err_result<SocketAddr>(std::string("resolver worker failed: ") + error.what());
   }
@@ -1858,7 +1849,7 @@ inline Future<Result<Bytes, std::string>> read_stream(TcpStream stream, std::int
     co_return ok_result(Bytes{});
   }
 
-  std::string buffer(static_cast<std::size_t>(max_bytes), '\0');
+  std::string buffer(stream_read_capacity(max_bytes), '\0');
   while (true) {
 #if defined(_WIN32)
     const int rc = recv(handle->fd, buffer.data(), static_cast<int>(buffer.size()), 0);

@@ -1,0 +1,32 @@
+module main
+import std::http
+import std::result
+import service::context
+import service::config
+import service::drain
+import service::health
+import service::server
+
+extern fn __test_exhaust_allocation() -> Void
+
+async fn handle(ctx: RequestContext, request: Request) -> Result<Response, String> {
+  if request.path == "/allocation" { __test_exhaust_allocation() }
+  return Ok(live_response_with_context(ctx))
+}
+
+async fn serve_worker() -> Result<Int, String> {
+  let cfg = config_from_env("test-worker", 0)?
+  let control = from_env()?
+  let listener = (await bind_listener(cfg))?
+  return await serve_requests_result_until_drained(listener, cfg, control, handle)
+}
+
+async fn main() -> Int {
+  match await serve_worker() {
+    Ok(_) => { return 0 }
+    Err(message) => {
+      print(message)
+      return 1
+    }
+  }
+}

@@ -1,0 +1,10 @@
+id = "TST-420-service-memory-pressure"
+suite = "test"
+description = "Handle worker allocation failure outside panic recovery and start a healthy replacement"
+
+[[steps]]
+kind = "shell"
+timeout = 240
+run = 'python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-420-service-memory-pressure/verify.py"'
+expect_rc = 0
+expect_stdout_contains = ["TST-420-service-memory-pressure-ok"]

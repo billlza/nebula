@@ -369,6 +369,28 @@ Artifact controls:
 - `--reuse`
 - `--no-build`
 
+### Bounded hosted execution
+
+`nebula run app.nb --run-timeout-ms 5000 -- input` runs the verified artifact
+once in a separate POSIX process group or Windows Job. The positive decimal
+budget (1 through 2147483647 milliseconds) covers the launched program.
+Preflight, compilation, launch and cleanup are outside the budget. The
+same rules apply to `--reuse` and `--no-build`. Standard input is EOF in
+this unattended mode. Output and error streams are inherited.
+
+A confirmed deadline prints a run-timeout diagnostic and returns 124.
+A child that exits 124 voluntarily keeps its own status and the normal
+exit diagnostic. An unconfirmed cleanup or infrastructure error returns
+125. The CLI releases its executable lease before re-delivering a caught
+POSIX termination signal. Windows uses the existing kill-on-close Job
+boundary. Ordinary runs retain their input and wait behavior.
+
+This mode assumes a trusted program that stays in its assigned group.
+It provides neither a memory cap nor protection against deliberate
+escape. A POSIX parent killed without cleanup cannot enforce group
+termination. Deploy long-lived services under an [independent
+manager](../docs/backend_operator_guide.md#example-systemd-layout).
+
 ## 5. Diagnostics controls
 
 Supported overlays:

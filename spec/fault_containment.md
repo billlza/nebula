@@ -56,8 +56,52 @@ dependencies fail together, even the alternate path may fail.
   work, repeated shutdown, failure of the recovery path and subsequent
   progress. Record which failure was injected and which was observed directly.
 
-This contract applies to sockets owned by one cooperative scheduler. It does
+This socket contract applies to sockets owned by one cooperative scheduler. It does
 not add cross-thread socket ownership, preemption, cancellation of a blocking
 system resolver, or recovery from process abort, allocator exhaustion,
 corrupted memory or kernel failure. Independent protection against a process
 failure requires a separate fault boundary outside that process.
+
+## Hosted worker failures
+
+The [bounded run mode](tooling_cli.md#bounded-hosted-execution) contains
+a single execution. It never restarts a command with unknown side effects.
+The [service manager example](../docs/backend_operator_guide.md#example-systemd-layout)
+separates the restart decision from worker memory and worker scheduling.
+
+A region allocation that cannot fit the requested size and alignment
+throws before changing a live block. Stream reads treat the requested size
+as an upper bound and reserve at most 64 KiB per call. Callers must loop
+for a full message. This bound does not limit the total number of readers
+or the size of a complete application message.
+
+An escaping `std::bad_alloc` reaches the hosted main boundary. The runtime
+attempts a fixed diagnostic and exits with status 71. Request panic
+recovery does not allocate a replacement HTTP response on this path.
+A program can also return 71 explicitly. Kernel OOM kills, failed exception
+unwinding and hard signals can bypass this boundary entirely.
+
+The ordinary regression suite includes `TST-419-supervised-run` and
+`TST-420-service-memory-pressure`. The latter injects an allocation
+exception in a real HTTP handler. To test actual kernel pressure and
+supervisor decisions, use a disposable Linux VM with a non-root user,
+systemd user manager, readable user journal, delegated cgroup v2 memory
+and PID controllers and the normal Nebula build prerequisites. Run these
+commands from the repository root with a fresh temporary directory.
+
+```sh
+export NEBULA_REPO_ROOT="$PWD" NEBULA_BINARY="$PWD/build/nebula"
+case_dir="$PWD/tests/cases/test/TST-420-service-memory-pressure"
+work="$(mktemp -d)"
+cd "$work"
+python3 -I -W error "$case_dir/verify.py"
+python3 -I -W error "$case_dir/systemd_recovery.py" work/service-pressure/worker
+```
+
+The opt-in test creates transient user units with unique names, checks
+their active limits, stalls and kills only its fixture, drives a capped
+child into group OOM and checks the journal for the cause. It uses
+shorter deadlines for stall detection and a 64 MiB memory ceiling for
+the test units. A separate service must answer requests while the failed
+worker is replaced, keep its PID and honor an intentional stop. This test
+does not modify an installed service or run in the default CI matrix.

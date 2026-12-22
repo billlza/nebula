@@ -1985,16 +1985,8 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
           }
           out.line("__nebula_test_passed += 1;");
           out.indent--;
-          out.line("} catch (const nebula::rt::TestFailure& ex) {");
-          out.indent++;
-          out.line("__nebula_test_failed += 1;");
-          out.line("std::cerr << \"[test] FAILED " + test_name + ": \" << ex.what() << \"\\n\";");
-          out.indent--;
-          out.line("} catch (const nebula::rt::UserPanic& ex) {");
-          out.indent++;
-          out.line("__nebula_test_failed += 1;");
-          out.line("std::cerr << \"[test] FAILED " + test_name + ": \" << ex.what() << \"\\n\";");
-          out.indent--;
+          out.line("} catch (const std::bad_alloc&) {");
+          out.line("  throw;");
           out.line("} catch (const std::exception& ex) {");
           out.indent++;
           out.line("__nebula_test_failed += 1;");
@@ -2121,6 +2113,8 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
 
     if (catch_user_panic) {
       out.indent--;
+      out.line("} catch (const std::bad_alloc&) {");
+      out.line("  return nebula::rt::allocation_failure_exit();");
       out.line("} catch (const nebula::rt::UserPanic& ex) {");
       out.indent++;
       emit_panic_policy(out, opt, "ex.what()");

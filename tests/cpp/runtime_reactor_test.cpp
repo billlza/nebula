@@ -55,7 +55,9 @@ struct Channel {
 Future<void> close_active() {
   Channel a, b;
   auto alias = a.input;
-  auto first = spawn(read_stream(a.input, 1));
+  require(stream_read_capacity(INT64_MAX) == 65536 && stream_read_capacity(42) == 42,
+          "unbounded stream allocation");
+  auto first = spawn(read_stream(a.input, INT64_MAX));
   auto second = spawn(read_stream(alias, 1));
   auto independent = spawn(read_stream(b.input, 1));
   co_await yield_now();

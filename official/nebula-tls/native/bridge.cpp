@@ -864,7 +864,7 @@ Future<Result<Bytes, std::string>> tls_stream_read_async(StatePtr state,
   if (max_bytes == 0) {
     co_return nebula::rt::ok_result(Bytes{});
   }
-  std::string buffer(static_cast<std::size_t>(max_bytes), '\0');
+  std::string buffer(nebula::rt::stream_read_capacity(max_bytes), '\0');
   while (true) {
     const int rc =
         mbedtls_ssl_read(&state->ssl, reinterpret_cast<unsigned char*>(buffer.data()), buffer.size());

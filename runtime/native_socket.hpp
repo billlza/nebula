@@ -13,7 +13,10 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -29,6 +32,38 @@ using NativeSocket = int;
 using SocketLength = socklen_t;
 inline constexpr NativeSocket kInvalidNativeSocket = -1;
 #endif
+
+// Only network operations initialize Winsock. A failed initialization
+// returns to that operation and does not poison a subsequent attempt.
+[[nodiscard]] inline int ensure_socket_runtime_initialized() {
+#if defined(_WIN32)
+  struct StartupError { int code; };
+  try {
+    static const bool initialized = [] {
+      WSADATA data{};
+      const int rc = WSAStartup(MAKEWORD(2, 2), &data);
+      if (rc != 0) throw StartupError{rc};
+      return true;
+    }();
+    (void)initialized;
+  } catch (const StartupError& error) {
+    return error.code;
+  }
+#endif
+  return 0;
+}
+
+struct WakeSocketPair {
+  NativeSocket reader = kInvalidNativeSocket;
+  NativeSocket writer = kInvalidNativeSocket;
+};
+
+// A read may return a short chunk. A caller's upper bound is not a
+// reservation, especially while multiple readers are suspended.
+inline std::size_t stream_read_capacity(std::int64_t max_bytes) {
+  constexpr std::int64_t chunk = 64 * 1024;
+  return static_cast<std::size_t>(std::clamp<std::int64_t>(max_bytes, 0, chunk));
+}
 
 inline bool native_socket_valid(NativeSocket fd) {
 #if defined(_WIN32)

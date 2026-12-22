@@ -1,0 +1,10 @@
+id = "TST-419-supervised-run"
+suite = "test"
+description = "Bound run time without replaying an artifact or leaving an active process group"
+
+[[steps]]
+kind = "shell"
+timeout = 240
+run = 'python3 -W error "$NEBULA_TESTS_ROOT/cases/test/TST-419-supervised-run/verify.py"'
+expect_rc = 0
+expect_stdout_contains = ["TST-419-supervised-run-ok"]

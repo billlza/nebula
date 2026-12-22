@@ -4,6 +4,7 @@ import drain
 import errors
 import headers
 import recover
+import supervision
 import std::bytes
 import std::http
 import std::json
@@ -1248,45 +1249,47 @@ async fn handle_accepted_stream_result(stream: TcpStream,
   return Err("handle_accepted_stream_result fell through unexpectedly")
 }
 
+struct WatchedRead {
+  state: ConnectionLoopState
+  watch: ServiceWatch
+}
+
+fn prepare_watched_read(stream: TcpStream, cfg: ServiceConfig, drain_cfg: DrainConfig,
+                        served: Int, draining_mode: Bool, watch: ServiceWatch) -> Result<WatchedRead, String> {
+  let state = advance_connection_before_read(stream, cfg, drain_cfg, served, draining_mode)?
+  if state.should_stop { return Ok(WatchedRead(state, watch)) }
+  return Ok(WatchedRead(state, service_progress(watch)?))
+}
+
 async fn handle_accepted_stream_with_context(stream: TcpStream,
                                              cfg: ServiceConfig,
                                              drain_cfg: DrainConfig,
                                              draining_mode: Bool,
                                              handler: Fn(RequestContext, Request) -> Future<Response>) -> Result<ConnectionOutcome, String> {
+  return await watched_handle_accepted_stream_with_context(
+    stream, cfg, drain_cfg, draining_mode, ServiceWatch(0, 0), handler)
+}
+
+async fn watched_handle_accepted_stream_with_context(stream: TcpStream,
+                                                     cfg: ServiceConfig,
+                                                     drain_cfg: DrainConfig,
+                                                     draining_mode: Bool,
+                                                     watch: ServiceWatch,
+                                                     handler: Fn(RequestContext, Request) -> Future<Response>) -> Result<ConnectionOutcome, String> {
   let served = 0
   let current_draining = draining_mode
+  let progress = watch
   while true {
-    match advance_connection_before_read(stream, cfg, drain_cfg, served, current_draining) {
-      Ok(state) => {
-        served = state.request_count
-        current_draining = state.draining_mode
-        if state.should_stop {
-          return Ok(applied_connection_outcome(state))
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
-    match await response_with_context_connection_iteration_state(stream,
-                                                                 cfg,
-                                                                 drain_cfg,
-                                                                 served,
-                                                                 current_draining,
-                                                                 handler) {
-      Ok(state) => {
-        served = state.request_count
-        current_draining = state.draining_mode
-        if state.should_stop {
-          return Ok(applied_connection_outcome(state))
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
+    let before = prepare_watched_read(stream, cfg, drain_cfg, served, current_draining, progress)?
+    if before.state.should_stop { return Ok(applied_connection_outcome(before.state)) }
+    progress = before.watch
+    let state = (await response_with_context_connection_iteration_state(
+      stream, cfg, drain_cfg, before.state.request_count, before.state.draining_mode, handler))?
+    if state.should_stop { return Ok(applied_connection_outcome(state)) }
+    served = state.request_count
+    current_draining = state.draining_mode
   }
-  return Err("handle_accepted_stream_with_context fell through unexpectedly")
+  return Err("connection loop terminated without a stop decision")
 }
 
 async fn handle_accepted_stream_result_with_context(stream: TcpStream,
@@ -1294,40 +1297,30 @@ async fn handle_accepted_stream_result_with_context(stream: TcpStream,
                                                     drain_cfg: DrainConfig,
                                                     draining_mode: Bool,
                                                     handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<ConnectionOutcome, String> {
+  return await watched_handle_accepted_stream_result_with_context(
+    stream, cfg, drain_cfg, draining_mode, ServiceWatch(0, 0), handler)
+}
+
+async fn watched_handle_accepted_stream_result_with_context(stream: TcpStream,
+                                                            cfg: ServiceConfig,
+                                                            drain_cfg: DrainConfig,
+                                                            draining_mode: Bool,
+                                                            watch: ServiceWatch,
+                                                            handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<ConnectionOutcome, String> {
   let served = 0
   let current_draining = draining_mode
+  let progress = watch
   while true {
-    match advance_connection_before_read(stream, cfg, drain_cfg, served, current_draining) {
-      Ok(state) => {
-        served = state.request_count
-        current_draining = state.draining_mode
-        if state.should_stop {
-          return Ok(applied_connection_outcome(state))
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
-    match await result_with_context_connection_iteration_state(stream,
-                                                               cfg,
-                                                               drain_cfg,
-                                                               served,
-                                                               current_draining,
-                                                               handler) {
-      Ok(state) => {
-        served = state.request_count
-        current_draining = state.draining_mode
-        if state.should_stop {
-          return Ok(applied_connection_outcome(state))
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
+    let before = prepare_watched_read(stream, cfg, drain_cfg, served, current_draining, progress)?
+    if before.state.should_stop { return Ok(applied_connection_outcome(before.state)) }
+    progress = before.watch
+    let state = (await result_with_context_connection_iteration_state(
+      stream, cfg, drain_cfg, before.state.request_count, before.state.draining_mode, handler))?
+    if state.should_stop { return Ok(applied_connection_outcome(state)) }
+    served = state.request_count
+    current_draining = state.draining_mode
   }
-  return Err("handle_accepted_stream_result_with_context fell through unexpectedly")
+  return Err("connection loop terminated without a stop decision")
 }
 
 enum ServeGoal {
@@ -1735,6 +1728,7 @@ async fn response_drain_serve_iteration_state(listener: TcpListener,
                                               drain_cfg: DrainConfig,
                                               served: Int,
                                               draining_mode: Bool,
+                                              watch: ServiceWatch,
                                               handler: Fn(RequestContext, Request) -> Future<Response>) -> Result<DrainServeState, String> {
   match await drain_accept_resolution(listener, cfg, drain_cfg, served, draining_mode) {
     Ok(resolution) => {
@@ -1742,7 +1736,8 @@ async fn response_drain_serve_iteration_state(listener: TcpListener,
         AcceptedStream(stream) => {
           return drain_serve_state_from_connection_result(
             served,
-            await handle_accepted_stream_with_context(stream, cfg, drain_cfg, draining_mode, handler)
+            await watched_handle_accepted_stream_with_context(
+              stream, cfg, drain_cfg, draining_mode, watch, handler)
           )
         }
         Completed(state) => {
@@ -1761,6 +1756,7 @@ async fn result_drain_serve_iteration_state(listener: TcpListener,
                                             drain_cfg: DrainConfig,
                                             served: Int,
                                             draining_mode: Bool,
+                                            watch: ServiceWatch,
                                             handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<DrainServeState, String> {
   match await drain_accept_resolution(listener, cfg, drain_cfg, served, draining_mode) {
     Ok(resolution) => {
@@ -1768,11 +1764,8 @@ async fn result_drain_serve_iteration_state(listener: TcpListener,
         AcceptedStream(stream) => {
           return drain_serve_state_from_connection_result(
             served,
-            await handle_accepted_stream_result_with_context(stream,
-                                                             cfg,
-                                                             drain_cfg,
-                                                             draining_mode,
-                                                             handler)
+            await watched_handle_accepted_stream_result_with_context(
+              stream, cfg, drain_cfg, draining_mode, watch, handler)
           )
         }
         Completed(state) => {
@@ -1786,38 +1779,37 @@ async fn result_drain_serve_iteration_state(listener: TcpListener,
   }
 }
 
+struct WatchedListener {
+  draining_mode: Bool
+  watch: ServiceWatch
+}
+
+fn start_watched_listener(listener: TcpListener, cfg: ServiceConfig,
+                          drain_cfg: DrainConfig) -> Result<WatchedListener, String> {
+  if next_draining_mode(cfg, drain_cfg, false)? {
+    return Ok(WatchedListener(true, ServiceWatch(0, 0)))
+  }
+  return Ok(WatchedListener(false, start_service_watch(listener, cfg, drain_cfg)?))
+}
+
+fn next_listener_state(cfg: ServiceConfig, drain_cfg: DrainConfig,
+                       state: DrainServeState, watch: ServiceWatch) -> Result<WatchedListener, String> {
+  let draining = advance_listener_draining_mode_if_needed(cfg, drain_cfg, state.draining_mode)?
+  return Ok(WatchedListener(draining, service_progress(watch)?))
+}
+
 async fn serve_requests_until_drained(listener: TcpListener,
                                       cfg: ServiceConfig,
                                       drain_cfg: DrainConfig,
                                       handler: Fn(RequestContext, Request) -> Future<Response>) -> Result<Int, String> {
   let served = 0
-  let draining_mode = false
+  let current = start_watched_listener(listener, cfg, drain_cfg)?
   while true {
-    match advance_listener_draining_mode_if_needed(cfg, drain_cfg, draining_mode) {
-      Ok(next_mode) => {
-        draining_mode = next_mode
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
-    match await response_drain_serve_iteration_state(listener,
-                                                     cfg,
-                                                     drain_cfg,
-                                                     served,
-                                                     draining_mode,
-                                                     handler) {
-      Ok(state) => {
-        served = state.served
-        draining_mode = state.draining_mode
-        if state.should_stop {
-          return Ok(state.served)
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
+    let state = (await response_drain_serve_iteration_state(
+      listener, cfg, drain_cfg, served, current.draining_mode, current.watch, handler))?
+    if state.should_stop { return Ok(state.served) }
+    served = state.served
+    current = next_listener_state(cfg, drain_cfg, state, current.watch)?
   }
   return Ok(served)
 }
@@ -1827,33 +1819,13 @@ async fn serve_requests_result_until_drained(listener: TcpListener,
                                              drain_cfg: DrainConfig,
                                              handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<Int, String> {
   let served = 0
-  let draining_mode = false
+  let current = start_watched_listener(listener, cfg, drain_cfg)?
   while true {
-    match advance_listener_draining_mode_if_needed(cfg, drain_cfg, draining_mode) {
-      Ok(next_mode) => {
-        draining_mode = next_mode
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
-    match await result_drain_serve_iteration_state(listener,
-                                                   cfg,
-                                                   drain_cfg,
-                                                   served,
-                                                   draining_mode,
-                                                   handler) {
-      Ok(state) => {
-        served = state.served
-        draining_mode = state.draining_mode
-        if state.should_stop {
-          return Ok(state.served)
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
+    let state = (await result_drain_serve_iteration_state(
+      listener, cfg, drain_cfg, served, current.draining_mode, current.watch, handler))?
+    if state.should_stop { return Ok(state.served) }
+    served = state.served
+    current = next_listener_state(cfg, drain_cfg, state, current.watch)?
   }
   return Ok(served)
 }

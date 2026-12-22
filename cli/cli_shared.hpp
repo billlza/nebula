@@ -133,6 +133,7 @@ struct CliOptions {
   bool emit_cpp = false;
   bool reuse = false;
   bool no_build = false;
+  int run_timeout_ms = 0;
   bool profile_explicit = false;
   bool analysis_tier_explicit = false;
   bool warn_policy_explicit = false;

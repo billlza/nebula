@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <memory>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -36,37 +38,47 @@ struct Region {
   Region(const Region&) = delete;
   Region& operator=(const Region&) = delete;
   Region(Region&&) = default;
-  Region& operator=(Region&&) = default;
+  Region& operator=(Region&& other) noexcept {
+    if (this != &other) {
+      Region retired(std::move(*this));
+      blocks = std::move(other.blocks);
+      dtors = std::move(other.dtors);
+      default_block_size = other.default_block_size;
+    }
+    return *this;
+  }
 
   void* alloc(std::size_t size, std::size_t align = alignof(std::max_align_t)) {
     if (size == 0) size = 1;
     if (align == 0) align = 1;
 
-    auto alloc_from = [&](Block& b) -> void* {
-      const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(b.data) + b.off;
-      const std::uintptr_t aligned =
-          (base + (align - 1)) & ~(static_cast<std::uintptr_t>(align - 1));
-      const std::size_t new_off =
-          (aligned - reinterpret_cast<std::uintptr_t>(b.data)) + size;
-      if (new_off > b.cap) return nullptr;
-      b.off = new_off;
-      return reinterpret_cast<void*>(aligned);
+    constexpr auto max_block = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+    if ((align & (align - 1)) != 0 || align > max_block || size > max_block - (align - 1))
+      throw std::bad_alloc();
+
+    auto alloc_from = [&](Block& block) -> void* {
+      auto available = block.cap - block.off;
+      if (size > available) return nullptr;
+      void* next = block.data + block.off;
+      if (!std::align(align, size, next, available)) return nullptr;
+      block.off = block.cap - (available - size);
+      return next;
     };
 
     if (!blocks.empty()) {
       if (void* p = alloc_from(blocks.back())) return p;
     }
 
-    const std::size_t cap = std::max(default_block_size, size + align);
-    void* mem = std::malloc(cap);
-    if (!mem) throw std::bad_alloc();
-    Block b;
-    b.data = reinterpret_cast<std::uint8_t*>(mem);
-    b.cap = cap;
-    b.off = 0;
-    blocks.push_back(b);
-    void* p = alloc_from(blocks.back());
+    const auto cap = std::max(default_block_size, size + (align - 1));
+    if (cap > max_block) throw std::bad_alloc();
+    std::unique_ptr<void, decltype(&std::free)> storage(std::malloc(cap), &std::free);
+    if (!storage) throw std::bad_alloc();
+    Block block{static_cast<std::uint8_t*>(storage.get()), cap, 0};
+    void* p = alloc_from(block);
     if (!p) throw std::bad_alloc();
+    // Retain ownership until the block table itself has grown successfully.
+    blocks.push_back(block);
+    storage.release();
     return p;
   }
 
@@ -80,9 +92,12 @@ struct Region {
     void* mem = alloc(sizeof(T), alignof(T));
     T* obj = new (mem) T(std::forward<Args>(args)...);
     if constexpr (!std::is_trivially_destructible_v<T>) {
-      register_dtor(static_cast<void*>(obj), [](void* p) {
-        static_cast<T*>(p)->~T();
-      });
+      try {
+        register_dtor(obj, [](void* p) { std::destroy_at(static_cast<T*>(p)); });
+      } catch (...) {
+        std::destroy_at(obj);
+        throw;
+      }
     }
     return obj;
   }

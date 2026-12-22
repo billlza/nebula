@@ -2,14 +2,31 @@
 Description=Nebula Release Control Plane
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=4
+StartLimitAction=none
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
+Environment=NEBULA_SYSTEMD_WATCHDOG=1
+TimeoutStartSec=90s
+TimeoutStopSec=30s
+WatchdogSec=90s
+WatchdogSignal=SIGKILL
+KillMode=control-group
+OOMPolicy=kill
+MemoryAccounting=yes
+MemoryHigh=384M
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=128
+LimitCORE=0
 WorkingDirectory=/srv/release-control-plane
 EnvironmentFile=/etc/nebula/release-control-plane.env
 ExecStart=/srv/release-control-plane/.service-out/main.out
 Restart=on-failure
-RestartSec=2
+RestartSec=5s
 NoNewPrivileges=true
 StandardOutput=null
 StandardError=append:/var/log/nebula/release-control-plane.observe.ndjson

@@ -5,7 +5,10 @@ These files are the operator-facing starting point for the current Nebula forcin
 They intentionally stay narrow and Linux-first:
 
 - `systemd/release-control-plane.service`
-  - one-process service unit with stderr redirected to the observe log stream
+  - independent supervision of one prebuilt worker with progress notifications,
+    cgroup v2 memory and task limits and a bounded restart policy
+  - rebuild the matching worker before switching the unit to notify mode
+  - stderr goes to the observe log stream
 - `systemd/release-control-plane.env.example`
   - non-secret runtime config plus mounted-secret file paths
 - `systemd/release-control-plane.tmpfiles.conf`

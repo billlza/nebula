@@ -168,26 +168,68 @@ are outside today's zeroization guarantees.
 
 ## Example systemd Layout
 
-One workable deployment shape today is:
+The [release control plane unit](../examples/release_control_plane_workspace/deploy/systemd/release-control-plane.service)
+starts a prebuilt binary directly. Keep the manager outside the worker's
+resource group. Rebuild the worker with the matching service package before
+installing this unit. An older binary cannot send readiness or heartbeats.
+Upgrade or roll back the unit and executable together.
 
-```ini
-[Unit]
-Description=Nebula Backend Service
-After=network-online.target
-Wants=network-online.target
+This opt-in Linux deployment example uses systemd and cgroup v2. It applies
+to the HTTP loops `serve_requests_until_drained` and
+`serve_requests_result_until_drained`. The default runtime and the separate
+TLS listener have no automatic manager integration. This example does not
+expand the supported platform matrix.
 
-[Service]
-Type=simple
-WorkingDirectory=/srv/my-service
-EnvironmentFile=/etc/nebula/my-service.env
-ExecStart=/usr/bin/bash -lc '/opt/nebula/bin/nebula run . --run-gate none 2>>/var/log/nebula/my-service.observe.ndjson'
-Restart=on-failure
-RestartSec=2
-NoNewPrivileges=true
+- Set `NEBULA_SYSTEMD_WATCHDOG=1` in the unit. Use `Type=notify` with
+  `NotifyAccess=main`. The main process checks the listener, watchdog owner,
+  deadlines and active cgroup limits before reporting readiness. A missing or
+  malformed setting fails startup. An existing drain or shutdown marker
+  prevents a new ready notification.
+- Enable file-based drain or shutdown polling. The listener reports progress
+  after idle polls and on request boundaries, including keep-alive requests.
+  A stuck scheduler or handler stops those reports. There is no separate
+  heartbeat thread. A heartbeat establishes loop progress only. Keep probing
+  `/readyz` and use an authenticated read to check the data plane.
+- Choose a watchdog period at least three times the sum of the drain poll,
+  the longer of read and enabled idle timeouts, handler timeout and write
+  timeout. The sample uses 90 seconds with a 25.25 second request budget.
+  Leave headroom for CPU contention, synchronous storage and memory reclaim.
+- The sample throttles the group above 384 MiB, caps it at 512 MiB, allows
+  no group swap and limits the group to 128 tasks. These are example
+  capacities. Production sizing requires workload measurements. Check peak usage on startup,
+  during migrations and under load. A tight high threshold can delay
+  heartbeats before the hard limit is reached.
+- The worker checks for finite positive `memory.high < memory.max`, zero
+  `memory.swap.max`, `memory.oom.group=1` and a finite positive `pids.max`.
+  Confirm the actual values under the unit's `ControlGroup` in
+  `/sys/fs/cgroup`. The manager terminates remaining group members on
+  failure. Avoid competing restart loops in the application and shell.
 
-[Install]
-WantedBy=multi-user.target
-```
+#### Recovery and shutdown
+
+The unit permits four starts in ten minutes with a five second restart
+delay. A clean exit stays stopped. Watchdog expiry or a hard failure can
+interrupt in-flight work. Application writes need transactions and
+idempotency keys. The supervisor never replays a request.
+
+Use the existing drain and shutdown files for planned stops. Wait for the
+worker to exit before removing these markers. An immediate manager stop
+can interrupt requests. On repeated failure, keep traffic drained, inspect
+the unit journal, the last process status, restart count and cgroup memory
+events. A signal or an exit code alone cannot identify an OOM kill.
+After correcting the cause, verify stored state and configuration, clear
+the failed state, then start the service and check readiness before
+routing traffic. Follow the [recovery runbook](../examples/release_control_plane_workspace/deploy/operations/README.md)
+for migrations or data restoration. Restarting a process cannot repair
+corrupt persistent data.
+
+The kernel, host storage, power and the manager itself remain shared
+dependencies. Host loss requires another failure domain, independent
+health checks and an operator-owned data recovery plan.
+
+See the systemd references for [service supervision](https://man7.org/linux/man-pages/man5/systemd.service.5.html),
+[resource controls](https://man7.org/linux/man-pages/man5/systemd.resource-control.5.html)
+and [start limits](https://man7.org/linux/man-pages/man5/systemd.unit.5.html).
 
 ## Release Control Plane Install Steps
 

@@ -1,0 +1,39 @@
+module supervision
+import std::net
+import std::result
+import std::time
+import config
+import drain
+
+extern fn __nebula_service_watchdog_start(listener: TcpListener,
+                                            poll_ms: Int,
+                                            read_ms: Int,
+                                            handler_ms: Int,
+                                            write_ms: Int,
+                                            idle_ms: Int) -> Result<Int, String>
+extern fn __nebula_service_watchdog_ping() -> Result<Void, String>
+
+struct ServiceWatch {
+  interval_ms: Int
+  last_ms: Int
+}
+
+fn start_service_watch(listener: TcpListener,
+                       cfg: ServiceConfig,
+                       drain_cfg: DrainConfig) -> Result<ServiceWatch, String> {
+  let poll_ms = 0
+  if drain_cfg.enabled() { poll_ms = drain_cfg.poll_interval_ms }
+  let idle_ms = 0
+  if cfg.keep_alive_enabled { idle_ms = cfg.keep_alive_idle_timeout_ms }
+  let interval = __nebula_service_watchdog_start(listener, poll_ms, cfg.request_timeout_ms,
+                                                cfg.handler_timeout_ms, cfg.write_timeout_ms, idle_ms)?
+  return Ok(ServiceWatch(interval, steady_millis()))
+}
+
+fn service_progress(watch: ServiceWatch) -> Result<ServiceWatch, String> {
+  if watch.interval_ms == 0 { return Ok(watch) }
+  let now = steady_millis()
+  if now - watch.last_ms < watch.interval_ms { return Ok(watch) }
+  __nebula_service_watchdog_ping()?
+  return Ok(ServiceWatch(watch.interval_ms, now))
+}

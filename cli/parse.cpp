@@ -57,6 +57,7 @@ USAGE:
                    [--root-cause-min-covered N]
                    [--cache-report on|off] [--cache-report-format text|json]
                    [--preflight fast|off] [--run-gate high|all|none] [--reuse] [--no-build]
+                   [--run-timeout-ms MS]
                    [-o|--out PATH] [--out-dir DIR]
                    [-- <program-args...>]
   nebula test [--dir PATH] [--mode debug|release] [--profile auto|fast|deep] [--diag-format text|json]
@@ -460,6 +461,17 @@ bool parse_cli_options(const std::vector<std::string>& args,
       opt.reuse = true;
     } else if (tok == "--no-build" && run_only_options_allowed) {
       opt.no_build = true;
+    } else if (tok == "--run-timeout-ms" && run_only_options_allowed) {
+      if (opt.run_timeout_ms != 0) {
+        err = "duplicate option: --run-timeout-ms";
+        return false;
+      }
+      auto value = next_value(tok);
+      if (!value) return false;
+      if (!parse_positive_int(*value, opt.run_timeout_ms) || opt.run_timeout_ms == 0) {
+        err = "invalid --run-timeout-ms value (expected positive milliseconds)";
+        return false;
+      }
     } else if (tok == "--mode") {
       auto value = next_value("--mode");
       if (!value.has_value()) return false;
@@ -683,77 +695,49 @@ bool parse_cli_options(const std::vector<std::string>& args,
         err = "invalid --cache-report-format value: " + *value;
         return false;
       }
-    } else if (tok == "--run-gate") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--run-gate" && run_only_options_allowed) {
       auto value = next_value("--run-gate");
       if (!value.has_value()) return false;
       if (!parse_run_gate(*value, opt.run_gate)) {
         err = "invalid --run-gate value: " + *value;
         return false;
       }
-    } else if (tok == "--preflight") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--preflight" && run_only_options_allowed) {
       auto value = next_value("--preflight");
       if (!value.has_value()) return false;
       if (!parse_preflight_mode(*value, opt.preflight)) {
         err = "invalid --preflight value: " + *value;
         return false;
       }
-    } else if (tok == "--cross-stage-reuse") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--cross-stage-reuse" && run_only_options_allowed) {
       auto value = next_value("--cross-stage-reuse");
       if (!value.has_value()) return false;
       if (!parse_cross_stage_reuse_mode(*value, opt.cross_stage_reuse)) {
         err = "invalid --cross-stage-reuse value: " + *value;
         return false;
       }
-    } else if (tok == "--disk-cache") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--disk-cache" && run_only_options_allowed) {
       auto value = next_value("--disk-cache");
       if (!value.has_value()) return false;
       if (!parse_disk_cache_mode(*value, opt.disk_cache)) {
         err = "invalid --disk-cache value: " + *value;
         return false;
       }
-    } else if (tok == "--disk-cache-ttl-sec") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--disk-cache-ttl-sec" && run_only_options_allowed) {
       auto value = next_value("--disk-cache-ttl-sec");
       if (!value.has_value()) return false;
       if (!parse_positive_int(*value, opt.disk_cache_ttl_sec)) {
         err = "invalid --disk-cache-ttl-sec value: " + *value;
         return false;
       }
-    } else if (tok == "--disk-cache-max-entries") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--disk-cache-max-entries" && run_only_options_allowed) {
       auto value = next_value("--disk-cache-max-entries");
       if (!value.has_value()) return false;
       if (!parse_positive_int(*value, opt.disk_cache_max_entries) || opt.disk_cache_max_entries <= 0) {
         err = "invalid --disk-cache-max-entries value: " + *value;
         return false;
       }
-    } else if (tok == "--disk-cache-dir") {
-      if (!run_only_options_allowed) {
-        err = "unknown option: " + tok;
-        return false;
-      }
+    } else if (tok == "--disk-cache-dir" && run_only_options_allowed) {
       auto value = next_value("--disk-cache-dir");
       if (!value.has_value()) return false;
       opt.disk_cache_dir = *value;

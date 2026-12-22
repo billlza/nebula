@@ -2,6 +2,7 @@
 #include "cli/artifact_digest.hpp"
 #include "cli/artifact_metadata.hpp"
 #include "cli/hosted_artifact_transaction.hpp"
+#include "cli/hosted_execution.hpp"
 #include "cli/hosted_object_workspace.hpp"
 #include "cli/log_value.hpp"
 #include "cli/project.hpp"
@@ -385,145 +386,6 @@ static int stage_generated_sources(nebula::cli::HostedArtifactTransaction &trans
   return abort_transaction(transaction, code, artifact, opt, stage);
 }
 
-static int emit_executable_lease_error(const nebula::cli::VerifiedExecutableLeaseError &error,
-                                       const fs::path &public_artifact, const CliOptions &opt,
-                                       nebula::frontend::DiagnosticStage stage) {
-  using ErrorCode = nebula::cli::VerifiedExecutableLeaseErrorCode;
-  std::string code = "NBL-CLI-EXEC-LEASE-INFRA";
-  std::string message = "verified executable lease failed";
-  int exit_code = 125;
-  switch (error.code) {
-  case ErrorCode::None:
-    return 0;
-  case ErrorCode::InvalidPath:
-  case ErrorCode::UnsafePath:
-    code = "NBL-CLI-EXEC-LEASE-PATH";
-    message = "executable path cannot be safely leased";
-    exit_code = 1;
-    break;
-  case ErrorCode::TooLarge:
-    code = "NBL-CLI-EXEC-LEASE-SIZE";
-    message = "executable exceeds the verified lease bound";
-    exit_code = 1;
-    break;
-  case ErrorCode::ContentMismatch:
-  case ErrorCode::ConcurrentModification:
-    code = "NBL-CLI-EXEC-LEASE-CONCURRENT";
-    message = "executable changed while its execution lease was acquired";
-    exit_code = 1;
-    break;
-  case ErrorCode::Io:
-  case ErrorCode::InvalidState:
-  case ErrorCode::CleanupIncomplete:
-    break;
-  }
-  const fs::path detail_path = error.path.empty() ? public_artifact : error.path;
-  auto diagnostic =
-    make_cli_diag(nebula::frontend::Severity::Error, std::move(code), std::move(message), stage,
-                  nebula::frontend::DiagnosticRisk::Critical,
-                  error.operation + (error.detail.empty() ? std::string{} : ": " + error.detail) +
-                    "; path: " + detail_path.string(),
-                  "Nebula did not execute an unverified public pathname",
-                  {"remove conflicting private .nebula-exec files only after verifying ownership",
-                   "retry from a private, owner-controlled output directory"});
-  emit_diagnostics({diagnostic}, opt, std::cerr);
-  return exit_code;
-}
-
-static int cleanup_executable_lease(nebula::cli::VerifiedExecutableLease &lease, int primary_exit,
-                                    const fs::path &public_artifact, const CliOptions &opt,
-                                    nebula::frontend::DiagnosticStage stage) {
-  const nebula::cli::VerifiedExecutableLeaseResult cleaned = lease.cleanup();
-  if (cleaned.ok())
-    return primary_exit;
-  (void)emit_executable_lease_error(cleaned.error, public_artifact, opt, stage);
-  return 125;
-}
-
-static int execute_verified_executable(nebula::cli::VerifiedExecutableLease &lease,
-                                       const std::vector<std::string> &arguments,
-                                       const fs::path &public_artifact, const CliOptions &opt,
-                                       nebula::frontend::DiagnosticStage stage) {
-  std::cerr << "[cmd] launching verified host process with " << arguments.size() << " arguments\n";
-  const nebula::cli::HostProcessResult process = lease.execute(arguments);
-  std::string process_error;
-  int exit_code = nebula::cli::host_process_compatible_exit_code(process, process_error);
-  if (!process_error.empty()) {
-    auto diagnostic = make_cli_diag(
-      nebula::frontend::Severity::Error, "NBL-CLI-EXEC-PROCESS",
-      "verified host process could not complete", stage, nebula::frontend::DiagnosticRisk::Critical,
-      process_error, "the executable lease was not reported as a successful invocation",
-      {"inspect host process permissions and platform execution policy"});
-    emit_diagnostics({diagnostic}, opt, std::cerr);
-    exit_code = 125;
-  } else if (exit_code != 0) {
-    std::cerr << "[cmd] exit=" << exit_code << "\n";
-  }
-  return cleanup_executable_lease(lease, exit_code, public_artifact, opt, stage);
-}
-
-static bool arm_hosted_termination_boundary(CompilerTerminationSignalScope &signals,
-                                            const CliOptions &opt,
-                                            nebula::frontend::DiagnosticStage stage) {
-#if defined(_WIN32)
-  (void)signals;
-  (void)opt;
-  (void)stage;
-  return true;
-#else
-  std::string detail;
-  if (signals.arm(detail))
-    return true;
-  auto diagnostic =
-    make_cli_diag(nebula::frontend::Severity::Error, "NBL-CLI-HOSTED-SIGNAL",
-                  "failed to establish the hosted compiler termination boundary", stage,
-                  nebula::frontend::DiagnosticRisk::Critical, detail,
-                  "Nebula cannot guarantee compiler-group cleanup before caller signal redelivery",
-                  {"retry from a single-threaded Nebula build process"});
-  emit_diagnostics({diagnostic}, opt, std::cerr);
-  return false;
-#endif
-}
-
-struct HostedTerminationHandoff {
-  int exit_code = 0;
-  int interrupted_signal = 0;
-};
-
-static HostedTerminationHandoff
-restore_hosted_termination_boundary(CompilerTerminationSignalScope &signals, bool cleanup_complete,
-                                    const CliOptions &opt,
-                                    nebula::frontend::DiagnosticStage stage) {
-#if defined(_WIN32)
-  (void)signals;
-  (void)opt;
-  (void)stage;
-  return {cleanup_complete ? 0 : 125, 0};
-#else
-  if (!cleanup_complete)
-    signals.suppress_emergency_redelivery();
-  int restored_signal = 0;
-  std::string detail;
-  if (!signals.restore(restored_signal, detail)) {
-    auto diagnostic = make_cli_diag(
-      nebula::frontend::Severity::Error, "NBL-CLI-HOSTED-SIGNAL",
-      "failed to restore the hosted termination boundary", stage,
-      nebula::frontend::DiagnosticRisk::Critical, detail,
-      cleanup_complete
-        ? "artifact cleanup completed, but caller signal state could not be confirmed"
-        : "signal redelivery remains suppressed because artifact cleanup was incomplete",
-      {"retry the command in a fresh process"});
-    emit_diagnostics({diagnostic}, opt, std::cerr);
-    return {125, 0};
-  }
-  if (!cleanup_complete)
-    return {125, 0};
-  if (restored_signal == 0)
-    return {};
-  return {128 + restored_signal, restored_signal};
-#endif
-}
-
 static HostedTerminationHandoff
 abort_frozen_hosted_publication(CompilerTerminationSignalScope &signals,
                                 nebula::cli::HostedArtifactTransaction &transaction,
@@ -578,29 +440,6 @@ static std::optional<HostedTerminationHandoff> freeze_before_hosted_publication(
   emit_diagnostics({diagnostic}, opt, std::cerr);
   return abort_frozen_hosted_publication(signals, transaction, 128 + pending_signal,
                                          public_artifact, opt, stage);
-#endif
-}
-
-static int finish_hosted_run_termination_handoff(const HostedTerminationHandoff &handoff,
-                                                 const CliOptions &opt,
-                                                 nebula::frontend::DiagnosticStage stage) {
-#if defined(_WIN32)
-  (void)opt;
-  (void)stage;
-  return handoff.exit_code;
-#else
-  if (handoff.interrupted_signal == 0)
-    return handoff.exit_code;
-  if (::kill(::getpid(), handoff.interrupted_signal) == 0)
-    return 128 + handoff.interrupted_signal;
-  auto diagnostic = make_cli_diag(
-    nebula::frontend::Severity::Error, "NBL-CLI-HOSTED-SIGNAL",
-    "failed to redeliver caller termination signal", stage,
-    nebula::frontend::DiagnosticRisk::Critical,
-    std::string("signal redelivery failed: ") + std::strerror(errno),
-    "the hosted transaction is closed, but caller termination semantics were not preserved", {});
-  emit_diagnostics({diagnostic}, opt, std::cerr);
-  return 125;
 #endif
 }
 
