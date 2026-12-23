@@ -20,6 +20,25 @@ grep -E '^inline auto __nebula_fn_[[:xdigit:]]+_main[(]' work/backend-default-cp
 grep -F 'runtime_profile=hosted' work/backend-default-cpp23/main_exit_code_7.out.nebmeta
 grep -F 'target=host' work/backend-default-cpp23/main_exit_code_7.out.nebmeta
 grep -F 'panic_policy=abort' work/backend-default-cpp23/main_exit_code_7.out.nebmeta
+strict_cpp() {
+  "${CXX:-clang++}" -std=c++23 -Wall -Wextra -Wpedantic -Werror -fsyntax-only \
+    -iquote "$NEBULA_REPO_ROOT" "$1"
+}
+strict_cpp work/backend-default-cpp23/main_exit_code_7.cpp
+
+# A builtin used solely as a callback still needs its function definition.
+cat > work/callback.nb <<'NB'
+fn check_values(check: Fn(Int, Int) -> Void) -> Void {
+  check(42, 42)
+}
+
+fn main() -> Int {
+  check_values(expect_eq)
+  return 0
+}
+NB
+"$NEBULA_BINARY" run work/callback.nb --emit-cpp --out-dir work/backend-default-cpp23
+strict_cpp work/backend-default-cpp23/callback.cpp
 '''
 expect_rc = 0
 expect_stdout_contains = ["runtime_profile=hosted target=host panic_policy=abort", "NEBULA_TARGET = \"host\""]

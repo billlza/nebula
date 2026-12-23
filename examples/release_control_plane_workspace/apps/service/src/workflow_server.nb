@@ -807,22 +807,16 @@ async fn handle_workflow_route(ctx: RequestContext, request: Request) -> Result<
     }
     return workflow_method_not_allowed()
   }
-  if path_matches(workflow_run_pattern(), request) {
-    if method_matches(Get, request.method) {
+  if method_matches(Get, request.method) {
+    if path_matches(workflow_run_pattern(), request) {
       return await handle_workflow_run_route(ctx, request)
     }
-    return workflow_method_not_allowed()
-  }
-  if path_matches(workflow_runs_pattern(), request) {
-    if method_matches(Get, request.method) {
+    if path_matches(workflow_runs_pattern(), request) {
       return await handle_workflow_runs_route(ctx, request)
     }
-    return workflow_method_not_allowed()
-  }
-  if method_matches(Get, request.method) {
     return await handle_workflow_definition_get_route(ctx, request)
   }
-  if method_matches(Put, request.method) {
+  if method_matches(Put, request.method) && path_matches(workflow_definition_pattern(), request) {
     return await handle_workflow_definition_put_route(ctx, request)
   }
   return workflow_method_not_allowed()

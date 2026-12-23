@@ -47,6 +47,11 @@ int fixture(std::string_view mode) {
     return 32;
   }
   if (mode == "ignore") return 0;
+  if (mode == "delayed-exit" || mode == "hang-after-eof") {
+    if (::close(STDOUT_FILENO) != 0 || ::close(STDERR_FILENO) != 0) return 41;
+    ::usleep(mode == "delayed-exit" ? 20000 : 800000);
+    return 42;
+  }
   if (mode == "closed-streams") {
     ::close(STDIN_FILENO);
     ::close(STDOUT_FILENO);
@@ -126,6 +131,16 @@ void check(const std::string& self) {
   const auto busy = run(std::move(output));
   require(busy.timed_out && busy.signal == SIGKILL && busy.stdout.data.size() == 128 &&
               busy.stderr.data == "ready", "capturing output starved the deadline");
+  // EOF does not imply process exit. Reap the actual exit status and
+  // still enforce a deadline when neither capture can wake the parent.
+  const auto delayed = run(command(self, "delayed-exit"));
+  require(!delayed.timed_out && delayed.signal == 0 && delayed.exit_code == 42,
+          "treated EOF as a successful exit");
+  auto silent = command(self, "hang-after-eof");
+  silent.timeout_ms = 250;
+  const auto killed = run(std::move(silent));
+  require(killed.timed_out && killed.signal == SIGKILL && killed.exit_code == -1,
+          "lost timeout after EOF");
   auto held = command(self, "hold");
   held.timeout_ms = 500;
   const auto start = Clock::now();

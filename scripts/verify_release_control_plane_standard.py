@@ -16,6 +16,7 @@ try:
     from release_control_plane_workspace import (
         copy_example,
         fetch_workspace,
+        http_request,
         require_success,
         run_ctl,
         start_service,
@@ -142,6 +143,37 @@ def require_static_asset_contract(root: Path) -> None:
                 raise SystemExit(f"{path.relative_to(root)} missing required fragment: {fragment!r}")
 
 
+def verify_route_boundaries(port: int, reader_token: str) -> None:
+    # Path and method selection precede authorization. In particular, a PUT
+    # to a workflow run must never reach the definition writer.
+    for method, path, expected in (
+        ("POST", "/healthz", 405),
+        ("POST", "/readyz", 405),
+        ("GET", "/v1/info", 200),
+        ("POST", "/v1/info", 405),
+        ("GET", "/v1/auth/whoami", 401),
+        ("GET", "/v1/platform/capabilities", 401),
+        ("PUT", "/v1/platform/capabilities", 405),
+        ("POST", "/v1/runner/apply-once", 401),
+        ("GET", "/v1/runner/apply-once", 405),
+        ("PUT", "/v1/workflows/control-plane/prod/runs", 405),
+        ("PUT", "/v1/workflows/control-plane/prod/runs/1", 405),
+        ("GET", "/v1/workflows/control-plane/prod/events", 405),
+        ("DELETE", "/v1/configs/control-plane/prod/key/history", 405),
+        ("PUT", "/v1/configs/control-plane/prod/snapshots/1", 405),
+        ("GET", "/v1/unknown", 404),
+    ):
+        status, _, _ = http_request("127.0.0.1", port, method, path)
+        if status != expected:
+            raise SystemExit(f"{method} {path} returned {status}, expected {expected}")
+    status, body, _ = http_request(
+        "127.0.0.1", port, "POST", "/v1/runner/apply-once",
+        headers={"Authorization": f"Bearer {reader_token}"},
+    )
+    if status != 403 or "ops.run_apply_once" not in body:
+        raise SystemExit(f"reader did not receive the expected runner permission denial (HTTP {status})")
+
+
 def verify_publishable_standard(binary: Path, root: Path) -> None:
     require_static_asset_contract(root)
     fetch_workspace(str(binary), root)
@@ -167,6 +199,7 @@ def verify_publishable_standard(binary: Path, root: Path) -> None:
     try:
         wait_until_health_ok(proc, output, port)
         wait_until_ready_ok(proc, output, port)
+        verify_route_boundaries(port, reader_token)
         base_url = f"http://127.0.0.1:{port}"
         ctl(binary, root, "control-plane-validate", "--url", base_url, out_dir=ctl_out, no_build=False)
 

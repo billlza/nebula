@@ -18,6 +18,7 @@
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace nebula::rt::posix_process {
@@ -230,6 +231,7 @@ public:
       if (int rc = input_.parent.close()) return rc;
     }
     Clock::time_point cleanup_end{};
+    bool sampled_exit = false;
     for (;;) {
       if (pid_ > 0) {
         const int rc = observe(status);
@@ -249,6 +251,14 @@ public:
       std::array<pollfd, 3> fds{{{input_.parent.fd, POLLOUT, 0},
                                  {output.stream.fd, POLLIN, 0},
                                  {errors.stream.fd, POLLIN, 0}}};
+      // EOF often precedes waitable exit by only a few microseconds.
+      // Make one short observation before using the normal idle cadence.
+      if (!sampled_exit && fds[0].fd < 0 && fds[1].fd < 0 && fds[2].fd < 0) {
+        sampled_exit = true;
+        constexpr timespec delay{0, 50000};
+        if (::nanosleep(&delay, nullptr) != 0 && errno != EINTR) return errno;
+        continue;
+      }
       const int wait_ms = timed_out || (fds[1].fd < 0 && fds[2].fd < 0)
                               ? 1 : static_cast<int>(std::min<std::int64_t>(left, 50));
       if (::poll(fds.data(), fds.size(), wait_ms) < 0) {

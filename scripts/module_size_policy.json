@@ -114,7 +114,7 @@
     },
     {
       "path": "codegen/cpp_backend.cpp",
-      "maximum_logical_lines": 1943
+      "maximum_logical_lines": 1942
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
@@ -170,7 +170,7 @@
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/auth.nb",
-      "maximum_logical_lines": 644
+      "maximum_logical_lines": 641
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/broker_outbox_store.nb",
@@ -178,7 +178,7 @@
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/config_server.nb",
-      "maximum_logical_lines": 532
+      "maximum_logical_lines": 526
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/config_store.nb",
@@ -186,7 +186,7 @@
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/server.nb",
-      "maximum_logical_lines": 760
+      "maximum_logical_lines": 742
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/store.nb",
@@ -194,7 +194,7 @@
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/workflow_server.nb",
-      "maximum_logical_lines": 754
+      "maximum_logical_lines": 748
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/workflow_store.nb",

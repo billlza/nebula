@@ -88,29 +88,20 @@ fn ensure_release_permission_scope(ctx: RequestContext,
   return require_permission_scope(ctx, permission, app_name, channel)
 }
 
-async fn handle_builtin_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  if path_matches("/healthz", request) {
-    if method_matches(Get, request.method) {
-      return await handle_health_route(ctx, request)
-    }
+fn handle_builtin_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
+  if !method_matches(Get, request.method) {
     return method_not_allowed()
+  }
+  if path_matches("/healthz", request) {
+    return Ok(live_response_with_context(ctx))
   }
   if path_matches("/readyz", request) {
-    if method_matches(Get, request.method) {
-      return await handle_ready_route(ctx, request)
-    }
-    return method_not_allowed()
+    return handle_ready_route(ctx)
   }
   if path_matches(route_info_path(), request) {
-    if method_matches(Get, request.method) {
-      return await handle_info_route(ctx, request)
-    }
-    return method_not_allowed()
+    return handle_info_route(ctx)
   }
-  if method_matches(Get, request.method) {
-    return await handle_whoami_route(ctx, request)
-  }
-  return method_not_allowed()
+  return authorize_context_result(ctx, request, identity_read_permission(), whoami_response)
 }
 
 async fn handle_approval_route_dispatch(ctx: RequestContext, request: Request) -> Result<Response, String> {
@@ -166,16 +157,9 @@ async fn handle_release_route(ctx: RequestContext, request: Request) -> Result<R
   return await handle_release_state_route_dispatch(ctx, request)
 }
 
-async fn handle_runner_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  if method_matches(Post, request.method) {
-    return await handle_runner_apply_once_route(ctx, request)
-  }
-  return method_not_allowed()
-}
-
 async fn handle_request(ctx: RequestContext, request: Request) -> Result<Response, String> {
   if is_builtin_route(request) {
-    return await handle_builtin_route(ctx, request)
+    return handle_builtin_route(ctx, request)
   }
   if is_config_route(request) {
     return await handle_config_route(ctx, request)
@@ -193,8 +177,12 @@ async fn handle_request(ctx: RequestContext, request: Request) -> Result<Respons
     return await handle_webhook_route(ctx, request)
   }
   if is_platform_route(request) {
-    return await handle_platform_route(ctx, request)
+    return handle_platform_route(ctx, request)
   }
+  return await handle_execution_route(ctx, request)
+}
+
+async fn handle_execution_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
   if is_worker_route(request) {
     return await handle_worker_route(ctx, request)
   }
@@ -202,23 +190,22 @@ async fn handle_request(ctx: RequestContext, request: Request) -> Result<Respons
     return await handle_release_route(ctx, request)
   }
   if is_runner_route(request) {
-    return await handle_runner_route(ctx, request)
+    if method_matches(Post, request.method) {
+      return await handle_runner_apply_once_route(ctx, request)
+    }
+    return method_not_allowed()
   }
   return Ok(not_found_text("not found"))
 }
 
-async fn handle_health_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  return Ok(live_response_with_context(ctx))
-}
-
-async fn handle_ready_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
+fn handle_ready_route(ctx: RequestContext) -> Result<Response, String> {
   if ctx.is_draining() {
     return Ok(draining_response_with_context(ctx))
   }
   return Ok(ready_response_with_context(ctx))
 }
 
-async fn handle_info_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
+fn handle_info_route(ctx: RequestContext) -> Result<Response, String> {
   let info = ServiceInfo(
     service_name(),
     service_version(),
@@ -616,14 +603,6 @@ fn post_approval_put_outcome(outcome: Json) -> Result<Bool, String> {
   return Ok(true)
 }
 
-async fn handle_whoami_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  return await authorize_permission_result(ctx, request, identity_read_permission(), handle_whoami_route_inner)
-}
-
-async fn handle_whoami_route_inner(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  return whoami_response(ctx)
-}
-
 async fn handle_release_list_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
   return await reject_when_draining_result(ctx, request, handle_release_list_route_authorized)
 }
@@ -846,10 +825,10 @@ async fn handle_runner_apply_once_route(ctx: RequestContext, request: Request) -
 }
 
 async fn handle_runner_apply_once_route_authorized(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  return await authorize_permission_result(ctx, request, ops_run_apply_once_permission(), handle_runner_apply_once_route_inner)
+  return authorize_context_result(ctx, request, ops_run_apply_once_permission(), run_authorized_apply_once)
 }
 
-async fn handle_runner_apply_once_route_inner(ctx: RequestContext, request: Request) -> Result<Response, String> {
+fn run_authorized_apply_once(ctx: RequestContext) -> Result<Response, String> {
   let outcome = run_apply_once_via_workflow()?
   return apply_runner_once_response(ctx, outcome.outcome, outcome.run)
 }

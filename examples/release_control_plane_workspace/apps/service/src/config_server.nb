@@ -559,18 +559,6 @@ async fn handle_config_delete_route_inner(ctx: RequestContext, request: Request)
 }
 
 async fn handle_config_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  if path_matches(config_snapshot_pattern(), request) {
-    if method_matches(Get, request.method) {
-      return await handle_config_snapshot_route(ctx, request)
-    }
-    return config_method_not_allowed()
-  }
-  if path_matches(config_history_pattern(), request) {
-    if method_matches(Get, request.method) {
-      return await handle_config_history_route(ctx, request)
-    }
-    return config_method_not_allowed()
-  }
   if path_matches(config_item_pattern(), request) {
     if method_matches(Get, request.method) {
       return await handle_config_get_route(ctx, request)
@@ -583,8 +571,14 @@ async fn handle_config_route(ctx: RequestContext, request: Request) -> Result<Re
     }
     return config_method_not_allowed()
   }
-  if method_matches(Get, request.method) {
-    return await handle_config_list_route(ctx, request)
+  if !method_matches(Get, request.method) {
+    return config_method_not_allowed()
   }
-  return config_method_not_allowed()
+  if path_matches(config_snapshot_pattern(), request) {
+    return await handle_config_snapshot_route(ctx, request)
+  }
+  if path_matches(config_history_pattern(), request) {
+    return await handle_config_history_route(ctx, request)
+  }
+  return await handle_config_list_route(ctx, request)
 }

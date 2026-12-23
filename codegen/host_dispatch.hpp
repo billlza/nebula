@@ -303,7 +303,7 @@ inline void emit_entry(auto &out, const CAbiFunction &fn, const std::string &tar
     out.line("    return NBL_HOST_PANIC;");
   } else {
     out.line("  } catch (const nebula::rt::UserPanic& panic) {");
-    out.line("    __nebula_panic_policy(panic.what());");
+    out.line("    __nebula_build_policy::panic(panic.what());");
   }
   out.line("  } catch (const std::bad_alloc&) {");
   out.line("    return NBL_HOST_ALLOCATION_FAILED;");

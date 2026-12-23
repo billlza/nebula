@@ -24,7 +24,7 @@ fn preview_auth_required(feature: String, enabled: Bool) -> Result<Bool, String>
   if !enabled {
     return Ok(true)
   }
-  if auth_enabled() {
+  if auth_required_from_env()? {
     return Ok(true)
   }
   return Err(text_concat(feature, " preview requires APP_AUTH_REQUIRED=1"))

@@ -20,17 +20,6 @@ fn auth_required_from_env() -> Result<Bool, String> {
   return bool_env_or("APP_AUTH_REQUIRED", false)
 }
 
-fn auth_enabled() -> Bool {
-  match auth_required_from_env() {
-    Ok(enabled) => {
-      return enabled
-    }
-    Err(_) => {
-      return false
-    }
-  }
-}
-
 fn auth_mode_from_env() -> Result<String, String> {
   let raw = optional_env("APP_AUTH_MODE", "token")
   if raw == "" || raw == "token" {
@@ -613,27 +602,36 @@ async fn authorize_worker_result(ctx: RequestContext,
   return await authorize_result(ctx, request, verify_worker, next)
 }
 
+fn permission_context(ctx: RequestContext, request: Request, permission: String) -> Result<RequestContext, Response> {
+  match authorize_permission(ctx, request, permission) {
+    Ok(decision) => {
+      match decision {
+        Allow => { return Ok(ctx) }
+        AllowPrincipal(value) => { return Ok(ctx.with_principal(value)) }
+        Deny(response) => { return Err(response) }
+      }
+    }
+    Err(msg) => { return Err(auth_verifier_failed(ctx, msg)) }
+  }
+}
+
+fn authorize_context_result(ctx: RequestContext,
+                            request: Request,
+                            permission: String,
+                            next: Fn(RequestContext) -> Result<Response, String>) -> Result<Response, String> {
+  match permission_context(ctx, request, permission) {
+    Ok(authorized) => { return next(authorized) }
+    Err(response) => { return Ok(response) }
+  }
+}
+
 async fn authorize_permission_result(ctx: RequestContext,
                                      request: Request,
                                      permission: String,
                                      next: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<Response, String> {
-  match authorize_permission(ctx, request, permission) {
-    Ok(decision) => {
-      match decision {
-        Allow => {
-          return await next(ctx, request)
-        }
-        AllowPrincipal(value) => {
-          return await next(ctx.with_principal(value), request)
-        }
-        Deny(response) => {
-          return Ok(response)
-        }
-      }
-    }
-    Err(msg) => {
-      return Ok(auth_verifier_failed(ctx, msg))
-    }
+  match permission_context(ctx, request, permission) {
+    Ok(authorized) => { return await next(authorized, request) }
+    Err(response) => { return Ok(response) }
   }
 }
 
@@ -720,6 +718,6 @@ fn whoami_response(ctx: RequestContext) -> Result<Response, String> {
   let value = ctx.principal()?
   let actor = principal_actor(value)?
   let role = principal_role(value)?
-  let envelope = WhoAmIEnvelope(auth_enabled(), actor, role, ctx.request_id_text, unix_millis())
+  let envelope = WhoAmIEnvelope(auth_required_from_env()?, actor, role, ctx.request_id_text, unix_millis())
   return Ok(ok_json(envelope.as_json()))
 }

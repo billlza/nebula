@@ -27,17 +27,9 @@ fn platform_capabilities_response(ctx: RequestContext) -> Result<Response, Strin
   return Ok(ok_json(envelope.as_json()))
 }
 
-async fn handle_platform_capabilities_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  return await authorize_permission_result(ctx, request, platform_read_permission(), handle_platform_capabilities_route_inner)
-}
-
-async fn handle_platform_capabilities_route_inner(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  return platform_capabilities_response(ctx)
-}
-
-async fn handle_platform_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
+fn handle_platform_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
   if method_matches(Get, request.method) {
-    return await handle_platform_capabilities_route(ctx, request)
+    return authorize_context_result(ctx, request, platform_read_permission(), platform_capabilities_response)
   }
   return platform_method_not_allowed()
 }

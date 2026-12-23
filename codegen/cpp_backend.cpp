@@ -813,7 +813,7 @@ static std::string emit_expr(const EmitCtx& ctx, const Expr& e) {
           if (ctx.opt.runtime_profile == RuntimeProfile::System &&
               n.kind == nebula::nir::CallKind::Direct && n.args.size() == 1 &&
               nebula::nir::call_target_identity(n) == "panic") {
-            return "__nebula_panic_policy(" + emit_expr(ctx, *n.args[0]) + ")";
+            return "__nebula_build_policy::panic(" + emit_expr(ctx, *n.args[0]) + ")";
           }
           std::string call;
           const auto runtime = detail::hosted_runtime_call(ctx.function_symbols, n);
@@ -1558,7 +1558,7 @@ static std::vector<const nebula::nir::Item*> topo_sort_type_items(const Program&
 }
 
 static std::vector<const Function*> topo_sort_functions(
-    const Program& p, std::unordered_set<std::string>& callbacks) {
+    const Program& p, std::unordered_set<std::string>& callbacks, bool& calls_expect_eq) {
   struct Node {
     const Function* fn;
     std::unordered_set<std::string> callees;
@@ -1592,6 +1592,7 @@ static std::vector<const Function*> topo_sort_functions(
     while (!calls.empty()) {
       auto edge = calls.extract(calls.begin());
       auto target = graph.find(edge.value());
+      if (target == graph.end() && edge.value() == "expect_eq") calls_expect_eq = true;
       if (target == graph.end() || target->first == name) continue;
       current.callees.insert(std::move(edge));
       ++target->second.callers;
@@ -1821,8 +1822,7 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
   // Type layout belongs to this translation unit, including parallel calls.
   const auto boxed_payloads = compute_boxed_variant_payloads(p);
 
-  for (const std::string_view include : hosted_cpp_translation_unit_includes())
-    out.line(std::string(include));
+  for (auto include : hosted_cpp_translation_unit_includes()) out.line(include);
   // Keep the native function-pointer representation in units without closures.
   const bool closures = std::ranges::any_of(p.items, [](const auto& item) {
     const auto* fn = std::get_if<Function>(&item.node);
@@ -1834,35 +1834,29 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
                     : "template<class S> using __nebula_callable = S*;");
   // Nebula identifiers may use the CRT stream names, including field accesses.
   out.line("#if defined(_WIN32)");
-  for (const char* name : {"stdin", "stdout", "stderr"})
-    out.line(std::string("#undef ") + name);
+  for (const char* name : {"stdin", "stdout", "stderr"}) out.line("#undef ", name);
   out.line("#endif");
   out.blank();
 
-  out.line("// nebula-codegen-profile runtime_profile=" +
-           std::string(runtime_profile_name(opt.runtime_profile)) + " target=" +
-           escape_string(opt.target) + " panic_policy=" + panic_policy_name(opt.panic_policy));
-  out.line("static constexpr const char* NEBULA_RUNTIME_PROFILE = \"" +
-           std::string(runtime_profile_name(opt.runtime_profile)) + "\";");
-  out.line("static constexpr const char* NEBULA_TARGET = \"" + escape_string(opt.target) + "\";");
-  out.line("static constexpr const char* NEBULA_PANIC_POLICY = \"" +
-           std::string(panic_policy_name(opt.panic_policy)) + "\";");
-  out.line("[[noreturn]] static inline void __nebula_panic_policy(std::string msg) {");
+  const auto* profile = runtime_profile_name(opt.runtime_profile);
+  const auto target = escape_string(opt.target);
+  const auto* panic = panic_policy_name(opt.panic_policy);
+  out.line("// nebula-codegen-profile runtime_profile=", profile, " target=", target, " panic_policy=", panic);
+  // Policy belongs to this translation unit. Other linked units can use
+  // different targets and panic policies without sharing storage or symbols.
+  out.line("namespace {");
+  out.line("struct __nebula_build_policy {");
+  out.indent++;
+  out.line("const char* const NEBULA_RUNTIME_PROFILE = \"", profile, "\";");
+  out.line("const char* const NEBULA_TARGET = \"", target, "\";");
+  out.line("const char* const NEBULA_PANIC_POLICY = \"", panic, "\";");
+  out.line("[[noreturn]] static void panic(const std::string& msg) {");
   out.indent++;
   emit_panic_policy(out, opt, "msg");
   out.indent--;
   out.line("}");
-  out.blank();
-
-  out.line("static inline void expect_eq(std::int64_t a, std::int64_t b) {");
-  out.indent++;
-  out.line("nebula::rt::expect_eq_i64(a, b, \"expect_eq\");");
   out.indent--;
-  out.line("}");
-  out.line("static inline void assert(bool cond) {");
-  out.indent++;
-  out.line("nebula::rt::assert(cond, \"assertion failed\");");
-  out.indent--;
+  out.line("};");
   out.line("}");
   out.blank();
 
@@ -1881,7 +1875,13 @@ std::string emit_cpp23(const Program& p, const RepOwnerResult& rep_owner, const 
 
   // Functions (best-effort topological order)
   std::unordered_set<std::string> callbacks;
-  auto ordered = topo_sort_functions(p, callbacks);
+  bool calls_expect_eq = false;
+  auto ordered = topo_sort_functions(p, callbacks, calls_expect_eq);
+  if (calls_expect_eq || callbacks.contains("expect_eq")) {
+    out.line("static inline void expect_eq(std::int64_t a, std::int64_t b) {");
+    out.line("  nebula::rt::expect_eq_i64(a, b, \"expect_eq\");");
+    out.line("}");
+  }
   FunctionSymbolMap function_symbols;
   function_symbols.reserve(ordered.size());
   for (const auto* fn : ordered) {
