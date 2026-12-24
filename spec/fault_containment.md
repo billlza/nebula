@@ -72,6 +72,13 @@ for deterministic selection. Arguments with embedded NUL bytes are rejected.
 Darwin uses close-on-exec by default for the spawn. Linux builds require the
 glibc 2.34 close-from action. A missing descriptor boundary fails the launch.
 
+For an empty input the child inherits a blocking, read-only pipe whose
+writer has already closed. Nonempty input uses a private socket so that
+the parent can send without changing process-wide signal handling.
+EOF on both output streams does not prove the process exited. After all
+streams close, the parent makes at most two short, timed rechecks before
+resuming the normal wait interval. Only a child status confirms exit.
+
 The parent alternates bounded reads and writes, retains the configured prefix
 of each output, and keeps timing capture after the direct child exits. An
 early stdin close cannot send SIGPIPE to the caller. A deadline with a live

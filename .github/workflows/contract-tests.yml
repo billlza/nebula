@@ -134,6 +134,9 @@ jobs:
         uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: CLANG64
+          # The install path versions the package cache. Keep it stable
+          # across runs and separate from the release toolchain.
+          location: ${{ runner.temp }}\contract
           update: true
           # setup-msys2 couples restore and save. Only the shard that also
           # builds CTest targets should reserve the shared package cache.
@@ -229,8 +232,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+        with: {persist-credentials: false}
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

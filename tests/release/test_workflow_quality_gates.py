@@ -292,6 +292,15 @@ class WorkflowQualityGateTests(unittest.TestCase):
             ["${{ matrix.shard == 1 }}"],
         )
 
+    def test_windows_contract_cache_uses_a_stable_private_install_root(self) -> None:
+        def locations(workflow: str) -> list[str]:
+            setup = workflow.split("- name: Setup MSYS2\n", 1)[1].split("- name:", 1)[0]
+            return re.findall(r"^          location: (.+)$", setup, re.MULTILINE)
+
+        root = r"${{ runner.temp }}\contract"
+        self.assertEqual(locations(self.contract), [root])
+        self.assertNotIn(root, locations(self.release))
+
     def test_sqlite_is_scoped_to_the_windows_contract_steps(self) -> None:
         for workflow in (self.release, self.contract):
             with self.subTest(release=workflow == self.release):

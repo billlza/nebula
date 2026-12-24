@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -52,11 +53,14 @@ struct Endpoint {
   }
 };
 
+enum class Stream { Input, EmptyInput, Capture };
+
 struct Channel {
   Endpoint parent;
   Endpoint child;
 
-  int open(bool input) {
+  int open(Stream stream) {
+    const bool input = stream == Stream::Input;
     int pair[2];
     // A private socket for stdin allows per-send SIGPIPE protection.
     // Changing the process signal disposition would affect sibling tasks.
@@ -67,6 +71,14 @@ struct Channel {
     const int rc = input ? ::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) : ::pipe(pair);
 #endif
     if (rc != 0) return errno;
+    if (stream == Stream::EmptyInput) {
+      // Give the child a blocking, read-only EOF before spawning it.
+      // No sender, writable socket or path lookup is needed.
+      child.fd = pair[0];
+      parent.fd = pair[1];
+      if (int error = parent.close()) return error;
+      return child.make_private();
+    }
     parent.fd = pair[0];
     child.fd = pair[1];
     if (int error = parent.make_private()) return error;
@@ -212,15 +224,16 @@ public:
   }
 
   int start(const std::string& program, bool search, const std::string& cwd,
-            char* const* args, char* const* env, std::size_t input_size = 0) {
+            char* const* args, char* const* env, std::optional<std::size_t> input_size = std::nullopt) {
     // Automatic reaping would remove the only stable child identity.
     struct sigaction disposition{};
     if (::sigaction(SIGCHLD, nullptr, &disposition) != 0) return errno;
     if (disposition.sa_handler == SIG_IGN || (disposition.sa_flags & SA_NOCLDWAIT)) return ECHILD;
-    if (int rc = input_.open(true)) return rc;
-    if (int rc = window_.prepare(input_.parent.fd, input_size)) return rc;
-    if (int rc = output_.open(false)) return rc;
-    if (int rc = error_.open(false)) return rc;
+    // An unspecified length still needs a sender for collect().
+    if (int rc = input_.open(input_size == 0 ? Stream::EmptyInput : Stream::Input)) return rc;
+    if (int rc = window_.prepare(input_.parent.fd, input_size.value_or(0))) return rc;
+    if (int rc = output_.open(Stream::Capture)) return rc;
+    if (int rc = error_.open(Stream::Capture)) return rc;
     posix_spawn_file_actions_t actions{};
     posix_spawnattr_t attributes{};
     if (int rc = ::posix_spawn_file_actions_init(&actions)) return rc;
@@ -252,9 +265,12 @@ public:
     Capture errors{error_.parent, err, err_cap};
     if (input.empty()) {
       if (int rc = input_.parent.close()) return rc;
+    } else if (input_.parent.fd < 0) {
+      return EINVAL;
     }
     Clock::time_point cleanup_end{};
-    bool sampled_exit = false;
+    constexpr std::array<timespec, 2> exit_delays{{{0, 1'000}, {0, 50'000}}};
+    std::size_t next_delay = 0;
     for (;;) {
       if (pid_ > 0) {
         const int rc = observe(status);
@@ -274,11 +290,10 @@ public:
       std::array<pollfd, 3> fds{{{input_.parent.fd, POLLOUT, 0},
                                  {output.stream.fd, POLLIN, 0},
                                  {errors.stream.fd, POLLIN, 0}}};
-      // EOF often precedes waitable exit by only a few microseconds.
-      // Make one short observation before using the normal idle cadence.
-      if (!sampled_exit && fds[0].fd < 0 && fds[1].fd < 0 && fds[2].fd < 0) {
-        sampled_exit = true;
-        constexpr timespec delay{0, 50000};
+      // A short-lived child may be just shy of waitable at EOF. Check
+      // after 1 us, then 50 us, before resuming the bounded idle cadence.
+      if (next_delay < exit_delays.size() && fds[0].fd < 0 && fds[1].fd < 0 && fds[2].fd < 0) {
+        const auto& delay = exit_delays[next_delay++];
         if (::nanosleep(&delay, nullptr) != 0 && errno != EINTR) return errno;
         continue;
       }

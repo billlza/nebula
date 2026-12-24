@@ -29,6 +29,12 @@ ProcessOutput run(ProcessCommand cmd) {
 }
 
 int fixture(std::string_view mode) {
+  if (mode == "empty-input") {
+    const int flags = ::fcntl(STDIN_FILENO, F_GETFL);
+    if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY || (flags & O_NONBLOCK)) return 43;
+    char byte;
+    return ::read(STDIN_FILENO, &byte, 1) == 0 ? 0 : 44;
+  }
   if (mode == "hold") {
     const auto child = ::fork();
     if (child < 0) return 30;
@@ -56,6 +62,7 @@ int fixture(std::string_view mode) {
     ::close(STDIN_FILENO);
     ::close(STDOUT_FILENO);
     ::close(STDERR_FILENO);
+    if (run(command("/bin/cat", "-")).exit_code != 0) return 45;
     auto copy = command("/bin/cat", "");
     copy.args = json("[]");
     copy.stdin.data = "private";
@@ -138,7 +145,7 @@ void check_command_data() {
 
 void check_input_window() {
   posix_process::Channel channel;
-  require(channel.open(true) == 0, "open input channel");
+  require(channel.open(posix_process::Stream::Input) == 0, "open input channel");
   const auto fd = channel.parent.fd;
   const auto capacity = [fd] {
     int value = 0;
@@ -153,6 +160,27 @@ void check_input_window() {
               window.bytes > 0 && window.bytes <= 65536,
           "bulk input shrank the socket buffer or exceeded the write budget");
   require(window.prepare(-1, 1024 * 1024) == EBADF, "invalid input socket was ignored");
+}
+
+void check_deferred_input() {
+  char cat[] = "/bin/cat";
+  char* args[]{cat, nullptr};
+  char* env[]{nullptr};
+  int status = 0;
+  bool timed_out = false;
+  std::string output, errors;
+  posix_process::Child deferred;
+  require(deferred.start(cat, false, "", args, env) == 0, "start with unspecified input length");
+  require(deferred.collect("later", 3000, status, timed_out, output, 64, errors, 64) == 0 &&
+              !timed_out && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+              output == "later" && errors.empty(),
+          "unspecified length was treated as EOF");
+
+  posix_process::Child empty;
+  require(empty.start(cat, false, "", args, env, 0) == 0, "start with empty input");
+  require(empty.collect("late", 3000, status, timed_out, output, 64, errors, 64) == EINVAL,
+          "silently discarded data after explicit EOF");
+  require(empty.stop() == 0, "cleanup after inconsistent input");
 }
 
 void check_bulk_input() {
@@ -171,8 +199,10 @@ void check_bulk_input() {
 }
 
 void check(const std::string& self) {
+  require(run(command(self, "empty-input")).exit_code == 0, "empty stdin was not read-only EOF");
   check_command_data();
   check_input_window();
+  check_deferred_input();
   check_bulk_input();
   const int unrelated = ::fcntl(STDOUT_FILENO, F_DUPFD, 60);
   require(unrelated >= 60, "open inheritable descriptor");
