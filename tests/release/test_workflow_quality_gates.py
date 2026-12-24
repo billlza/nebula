@@ -282,6 +282,16 @@ class WorkflowQualityGateTests(unittest.TestCase):
                 step = workflow.split("- name: Run Contract Tests (MSYS2)", 1)[1].split("- name:", 1)[0]
                 self.assertIn('with_windows_sqlite.py --compiler "${{ matrix.binary }}"', step)
 
+    def test_windows_contract_shards_have_one_package_cache_writer(self) -> None:
+        job = job_body(self.contract, "contract-tests")
+        setup = job.split("- name: Setup MSYS2\n", 1)[1].split("- name:", 1)[0]
+        self.assertIn("if: matrix.shell_kind == 'msys2'\n", setup)
+        self.assertIn("update: true\n", setup)
+        self.assertEqual(
+            re.findall(r"^          cache: (.+)$", setup, re.MULTILINE),
+            ["${{ matrix.shard == 1 }}"],
+        )
+
     def test_sqlite_is_scoped_to_the_windows_contract_steps(self) -> None:
         for workflow in (self.release, self.contract):
             with self.subTest(release=workflow == self.release):

@@ -82,6 +82,27 @@ struct Channel {
   }
 };
 
+// One bounded write per turn. Small commands keep the kernel default,
+// and a larger existing socket buffer is never reduced.
+struct InputWindow {
+  int bytes = 64 * 1024;
+
+  int prepare(int fd, std::size_t pending) {
+    if (pending < static_cast<std::size_t>(bytes)) return 0;
+    int current = 0;
+    socklen_t size = sizeof(current);
+    if (::getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &current, &size) != 0) return errno;
+    if (size != sizeof(current) || current <= 0) return EIO;
+    if (current >= bytes || ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bytes, sizeof(bytes)) == 0)
+      return 0;
+    // A larger queue is optional under memory pressure. Limit writes to
+    // the verified existing capacity without a second allocation attempt.
+    if (errno != ENOBUFS && errno != ENOMEM) return errno;
+    bytes = current;
+    return 0;
+  }
+};
+
 struct Capture {
   Endpoint& stream;
   std::string& text;
@@ -109,6 +130,7 @@ class Child {
   using Clock = std::chrono::steady_clock;
   pid_t pid_ = -1;
   Channel input_, output_, error_;
+  InputWindow window_;
 
   int configure(posix_spawn_file_actions_t& actions, posix_spawnattr_t& attributes,
                 const std::string& cwd) {
@@ -152,7 +174,7 @@ class Child {
 
   int send_input(std::string_view& pending) {
     const auto count = ::send(input_.parent.fd, pending.data(),
-                              std::min<std::size_t>(pending.size(), 65536), socket_send_flags());
+                              std::min<std::size_t>(pending.size(), window_.bytes), socket_send_flags());
     if (count < 0) {
       if (errno == EPIPE || errno == ECONNRESET) return input_.parent.close();
       if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) return 0;
@@ -190,12 +212,13 @@ public:
   }
 
   int start(const std::string& program, bool search, const std::string& cwd,
-            char* const* args, char* const* env) {
+            char* const* args, char* const* env, std::size_t input_size = 0) {
     // Automatic reaping would remove the only stable child identity.
     struct sigaction disposition{};
     if (::sigaction(SIGCHLD, nullptr, &disposition) != 0) return errno;
     if (disposition.sa_handler == SIG_IGN || (disposition.sa_flags & SA_NOCLDWAIT)) return ECHILD;
     if (int rc = input_.open(true)) return rc;
+    if (int rc = window_.prepare(input_.parent.fd, input_size)) return rc;
     if (int rc = output_.open(false)) return rc;
     if (int rc = error_.open(false)) return rc;
     posix_spawn_file_actions_t actions{};

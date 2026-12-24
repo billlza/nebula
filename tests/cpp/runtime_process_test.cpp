@@ -106,7 +106,74 @@ void check_allocation_exit(bool full) {
   require(WIFEXITED(status) && WEXITSTATUS(status) == 71, "failed diagnostic blocked OOM exit");
 }
 
+void check_command_data() {
+  auto escaped = command("/bin/sh", "");
+  escaped.args = json(R"json(["-c","printf '%s|%s|%s' \"$1\" \"$PATH\" \"$EXTRA\"","sh","one\ntwo\u2603"])json");
+  escaped.env = json(R"([{"n\u0061me":"PATH","value":"only=here"},{"name":"EXTRA","value":"\u03bb"}])");
+  const auto decoded = run(std::move(escaped));
+  require(decoded.exit_code == 0 && decoded.stdout.data == "one\ntwo☃|only=here|λ",
+          "argument or environment decoding changed");
+
+  auto isolated = command("/usr/bin/env", "");
+  isolated.args = json("[]");
+  isolated.inherit_env = false;
+  isolated.env = json(R"([{"name":"ONLY","value":"explicit"}])");
+  require(run(std::move(isolated)).stdout.data == "ONLY=explicit\n", "inherited ambient environment");
+
+  auto invalid = command("/bin/echo", "");
+  for (const char* entry : {R"([{"name":"A","value":1}])", R"([{"name":"A"}])",
+                            R"([{"name":"A\u0000B","value":"c"}])", R"([{"name":"A","value":"\u0000"}])",
+                            R"([{"name":"A=B","value":"c"}])"}) {
+    invalid.env = json(entry);
+    auto rejected = process_run(invalid);
+    require(result_is_err(rejected) && result_err_ref(rejected).starts_with("process env"),
+            "accepted a malformed environment");
+  }
+  invalid.env = json("[]");
+  invalid.args = json(R"(["valid",42])");
+  auto rejected = process_run(invalid);
+  require(result_is_err(rejected) && result_err_ref(rejected) == "process args entries must be strings",
+          "accepted a non-string argument");
+}
+
+void check_input_window() {
+  posix_process::Channel channel;
+  require(channel.open(true) == 0, "open input channel");
+  const auto fd = channel.parent.fd;
+  const auto capacity = [fd] {
+    int value = 0;
+    socklen_t len = sizeof(value);
+    require(::getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &value, &len) == 0, "read send buffer");
+    return value;
+  };
+  posix_process::InputWindow window;
+  const auto before = capacity();
+  require(window.prepare(fd, 1) == 0 && capacity() == before, "small command resized stdin");
+  require(window.prepare(fd, 1024 * 1024) == 0 && capacity() >= before &&
+              window.bytes > 0 && window.bytes <= 65536,
+          "bulk input shrank the socket buffer or exceeded the write budget");
+  require(window.prepare(-1, 1024 * 1024) == EBADF, "invalid input socket was ignored");
+}
+
+void check_bulk_input() {
+  std::string bytes(1024 * 1024 + 19, '\0');
+  for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<char>(i % 251);
+  for (const auto cap : {std::size_t{0}, std::size_t{65537}, bytes.size()}) {
+    auto copy = command("/bin/cat", "");
+    copy.args = json("[]");
+    copy.stdin.data = bytes;
+    copy.max_stdout_bytes = static_cast<std::int64_t>(cap);
+    const auto output = run(std::move(copy));
+    require(output.exit_code == 0 && !output.timed_out && output.stderr.data.empty() &&
+                output.stdout.data == std::string_view(bytes).substr(0, cap),
+            "lost binary data, truncated a write or failed to drain past the capture cap");
+  }
+}
+
 void check(const std::string& self) {
+  check_command_data();
+  check_input_window();
+  check_bulk_input();
   const int unrelated = ::fcntl(STDOUT_FILENO, F_DUPFD, 60);
   require(unrelated >= 60, "open inheritable descriptor");
   const auto probe = run(command(self, "fd" + std::to_string(unrelated)));
@@ -126,6 +193,11 @@ void check(const std::string& self) {
   auto input = command(self, "ignore");
   input.stdin.data.assign(2 * 1024 * 1024, 'x');
   require(run(std::move(input)).exit_code == 0, "early stdin close");
+  auto blocked = command(self, "hang-after-eof");
+  blocked.stdin.data.assign(1024 * 1024, 'x');
+  blocked.timeout_ms = 250;
+  const auto stalled = run(std::move(blocked));
+  require(stalled.timed_out && stalled.signal == SIGKILL, "blocked stdin lost its deadline");
   auto output = command(self, "output");
   output.timeout_ms = 500;
   const auto busy = run(std::move(output));

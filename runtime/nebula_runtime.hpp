@@ -31,11 +31,11 @@
 #include <future>
 #include <initializer_list>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <limits>
 #include <optional>
 #include <queue>
-#include <set>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -2912,15 +2912,19 @@ inline Result<JsonValue, std::string> json_get_value(const JsonValue& value, std
   return json_indexed_subvalue(field->raw, field->view);
 }
 
-inline Result<std::string, std::string> json_as_string(const JsonValue& value) {
-  JsonCursor cursor(value.text);
+inline Result<std::string, std::string> json_decode_string_literal(std::string_view text) {
+  JsonCursor cursor(text);
   std::string out;
   if (!parse_json_string_literal(cursor, &out)) {
     return err_result<std::string>("JSON value is not a string");
   }
   cursor.skip_ws();
   if (!cursor.eof()) return err_result<std::string>("JSON value is not a string");
-  return ok_result(out);
+  return ok_result(std::move(out));
+}
+
+inline Result<std::string, std::string> json_as_string(const JsonValue& value) {
+  return json_decode_string_literal(value.text);
 }
 
 inline Result<std::int64_t, std::string> json_as_int(const JsonValue& value) {
@@ -3056,6 +3060,22 @@ inline Result<JsonValue, std::string> fs_list_dir(const std::string& path) {
   return ok_result(json_array_build(std::move(builder)));
 }
 
+inline Result<std::string, std::string> json_get_string(const JsonValue& value, std::string_view key) {
+  const auto field = json_lookup_field_view(value, key);
+  if (!field) return err_result<std::string>("JSON string field not found: " + std::string(key));
+  if (field->kind != JsonValueKind::String) {
+    return err_result<std::string>("JSON field is not a string: " + std::string(key));
+  }
+  const auto raw = std::string_view(value.text).substr(field->raw_start + 1,
+                                                      field->raw_end - field->raw_start - 2);
+  if (!field->string_needs_decode) return ok_result(std::string(raw));
+  std::string out;
+  if (!decode_json_string_content(raw, out)) {
+    return err_result<std::string>("JSON field is not a string: " + std::string(key));
+  }
+  return ok_result(std::move(out));
+}
+
 inline Result<std::vector<std::string>, std::string> json_string_array(const JsonValue& value,
                                                                        std::string_view label) {
   auto count_result = json_array_len(value);
@@ -3066,12 +3086,9 @@ inline Result<std::vector<std::string>, std::string> json_string_array(const Jso
   std::vector<std::string> out;
   out.reserve(static_cast<std::size_t>(count));
   for (std::int64_t i = 0; i < count; ++i) {
-    auto item = json_array_get(value, i);
-    if (result_is_err(item)) {
-      return err_result<std::vector<std::string>>(
-          result_err_ref(item));
-    }
-    auto text = json_as_string(result_ok_move(item));
+    const auto raw = json_lookup_array_item_text(value, i);
+    if (!raw) return err_result<std::vector<std::string>>("JSON array index out of range");
+    auto text = json_decode_string_literal(*raw);
     if (result_is_err(text)) {
       return err_result<std::vector<std::string>>(std::string(label) + " entries must be strings");
     }
@@ -3094,17 +3111,10 @@ inline Result<std::vector<std::string>, std::string> json_env_array(const JsonVa
       return err_result<std::vector<std::string>>(
           result_err_ref(item_result));
     }
-    const auto item = result_ok_move(item_result);
-    auto name_json = json_get_value(item, "name");
-    auto value_json = json_get_value(item, "value");
-    if (result_is_err(name_json) ||
-        result_is_err(value_json)) {
-      return err_result<std::vector<std::string>>("process env entries must contain string name/value");
-    }
-    auto name = json_as_string(result_ok_move(name_json));
-    auto value_text = json_as_string(result_ok_move(value_json));
-    if (result_is_err(name) ||
-        result_is_err(value_text)) {
+    const auto& item = result_ok_ref(item_result);
+    auto name = json_get_string(item, "name");
+    auto value_text = json_get_string(item, "value");
+    if (result_is_err(name) || result_is_err(value_text)) {
       return err_result<std::vector<std::string>>("process env entries must contain string name/value");
     }
     auto name_text = result_ok_move(name);
@@ -3157,20 +3167,22 @@ inline std::vector<char*> process_env_ptrs(std::vector<std::string>& env) {
   return envp;
 }
 
-inline std::vector<std::string> inherited_environment_with_overrides(const std::vector<std::string>& overrides) {
+inline std::vector<std::string> inherited_environment_with_overrides(std::vector<std::string> overrides) {
   std::vector<std::string> env;
-  std::set<std::string> override_names;
-  for (const auto& entry : overrides) {
-    const auto pos = entry.find('=');
-    override_names.insert(pos == std::string::npos ? entry : entry.substr(0, pos));
+  // Borrow only during filtering. The spawn owns a snapshot of every retained entry.
+  {
+    std::vector<std::string_view> names;
+    names.reserve(overrides.size());
+    for (std::string_view entry : overrides) names.push_back(entry.substr(0, entry.find('=')));
+    std::ranges::sort(names);
+    for (char** current = ::environ; current && *current; ++current) {
+      const std::string_view entry(*current);
+      if (names.empty() || !std::ranges::binary_search(names, entry.substr(0, entry.find('='))))
+        env.emplace_back(entry);
+    }
   }
-  for (char** current = ::environ; current != nullptr && *current != nullptr; ++current) {
-    std::string entry(*current);
-    const auto pos = entry.find('=');
-    const std::string name = pos == std::string::npos ? entry : entry.substr(0, pos);
-    if (!override_names.contains(name)) env.push_back(std::move(entry));
-  }
-  env.insert(env.end(), overrides.begin(), overrides.end());
+  env.insert(env.end(), std::make_move_iterator(overrides.begin()),
+             std::make_move_iterator(overrides.end()));
   return env;
 }
 
@@ -3194,7 +3206,7 @@ inline Result<ProcessOutput, std::string> process_run(ProcessCommand command) {
   for (const auto& arg : args) {
     if (process_text_has_nul(arg)) return err_result<ProcessOutput>("process argument contains NUL");
   }
-  auto env = command.inherit_env ? inherited_environment_with_overrides(result_ok_ref(env_result))
+  auto env = command.inherit_env ? inherited_environment_with_overrides(result_ok_move(env_result))
                                  : result_ok_move(env_result);
   auto argv = process_argv_ptrs(command.program, args);
   auto envp = process_env_ptrs(env);
@@ -3202,7 +3214,8 @@ inline Result<ProcessOutput, std::string> process_run(ProcessCommand command) {
   posix_process::Child child;
   ProcessOutput out;
   int status = 0;
-  int error = child.start(command.program, search, command.cwd, argv.data(), envp.data());
+  int error = child.start(command.program, search, command.cwd, argv.data(), envp.data(),
+                          command.stdin.data.size());
   const char* operation = "process spawn failed: ";
   if (!error) {
     operation = "process wait or capture failed: ";
@@ -3222,22 +3235,6 @@ inline Result<ProcessOutput, std::string> process_run(ProcessCommand command) {
   return ok_result(std::move(out));
 }
 #endif
-
-inline Result<std::string, std::string> json_get_string(const JsonValue& value, std::string_view key) {
-  const auto field = json_lookup_field_view(value, key);
-  if (!field) return err_result<std::string>("JSON string field not found: " + std::string(key));
-  if (field->kind != JsonValueKind::String) {
-    return err_result<std::string>("JSON field is not a string: " + std::string(key));
-  }
-  const auto raw = std::string_view(value.text).substr(field->raw_start + 1,
-                                                      field->raw_end - field->raw_start - 2);
-  if (!field->string_needs_decode) return ok_result(std::string(raw));
-  std::string out;
-  if (!decode_json_string_content(raw, out)) {
-    return err_result<std::string>("JSON field is not a string: " + std::string(key));
-  }
-  return ok_result(std::move(out));
-}
 
 inline Result<std::int64_t, std::string> json_get_int(const JsonValue& value, std::string_view key) {
   const auto field = json_lookup_field_view(value, key);

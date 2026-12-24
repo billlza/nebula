@@ -135,6 +135,9 @@ jobs:
         with:
           msystem: CLANG64
           update: true
+          # setup-msys2 couples restore and save. Only the shard that also
+          # builds CTest targets should reserve the shared package cache.
+          cache: ${{ matrix.shard == 1 }}
           install: >-
             git
             diffutils
