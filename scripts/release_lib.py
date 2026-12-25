@@ -42,6 +42,7 @@ RUNTIME_HEADER_PATHS = (
     "include/runtime/native_socket.hpp",
     "include/runtime/nebula_runtime.hpp",
     "include/runtime/pinned.hpp",
+    "include/runtime/posix_exit.hpp",
     "include/runtime/posix_process.hpp",
     "include/runtime/reactor.hpp",
     "include/runtime/region_allocator.hpp",

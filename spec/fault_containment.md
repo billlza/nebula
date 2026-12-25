@@ -77,15 +77,26 @@ writer has already closed. Nonempty input uses a private socket so that
 the parent can send without changing process-wide signal handling.
 EOF on both output streams does not prove the process exited. After all
 streams close, the parent makes at most two short, timed rechecks before
-resuming the normal wait interval. Only a child status confirms exit.
+waiting for an exit notification. The CLI monitors exit alongside captured
+output for bounded or captured commands. Darwin uses a one-shot process
+event and Linux uses a pidfd when available. Only a child status confirms
+exit. The notification never reaps the child or authorizes group cleanup.
+
+Registration is attempted once. If it races exit, lacks kernel support,
+is interrupted, hits a descriptor or memory limit, or would occupy a closed
+standard stream, the owner keeps its timed status checks. Other registration
+errors fail the operation. Each poll in a bounded CLI command still waits
+at most 20 ms between cancellation checks, subject to scheduling.
 
 The parent alternates bounded reads and writes, retains the configured prefix
 of each output, and keeps timing capture after the direct child exits. An
 early stdin close cannot send SIGPIPE to the caller. A deadline with a live
-child requests SIGKILL and allows up to two seconds to observe termination
-and drain output. A surviving writer after the deadline of an already exited
-child, a failed wait or an incomplete drain produces an error. On failure
-the owner makes a bounded cleanup attempt for a remaining direct child.
+child requests SIGKILL, closes pending input and allows up to two seconds
+to observe termination and drain output. Descendants may read bytes already
+buffered before timeout. Cleanup never sends them additional input. If a
+writer outlives an exited child past the deadline, a wait fails or a drain
+is incomplete, the operation reports an error. On failure the owner makes
+a bounded cleanup attempt for a remaining direct child.
 The caller must own its child statuses. Automatic SIGCHLD reaping is rejected.
 
 Nested tools stay in the enclosing process group. The CLI or service

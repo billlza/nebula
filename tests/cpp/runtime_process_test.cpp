@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <stdexcept>
+#include <sys/resource.h>
 
 namespace {
 using namespace nebula::rt;
@@ -34,6 +35,30 @@ int fixture(std::string_view mode) {
     if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY || (flags & O_NONBLOCK)) return 43;
     char byte;
     return ::read(STDIN_FILENO, &byte, 1) == 0 ? 0 : 44;
+  }
+  if (mode == "hold-input") {
+    // Start reading only once the direct child has been terminated.
+    int gate[2];
+    if (::pipe(gate) != 0) return 46;
+    const auto child = ::fork();
+    if (child < 0) return 47;
+    if (child == 0) {
+      ::alarm(5);
+      ::close(gate[1]);
+      char block[4096];
+      if (::read(gate[0], block, 1) != 0) ::_exit(48);
+      std::size_t received = 0;
+      for (;;) {
+        const auto n = ::read(STDIN_FILENO, block, sizeof(block));
+        if (n == 0) break;
+        if (n < 0) ::_exit(49);
+        received += static_cast<std::size_t>(n);
+      }
+      const char result = received < 4 * 1024 * 1024 ? 'P' : 'F';
+      ::_exit(::write(STDOUT_FILENO, &result, 1) == 1 ? 0 : 50);
+    }
+    ::sleep(4);
+    return 51;
   }
   if (mode == "hold") {
     const auto child = ::fork();
@@ -84,6 +109,60 @@ int fixture(std::string_view mode) {
   }
   if (mode.starts_with("group")) return "group" + std::to_string(::getpgrp()) == mode ? 0 : 35;
   return 36;
+}
+
+void check_exit_watch() {
+  int gate[2];
+  require(::pipe(gate) == 0, "create exit gate");
+  const auto child = ::fork();
+  require(child >= 0, "fork exit fixture");
+  if (child == 0) {
+    ::alarm(5);
+    ::close(gate[1]);
+    char byte;
+    ::_exit(::read(gate[0], &byte, 1) == 0 ? 42 : 43);
+  }
+  ::close(gate[0]);
+  // Exhaust this test process's descriptor budget while the child is
+  // still gated. Timer mode must preserve ownership and never re-arm.
+  rlimit original{};
+  require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "read descriptor budget");
+  auto limited = original;
+  limited.rlim_cur = 3;
+  require(::setrlimit(RLIMIT_NOFILE, &limited) == 0, "limit exit descriptors");
+  nebula::posix::ExitWatch timer;
+  const int registered = timer.arm(child);
+  const int waited = timer.wait(-1, -1, 1);
+  require(::setrlimit(RLIMIT_NOFILE, &original) == 0, "restore descriptor budget");
+  require(registered == 0 && waited == 0 && timer.fd() < 0 && timer.arm(child) == EINVAL,
+          "descriptor pressure lost timed wait or retried registration");
+
+  nebula::posix::ExitWatch watch;
+  require(watch.arm(child) == 0, "arm exit notification");
+  const int fd = watch.fd();
+#if defined(__APPLE__)
+  require(fd >= 0, "missing Darwin exit notification");
+#elif defined(__linux__) && defined(SYS_pidfd_open)
+  if (fd < 0)
+    require(::syscall(SYS_pidfd_open, child, 0U) < 0 && errno == ENOSYS,
+            "missing Linux exit notification");
+#endif
+  if (fd >= 0) {
+    const int flags = ::fcntl(fd, F_GETFD);
+    require(fd > STDERR_FILENO && flags >= 0 && (flags & FD_CLOEXEC), "public exit descriptor");
+    require(watch.wait(-1, -1, 0) == 0 && watch.fd() == fd, "early exit notification");
+  }
+  require(::close(gate[1]) == 0, "release exit fixture");
+  if (fd >= 0) {
+    const auto end = Clock::now() + std::chrono::seconds(3);
+    while (watch.fd() >= 0 && Clock::now() < end)
+      require(watch.wait(-1, -1, 100) == 0, "wait for exit notification");
+    require(watch.fd() < 0 && ::fcntl(fd, F_GETFD) < 0 && errno == EBADF,
+            "missing or retained exit notification");
+  }
+  int status = 0;
+  require(::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 42,
+          "notification consumed child status");
 }
 
 void check_allocation_exit(bool full) {
@@ -200,6 +279,7 @@ void check_bulk_input() {
 
 void check(const std::string& self) {
   require(run(command(self, "empty-input")).exit_code == 0, "empty stdin was not read-only EOF");
+  check_exit_watch();
   check_command_data();
   check_input_window();
   check_deferred_input();
@@ -243,6 +323,12 @@ void check(const std::string& self) {
   const auto killed = run(std::move(silent));
   require(killed.timed_out && killed.signal == SIGKILL && killed.exit_code == -1,
           "lost timeout after EOF");
+  auto inherited = command(self, "hold-input");
+  inherited.stdin.data.assign(4 * 1024 * 1024, 'x');
+  inherited.timeout_ms = 500;
+  const auto drained = run(std::move(inherited));
+  require(drained.timed_out && drained.signal == SIGKILL && drained.stdout.data == "P",
+          "sent pending input to a descendant after timeout or failed to drain its response");
   auto held = command(self, "hold");
   held.timeout_ms = 500;
   const auto start = Clock::now();

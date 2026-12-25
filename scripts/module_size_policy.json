@@ -74,7 +74,7 @@
     },
     {
       "path": "cli/host_process.cpp",
-      "maximum_logical_lines": 2144
+      "maximum_logical_lines": 2129
     },
     {
       "path": "cli/hosted_artifact_transaction.cpp",

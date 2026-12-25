@@ -37,6 +37,7 @@
 #include <windows.h>
 #else
 #include "cli/compiler_process.hpp"
+#include "runtime/posix_exit.hpp"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -1893,6 +1894,21 @@ HostProcessResult run_posix_host_process(const HostProcessRequest &request) {
   const auto deadline =
     std::chrono::steady_clock::now() + std::chrono::milliseconds(request.timeout_milliseconds);
 
+  posix::ExitWatch exit_watch;
+  const auto check_wait = [&](int error) {
+    if (error != 0) {
+      append_detail(result.infrastructure_error,
+                    "failed to monitor the POSIX host process: " + std::string(std::strerror(error)));
+      post_spawn_failure = true;
+    }
+  };
+  if (!post_spawn_failure && (bounded || has_capture))
+    check_wait(exit_watch.arm(pid));
+  const auto wait_for_activity = [&](int milliseconds) {
+    check_wait(exit_watch.wait(stdout_stream.parent_read.get(), stderr_stream.parent_read.get(),
+                               milliseconds));
+  };
+
   if (bounded) {
     SystemCompilerProcessControl process_control;
     bool ownership_lost = false;
@@ -1969,29 +1985,11 @@ HostProcessResult run_posix_host_process(const HostProcessRequest &request) {
         break;
       }
 
-      std::array<pollfd, 2U> poll_descriptors{};
-      nfds_t poll_count = 0U;
-      if (stdout_stream.parent_read.valid()) {
-        poll_descriptors[poll_count++] =
-          pollfd{stdout_stream.parent_read.get(), POLLIN | POLLHUP, 0};
-      }
-      if (stderr_stream.parent_read.valid()) {
-        poll_descriptors[poll_count++] =
-          pollfd{stderr_stream.parent_read.get(), POLLIN | POLLHUP, 0};
-      }
       const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
         deadline - std::chrono::steady_clock::now());
       const int wait_milliseconds =
         static_cast<int>(std::clamp<std::int64_t>(remaining.count(), 1, 20));
-      const int poll_result = poll_count == 0U
-                                ? ::poll(nullptr, 0, wait_milliseconds)
-                                : ::poll(poll_descriptors.data(), poll_count, wait_milliseconds);
-      if (poll_result < 0 && errno != EINTR) {
-        append_detail(result.infrastructure_error,
-                      "failed to poll POSIX capture pipes: " + std::string(std::strerror(errno)));
-        post_spawn_failure = true;
-        break;
-      }
+      wait_for_activity(wait_milliseconds);
     }
 
     if (post_spawn_failure && !ownership_lost) {
@@ -2074,19 +2072,7 @@ HostProcessResult run_posix_host_process(const HostProcessRequest &request) {
         post_spawn_failure = true;
         break;
       }
-      std::array<pollfd, 2U> poll_descriptors{};
-      nfds_t poll_count = 0U;
-      if (stdout_stream.parent_read.valid())
-        poll_descriptors[poll_count++] =
-          pollfd{stdout_stream.parent_read.get(), POLLIN | POLLHUP, 0};
-      if (stderr_stream.parent_read.valid())
-        poll_descriptors[poll_count++] =
-          pollfd{stderr_stream.parent_read.get(), POLLIN | POLLHUP, 0};
-      if (::poll(poll_descriptors.data(), poll_count, 20) < 0 && errno != EINTR) {
-        append_detail(result.infrastructure_error,
-                      "failed to poll POSIX capture pipes: " + std::string(std::strerror(errno)));
-        post_spawn_failure = true;
-      }
+      wait_for_activity(20);
     }
   }
 

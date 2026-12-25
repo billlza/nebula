@@ -2,6 +2,7 @@
 
 #if !defined(_WIN32)
 #include "runtime/native_socket.hpp"
+#include "runtime/posix_exit.hpp"
 
 #include <algorithm>
 #include <array>
@@ -271,6 +272,7 @@ public:
     Clock::time_point cleanup_end{};
     constexpr std::array<timespec, 2> exit_delays{{{0, 1'000}, {0, 50'000}}};
     std::size_t next_delay = 0;
+    posix::ExitWatch exit_watch;
     for (;;) {
       if (pid_ > 0) {
         const int rc = observe(status);
@@ -284,26 +286,34 @@ public:
         if (pid_ < 0) return ETIMEDOUT; // A descendant kept a capture open.
         timed_out = true;
         if (::kill(pid_, SIGKILL) != 0 && errno != ESRCH) return errno;
+        // A descendant can still hold the read end. Never feed it during cleanup.
+        if (int rc = input_.parent.close()) return rc;
         cleanup_end = now + seconds(2);
       }
       if (timed_out && now >= cleanup_end) return ETIMEDOUT;
       std::array<pollfd, 3> fds{{{input_.parent.fd, POLLOUT, 0},
                                  {output.stream.fd, POLLIN, 0},
                                  {errors.stream.fd, POLLIN, 0}}};
-      // A short-lived child may be just shy of waitable at EOF. Check
-      // after 1 us, then 50 us, before resuming the bounded idle cadence.
-      if (next_delay < exit_delays.size() && fds[0].fd < 0 && fds[1].fd < 0 && fds[2].fd < 0) {
-        const auto& delay = exit_delays[next_delay++];
-        if (::nanosleep(&delay, nullptr) != 0 && errno != EINTR) return errno;
+      const auto budget = timed_out ? ceil<milliseconds>(cleanup_end - now).count() : left;
+      const int wait_ms = static_cast<int>(std::min<std::int64_t>(budget, 50));
+      if (fds[0].fd < 0 && fds[1].fd < 0 && fds[2].fd < 0) {
+        // Most children become waitable just after EOF. Only register an
+        // exit event for the longer tail, then recheck before sleeping.
+        if (next_delay < exit_delays.size()) {
+          const auto& delay = exit_delays[next_delay++];
+          if (::nanosleep(&delay, nullptr) != 0 && errno != EINTR) return errno;
+        } else if (!exit_watch.attempted()) {
+          if (int rc = exit_watch.arm(pid_)) return rc;
+        } else if (int rc = exit_watch.wait(-1, -1, exit_watch.fd() < 0 ? 1 : wait_ms)) {
+          return rc;
+        }
         continue;
       }
-      const int wait_ms = timed_out || (fds[1].fd < 0 && fds[2].fd < 0)
-                              ? 1 : static_cast<int>(std::min<std::int64_t>(left, 50));
-      if (::poll(fds.data(), fds.size(), wait_ms) < 0) {
+      if (::poll(fds.data(), fds.size(), fds[1].fd < 0 && fds[2].fd < 0 ? 1 : wait_ms) < 0) {
         if (errno == EINTR) continue;
         return errno;
       }
-      if (fds[0].revents) {
+      if (fds[0].revents && duration_cast<milliseconds>(Clock::now() - start).count() < timeout_ms) {
         if (int rc = send_input(input)) return rc;
       }
       if (fds[1].revents) {
