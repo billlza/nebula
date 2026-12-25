@@ -303,6 +303,11 @@ if(WIN32)
   set_tests_properties(nebula-windows-file-deletion-tests PROPERTIES TIMEOUT 20)
 endif()
 
+if(nebula_private_cli AND CMAKE_NM)
+  add_test(NAME nebula-darwin-cli-exports COMMAND "${CMAKE_NM}" -gjU "$<TARGET_FILE:nebula>")
+  set_tests_properties(nebula-darwin-cli-exports PROPERTIES FAIL_REGULAR_EXPRESSION "(^|\n)_")
+endif()
+
 if(APPLE)
   add_executable(nebula-darwin-process-group-tests tests/cpp/darwin_process_group_test.cpp)
   target_include_directories(nebula-darwin-process-group-tests PRIVATE ${NEBULA_GENERATED_INCLUDE_DIR})

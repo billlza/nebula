@@ -10,9 +10,11 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <fcntl.h>
 #include <poll.h>
@@ -24,6 +26,54 @@
 #include <unistd.h>
 
 namespace nebula::rt::posix_process {
+
+// Snapshot inherited strings in one buffer. The validated overrides are
+// already owned by this invocation and must stay alive through spawn.
+class SpawnEnvironment {
+  std::vector<char> inherited_;
+  std::vector<char*> entries_;
+
+public:
+  SpawnEnvironment(const SpawnEnvironment&) = delete;
+  SpawnEnvironment& operator=(const SpawnEnvironment&) = delete;
+
+  SpawnEnvironment(const char* const* base, std::vector<std::string>& overrides) {
+    std::size_t count = 0;
+    while (base && base[count]) ++count;
+    entries_.reserve(count + overrides.size() + 1);
+    if (count) {
+      std::vector<std::string_view> names;
+      names.reserve(overrides.size());
+      for (std::string_view entry : overrides) names.push_back(entry.substr(0, entry.find('=')));
+      std::ranges::sort(names);
+
+      std::vector<std::string_view> retained;
+      retained.reserve(count);
+      std::size_t bytes = 0;
+      for (; *base; ++base) {
+        const std::string_view entry(*base);
+        if (!names.empty() && std::ranges::binary_search(names, entry.substr(0, entry.find('='))))
+          continue;
+        if (entry.size() >= inherited_.max_size() - bytes)
+          throw std::length_error("process environment too large");
+        retained.push_back(entry);
+        bytes += entry.size() + 1;
+      }
+      // Reserve the exact byte count, including each terminating NUL, so
+      // later insertions cannot invalidate earlier pointers.
+      inherited_.reserve(bytes);
+      for (auto entry : retained) {
+        const auto start = inherited_.size();
+        inherited_.insert(inherited_.end(), entry.data(), entry.data() + entry.size() + 1);
+        entries_.push_back(inherited_.data() + start);
+      }
+    }
+    for (auto& entry : overrides) entries_.push_back(entry.data());
+    entries_.push_back(nullptr);
+  }
+
+  char* const* data() const noexcept { return entries_.data(); }
+};
 
 struct Endpoint {
   int fd = -1;

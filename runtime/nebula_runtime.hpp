@@ -3159,33 +3159,6 @@ inline std::vector<char*> process_argv_ptrs(std::string& program, std::vector<st
   return argv;
 }
 
-inline std::vector<char*> process_env_ptrs(std::vector<std::string>& env) {
-  std::vector<char*> envp;
-  envp.reserve(env.size() + 1);
-  for (auto& item : env) envp.push_back(item.data());
-  envp.push_back(nullptr);
-  return envp;
-}
-
-inline std::vector<std::string> inherited_environment_with_overrides(std::vector<std::string> overrides) {
-  std::vector<std::string> env;
-  // Borrow only during filtering. The spawn owns a snapshot of every retained entry.
-  {
-    std::vector<std::string_view> names;
-    names.reserve(overrides.size());
-    for (std::string_view entry : overrides) names.push_back(entry.substr(0, entry.find('=')));
-    std::ranges::sort(names);
-    for (char** current = ::environ; current && *current; ++current) {
-      const std::string_view entry(*current);
-      if (names.empty() || !std::ranges::binary_search(names, entry.substr(0, entry.find('='))))
-        env.emplace_back(entry);
-    }
-  }
-  env.insert(env.end(), std::make_move_iterator(overrides.begin()),
-             std::make_move_iterator(overrides.end()));
-  return env;
-}
-
 inline Result<ProcessOutput, std::string> process_run(ProcessCommand command) {
   auto valid = validate_process_command(command);
   if (result_is_err(valid)) {
@@ -3206,16 +3179,18 @@ inline Result<ProcessOutput, std::string> process_run(ProcessCommand command) {
   for (const auto& arg : args) {
     if (process_text_has_nul(arg)) return err_result<ProcessOutput>("process argument contains NUL");
   }
-  auto env = command.inherit_env ? inherited_environment_with_overrides(result_ok_move(env_result))
-                                 : result_ok_move(env_result);
-  auto argv = process_argv_ptrs(command.program, args);
-  auto envp = process_env_ptrs(env);
-  const bool search = command.inherit_env && command.program.find('/') == std::string::npos;
   posix_process::Child child;
+  int error;
+  {
+    auto argv = process_argv_ptrs(command.program, args);
+    posix_process::SpawnEnvironment env(command.inherit_env ? ::environ : nullptr,
+                                        result_ok_ref(env_result));
+    const bool search = command.inherit_env && command.program.find('/') == std::string::npos;
+    error = child.start(command.program, search, command.cwd, argv.data(), env.data(),
+                        command.stdin.data.size());
+  }
   ProcessOutput out;
   int status = 0;
-  int error = child.start(command.program, search, command.cwd, argv.data(), envp.data(),
-                          command.stdin.data.size());
   const char* operation = "process spawn failed: ";
   if (!error) {
     operation = "process wait or capture failed: ";

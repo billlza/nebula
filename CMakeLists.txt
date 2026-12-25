@@ -103,6 +103,18 @@ add_executable(nebula
   ${NEBULA_CLI_SOURCES}
 )
 
+# The standalone CLI has no plugin ABI. Keep its C++ symbols out of
+# dyld's export table without changing libraries or user-built programs.
+get_target_property(nebula_cli_exports nebula ENABLE_EXPORTS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT nebula_cli_exports)
+  include(CheckLinkerFlag)
+  check_linker_flag(CXX "LINKER:-no_exported_symbols" NEBULA_HAVE_PRIVATE_CLI_LINK)
+  if(NEBULA_HAVE_PRIVATE_CLI_LINK)
+    set(nebula_private_cli ON)
+    target_link_options(nebula PRIVATE "LINKER:-no_exported_symbols")
+  endif()
+endif()
+
 include(cmake/StableBuildInput.cmake)
 set(NEBULA_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
 set(NEBULA_GENERATED_STD_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/std")

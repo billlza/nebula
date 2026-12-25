@@ -30,6 +30,13 @@ ProcessOutput run(ProcessCommand cmd) {
 }
 
 int fixture(std::string_view mode) {
+  if (mode == "inherit") {
+    auto nested = command("/bin/sh", "");
+    nested.args = json(R"json(["-c","printf '%s|%s' \"$CHECK\" \"$CHECK_MORE\""])json");
+    nested.env = json(R"([{"name":"CHECK","value":"new=value"}])");
+    const auto result = run(std::move(nested));
+    return result.exit_code == 0 && result.stdout.data == "new=value|original" ? 0 : 52;
+  }
   if (mode == "empty-input") {
     const int flags = ::fcntl(STDIN_FILENO, F_GETFL);
     if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY || (flags & O_NONBLOCK)) return 43;
@@ -222,6 +229,36 @@ void check_command_data() {
           "accepted a non-string argument");
 }
 
+void check_spawn_environment() {
+  char retained[] = "PATH_EXTRA=keep";
+  const char* base[] = {"PATH=old", retained, "PATH=duplicate", "EMPTY=", "RAW", nullptr};
+  std::vector<std::string> overrides{"PATH=one", "PATH=two", "NEW=a=b"};
+  posix_process::SpawnEnvironment snapshot(base, overrides);
+  retained[0] = 'X';
+  const std::string_view expected[] = {"PATH_EXTRA=keep", "EMPTY=", "RAW", "PATH=one",
+                                       "PATH=two", "NEW=a=b"};
+  auto entries = snapshot.data();
+  for (auto value : expected) {
+    require(*entries && *entries == value, "environment ordering, filtering or ownership changed");
+    ++entries;
+  }
+  require(!*entries, "missing environment terminator");
+  std::vector<std::string> none;
+  posix_process::SpawnEnvironment empty(nullptr, none);
+  require(empty.data()[0] == nullptr, "empty environment inherited values");
+
+  std::vector<std::string> source;
+  for (int i = 0; i < 256; ++i)
+    source.push_back("ENTRY_" + std::to_string(i) + "=" + std::string(128, 'v'));
+  std::vector<const char*> pointers;
+  for (const auto& entry : source) pointers.push_back(entry.c_str());
+  pointers.push_back(nullptr);
+  posix_process::SpawnEnvironment many(pointers.data(), none);
+  for (std::size_t i = 0; i < source.size(); ++i)
+    require(many.data()[i] && many.data()[i] == source[i], "lost entry in large environment");
+  require(!many.data()[source.size()], "large environment not terminated");
+}
+
 void check_input_window() {
   posix_process::Channel channel;
   require(channel.open(posix_process::Stream::Input) == 0, "open input channel");
@@ -281,6 +318,11 @@ void check(const std::string& self) {
   require(run(command(self, "empty-input")).exit_code == 0, "empty stdin was not read-only EOF");
   check_exit_watch();
   check_command_data();
+  check_spawn_environment();
+  auto parent = command(self, "inherit");
+  parent.inherit_env = false;
+  parent.env = json(R"([{"name":"CHECK","value":"old"},{"name":"CHECK_MORE","value":"original"}])");
+  require(run(std::move(parent)).exit_code == 0, "nested environment override lost a prefix sibling");
   check_input_window();
   check_deferred_input();
   check_bulk_input();
