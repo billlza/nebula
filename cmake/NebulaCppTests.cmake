@@ -303,9 +303,18 @@ if(WIN32)
   set_tests_properties(nebula-windows-file-deletion-tests PROPERTIES TIMEOUT 20)
 endif()
 
-if(nebula_private_cli AND CMAKE_NM)
-  add_test(NAME nebula-darwin-cli-exports COMMAND "${CMAKE_NM}" -gjU "$<TARGET_FILE:nebula>")
-  set_tests_properties(nebula-darwin-cli-exports PROPERTIES FAIL_REGULAR_EXPRESSION "(^|\n)_")
+if(nebula_private_cli)
+  add_executable(nebula-darwin-cli-reference tests/cmake/darwin_cli_reference.cpp)
+  nebula_enable_project_warnings(nebula-darwin-cli-reference)
+  target_link_options(nebula-darwin-cli-reference PRIVATE "LINKER:-no_exported_symbols")
+  add_test(
+    NAME nebula-darwin-cli-exports
+    COMMAND ${CMAKE_COMMAND}
+            "-DNM=${CMAKE_NM}"
+            "-DREFERENCE=$<TARGET_FILE:nebula-darwin-cli-reference>"
+            "-DCLI=$<TARGET_FILE:nebula>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/darwin_cli_exports.cmake"
+  )
 endif()
 
 if(APPLE)
