@@ -1,6 +1,7 @@
 module audit
 import args
 import client
+import core::activity_contracts
 import core::contracts
 import core::validate
 import errors
@@ -74,7 +75,38 @@ fn print_error_exit(msg: String) -> Int {
   return 1
 }
 
+async fn run_activity_snapshot(base_url: String, options: ClientOptions, parsed: ParsedArgs) -> Int {
+  if !parsed.json_mode {
+    print("audit snapshot requires --json")
+    return 2
+  }
+  match valid_activity_scope(parsed.app_name, parsed.channel) {
+    Ok(_) => {}
+    Err(msg) => { return print_error_exit(msg) }
+  }
+  let suffix = text_concat3("/", parsed.channel, "/activity/latest")
+  let path = text_concat3("/v1/releases/", parsed.app_name, suffix)
+  match await get_json(base_url, path, options) {
+    Ok(reply) => {
+      if reply.status != 200 {
+        return print_error_exit(text_concat("activity request failed, status=", int_text(reply.status)))
+      }
+      match checked_activity_snapshot(reply.payload, parsed.app_name, parsed.channel) {
+        Ok(snapshot) => {
+          print(stringify(snapshot))
+          return 0
+        }
+        Err(_) => { return print_error_exit("invalid activity response") }
+      }
+    }
+    Err(_) => { return print_error_exit("activity request could not complete") }
+  }
+}
+
 async fn run_audit_command(base_url: String, options: ClientOptions, parsed: ParsedArgs) -> Int {
+  if parsed.subcommand == "snapshot" {
+    return await run_activity_snapshot(base_url, options, parsed)
+  }
   if parsed.subcommand != "list" {
     print("unknown audit subcommand")
     return 2
@@ -91,6 +123,10 @@ async fn run_audit_command(base_url: String, options: ClientOptions, parsed: Par
       return print_error_exit(msg)
     }
   }
+  return await run_audit_list(base_url, options, parsed)
+}
+
+async fn run_audit_list(base_url: String, options: ClientOptions, parsed: ParsedArgs) -> Int {
   match await get_json(base_url, audit_path(parsed.app_name, parsed.channel), options) {
     Ok(reply) => {
       match parse_audit_reply(reply) {

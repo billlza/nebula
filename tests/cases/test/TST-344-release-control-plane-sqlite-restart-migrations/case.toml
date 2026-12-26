@@ -13,6 +13,7 @@ from pathlib import Path
 
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "tests" / "lib"))
+from release_activity import check_sqlite_activity, request
 from release_control_plane_workspace import (
     copy_example,
     fetch_workspace,
@@ -35,12 +36,14 @@ for attempt in ("first", "second"):
     })
     try:
         wait_until_health_ok(proc, output, port)
+        request(port, "", expected=403)
     finally:
         terminate_process(proc, output)
     print(f"sqlite-{attempt}-start-ok")
 
+check_sqlite_activity(service, root, repo_root)
 print("release-control-plane-sqlite-restart-migrations-ok")
 PY
 """
 expect_rc = 0
-expect_stdout_contains = ["release-control-plane-sqlite-restart-migrations-ok"]
+expect_stdout_contains = ["release-control-plane-sqlite-restart-migrations-ok", "release-activity-restart-pagination-ok"]

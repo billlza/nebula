@@ -1,0 +1,126 @@
+module activity
+import auth
+import core::activity_contracts
+import core::contracts
+import core::policy
+import core::validate
+import db
+import service::context
+import service::errors
+import std::bytes
+import std::http
+import std::http_json
+import std::json
+import std::result
+import std::time
+import store
+
+fn activity_pattern() -> String {
+  return "/v1/releases/:app/:channel/activity/:cursor"
+}
+
+fn initialize_activity_index() -> Result<Bool, String> {
+  let conn = open(release_store_path())?
+  let sql = "CREATE INDEX IF NOT EXISTS audit_activity_scope ON audit_events (app, channel, event_id DESC)"
+  let index = migration(15, "index_audit_activity_scope", sql)
+  conn.run_migrations(array_build(array_push(array_builder(), index)))?
+  return Ok(true)
+}
+
+fn activity_cursor(raw: String) -> Result<Int, String> {
+  if raw == "latest" {
+    return Ok(0)
+  }
+  if len(from_string(raw)) > 19 {
+    return Err("invalid activity cursor")
+  }
+  let id = as_int(parse(raw)?)?
+  if id <= 0 || stringify(int_value(id)) != raw {
+    return Err("invalid activity cursor")
+  }
+  return Ok(id)
+}
+
+fn activity_rows(app_name: String, channel: String, before: Int) -> Result<ResultSet, String> {
+  let conn = open(release_store_path())?
+  let select = "SELECT event_id, event_kind, release_revision_id, apply_run_id, unix_ms FROM audit_events WHERE app = ? AND channel = ?"
+  let tail = " ORDER BY event_id DESC LIMIT 101"
+  if before == 0 {
+    return conn.query(text_concat(select, tail), two_string_params(app_name, channel))
+  }
+  let params = builder_with_release_identity(array_builder(), app_name, channel)
+  let sql = text_concat3(select, " AND event_id < ?", tail)
+  return conn.query(sql, array_build(array_push(params, int_value(before))))
+}
+
+fn activity_item(row: Row) -> Result<ActivityItem, String> {
+  return Ok(ActivityItem(row.get_int("event_id")?,
+                         row.get_string("event_kind")?,
+                         row.get_int("release_revision_id")?,
+                         row.get_int("apply_run_id")?,
+                         row.get_int("unix_ms")?))
+}
+
+fn activity_events(rows: ResultSet, count: Int, before: Int) -> Result<Json, String> {
+  let builder = array_builder()
+  let index = 0
+  let previous = before
+  while index < count && index < 100 {
+    let event = activity_item(rows.row(index)?)?
+    validate_activity_item(event, previous)?
+    builder = array_push(builder, event.as_json())
+    previous = event.event_id
+    index += 1
+  }
+  return Ok(array_build(builder))
+}
+
+fn activity_page(app_name: String, channel: String, before: Int) -> Result<Json, String> {
+  let rows = activity_rows(app_name, channel, before)?
+  let count = rows.len()?
+  let events = activity_events(rows, count, before)?
+  return Ok(activity_envelope(app_name, channel, events, count > 100, unix_millis()))
+}
+
+fn checked_activity_scope(ctx: RequestContext, request: Request) -> Result<RouteParams3, Response> {
+  match route_params3(activity_pattern(), request) {
+    Ok(params) => {
+      match valid_activity_scope(params.first, params.second) {
+        Ok(_) => {}
+        Err(msg) => { return Err(for_request(400, ctx, "invalid_scope", msg)) }
+      }
+      require_permission_scope(ctx, audit_read_permission(), params.first, params.second)?
+      return Ok(params)
+    }
+    Err(msg) => { return Err(for_request(400, ctx, "invalid_activity_route", msg)) }
+  }
+}
+
+fn activity_response(ctx: RequestContext, request: Request) -> Result<Response, String> {
+  let required = auth_required_from_env()?
+  if !required {
+    return Ok(for_request(403, ctx, "authentication_required", "activity requires authentication"))
+  }
+  match checked_activity_scope(ctx, request) {
+    Ok(scope) => {
+      match activity_cursor(scope.third) {
+        Ok(before) => {
+          let page = activity_page(scope.first, scope.second, before)?
+          return with_header(ok_json(page), "Cache-Control", "no-store")
+        }
+        Err(_) => { return Ok(for_request(400, ctx, "invalid_cursor", "expected latest or a positive event id")) }
+      }
+    }
+    Err(response) => { return Ok(response) }
+  }
+}
+
+fn audit_pattern() -> String {
+  return "/v1/releases/:app/:channel/audit"
+}
+
+fn audit_list_response(ctx: RequestContext, app_name: String, channel: String, events: Json) -> Result<Response, String> {
+  let envelope = AuditListEnvelope(app_name, channel, events, ctx.request_id_text, unix_millis())
+  validate_audit_list_envelope(envelope)?
+  return Ok(ok_json(envelope.as_json()))
+}

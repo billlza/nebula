@@ -1,0 +1,105 @@
+module activity_contracts
+import std::bytes
+import std::json
+import std::result
+import validate
+
+struct ActivityItem {
+  event_id: Int
+  event_kind: String
+  release_revision_id: Int
+  apply_run_id: Int
+  unix_ms: Int
+}
+
+fn valid_activity_scope(app_name: String, channel: String) -> Result<Bool, String> {
+  if len(from_string(app_name)) > 96 || len(from_string(channel)) > 96 {
+    return Err("activity scope segments must be at most 96 bytes")
+  }
+  validate_app_segment(app_name)?
+  return validate_channel_segment(channel)
+}
+
+fn ActivityItem_as_json(self: ActivityItem) -> Json {
+  return object5("event_id", int_value(self.event_id),
+                 "event_kind", string_value(self.event_kind),
+                 "release_revision_id", int_value(self.release_revision_id),
+                 "apply_run_id", int_value(self.apply_run_id),
+                 "unix_ms", int_value(self.unix_ms))
+}
+
+fn validate_activity_item(item: ActivityItem, before: Int) -> Result<Bool, String> {
+  validate_audit_event_kind(item.event_kind)?
+  if item.event_id <= 0 || (before != 0 && item.event_id >= before) {
+    return Err("invalid activity order")
+  }
+  if item.release_revision_id < 0 || item.apply_run_id < 0 ||
+     item.unix_ms < 0 || item.unix_ms > 253402300799999 {
+    return Err("invalid activity record")
+  }
+  return Ok(true)
+}
+
+fn activity_envelope(app_name: String, channel: String, events: Json, more: Bool, at: Int) -> Json {
+  return object6("schema", string_value("nebula.release.activity.v1"),
+                 "app", string_value(app_name),
+                 "channel", string_value(channel),
+                 "events", events,
+                 "has_more", bool_value(more),
+                 "unix_ms", int_value(at))
+}
+
+fn activity_item_from_json(value: Json) -> Result<ActivityItem, String> {
+  return Ok(ActivityItem(get_int(value, "event_id")?,
+                         get_string(value, "event_kind")?,
+                         get_int(value, "release_revision_id")?,
+                         get_int(value, "apply_run_id")?,
+                         get_int(value, "unix_ms")?))
+}
+
+fn activity_count(events: Json, more: Bool) -> Result<Int, String> {
+  let count = array_len(events)?
+  if count > 100 || (more && count != 100) {
+    return Err("invalid activity page size")
+  }
+  return Ok(count)
+}
+
+fn checked_activity_events(events: Json, more: Bool) -> Result<Json, String> {
+  let count = activity_count(events, more)?
+  let index = 0
+  let previous = 0
+  let builder = array_builder()
+  while index < count {
+    let event = activity_item_from_json(array_get(events, index)?)?
+    validate_activity_item(event, previous)?
+    builder = array_push(builder, event.as_json())
+    previous = event.event_id
+    index += 1
+  }
+  return Ok(array_build(builder))
+}
+
+fn validate_activity_scope(value: Json, app_name: String, channel: String) -> Result<Bool, String> {
+  if get_string(value, "schema")? != "nebula.release.activity.v1" ||
+     get_string(value, "app")? != app_name || get_string(value, "channel")? != channel {
+    return Err("activity schema or scope mismatch")
+  }
+  return Ok(true)
+}
+
+fn activity_timestamp(value: Json) -> Result<Int, String> {
+  let at = get_int(value, "unix_ms")?
+  if at < 0 || at > 253402300799999 {
+    return Err("invalid snapshot timestamp")
+  }
+  return Ok(at)
+}
+
+fn checked_activity_snapshot(value: Json, app_name: String, channel: String) -> Result<Json, String> {
+  validate_activity_scope(value, app_name, channel)?
+  let at = activity_timestamp(value)?
+  let more = get_bool(value, "has_more")?
+  let events = checked_activity_events(get_value(value, "events")?, more)?
+  return Ok(activity_envelope(app_name, channel, events, more, at))
+}

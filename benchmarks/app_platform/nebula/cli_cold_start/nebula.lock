@@ -136,8 +136,8 @@ source_kind = "path"
 source_hint = "../../../../examples/release_control_plane_workspace/packages/core"
 resolved_rev = ""
 manifest_hash = "8b1ee81374dd7346"
-source_fingerprint = "47d86b3f5554f83a"
-integrity_fingerprint = "6188ca9de2be456d"
+source_fingerprint = "7212360e30f1a6f3"
+integrity_fingerprint = "a945573b631a1c"
 is_root = 0
 host_cxx = ["host.cpp"]
 dependencies = ["app_config=nebula-config", "jobs_pkg=nebula-jobs"]
@@ -153,7 +153,7 @@ source_kind = "path"
 source_hint = "../../../../examples/release_control_plane_workspace/apps/ctl"
 resolved_rev = ""
 manifest_hash = "7e4900b007a3e5d2"
-source_fingerprint = "a0478558dae6cbdc"
-integrity_fingerprint = "fbfe758bfff2f810"
+source_fingerprint = "cd0777ad299b6092"
+integrity_fingerprint = "347489dc8021ecc"
 is_root = 0
 dependencies = ["auth_pkg=nebula-auth", "core=release-control-plane-core", "crypto=nebula-crypto", "tls=nebula-tls"]

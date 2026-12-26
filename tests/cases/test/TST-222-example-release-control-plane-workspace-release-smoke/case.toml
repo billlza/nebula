@@ -156,6 +156,22 @@ try:
         print_completed(create_result)
         raise SystemExit(f'unexpected release create payload: {create_payload!r}')
 
+    activity_args = ('audit', 'snapshot', '--url', base_url, '--app', 'control-plane', '--channel', 'prod')
+    snapshot = run_ctl(binary, root, *activity_args, '--json', env={'APP_TOKEN': 'reader-token'},
+                       out_dir=ctl_out, no_build=True)
+    require_success(snapshot, 'ctl audit snapshot')
+    page = json.loads(snapshot.stdout)
+    if (page['app'], page['channel'], page['has_more']) != ('control-plane', 'prod', False):
+        raise SystemExit('unexpected activity scope')
+    if [row['event_kind'] for row in page['events']] != ['release_upserted', 'config_upserted']:
+        raise SystemExit('missing release or configuration activity')
+    if any(text in snapshot.stdout for text in ('initial desired state', 'reader-token', 'actor', 'payload')):
+        raise SystemExit('unexpected audit data in activity snapshot')
+    denied = run_ctl(binary, root, *activity_args, '--json', env={'APP_TOKEN': 'not-a-reader'},
+                     out_dir=ctl_out, no_build=True)
+    if denied.returncode != 1 or 'status=401' not in denied.stdout or 'not-a-reader' in denied.stdout:
+        raise SystemExit('activity snapshot did not preserve the authentication failure')
+
     get_result = run_ctl(
         binary,
         root,

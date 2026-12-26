@@ -1,4 +1,5 @@
 module server
+import activity
 import auth
 import broker_outbox_server
 import config_server
@@ -46,10 +47,6 @@ fn approval_pattern() -> String {
   return "/v1/releases/:app/:channel/approval"
 }
 
-fn audit_pattern() -> String {
-  return "/v1/releases/:app/:channel/audit"
-}
-
 fn apply_pattern() -> String {
   return "/v1/releases/:app/:channel/apply"
 }
@@ -74,6 +71,7 @@ fn is_release_route(request: Request) -> Bool {
          path_matches(release_list_pattern(), request) ||
          path_matches(approval_pattern(), request) ||
          path_matches(audit_pattern(), request) ||
+         path_matches(activity_pattern(), request) ||
          path_matches(apply_pattern(), request)
 }
 
@@ -148,7 +146,7 @@ async fn handle_release_route(ctx: RequestContext, request: Request) -> Result<R
   if path_matches(approval_pattern(), request) {
     return await handle_approval_route_dispatch(ctx, request)
   }
-  if path_matches(audit_pattern(), request) {
+  if path_matches(audit_pattern(), request) || path_matches(activity_pattern(), request) {
     return await handle_audit_route_dispatch(ctx, request)
   }
   if path_matches(apply_pattern(), request) {
@@ -330,12 +328,6 @@ fn apply_runner_once_response(ctx: RequestContext, outcome: String, run: ApplyRu
   validate_apply_run(run)?
   let envelope = ApplyRunnerOnceEnvelope(outcome, run, ctx.request_id_text, unix_millis())
   validate_apply_runner_once_envelope(envelope)?
-  return Ok(ok_json(envelope.as_json()))
-}
-
-fn audit_list_response(ctx: RequestContext, app_name: String, channel: String, events: Json) -> Result<Response, String> {
-  let envelope = AuditListEnvelope(app_name, channel, events, ctx.request_id_text, unix_millis())
-  validate_audit_list_envelope(envelope)?
   return Ok(ok_json(envelope.as_json()))
 }
 
@@ -775,6 +767,9 @@ async fn handle_audit_list_route_authorized(ctx: RequestContext, request: Reques
 }
 
 async fn handle_audit_list_route_inner(ctx: RequestContext, request: Request) -> Result<Response, String> {
+  if path_matches(activity_pattern(), request) {
+    return activity_response(ctx, request)
+  }
   match release_identity_from_pattern(ctx, request, audit_pattern()) {
     Ok(identity) => {
       match ensure_release_permission_scope(ctx, audit_read_permission(), identity.app, identity.channel) {

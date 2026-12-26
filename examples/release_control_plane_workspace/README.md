@@ -5,6 +5,8 @@ Linux-first Nebula forcing-app slice that combines:
 - a backend service under `apps/service`
 - an operator CLI under `apps/ctl`
 - a shared domain/validation core under `packages/core`
+- an optional [read-only macOS console](console/README.md) for scoped activity snapshots
+  (repo-local SwiftUI preview, separate from service and CLI builds)
 
 This first wave keeps the product surface intentionally narrow:
 
@@ -40,11 +42,11 @@ It does not yet add:
 - daemonized cron/scheduler ownership beyond explicit deterministic schedule ticks
 - direct Kafka/NATS/RabbitMQ publishing inside the service
 - provider-specific GitHub/GitLab/Stripe webhook adapters
-- audit export pipelines
+- continuous audit export pipelines
 - remote distributed deploy agents, rollback orchestration, or broad background job platforms
 - first-party accounts, cookie sessions, OIDC browser login, refresh tokens, or IdP management
 - native edge TLS / HTTP2 / ALPN on the Nebula service itself
-- GUI or thin-host UI
+- graphical write access or a cross-platform GUI
 
 ## Platform Preview Boundaries
 

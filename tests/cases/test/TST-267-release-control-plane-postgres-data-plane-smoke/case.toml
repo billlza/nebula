@@ -20,6 +20,7 @@ from pathlib import Path
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "tests" / "lib"))
 from release_control_plane_lease_assertions import required_object, required_positive_int, required_string
+from release_activity import request as activity_request
 from release_control_plane_workspace import (
     copy_example,
     fetch_workspace,
@@ -110,6 +111,12 @@ try:
     require_success(audit, "audit list")
     if len(json.loads(audit.stdout).get("events", [])) <= 0:
         raise SystemExit("postgres audit list was empty")
+    page = activity_request(port, reader_token, app=app_name, channel="prod")
+    snapshot = run_ctl(binary, root, "audit", "snapshot", "--app", app_name, "--channel", "prod",
+                       "--url", base_url, "--json", env={"APP_TOKEN": reader_token}, out_dir=ctl_out, no_build=True)
+    require_success(snapshot, "audit snapshot")
+    if not page["events"] or json.loads(snapshot.stdout)["events"] != page["events"]:
+        raise SystemExit("PostgreSQL activity snapshot mismatch")
 finally:
     terminate_process(proc, service_output)
 

@@ -905,7 +905,7 @@ fn finalize_approval_args(parsed: ParsedArgs) -> Result<ParsedArgs, String> {
 }
 
 fn finalize_audit_args(parsed: ParsedArgs) -> Result<ParsedArgs, String> {
-  if parsed.subcommand != "list" {
+  if parsed.subcommand != "list" && parsed.subcommand != "snapshot" {
     return Err("unknown audit subcommand")
   }
   require_release_identity(parsed)?

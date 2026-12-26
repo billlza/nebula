@@ -153,6 +153,9 @@ Important caveat:
   semantic UI IR plus headless/native adapter contract smoke. The new lifecycle/accessibility and
   packaging/update fixtures are preview contracts, not a complete SwiftUI/Qt/Flutter-class UI
   platform.
+- The [release activity console](../examples/release_control_plane_workspace/console/README.md)
+  is a repo-local, read-only SwiftUI preview for macOS 14+ with Swift 6. It ships outside the
+  installed SDK and has no remote administration or distribution support.
 - the intended frontend/native direction is still the thin-host split documented in
   `docs/thin_host_app_shell.md`, not a pure-Nebula UI framework story
 - the lane-by-lane maturity/gap contract for broader APP-platform claims lives in
