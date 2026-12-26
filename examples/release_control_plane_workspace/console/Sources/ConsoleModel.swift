@@ -15,7 +15,7 @@ final class ConsoleModel: ObservableObject {
     @Published private(set) var busy = false
     @Published var group = FeedGroup.all
     @Published var revision: Int64?
-    @Published private(set) var query = ""
+    @Published private var searchText = ""
     @Published var selected: Int64?
     @Published var newestFirst = true
     @Published var connecting = false
@@ -35,9 +35,12 @@ final class ConsoleModel: ObservableObject {
         return newestFirst ? rows : Array(rows.reversed())
     }
 
-    func search(_ text: String) {
-        query = String(text.prefix(128))
-        selected = nil
+    var query: String {
+        get { searchText }
+        set {
+            searchText = String(newValue.prefix(128))
+            selected = nil
+        }
     }
 
     func showRevision(of event: Activity) {
@@ -50,7 +53,6 @@ final class ConsoleModel: ObservableObject {
         query = ""
         group = .all
         revision = nil
-        selected = nil
     }
 
     func stop() {

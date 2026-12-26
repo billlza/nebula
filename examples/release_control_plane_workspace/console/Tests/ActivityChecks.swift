@@ -82,7 +82,10 @@ struct ActivityChecks {
         model.revision = 8
         model.group = .workflow
         try require(model.visible.count == 7, "combined filters")
-        model.search("workflow_run_completed")
+        model.selected = model.visible.first?.id
+        model.query = String(repeating: "a", count: 129)
+        try require(model.query.count == 128 && model.selected == nil, "bounded search resets selection")
+        model.query = "workflow_run_completed"
         try require(model.visible.count == 1, "raw event search")
         guard let hit = model.visible.first else { throw Failure.check("search result") }
         model.showRevision(of: hit)

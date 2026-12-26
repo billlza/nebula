@@ -142,10 +142,10 @@ struct Dashboard: View {
                 Spacer()
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Color.quiet)
-                    TextField("搜索事件、修订或编号", text: Binding(get: { model.query }, set: model.search))
+                    TextField("搜索事件、修订或编号", text: $model.query)
                         .textFieldStyle(.plain).focused($searching)
                     if !model.query.isEmpty {
-                        Button { model.search("") } label: { Image(systemName: "xmark.circle.fill") }
+                        Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).accessibilityLabel("清除搜索")
                     }
                 }.padding(.horizontal, 10).frame(width: 215, height: 32)
