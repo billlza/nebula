@@ -176,9 +176,10 @@ Upgrade or roll back the unit and executable together.
 
 This opt-in Linux deployment example uses systemd 254 or later and cgroup v2. It applies
 to the HTTP loops `serve_requests_until_drained` and
-`serve_requests_result_until_drained`. The default runtime and the separate
-TLS listener have no automatic manager integration. This example does not
-expand the supported platform matrix.
+`serve_requests_result_until_drained`. The internal preview adapter also
+supports `bind_tls_listener` with `serve_requests_result_until_drained_tls`.
+Enable drain or shutdown polling for this mode. Raw TLS listeners and
+finite service calls do not report readiness or maintain a watchdog.
 
 - Set `NEBULA_SYSTEMD_WATCHDOG=1` in the unit. Use `Type=notify` with
   `NotifyAccess=main`. The main process checks the listener, watchdog owner,
@@ -192,7 +193,9 @@ expand the supported platform matrix.
   `/readyz` and use an authenticated read to check the data plane.
 - Choose a watchdog period at least three times the sum of the drain poll,
   the longer of read and enabled idle timeouts, handler timeout and write
-  timeout. The sample uses 90 seconds with a 25.25 second request budget.
+  timeout. For TLS add a separate handshake allowance equal to the request
+  timeout before multiplying by three. The HTTP sample uses 90 seconds
+  with a 25.25 second request budget.
   Leave headroom for CPU contention, synchronous storage and memory reclaim.
 - The sample throttles the group above 384 MiB, caps it at 512 MiB, allows
   no group swap and limits the group to 128 tasks. These are example
@@ -222,7 +225,11 @@ systemctl show release-control-plane.service -p NFileDescriptorStore -p FileDesc
 systemd-analyze fdstore release-control-plane.service
 ```
 
-Expect one entry called `nebula-http` and preservation mode `restart`.
+Expect one entry called `nebula-http` for HTTP or `nebula-tls` for the
+internal TLS adapter and preservation mode `restart`. A transport name
+mismatch fails startup. A TLS replacement must load its configured identity
+and trust material before reporting ready. Preserve access to those files
+independently of the worker. No session or private key goes to the store.
 The replacement validates the PID, descriptor count and name, listening
 state, nonblocking TCP type, address and port. Invalid handoff fails
 startup. Keep the unit's notification and descriptor environment under
@@ -233,6 +240,9 @@ The kernel can queue connections that the old worker hasn't accepted
 yet. The replacement can serve them without a client reconnect. Queue
 capacity and client deadlines still apply. A TCP connect alone can now
 succeed during restart. Verify an HTTP response before routing traffic.
+For mutual TLS, also verify that an authorized client succeeds and a
+client without the required identity fails. See the
+[isolated recovery tests](../spec/fault_containment.md#hosted-worker-failures).
 Already accepted connections can fail. A full stop or exhausted restart
 budget releases the stored listener without socket activation.
 

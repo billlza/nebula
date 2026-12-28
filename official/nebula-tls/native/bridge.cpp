@@ -1,3 +1,4 @@
+#include "nebula_tls_accept.hpp"
 #include "nebula_tls_default_roots.hpp"
 #include "nebula_tls_native.h"
 
@@ -190,7 +191,6 @@ struct TlsServerConfigState {
 };
 
 struct TlsServerListenerState {
-  std::shared_ptr<SocketHandle> handle;
   std::shared_ptr<TlsServerConfigState> config;
   mbedtls_ssl_config ssl_config;
   bool setup_complete = false;
@@ -210,6 +210,7 @@ struct TlsServerStreamState {
   mbedtls_ssl_context ssl;
   TlsTransportInfo transport;
   Http2SessionState http2;
+  bool peer_write_failure = false;
   int last_socket_error = 0;
 
   TlsServerStreamState() {
@@ -269,17 +270,12 @@ namespace http2 {
 nebula::rt::JsonValue http2_debug_state_json(const nebula::rt::Http2SessionState& session);
 }
 
-enum class TlsServerHandshakeOutcomeKind {
-  Established,
-  DroppedBeforeHandshake,
-  Fatal,
-};
+using nebula::tls::Handshake;
+using nebula::tls::HandshakeKind;
 
-struct TlsServerHandshakeOutcome {
-  TlsServerHandshakeOutcomeKind kind = TlsServerHandshakeOutcomeKind::Fatal;
-  TlsServerStream stream{};
-  std::string message;
-};
+bool tls_listener_open(const TlsServerListener& listener) {
+  return listener.state && listener.transport.handle && listener.transport.handle->valid();
+}
 
 template <typename T>
 Result<T, std::string> err_result(std::string message) {
@@ -799,6 +795,8 @@ int tls_bio_send(void* ctx, const unsigned char* buf, size_t len) {
     const int err = nebula::rt::last_socket_error_code();
     if (nebula::rt::socket_error_is_interrupted(err)) continue;
     if (nebula::rt::socket_error_is_would_block(err)) return MBEDTLS_ERR_SSL_WANT_WRITE;
+    if constexpr (std::is_same_v<StreamState, TlsServerStreamState>)
+      state->peer_write_failure = socket_error_indicates_peer_drop(err);
     state->last_socket_error = err;
     if (tls_debug_enabled()) {
       std::fprintf(stderr,
@@ -847,8 +845,9 @@ bool tls_wait_needed(int rc) {
   return rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE;
 }
 
-IoAwaitable tls_wait(const std::shared_ptr<SocketHandle>& handle, int rc) {
-  return {handle, rc == MBEDTLS_ERR_SSL_WANT_READ ? Reactor::Interest::Read : Reactor::Interest::Write};
+IoAwaitable tls_wait(const std::shared_ptr<SocketHandle>& handle, int rc,
+                     Reactor::Deadline deadline = std::nullopt) {
+  return {handle, rc == MBEDTLS_ERR_SSL_WANT_READ ? Reactor::Interest::Read : Reactor::Interest::Write, deadline};
 }
 
 template <typename StatePtr>
@@ -1149,37 +1148,18 @@ Future<Result<TlsClientStream, std::string>> tls_handshake_client_async(TcpStrea
   co_return nebula::rt::ok_result(TlsClientStream{std::move(state)});
 }
 
-Future<TlsServerHandshakeOutcome> tls_handshake_server_async(
-    TlsServerListener listener,
-    TcpStream accepted_stream) {
-  if (listener.state == nullptr || listener.state->handle == nullptr || !listener.state->handle->valid()) {
-    co_return TlsServerHandshakeOutcome{
-        TlsServerHandshakeOutcomeKind::Fatal,
-        {},
-        "tls listener is closed",
-    };
-  }
+Future<Handshake> tls_handshake_server_async(TlsServerListener listener, TcpStream accepted_stream,
+                                             Reactor::Deadline deadline) {
+  if (!tls_listener_open(listener)) co_return Handshake::failed("tls listener is closed");
   std::string error;
   auto handle = nebula::rt::require_open_handle(accepted_stream.handle, "stream", error);
-  if (!handle) {
-    co_return TlsServerHandshakeOutcome{
-        TlsServerHandshakeOutcomeKind::Fatal,
-        {},
-        std::move(error),
-    };
-  }
+  if (!handle) co_return Handshake::failed(std::move(error));
   auto state = std::make_shared<TlsServerStreamState>();
   state->handle = std::move(handle);
   state->listener = listener.state;
 
   int rc = mbedtls_ssl_setup(&state->ssl, &state->listener->ssl_config);
-  if (rc != 0) {
-    co_return TlsServerHandshakeOutcome{
-        TlsServerHandshakeOutcomeKind::Fatal,
-        {},
-        "mbedtls_ssl_setup failed: " + mbedtls_error_string(rc),
-    };
-  }
+  if (rc != 0) co_return Handshake::failed("mbedtls_ssl_setup failed: " + mbedtls_error_string(rc));
 
   mbedtls_ssl_set_bio(&state->ssl,
                       state.get(),
@@ -1188,28 +1168,19 @@ Future<TlsServerHandshakeOutcome> tls_handshake_server_async(
                       nullptr);
 
   while (true) {
+    if (deadline && Reactor::Clock::now() >= *deadline) co_return Handshake::expired();
     rc = mbedtls_ssl_handshake(&state->ssl);
     if (rc == 0) break;
     if (tls_wait_needed(rc)) {
-      const auto io = co_await tls_wait(state->handle, rc);
-      if (!io) co_return TlsServerHandshakeOutcome{
-          TlsServerHandshakeOutcomeKind::Fatal, {}, io.message("tls stream is closed")};
+      const auto io = co_await tls_wait(state->handle, rc, deadline);
+      if (io.kind == nebula::rt::IoOutcome::TimedOut) co_return Handshake::expired();
+      if (!io) co_return Handshake::failed(io.message("tls stream is closed"));
       continue;
     }
-    if (tls_peer_disconnected(rc, *state)) {
-      auto _ = nebula::rt::close_socket_handle(state->handle);
-      (void)_;
-      co_return TlsServerHandshakeOutcome{
-          TlsServerHandshakeOutcomeKind::DroppedBeforeHandshake,
-          {},
-          "",
-      };
-    }
-    co_return TlsServerHandshakeOutcome{
-        TlsServerHandshakeOutcomeKind::Fatal,
-        {},
-        "tls handshake failed: " + mbedtls_error_string(rc),
-    };
+    if (tls_peer_disconnected(rc, *state))
+      co_return Handshake{HandshakeKind::Disconnected, {}, "peer disconnected"};
+    const auto kind = nebula::tls::rejected_handshake(rc) ? HandshakeKind::Rejected : HandshakeKind::Fatal;
+    co_return Handshake{kind, {}, "tls handshake failed: " + mbedtls_error_string(rc)};
   }
 
   const auto* peer_cert = mbedtls_ssl_get_peer_cert(&state->ssl);
@@ -1217,8 +1188,8 @@ Future<TlsServerHandshakeOutcome> tls_handshake_server_async(
   bool peer_verified = false;
   const auto client_auth_mode = state->listener->config->client_auth_mode;
   if (client_auth_mode == TlsServerClientAuthMode::Required && peer_cert == nullptr) {
-    co_return TlsServerHandshakeOutcome{
-        TlsServerHandshakeOutcomeKind::Fatal, {}, "tls client certificate is missing"};
+    co_return Handshake{
+        HandshakeKind::Rejected, {}, "tls client certificate is missing"};
   }
   if (client_auth_mode != TlsServerClientAuthMode::Disabled && verify_flags != 0) {
     const bool missing_client_is_allowed =
@@ -1230,10 +1201,8 @@ Future<TlsServerHandshakeOutcome> tls_handshake_server_async(
       char buffer[512];
       std::memset(buffer, 0, sizeof(buffer));
       mbedtls_x509_crt_verify_info(buffer, sizeof(buffer) - 1, "", verify_flags);
-      co_return TlsServerHandshakeOutcome{
-          TlsServerHandshakeOutcomeKind::Fatal,
-          {},
-          "tls peer verification failed: " + std::string(buffer),
+      co_return Handshake{
+          HandshakeKind::Rejected, {}, "tls peer verification failed: " + std::string(buffer),
       };
     }
   } else if (client_auth_mode != TlsServerClientAuthMode::Disabled && peer_cert != nullptr) {
@@ -1241,15 +1210,41 @@ Future<TlsServerHandshakeOutcome> tls_handshake_server_async(
   }
 
   auto info = fill_transport_info(state->transport, state->ssl, peer_verified, peer_cert);
-  if (result_is_err(info)) {
-    co_return TlsServerHandshakeOutcome{
-        TlsServerHandshakeOutcomeKind::Fatal, {}, result_err_move(info)};
+  if (result_is_err(info)) co_return Handshake::failed(result_err_move(info));
+  if (deadline && Reactor::Clock::now() >= *deadline) co_return Handshake::expired();
+  co_return Handshake{HandshakeKind::Established, TlsServerStream{std::move(state)}, {}};
+}
+
+// A deadline owns no detached task. Finalize every unsuccessful handshake
+// before accepting another client, including a failed wait or peer rejection.
+Future<Handshake> tls_accept_one(TlsServerListener listener, Reactor::Deadline accept_deadline,
+                                std::optional<std::int64_t> handshake_ms) {
+  if (!tls_listener_open(listener)) co_return Handshake::failed("tls listener is closed");
+  auto accepted = co_await nebula::rt::accept_stream_until(listener.transport, accept_deadline);
+  if (result_is_err(accepted)) {
+    auto message = result_err_move(accepted);
+    if (message == "listener is closed") message = "tls listener is closed";
+    co_return Handshake::failed(std::move(message));
   }
-  co_return TlsServerHandshakeOutcome{
-      TlsServerHandshakeOutcomeKind::Established,
-      TlsServerStream{std::move(state)},
-      "",
-  };
+  auto stream = result_ok_move(accepted);
+  const auto deadline = handshake_ms ? nebula::rt::socket_deadline(*handshake_ms) : accept_deadline;
+  auto outcome = co_await tls_handshake_server_async(std::move(listener), stream, deadline);
+  if (outcome.kind != HandshakeKind::Established) {
+    auto closed = nebula::rt::stream_close(std::move(stream));
+    if (result_is_err(closed))
+      co_return Handshake::failed(outcome.message + ": " + result_err_move(closed));
+  }
+  co_return outcome;
+}
+
+Future<nebula::tls::Session> tls_accept(TlsServerListener listener, Reactor::Deadline deadline) {
+  while (true) {
+    auto outcome = co_await tls_accept_one(listener, deadline, std::nullopt);
+    if (outcome.kind == HandshakeKind::Disconnected) continue;
+    if (outcome.kind == HandshakeKind::Established)
+      co_return nebula::rt::ok_result(std::move(outcome.stream));
+    co_return err_result<TlsServerStream>(std::move(outcome.message));
+  }
 }
 
 Future<Result<HttpClientResponse, std::string>> tls_read_http_response_async(
@@ -3658,28 +3653,21 @@ TlsServerConfig __nebula_tls_server_config_client_auth_required(TlsServerConfig 
   return TlsServerConfig{std::move(state)};
 }
 
-Future<Result<TlsServerListener, std::string>> __nebula_tls_bind(SocketAddr addr, TlsServerConfig config) {
+Result<TlsServerListener, std::string> __nebula_tls_attach(TcpListener listener, TlsServerConfig config) {
+  if (!listener.handle || !listener.handle->valid())
+    return err_result<TlsServerListener>("tls listener is closed");
   if (config.state == nullptr) {
-    co_return err_result<TlsServerListener>("tls server config is uninitialized");
+    return err_result<TlsServerListener>("tls server config is uninitialized");
   }
   if (config.state->server_identity == nullptr) {
-    co_return err_result<TlsServerListener>("tls server identity is uninitialized");
+    return err_result<TlsServerListener>("tls server identity is uninitialized");
   }
   if (config.state->client_auth_mode != TlsServerClientAuthMode::Disabled &&
       config.state->client_trust_store == nullptr) {
-    co_return err_result<TlsServerListener>("tls server client auth requires a trust store");
+    return err_result<TlsServerListener>("tls server client auth requires a trust store");
   }
-
-  auto bound = co_await nebula::rt::bind_listener(addr);
-  if (result_is_err(bound)) {
-    co_return err_result<TlsServerListener>(
-        result_err_move(bound));
-  }
-  auto listener =
-      result_ok_move(bound);
 
   auto state = std::make_shared<TlsServerListenerState>();
-  state->handle = listener.handle;
   state->config = std::move(config.state);
 
   int rc = mbedtls_ssl_config_defaults(&state->ssl_config,
@@ -3687,14 +3675,14 @@ Future<Result<TlsServerListener, std::string>> __nebula_tls_bind(SocketAddr addr
                                        MBEDTLS_SSL_TRANSPORT_STREAM,
                                        MBEDTLS_SSL_PRESET_DEFAULT);
   if (rc != 0) {
-    co_return err_result<TlsServerListener>("mbedtls_ssl_config_defaults failed: " +
+    return err_result<TlsServerListener>("mbedtls_ssl_config_defaults failed: " +
                                             mbedtls_error_string(rc));
   }
 
   apply_version_policy(state->ssl_config, state->config->version_policy);
   auto alpn = apply_alpn_policy(state->ssl_config, state->config->alpn_policy);
   if (result_is_err(alpn)) {
-    co_return err_result<TlsServerListener>(
+    return err_result<TlsServerListener>(
         result_err_move(alpn));
   }
 
@@ -3718,71 +3706,46 @@ Future<Result<TlsServerListener, std::string>> __nebula_tls_bind(SocketAddr addr
                                  &state->config->server_identity->certificate_chain,
                                  &state->config->server_identity->private_key);
   if (rc != 0) {
-    co_return err_result<TlsServerListener>("mbedtls_ssl_conf_own_cert failed: " +
+    return err_result<TlsServerListener>("mbedtls_ssl_conf_own_cert failed: " +
                                             mbedtls_error_string(rc));
   }
   state->setup_complete = true;
-  co_return nebula::rt::ok_result(TlsServerListener{std::move(state)});
+  return nebula::rt::ok_result(TlsServerListener{std::move(state), std::move(listener)});
 }
 
-Future<Result<TlsServerStream, std::string>> __nebula_tls_listener_accept(TlsServerListener listener) {
-  if (listener.state == nullptr || listener.state->handle == nullptr || !listener.state->handle->valid()) {
-    co_return err_result<TlsServerStream>("tls listener is closed");
-  }
-  while (true) {
-    auto accepted = co_await nebula::rt::accept_stream(TcpListener{listener.state->handle});
-    if (result_is_err(accepted)) {
-      auto message = result_err_move(accepted);
-      if (message == "listener is closed") message = "tls listener is closed";
-      co_return err_result<TlsServerStream>(std::move(message));
-    }
-    auto stream =
-        result_ok_move(accepted);
-    auto outcome = co_await tls_handshake_server_async(listener, std::move(stream));
-    if (outcome.kind == TlsServerHandshakeOutcomeKind::Established) {
-      co_return nebula::rt::ok_result(std::move(outcome.stream));
-    }
-    if (outcome.kind == TlsServerHandshakeOutcomeKind::Fatal) {
-      co_return err_result<TlsServerStream>(std::move(outcome.message));
-    }
-  }
+Future<Result<TlsServerListener, std::string>> __nebula_tls_bind(SocketAddr addr, TlsServerConfig config) {
+  auto bound = co_await nebula::rt::bind_listener(addr);
+  if (result_is_err(bound)) co_return err_result<TlsServerListener>(result_err_move(bound));
+  co_return __nebula_tls_attach(result_ok_move(bound), std::move(config));
 }
 
-Future<Result<TlsServerStream, std::string>> __nebula_tls_listener_accept_timeout(TlsServerListener listener,
-                                                                                  std::int64_t timeout_ms) {
-  if (listener.state == nullptr || listener.state->handle == nullptr || !listener.state->handle->valid()) {
-    co_return err_result<TlsServerStream>("tls listener is closed");
-  }
-  while (true) {
-    auto accepted =
-        co_await nebula::rt::accept_stream_timeout(TcpListener{listener.state->handle}, timeout_ms);
-    if (result_is_err(accepted)) {
-      auto message = result_err_move(accepted);
-      if (message == "listener is closed") message = "tls listener is closed";
-      co_return err_result<TlsServerStream>(std::move(message));
-    }
-    auto stream =
-        result_ok_move(accepted);
-    auto outcome = co_await tls_handshake_server_async(listener, std::move(stream));
-    if (outcome.kind == TlsServerHandshakeOutcomeKind::Established) {
-      co_return nebula::rt::ok_result(std::move(outcome.stream));
-    }
-    if (outcome.kind == TlsServerHandshakeOutcomeKind::Fatal) {
-      co_return err_result<TlsServerStream>(std::move(outcome.message));
-    }
-  }
+Future<nebula::tls::Session> __nebula_tls_listener_accept(TlsServerListener listener) {
+  return tls_accept(std::move(listener), std::nullopt);
+}
+
+Future<nebula::tls::Session> __nebula_tls_listener_accept_timeout(TlsServerListener listener,
+                                                                  std::int64_t timeout_ms) {
+  if (timeout_ms <= 0) co_return err_result<TlsServerStream>("accept timeout must be positive");
+  co_return co_await tls_accept(std::move(listener), nebula::rt::socket_deadline(timeout_ms));
+}
+
+Future<nebula::tls::Accept> __nebula_tls_accept_service(TlsServerListener listener,
+                                                       std::int64_t poll_ms, std::int64_t handshake_ms) {
+  if (poll_ms < 0 || handshake_ms <= 0)
+    co_return err_result<nebula::tls::Session>("invalid TLS accept or handshake timeout");
+  Reactor::Deadline deadline;
+  if (poll_ms > 0) deadline = nebula::rt::socket_deadline(poll_ms);
+  auto outcome = co_await tls_accept_one(std::move(listener), deadline, handshake_ms);
+  co_return nebula::tls::service_outcome(std::move(outcome));
 }
 
 Result<SocketAddr, std::string> __nebula_tls_listener_local_addr(TlsServerListener listener) {
-  if (listener.state == nullptr || listener.state->handle == nullptr || !listener.state->handle->valid()) {
-    return err_result<SocketAddr>("tls listener is closed");
-  }
-  return nebula::rt::socket_name_of(listener.state->handle->fd, false);
+  if (!tls_listener_open(listener)) return err_result<SocketAddr>("tls listener is closed");
+  return nebula::rt::listener_local_addr(std::move(listener.transport));
 }
 
 Result<void, std::string> __nebula_tls_listener_close(TlsServerListener listener) {
-  if (listener.state == nullptr) return nebula::rt::ok_void_result();
-  return nebula::rt::close_socket_handle(listener.state->handle);
+  return nebula::rt::listener_close(std::move(listener.transport));
 }
 
 Future<Result<Bytes, std::string>> __nebula_tls_server_stream_read(TlsServerStream self,
@@ -3804,7 +3767,14 @@ Future<Result<void, std::string>> __nebula_tls_server_stream_close(TlsServerStre
 }
 
 Result<void, std::string> __nebula_tls_server_stream_abort(TlsServerStream self) {
-  return tls_stream_abort_result(self.state);
+  auto closed = tls_stream_abort_result(self.state);
+  if (result_is_err(closed) && self.state) self.state->peer_write_failure = false;
+  return closed;
+}
+
+bool __nebula_tls_server_stream_write_disconnected(TlsServerStream self) {
+  return self.state && self.state->peer_write_failure &&
+         self.state->handle && !self.state->handle->valid();
 }
 
 Result<SocketAddr, std::string> __nebula_tls_server_stream_peer_addr(TlsServerStream self) {

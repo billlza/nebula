@@ -1,0 +1,67 @@
+module main
+import std::fs
+import std::http
+import std::json
+import std::result
+import std::task
+import std::time
+import service::config
+import service::context
+import service::drain
+import service::health
+import service::tls
+import tls::client
+import tlss::server
+
+extern fn __test_exhaust_allocation() -> Void
+
+async fn record_attempt() -> Result<Void, String> {
+  let attempt = "first"
+  if exists("attempts")? { attempt = "replayed" }
+  let recorded = write_string_atomic("attempts", attempt)
+  // Let the test close the connection after the side effect, before reply.
+  await sleep(millis(150))
+  return recorded
+}
+
+async fn handle(ctx: RequestContext, request: Request) -> Result<Response, String> {
+  if !ctx.tls_peer_verified() { return Err("unverified client reached handler") }
+  if request.path == "/once" { (await record_attempt())? }
+  if request.path == "/allocation" { __test_exhaust_allocation() }
+  return Ok(live_response_with_context(ctx))
+}
+
+fn worker_policy() -> Result<ServerConfig, String> {
+  let identity = server_identity_from_pem_files("server.pem", "server.key")?
+  let roots = trust_store_from_ca_pem_text(read_string("ca.pem")?)?
+  let policy = with_client_auth_policy(server_config(identity), required_client_auth(roots))
+  return Ok(policy)
+}
+
+async fn drain_worker(listener: TlsListener, cfg: ServiceConfig, control: DrainConfig) -> Result<Int, String> {
+  let count = (await serve_requests_result_until_drained_tls(listener, cfg, control, handle))?
+  TlsListener_close(listener)?
+  TlsListener_close(listener)?
+  return Ok(count)
+}
+
+async fn serve_worker() -> Result<Int, String> {
+  let cfg = config_from_env("test-worker", 0)?
+  let control = from_env()?
+  let policy = worker_policy()?
+  let listener = (await bind_tls_listener(cfg, policy))?
+  return await drain_worker(listener, cfg, control)
+}
+
+async fn main() -> Int {
+  match await serve_worker() {
+    Ok(count) => {
+      print(stringify(int_value(count)))
+      return 0
+    }
+    Err(message) => {
+      print(message)
+      return 1
+    }
+  }
+}

@@ -7,6 +7,7 @@ import headers
 import middleware
 import recover
 import server
+import supervision
 import std::http
 import std::json
 import std::net
@@ -56,15 +57,14 @@ enum TlsConnectionReadOutcome {
   KeepAliveIdleTimeout(Void)
 }
 
-enum TlsAcceptLoopOutcome {
-  Accepted(TlsServerStream)
-  Idle(Void)
-}
-
-enum TlsServeGoal {
-  Finite(Int)
-  RunForever(Void)
-}
+extern fn __nebula_service_bind_tls_socket(addr: SocketAddr) -> Future<Result<TcpListener, String>>
+extern fn __nebula_tls_attach(socket: TcpListener, policy: ServerConfig) -> Result<TlsListener, String>
+extern fn __nebula_tls_accept_service(listener: TlsListener, poll_ms: Int,
+                                      handshake_ms: Int) -> Future<Result<Result<TlsServerStream, String>, String>>
+extern fn __nebula_tls_server_stream_write_disconnected(stream: TlsServerStream) -> Bool
+extern fn __nebula_service_tls_watchdog_start(listener: TlsListener, poll_ms: Int,
+                                              read_ms: Int, handler_ms: Int,
+                                              write_ms: Int, idle_ms: Int) -> Result<Int, String>
 
 struct TlsDrainServeState {
   served: Int
@@ -210,15 +210,25 @@ fn announce_tls_listener_bound(cfg: ServiceConfig, listener: TlsListener) -> Voi
 }
 
 async fn bind_tls_listener(cfg: ServiceConfig, tls_cfg: ServerConfig) -> Result<TlsListener, String> {
-  match await bind_host(cfg.bind_host, cfg.port, tls_cfg) {
-    Ok(listener) => {
-      announce_tls_listener_bound(cfg, listener)
-      return Ok(listener)
-    }
-    Err(msg) => {
-      return Err(msg)
-    }
+  let addr = ipv4(cfg.bind_host, cfg.port)?
+  let socket = (await __nebula_service_bind_tls_socket(addr))?
+  let listener = __nebula_tls_attach(socket, tls_cfg)?
+  announce_tls_listener_bound(cfg, listener)
+  return Ok(listener)
+}
+
+fn start_watched_tls_listener(listener: TlsListener, cfg: ServiceConfig,
+                              drain_cfg: DrainConfig) -> Result<WatchedListener, String> {
+  if drain_cfg.enabled() && drain_cfg.poll_interval_ms <= 0 {
+    return Err("TLS drain poll interval must be positive")
   }
+  if next_draining_mode(cfg, drain_cfg, false)? {
+    return Ok(WatchedListener(true, ServiceWatch(0, 0)))
+  }
+  let interval = __nebula_service_tls_watchdog_start(
+    listener, service_poll_ms(drain_cfg), cfg.request_timeout_ms,
+    cfg.handler_timeout_ms, cfg.write_timeout_ms, service_idle_ms(cfg))?
+  return Ok(WatchedListener(false, ServiceWatch(interval, steady_millis())))
 }
 
 fn tls_request_read_failure(msg: String) -> TlsRequestReadFailure {
@@ -387,7 +397,7 @@ async fn tls_write_and_close(stream: TlsServerStream, reply: Response) -> Result
         return outcome
       }
       Err(msg) => {
-        TlsServerStream_abort(stream)
+        TlsServerStream_abort(stream)?
         return Err(msg)
       }
     }
@@ -397,7 +407,7 @@ async fn tls_write_and_close(stream: TlsServerStream, reply: Response) -> Result
       return await TlsServerStream_close(stream)
     }
     Err(msg) => {
-      TlsServerStream_abort(stream)
+      TlsServerStream_abort(stream)?
       return Err(msg)
     }
   }
@@ -416,7 +426,7 @@ async fn tls_write_reply(stream: TlsServerStream,
         return outcome
       }
       Err(msg) => {
-        TlsServerStream_abort(stream)
+        TlsServerStream_abort(stream)?
         return Err(msg)
       }
     }
@@ -427,7 +437,7 @@ async fn tls_write_reply(stream: TlsServerStream,
       return outcome
     }
     Err(msg) => {
-      TlsServerStream_abort(stream)
+      TlsServerStream_abort(stream)?
       return Err(msg)
     }
   }
@@ -441,7 +451,7 @@ async fn tls_write_and_close_with_timeout(stream: TlsServerStream,
       return outcome
     }
     Err(msg) => {
-      TlsServerStream_abort(stream)
+      TlsServerStream_abort(stream)?
       return Err(msg)
     }
   }
@@ -461,7 +471,7 @@ async fn tls_write_request_reply_with_timeout(stream: TlsServerStream,
       return outcome
     }
     Err(msg) => {
-      TlsServerStream_abort(stream)
+      TlsServerStream_abort(stream)?
       return Err(msg)
     }
   }
@@ -603,85 +613,9 @@ async fn tls_write_request_timeout(stream: TlsServerStream,
 
 fn tls_keep_alive_idle_timeout_connection_state(stream: TlsServerStream,
                                                 served: Int,
-                                                current_draining: Bool) -> TlsConnectionLoopState {
-  TlsServerStream_abort(stream)
-  return stop_tls_connection(served, current_draining)
-}
-
-fn tls_request_count_result(outcome: Result<TlsConnectionOutcome, String>) -> Result<Int, String> {
-  match outcome {
-    Ok(connection) => {
-      return Ok(connection.request_count)
-    }
-    Err(msg) => {
-      return Err(msg)
-    }
-  }
-}
-
-fn tls_finite_serve_goal(limit: Int) -> TlsServeGoal {
-  return Finite(limit)
-}
-
-fn tls_run_forever_serve_goal() -> TlsServeGoal {
-  return RunForever
-}
-
-fn tls_serve_goal_invalid_message(goal: TlsServeGoal) -> String {
-  match goal {
-    Finite(limit) => {
-      if limit <= 0 {
-        return "serve_n limit must be positive"
-      }
-      return ""
-    }
-    RunForever => {
-      return ""
-    }
-  }
-}
-
-fn tls_serve_goal_reached_limit(goal: TlsServeGoal, served: Int) -> Bool {
-  match goal {
-    Finite(limit) => {
-      return served >= limit
-    }
-    RunForever => {
-      return false
-    }
-  }
-}
-
-fn tls_serve_goal_complete(cfg: ServiceConfig,
-                           goal: TlsServeGoal,
-                           served: Int) -> Result<Int, String> {
-  match goal {
-    Finite(_) => {
-      lifecycle_listener_stopped(cfg.name, "limit_reached", served)
-      return Ok(served)
-    }
-    RunForever => {
-      return Ok(served)
-    }
-  }
-}
-
-fn tls_serve_goal_step_failed(cfg: ServiceConfig,
-                              goal: TlsServeGoal,
-                              served: Int,
-                              msg: String) -> Result<Int, String> {
-  match goal {
-    Finite(_) => {
-      return Err(msg)
-    }
-    RunForever => {
-      if msg == "tls listener is closed" {
-        lifecycle_listener_stopped(cfg.name, "listener_closed", served)
-        return Ok(served)
-      }
-      return Err(msg)
-    }
-  }
+                                                current_draining: Bool) -> Result<TlsConnectionLoopState, String> {
+  TlsServerStream_abort(stream)?
+  return Ok(stop_tls_connection(served, current_draining))
 }
 
 fn continue_tls_drain_serve_state(served: Int, draining_mode: Bool) -> TlsDrainServeState {
@@ -695,10 +629,10 @@ fn stop_tls_drain_serve_state(served: Int, draining_mode: Bool) -> TlsDrainServe
 fn tls_stop_drained_listener(listener: TlsListener,
                              cfg: ServiceConfig,
                              served: Int,
-                             draining_mode: Bool) -> TlsDrainServeState {
-  TlsListener_close(listener)
+                             draining_mode: Bool) -> Result<TlsDrainServeState, String> {
+  TlsListener_close(listener)?
   lifecycle_listener_stopped(cfg.name, "drained", served)
-  return stop_tls_drain_serve_state(served, draining_mode)
+  return Ok(stop_tls_drain_serve_state(served, draining_mode))
 }
 
 fn tls_listener_closed_drain_serve_state(cfg: ServiceConfig,
@@ -711,18 +645,6 @@ fn tls_listener_closed_drain_serve_state(cfg: ServiceConfig,
 fn tls_continue_drain_serve_state_from_connection(served: Int,
                                                   connection: TlsConnectionOutcome) -> TlsDrainServeState {
   return continue_tls_drain_serve_state(served + connection.request_count, connection.draining_mode)
-}
-
-fn tls_drain_serve_state_from_connection_result(served: Int,
-                                                outcome: Result<TlsConnectionOutcome, String>) -> Result<TlsDrainServeState, String> {
-  match outcome {
-    Ok(connection) => {
-      return Ok(tls_continue_drain_serve_state_from_connection(served, connection))
-    }
-    Err(msg) => {
-      return Err(msg)
-    }
-  }
 }
 
 fn tls_idle_drain_serve_state(listener: TlsListener,
@@ -740,7 +662,7 @@ fn tls_idle_drain_serve_state(listener: TlsListener,
       }
     }
   }
-  return Ok(tls_stop_drained_listener(listener, cfg, served, draining_mode))
+  return tls_stop_drained_listener(listener, cfg, served, draining_mode)
 }
 
 fn tls_advance_connection_before_read(cfg: ServiceConfig,
@@ -761,39 +683,6 @@ fn tls_advance_connection_before_read(cfg: ServiceConfig,
       return Err(msg)
     }
   }
-}
-
-async fn tls_accept_next_without_drain(listener: TlsListener) -> Result<TlsAcceptLoopOutcome, String> {
-  match await TlsListener_accept(listener) {
-    Ok(stream) => {
-      return Ok(Accepted(stream))
-    }
-    Err(msg) => {
-      return Err(msg)
-    }
-  }
-}
-
-async fn tls_accept_next_with_drain(listener: TlsListener,
-                                    drain_cfg: DrainConfig) -> Result<TlsAcceptLoopOutcome, String> {
-  match await TlsListener_accept_timeout(listener, drain_cfg.poll_interval_ms) {
-    Ok(stream) => {
-      return Ok(Accepted(stream))
-    }
-    Err(msg) => {
-      if msg == "timeout" {
-        return Ok(Idle)
-      }
-      return Err(msg)
-    }
-  }
-}
-
-async fn tls_accept_next(listener: TlsListener, drain_cfg: DrainConfig) -> Result<TlsAcceptLoopOutcome, String> {
-  if !drain_cfg.enabled() {
-    return await tls_accept_next_without_drain(listener)
-  }
-  return await tls_accept_next_with_drain(listener, drain_cfg)
 }
 
 async fn tls_read_connection_request(stream: TlsServerStream,
@@ -1027,7 +916,7 @@ async fn tls_non_ready_connection_state(stream: TlsServerStream,
       return await tls_request_timeout_connection_state(stream, cfg, served, current_draining, failure)
     }
     KeepAliveIdleTimeout => {
-      return Ok(tls_keep_alive_idle_timeout_connection_state(stream, served, current_draining))
+      return tls_keep_alive_idle_timeout_connection_state(stream, served, current_draining)
     }
     Ready(_) => {
       return Err("expected non-ready TLS connection read outcome")
@@ -1133,98 +1022,80 @@ async fn tls_result_with_context_connection_iteration_state(stream: TlsServerStr
   }
 }
 
-async fn handle_accepted_tls_stream_result_with_context(stream: TlsServerStream,
-                                                        cfg: ServiceConfig,
-                                                        drain_cfg: DrainConfig,
-                                                        draining_mode: Bool,
-                                                        handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<TlsConnectionOutcome, String> {
-  let served = 0
-  let current_draining = draining_mode
-  while true {
-    match tls_advance_connection_before_read(cfg, drain_cfg, served, current_draining) {
-      Ok(state) => {
-        served = state.request_count
-        current_draining = state.draining_mode
-        if state.should_stop {
-          return Ok(tls_applied_connection_outcome(state))
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
-    match await tls_result_with_context_connection_iteration_state(stream,
-                                                                   cfg,
-                                                                   drain_cfg,
-                                                                   served,
-                                                                   current_draining,
-                                                                   handler) {
-      Ok(state) => {
-        served = state.request_count
-        current_draining = state.draining_mode
-        if state.should_stop {
-          return Ok(tls_applied_connection_outcome(state))
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
-  }
-  return Err("handle_accepted_tls_stream_result_with_context fell through unexpectedly")
-}
-
-async fn serve_tls_request_once_result_with_context(listener: TlsListener,
-                                                    cfg: ServiceConfig,
-                                                    handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<Int, String> {
-  match await TlsListener_accept(listener) {
-    Ok(stream) => {
-      return tls_request_count_result(
-        await handle_accepted_tls_stream_result_with_context(stream, cfg, disabled(), false, handler)
-      )
-    }
+fn tls_iteration_outcome(stream: TlsServerStream, before: TlsConnectionLoopState, continuous: Bool,
+                         result: Result<TlsConnectionLoopState, String>) -> Result<TlsConnectionLoopState, String> {
+  match result {
+    Ok(state) => { return Ok(state) }
     Err(msg) => {
+      // The write path logged the failed response. Only an actual peer
+      // disconnect followed by successful local release ends this connection
+      // without ending the service. Do not count or replay that response.
+      if continuous && __nebula_tls_server_stream_write_disconnected(stream) {
+        return Ok(stop_tls_connection(before.request_count, before.draining_mode))
+      }
       return Err(msg)
     }
   }
 }
 
-async fn serve_tls_result_with_context_goal(listener: TlsListener,
-                                            cfg: ServiceConfig,
-                                            goal: TlsServeGoal,
-                                            handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<Int, String> {
-  let invalid = tls_serve_goal_invalid_message(goal)
-  if invalid != "" {
-    return Err(invalid)
+async fn serve_tls_connection(stream: TlsServerStream, cfg: ServiceConfig,
+                              drain_cfg: DrainConfig, current: WatchedListener,
+                              continuous: Bool,
+                              handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<TlsConnectionOutcome, String> {
+  let state = continue_tls_connection(0, current.draining_mode)
+  let progress = current.watch
+  while !state.should_stop {
+    let before = tls_advance_connection_before_read(cfg, drain_cfg, state.request_count, state.draining_mode)?
+    if before.should_stop { return Ok(tls_applied_connection_outcome(before)) }
+    progress = service_progress(progress)?
+    let step = await tls_result_with_context_connection_iteration_state(
+      stream, cfg, drain_cfg, before.request_count, before.draining_mode, handler)
+    state = tls_iteration_outcome(stream, before, continuous, step)?
   }
-  let served = 0
-  while true {
-    if tls_serve_goal_reached_limit(goal, served) {
-      return tls_serve_goal_complete(cfg, goal, served)
-    }
-    match await serve_tls_request_once_result_with_context(listener, cfg, handler) {
-      Ok(count) => {
-        served += count
-      }
-      Err(msg) => {
-        return tls_serve_goal_step_failed(cfg, goal, served, msg)
-      }
-    }
-  }
-  return Ok(served)
+  return Ok(tls_applied_connection_outcome(state))
+}
+
+async fn serve_tls_request_once_result_with_context(listener: TlsListener,
+                                                    cfg: ServiceConfig,
+                                                    handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<Int, String> {
+  let session = (await __nebula_tls_accept_service(listener, 0, cfg.request_timeout_ms))?
+  let current = WatchedListener(false, ServiceWatch(0, 0))
+  let connection = (await serve_tls_connection(session?, cfg, disabled(), current, false, handler))?
+  return Ok(connection.request_count)
 }
 
 async fn serve_requests_n_result_with_context_tls(listener: TlsListener,
                                                   cfg: ServiceConfig,
                                                   limit: Int,
                                                   handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<Int, String> {
-  return await serve_tls_result_with_context_goal(listener, cfg, tls_finite_serve_goal(limit), handler)
+  if limit <= 0 { return Err("serve_n limit must be positive") }
+  let served = 0
+  while served < limit {
+    served += (await serve_tls_request_once_result_with_context(listener, cfg, handler))?
+  }
+  lifecycle_listener_stopped(cfg.name, "limit_reached", served)
+  return Ok(served)
 }
 
 async fn serve_requests_result_with_context_tls(listener: TlsListener,
                                                 cfg: ServiceConfig,
                                                 handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<Int, String> {
-  return await serve_tls_result_with_context_goal(listener, cfg, tls_run_forever_serve_goal(), handler)
+  return await serve_requests_result_until_drained_tls(listener, cfg, disabled(), handler)
+}
+
+fn tls_handshake_resolution(listener: TlsListener, cfg: ServiceConfig,
+                            served: Int, draining_mode: Bool,
+                            outcome: Result<TlsServerStream, String>) -> Result<TlsDrainAcceptResolution, String> {
+  match outcome {
+    Ok(stream) => { return Ok(AcceptedStream(stream)) }
+    Err(reason) => {
+      error_event(cfg.name, "tls_handshake_failed", reason)
+      // No request was dispatched. Return to the loop for a fresh
+      // shutdown and supervision check before the next accept.
+      if draining_mode { return Ok(Completed(tls_stop_drained_listener(listener, cfg, served, true)?)) }
+      return Ok(Completed(continue_tls_drain_serve_state(served, false)))
+    }
+  }
 }
 
 async fn tls_drain_accept_resolution(listener: TlsListener,
@@ -1232,25 +1103,14 @@ async fn tls_drain_accept_resolution(listener: TlsListener,
                                      drain_cfg: DrainConfig,
                                      served: Int,
                                      draining_mode: Bool) -> Result<TlsDrainAcceptResolution, String> {
-  match await tls_accept_next(listener, drain_cfg) {
+  match await __nebula_tls_accept_service(listener, service_poll_ms(drain_cfg), cfg.request_timeout_ms) {
     Ok(outcome) => {
-      match outcome {
-        Accepted(stream) => {
-          return Ok(AcceptedStream(stream))
-        }
-        Idle => {
-          match tls_idle_drain_serve_state(listener, cfg, drain_cfg, served, draining_mode) {
-            Ok(state) => {
-              return Ok(Completed(state))
-            }
-            Err(msg) => {
-              return Err(msg)
-            }
-          }
-        }
-      }
+      return tls_handshake_resolution(listener, cfg, served, draining_mode, outcome)
     }
     Err(msg) => {
+      if msg == "timeout" {
+        return Ok(Completed(tls_idle_drain_serve_state(listener, cfg, drain_cfg, served, draining_mode)?))
+      }
       if msg == "tls listener is closed" {
         return Ok(Completed(tls_listener_closed_drain_serve_state(cfg, served, draining_mode)))
       }
@@ -1263,29 +1123,18 @@ async fn tls_result_drain_serve_iteration_state(listener: TlsListener,
                                                 cfg: ServiceConfig,
                                                 drain_cfg: DrainConfig,
                                                 served: Int,
-                                                draining_mode: Bool,
+                                                current: WatchedListener,
                                                 handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<TlsDrainServeState, String> {
-  match await tls_drain_accept_resolution(listener, cfg, drain_cfg, served, draining_mode) {
-    Ok(resolution) => {
-      match resolution {
-        AcceptedStream(stream) => {
-          return tls_drain_serve_state_from_connection_result(
-            served,
-            await handle_accepted_tls_stream_result_with_context(stream,
-                                                                 cfg,
-                                                                 drain_cfg,
-                                                                 draining_mode,
-                                                                 handler)
-          )
-        }
-        Completed(state) => {
-          return Ok(state)
-        }
-      }
+  if current.draining_mode && shutdown_requested(drain_cfg)? {
+    return tls_stop_drained_listener(listener, cfg, served, true)
+  }
+  let resolution = (await tls_drain_accept_resolution(listener, cfg, drain_cfg, served, current.draining_mode))?
+  match resolution {
+    AcceptedStream(stream) => {
+      let connection = (await serve_tls_connection(stream, cfg, drain_cfg, current, true, handler))?
+      return Ok(tls_continue_drain_serve_state_from_connection(served, connection))
     }
-    Err(msg) => {
-      return Err(msg)
-    }
+    Completed(state) => { return Ok(state) }
   }
 }
 
@@ -1294,33 +1143,14 @@ async fn serve_requests_result_until_drained_tls(listener: TlsListener,
                                                  drain_cfg: DrainConfig,
                                                  handler: Fn(RequestContext, Request) -> Future<Result<Response, String>>) -> Result<Int, String> {
   let served = 0
-  let draining_mode = false
+  let current = start_watched_tls_listener(listener, cfg, drain_cfg)?
   while true {
-    match advance_listener_draining_mode_if_needed(cfg, drain_cfg, draining_mode) {
-      Ok(next_mode) => {
-        draining_mode = next_mode
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
-    match await tls_result_drain_serve_iteration_state(listener,
-                                                       cfg,
-                                                       drain_cfg,
-                                                       served,
-                                                       draining_mode,
-                                                       handler) {
-      Ok(state) => {
-        served = state.served
-        draining_mode = state.draining_mode
-        if state.should_stop {
-          return Ok(state.served)
-        }
-      }
-      Err(msg) => {
-        return Err(msg)
-      }
-    }
+    let state = (await tls_result_drain_serve_iteration_state(
+      listener, cfg, drain_cfg, served, current, handler))?
+    if state.should_stop { return Ok(state.served) }
+    served = state.served
+    let draining = advance_listener_draining_mode_if_needed(cfg, drain_cfg, state.draining_mode)?
+    current = WatchedListener(draining, service_progress(current.watch)?)
   }
   return Ok(served)
 }

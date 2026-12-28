@@ -4,80 +4,12 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-
-def certificates(root: Path) -> None:
-    (root / "cert.cnf").write_text(
-        """[req]
-distinguished_name = subject
-[subject]
-[ca]
-basicConstraints = critical,CA:true
-keyUsage = critical,keyCertSign,cRLSign
-subjectKeyIdentifier = hash
-[server]
-basicConstraints = critical,CA:false
-keyUsage = critical,digitalSignature,keyEncipherment
-extendedKeyUsage = serverAuth
-subjectAltName = DNS:localhost,IP:127.0.0.1
-""",
-        encoding="utf-8",
-    )
-    req = ["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-config", "cert.cnf"]
-    for command in (
-        [
-            *req,
-            "-x509",
-            "-days",
-            "2",
-            "-extensions",
-            "ca",
-            "-subj",
-            "/CN=Test CA",
-            "-keyout",
-            "ca.key",
-            "-out",
-            "ca.pem",
-        ],
-        [*req, "-subj", "/CN=localhost", "-keyout", "server.key", "-out", "server.csr"],
-        [
-            "openssl",
-            "x509",
-            "-req",
-            "-in",
-            "server.csr",
-            "-CA",
-            "ca.pem",
-            "-CAkey",
-            "ca.key",
-            "-CAcreateserial",
-            "-days",
-            "2",
-            "-sha256",
-            "-extfile",
-            "cert.cnf",
-            "-extensions",
-            "server",
-            "-out",
-            "server.pem",
-        ],
-    ):
-        done = subprocess.run(
-            command,
-            cwd=root,
-            stdin=subprocess.DEVNULL,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if done.returncode:
-            raise RuntimeError(
-                f"openssl {command[1]} failed ({done.returncode}): {done.stderr}"
-            )
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
+from tls_fixture import certificates
 
 packages = Path(os.environ["NEBULA_REPO_ROOT"]) / "official"
 binary = os.environ["NEBULA_BINARY"]

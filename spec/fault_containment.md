@@ -18,7 +18,11 @@ do not provide independent recovery.
    reassigned.
 3. Closing a listener stops new accepts. Existing connections and handshakes
    that already own a separate accepted socket have their own lifetimes.
-   A timed accept checks the listener between bounded sleeps.
+   Timed accepts register an absolute steady-clock deadline on their own
+   reactor wait. Readiness, cancellation, registration failure and backend
+   failure retire that wait's deadline. Expiry leaves other readers on the
+   same descriptor alone. An already queued event must still pass the
+   handle and deadline checks before the next accept.
 4. A failed TLS wait ends that operation. An interrupted handshake cannot
    establish a session. Recovery never selects plaintext, bypasses peer
    verification, relaxes message limits or automatically replays a write.
@@ -50,8 +54,8 @@ dependencies fail together, even the alternate path may fail.
   stale descriptors, process-local descriptor exhaustion, interrupted waits
   and primary queue loss. Injected wait errors never supply successful events.
 - `TST-418-tls-active-close` uses a real verified TLS connection, closes a
-  listener with two pending accepts, checks an established transfer and
-  aborts a pending read. The official TLS package tests run on macOS and Linux.
+  listener with two pending accepts, expires a silent handshake, checks
+  an established transfer and aborts a pending read. The official TLS package tests run on macOS and Linux.
 - For new shared services, test an operation in flight, concurrent unrelated
   work, repeated shutdown, failure of the recovery path and subsequent
   progress. Record which failure was injected and which was observed directly.
@@ -61,6 +65,36 @@ not add cross-thread socket ownership, preemption, cancellation of a blocking
 system resolver, or recovery from process abort, allocator exhaustion,
 corrupted memory or kernel failure. Independent protection against a process
 failure requires a separate fault boundary outside that process.
+
+## Internal TLS services
+
+The preview server's timed accept has one budget covering TCP accept,
+early disconnects and the TLS handshake. A peer cannot extend it by
+sending a partial record. Untimed low-level accepts still have no deadline.
+The service adapter uses separate budgets for an idle listener poll and
+a handshake. The latter uses the configured request timeout. The request
+read receives its own budget after authentication. The scheduler remains
+cooperative. A blocked native call can still require external intervention.
+
+The continuous TLS service loops close and report a failed connection on
+timeout, disconnect, or a recognized peer rejection. No handler runs on
+these paths. The observable event is `tls_handshake_failed`. The fixed
+reason omits peer certificates. An unexpected native handshake error, failed
+socket registration or wait, invalid configuration or local cleanup error
+propagates to the caller. A finite service call returns handshake errors
+directly. Receive policy and client authentication apply to each new session.
+
+A disconnected client may have caused an application write before the
+response failed. The continuous loop records the response write failure
+and drops that connection only when the native send reported a peer
+disconnect and local release succeeded. The failed write adds no response
+to the service count. Reconcile durable state before any client retry.
+
+`TST-421-tls-worker-recovery` checks these paths with a private CA, required
+client certificates, two queued connections during shutdown, a recorded
+handler side effect and a failing allocation. The native TLS listener now
+owns its transport separately from the configuration held by established
+sessions. Rebuild the preview packages and runtime headers together.
 
 ## Subprocesses
 
@@ -160,3 +194,24 @@ its high threshold. The next heartbeat must reject this change. A separate
 service must answer requests during replacement, keep its PID and honor
 an intentional stop. This test does not modify an installed service or run
 in the default CI matrix.
+
+For the internal mTLS variant, use the same VM prerequisites, OpenSSL
+and a fresh working directory. The test creates temporary trust roots and
+does not install certificates. Use the normal repository layout so the
+tests can share their fixture.
+
+```sh
+export NEBULA_REPO_ROOT="$PWD" NEBULA_BINARY="$PWD/build/nebula"
+case_dir="$PWD/tests/cases/test/TST-421-tls-worker-recovery"
+work="$(mktemp -d)"
+cd "$work"
+python3 -I -W error "$case_dir/verify.py"
+python3 -I -W error "$case_dir/systemd_tls.py" work/tls-worker/worker
+```
+
+The manager keeps the listening TCP socket only. The test queues one
+ClientHello before worker loss, completes the handshake on the same
+connection after replacement and rechecks client authentication. It also
+withholds the replacement's CA file during a crash. The unit must exhaust
+its start budget, release the socket and leave the independent service
+running. The manager, kernel, trust files and host remain shared dependencies.

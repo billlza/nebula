@@ -116,6 +116,21 @@ Future<void> close_listener() {
   closed(co_await timed, "listener is closed");
 }
 
+Future<void> timed_accepts() {
+  auto listener = checked(co_await bind_listener(checked(ipv4("127.0.0.1", 0))));
+  auto pending = spawn(accept_stream_timeout(listener, INT64_MAX));
+  const auto start = Scheduler::Clock::now();
+  auto expired = co_await accept_stream_timeout(listener, 20);
+  require(result_is_err(expired) && result_err_ref(expired) == "timeout" &&
+              Scheduler::Clock::now() - start >= 20ms, "premature or missing deadline");
+  require(!pending.ready(), "timeout cancelled another accept");
+  auto client = checked(co_await connect_stream(checked(listener_local_addr(listener))));
+  auto accepted = checked(co_await pending);
+  checked(co_await write_stream_all(client, Bytes{"x"}));
+  require(checked(co_await read_stream(accepted, 1)).data == "x", "timed accept lost transfer");
+  require(!current_scheduler().reactor().has_waiters(), "timed accept left a waiter");
+}
+
 Future<void> busy_scheduler() {
   Channel a;
   auto pending = spawn(read_stream(a.input, 1));
@@ -143,13 +158,31 @@ Future<void> resolver_failure() {
   require(checked(socket_addr_port_value(address)) == 8042, "next resolution failed");
 }
 
+void simultaneous_deadline_and_read() {
+  Reactor reactor;
+  Channel a, b;
+  b.send_byte();
+  b.await_readable();
+  IoOutcome expired, ready;
+  require(reactor.add_waiter(a.input.handle->fd, Reactor::Interest::Read, std::noop_coroutine(),
+                             expired, Reactor::Clock::now()), "missing deadline");
+  require(reactor.add_waiter(b.input.handle->fd, Reactor::Interest::Read, std::noop_coroutine(),
+                             ready, socket_deadline(30000)), "missing live reader");
+  int count = 0;
+  reactor.poll(3000ms, [&](auto) { ++count; });
+  require(count == 2 && expired.kind == IoOutcome::TimedOut && ready && !reactor.has_waiters(),
+          "expiration starved unrelated readiness");
+}
+
 void cancel_both_interests() {
   Reactor reactor;
   Channel pair;
   const auto fd = pair.input.handle->fd;
   IoOutcome input, output;
-  require(reactor.add_waiter(fd, Reactor::Interest::Read, std::noop_coroutine(), input), "read registration");
-  require(reactor.add_waiter(fd, Reactor::Interest::Write, std::noop_coroutine(), output), "write registration");
+  require(reactor.add_waiter(fd, Reactor::Interest::Read, std::noop_coroutine(), input,
+                             socket_deadline(1)), "read registration");
+  require(reactor.add_waiter(fd, Reactor::Interest::Write, std::noop_coroutine(), output,
+                             socket_deadline(1)), "write registration");
   int count = 0;
   const auto enqueue = [&](auto) { ++count; };
   require(reactor.cancel(fd, enqueue) == 0 && reactor.cancel(fd, enqueue) == 0, "cancel failed");
@@ -184,7 +217,7 @@ void backend_failure() {
   IoOutcome first, second;
   const auto add = [&](const Channel& pair, auto& outcome) {
     return reactor.add_waiter(pair.input.handle->fd, Reactor::Interest::Read,
-                              std::noop_coroutine(), outcome);
+                              std::noop_coroutine(), outcome, socket_deadline(30000));
   };
   require(add(a, first) && add(b, second), "missing independent watches");
   int count = 0;
@@ -292,6 +325,8 @@ void damaged_registration() {
 }
 
 Future<void> pressure(Channel& pair) {
+  auto expired = co_await IoAwaitable{pair.input.handle, Reactor::Interest::Read, socket_deadline(5)};
+  require(expired.kind == IoOutcome::TimedOut, "fallback did not enforce deadline");
   auto pending = spawn(read_stream(pair.input, 1));
   co_await yield_now();
   auto& reactor = current_scheduler().reactor();
@@ -332,8 +367,10 @@ int main() {
     block_on(close_active());
     block_on(close_after_ready());
     block_on(close_listener());
+    block_on(timed_accepts());
     block_on(busy_scheduler());
     block_on(resolver_failure());
+    simultaneous_deadline_and_read();
     cancel_both_interests();
     backend_failure();
 #if !defined(_WIN32)

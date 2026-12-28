@@ -64,10 +64,31 @@ async fn exercise(listener: TlsListener, config: ClientConfig) -> Result<Bool, S
   return await abort_read(server, client)
 }
 
+async fn expect_timeout(listener: TlsListener) -> Result<Bool, String> {
+  match await TlsListener_accept_timeout(listener, 80) {
+    Ok(_) => { return Err("incomplete handshake was accepted") }
+    Err(message) => {
+      if message != "timeout" { return Err(message) }
+    }
+  }
+  return Ok(true)
+}
+
+async fn stalled_handshake(listener: TlsListener) -> Result<Bool, String> {
+  let addr = TlsListener_local_addr(listener)?
+  let peer = (await connect(addr))?
+  (await expect_timeout(listener))?
+  let eof = (await peer.read(1))?
+  if to_string(eof) != "" { return Err("timed out handshake returned data") }
+  peer.close()?
+  return Ok(true)
+}
+
 async fn loopback() -> Result<Bool, String> {
   let identity = server_identity_from_pem_files("server.pem", "server.key")?
   let config = client_config_from_ca_pem_text(read_string("ca.pem")?)?
   let listener = (await bind_host("127.0.0.1", 0, server_config(identity)))?
+  (await stalled_handshake(listener))?
   return await exercise(listener, config)
 }
 

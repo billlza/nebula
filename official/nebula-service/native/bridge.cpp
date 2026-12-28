@@ -123,10 +123,10 @@ bool matches_listener(int fd, const nebula::rt::SocketAddr& expected) {
 }
 
 nebula::rt::Result<nebula::rt::TcpListener, std::string>
-restore_listener(const nebula::rt::SocketAddr& expected) {
+restore_listener(const nebula::rt::SocketAddr& expected, const char* name) {
   using namespace nebula::rt;
   if (!owned_by_process("LISTEN_PID") || !environment_is("LISTEN_FDS", "1") ||
-      !environment_is("LISTEN_FDNAMES", "nebula-http"))
+      !environment_is("LISTEN_FDNAMES", name))
     return err_result<TcpListener>("invalid systemd listener owner, count or name");
   // An inherited descriptor must still be open from exec. Mark it private
   // before adoption. A second call cannot acquire a second owner of fd 3.
@@ -186,8 +186,12 @@ nebula::rt::Result<void, std::string> notify_manager(std::string_view message, i
 } // namespace
 #endif
 
+namespace {
+enum class Transport { Http, Tls };
+
+template <Transport transport>
 nebula::rt::Future<nebula::rt::Result<nebula::rt::TcpListener, std::string>>
-__nebula_service_bind_listener(nebula::rt::SocketAddr addr) {
+bind_service_socket(nebula::rt::SocketAddr addr) {
   using namespace nebula::rt;
   const char* option = std::getenv("NEBULA_SYSTEMD_FDSTORE");
   if (!option || std::strcmp(option, "0") == 0) {
@@ -206,14 +210,16 @@ __nebula_service_bind_listener(nebula::rt::SocketAddr addr) {
   auto port = socket_addr_port(addr);
   if (result_is_err(port) || result_ok_ref(port) == 0)
     co_return err_result<TcpListener>("fdstore requires a fixed TCP port");
-  if (has_listen_metadata()) co_return restore_listener(addr);
+  if (has_listen_metadata())
+    co_return restore_listener(addr, transport == Transport::Tls ? "nebula-tls" : "nebula-http");
   co_return co_await bind_listener(addr, 128);
 #else
   co_return err_result<TcpListener>("systemd listener recovery requires Linux");
 #endif
 }
 
-nebula::rt::Result<std::int64_t, std::string> __nebula_service_watchdog_start(
+template <Transport transport>
+nebula::rt::Result<std::int64_t, std::string> start_watchdog(
     nebula::rt::TcpListener listener, std::int64_t poll_ms, std::int64_t read_ms,
     std::int64_t handler_ms, std::int64_t write_ms, std::int64_t idle_ms) {
   using namespace nebula::rt;
@@ -235,7 +241,8 @@ nebula::rt::Result<std::int64_t, std::string> __nebula_service_watchdog_start(
   // from the budget so even malformed durations cannot wrap.
   const auto interval = window / 3000;
   auto remaining = interval;
-  for (const auto cost : {poll_ms, std::max(read_ms, idle_ms), handler_ms, write_ms}) {
+  const auto handshake_ms = transport == Transport::Tls ? read_ms : 0;
+  for (const auto cost : {poll_ms, handshake_ms, std::max(read_ms, idle_ms), handler_ms, write_ms}) {
     if (cost > remaining)
       return err_result<std::int64_t>("systemd watchdog window is too short for service deadlines");
     remaining -= cost;
@@ -249,7 +256,9 @@ nebula::rt::Result<std::int64_t, std::string> __nebula_service_watchdog_start(
                 (has_listen_metadata() && listener.handle->fd != stored_fd)))
     return err_result<std::int64_t>("unexpected systemd listener or descriptor store");
   if (store && !has_listen_metadata()) {
-    auto sent = notify_manager("FDSTORE=1\nFDNAME=nebula-http", listener.handle->fd);
+    constexpr auto message = transport == Transport::Tls ? "FDSTORE=1\nFDNAME=nebula-tls"
+                                                         : "FDSTORE=1\nFDNAME=nebula-http";
+    auto sent = notify_manager(message, listener.handle->fd);
     if (result_is_err(sent)) return err_result<std::int64_t>(result_err_move(sent));
   }
   auto ready = notify_manager("READY=1\nWATCHDOG=1");
@@ -258,6 +267,32 @@ nebula::rt::Result<std::int64_t, std::string> __nebula_service_watchdog_start(
 #else
   return err_result<std::int64_t>("systemd service supervision requires Linux");
 #endif
+}
+
+} // namespace
+
+nebula::rt::Future<nebula::rt::Result<nebula::rt::TcpListener, std::string>>
+__nebula_service_bind_listener(nebula::rt::SocketAddr addr) {
+  return bind_service_socket<Transport::Http>(addr);
+}
+
+nebula::rt::Future<nebula::rt::Result<nebula::rt::TcpListener, std::string>>
+__nebula_service_bind_tls_socket(nebula::rt::SocketAddr addr) {
+  return bind_service_socket<Transport::Tls>(addr);
+}
+
+nebula::rt::Result<std::int64_t, std::string> __nebula_service_watchdog_start(
+    nebula::rt::TcpListener listener, std::int64_t poll_ms, std::int64_t read_ms,
+    std::int64_t handler_ms, std::int64_t write_ms, std::int64_t idle_ms) {
+  return start_watchdog<Transport::Http>(std::move(listener), poll_ms, read_ms, handler_ms, write_ms, idle_ms);
+}
+
+nebula::rt::Result<std::int64_t, std::string> __nebula_service_tls_watchdog_start(
+    nebula::rt::TlsServerListener listener, std::int64_t poll_ms, std::int64_t read_ms,
+    std::int64_t handler_ms, std::int64_t write_ms, std::int64_t idle_ms) {
+  if (!listener.state) return nebula::rt::err_result<std::int64_t>("uninitialized TLS listener");
+  return start_watchdog<Transport::Tls>(std::move(listener.transport), poll_ms, read_ms, handler_ms,
+                                        write_ms, idle_ms);
 }
 
 nebula::rt::Result<void, std::string> __nebula_service_watchdog_ping() {
