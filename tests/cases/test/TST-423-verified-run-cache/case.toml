@@ -1,0 +1,10 @@
+id = "TST-423-verified-run-cache"
+suite = "test"
+description = "Bounded macOS run cache requires current bytes, exclusive ownership and verified cleanup"
+
+[[steps]]
+kind = "shell"
+timeout = 200
+run = 'python3 -IB -W error "$NEBULA_TESTS_ROOT/cases/test/TST-423-verified-run-cache/verify.py"'
+expect_rc = 0
+expect_stdout_contains = ["verified-run-cache-ok"]

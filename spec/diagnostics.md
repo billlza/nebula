@@ -228,6 +228,10 @@ Example: a warning can still be high-risk.
   `@export @abi_c` functions to publish
 - `NBL-CLI-CABI-CONFLICT`: sanitized public C ABI symbol names collided
 - `NBL-CLI-AR-MISSING`: static library build could not find `llvm-ar`/`ar`
+- `NBL-CLI-EXEC-PROCESS` includes failures in the
+  [opt-in macOS run cache](tooling_cli.md#experimental-bounded-macos-run-cache).
+  Inspect the associated `[run-cache]` event to distinguish refusal before
+  launch from a failure to retain the copy after the program ran.
 - `NBL-T090`: mutable ref alias conflict (`ref`/`ref` overlap on same alias location in one call)
 - `NBL-T091`: mutable ref overlaps non-ref argument on same alias location
 - `NBL-T092`: same-statement borrow conflict after an active `ref` borrow

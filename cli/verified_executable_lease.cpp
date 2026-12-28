@@ -1,6 +1,12 @@
 #include "cli/verified_executable_lease.hpp"
 #include "cli/emergency_diagnostic.hpp"
 #include "cli/path_security.hpp"
+#if !defined(_WIN32)
+#include "cli/executable_lease_fd.hpp"
+#endif
+#if defined(__APPLE__)
+#include "cli/darwin_run_cache.hpp"
+#endif
 #if defined(NEBULA_VERIFIED_EXECUTABLE_LEASE_TESTING)
 #include "cli/verified_executable_lease_test_hooks.hpp"
 #endif
@@ -635,47 +641,7 @@ bool validate_windows_execution_policy(const fs::path &source_path, std::string 
 
 #else
 
-class UniqueFd final {
-public:
-  UniqueFd() = default;
-  explicit UniqueFd(int descriptor) : descriptor_(descriptor) {}
-  UniqueFd(const UniqueFd &) = delete;
-  UniqueFd &operator=(const UniqueFd &) = delete;
-  UniqueFd(UniqueFd &&other) noexcept : descriptor_(other.release()) {}
-  UniqueFd &operator=(UniqueFd &&other) noexcept {
-    if (this != &other)
-      reset(other.release());
-    return *this;
-  }
-  ~UniqueFd() { reset(); }
-
-  [[nodiscard]] bool valid() const noexcept { return descriptor_ >= 0; }
-  [[nodiscard]] int get() const noexcept { return descriptor_; }
-  int release() noexcept {
-    const int value = descriptor_;
-    descriptor_ = -1;
-    return value;
-  }
-  [[nodiscard]] bool close(std::string &detail, std::string_view operation) {
-    if (!valid())
-      return true;
-    const int descriptor = release();
-    if (::close(descriptor) == 0)
-      return true;
-    if (!detail.empty())
-      detail += "; ";
-    detail += std::string(operation) + ": " + std::strerror(errno);
-    return false;
-  }
-  void reset(int replacement = -1) noexcept {
-    if (valid())
-      (void)::close(descriptor_);
-    descriptor_ = replacement;
-  }
-
-private:
-  int descriptor_ = -1;
-};
+using lease_detail::UniqueFd;
 
 bool same_timespec(const timespec &left, const timespec &right) {
   return left.tv_sec == right.tv_sec && left.tv_nsec == right.tv_nsec;
@@ -1047,6 +1013,18 @@ HostProcessResult VerifiedExecutableLease::execute_request(HostProcessRequest re
   request.executable_path = impl_->execution_path;
   return run_host_process(request);
 }
+
+#if defined(__APPLE__)
+HostProcessResult VerifiedExecutableLease::execute_cached_request(HostProcessRequest request,
+                                                                  RunCacheStatus &status) {
+  HostProcessResult process;
+  if (!revalidate(process.infrastructure_error))
+    return process;
+  lease_detail::RunCache cache(impl_->parent_fd.get(), impl_->filename, impl_->snapshot_fd,
+                              impl_->snapshot_identity, impl_->public_path.filename(), impl_->content);
+  return cache.run(*this, std::move(request), status);
+}
+#endif
 
 VerifiedExecutableLeaseResult VerifiedExecutableLease::cleanup() {
   if (!impl_ || impl_->cleaned)

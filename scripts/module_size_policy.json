@@ -98,7 +98,7 @@
     },
     {
       "path": "cli/parse.cpp",
-      "maximum_logical_lines": 785
+      "maximum_logical_lines": 766
     },
     {
       "path": "cli/project.cpp",
@@ -110,7 +110,7 @@
     },
     {
       "path": "cli/verified_executable_lease.cpp",
-      "maximum_logical_lines": 1678
+      "maximum_logical_lines": 1657
     },
     {
       "path": "codegen/cpp_backend.cpp",

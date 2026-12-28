@@ -158,7 +158,9 @@ static int execute_verified_executable(nebula::cli::VerifiedExecutableLease &lea
                                        const std::vector<std::string> &arguments,
                                        const fs::path &public_artifact, const CliOptions &opt,
                                        nebula::frontend::DiagnosticStage stage) {
-  std::cerr << "[cmd] launching verified host process with " << arguments.size() << " arguments\n";
+  std::cerr << (opt.run_cache ? "[cmd] preparing verified host process with "
+                             : "[cmd] launching verified host process with ")
+            << arguments.size() << " arguments\n";
   const bool bounded = opt.run_timeout_ms > 0;
   CompilerTerminationSignalScope signals;
   if (bounded && !arm_hosted_termination_boundary(signals, opt, stage))
@@ -180,7 +182,22 @@ static int execute_verified_executable(nebula::cli::VerifiedExecutableLease &lea
     }
 #endif
   }
-  const auto process = lease.execute_request(std::move(request));
+  bool cache_cleanup = true;
+  const auto process = [&] {
+    if (!opt.run_cache)
+      return lease.execute_request(std::move(request));
+#if defined(__APPLE__)
+    nebula::cli::RunCacheStatus status;
+    auto result = lease.execute_cached_request(std::move(request), status);
+    cache_cleanup = status.cleanup_complete;
+    std::cerr << "[run-cache] " << status.event << "\n";
+    return result;
+#else
+    nebula::cli::HostProcessResult result;
+    result.infrastructure_error = "--run-cache is only supported on macOS";
+    return result;
+#endif
+  }();
   std::string process_error;
   int exit_code = nebula::cli::host_process_compatible_exit_code(process, process_error);
   if (!process_error.empty()) {
@@ -197,7 +214,8 @@ static int execute_verified_executable(nebula::cli::VerifiedExecutableLease &lea
   } else if (exit_code != 0) {
     std::cerr << "[cmd] exit=" << exit_code << "\n";
   }
-  const bool cleaned = cleanup_executable_lease(lease, 0, public_artifact, opt, stage) == 0;
+  const bool cleaned =
+    cleanup_executable_lease(lease, 0, public_artifact, opt, stage) == 0 && cache_cleanup;
   if (bounded) {
     const bool contained = !process.started ||
       process.containment == nebula::cli::HostProcessContainment::Confirmed;

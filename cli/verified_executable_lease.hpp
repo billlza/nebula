@@ -52,6 +52,13 @@ struct VerifiedExecutableLeaseResult {
 
 class VerifiedExecutableLease;
 
+#if defined(__APPLE__)
+struct RunCacheStatus {
+  std::string event = "refused before launch";
+  bool cleanup_complete = true;
+};
+#endif
+
 struct VerifiedExecutableLeaseBeginResult {
   std::unique_ptr<VerifiedExecutableLease> lease;
   VerifiedExecutableLeaseError error;
@@ -100,6 +107,14 @@ public:
   // environment, timeout, and signal containment, but cannot redirect the
   // verified execution identity.
   [[nodiscard]] HostProcessResult execute_request(HostProcessRequest request) const;
+#if defined(__APPLE__)
+  // Explicit bounded run only. A cached inode can be used only after a
+  // separate, fresh execution lease has established the full file identity.
+  // This consumes the execution opportunity. Always clean up the lease
+  // before restoring the caller's termination disposition.
+  [[nodiscard]] HostProcessResult execute_cached_request(HostProcessRequest request,
+                                                         RunCacheStatus &status);
+#endif
 
   // Removes the directory entry only after it still matches the native object
   // created by this lease. A replacement observed at the lease path is

@@ -159,7 +159,21 @@ only `ctime`. Every other field and byte must remain identical, and the refreshe
 the exception for the remainder of the transaction. Other files, other attributes, repeated
 changes, unsupported metadata inspection, and ambiguous observations fail closed.
 
-This boundary is shared by hosted `build` and build-enabled `run` only. `test` and `bench` still use
+The [opt-in macOS run cache](tooling_cli.md#experimental-bounded-macos-run-cache)
+operates after ordinary `--no-build` lease acquisition, exclusively on bounded
+hosted runs. The fresh copy supplies the digest for every read. A first use
+reserves a zero-length owner-only file before launch. A hit holds nonblocking
+locks on both inodes and uses [atomic name exchange](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)
+to move the verified cached object under the private execution name. The newly
+verified copy remains non-executable in the idle slot. Descriptor ownership moves
+with each exchange. Only the active copy gains execute permission. A successful
+contained exit permits a second verification and exchange, followed by normal
+identity-checked transient cleanup. Failure retires the executed object and any
+empty reservation. `TST-423` covers concurrent first use, contention, changed
+bytes, missing public artifacts, permissions, metadata, termination and replacement.
+The cache never selects a compiler, boot tool or freestanding artifact.
+
+The build transaction boundary is shared by hosted `build` and build-enabled `run` only. `test` and `bench` still use
 their earlier public-output lifecycle, and `run --no-build` does not establish the compiler
 termination boundary. The dependency set covers compiler-generated translation-unit includes but
 does not yet bind every linker-selected object, archive, SDK stub, or linker script. Publication is

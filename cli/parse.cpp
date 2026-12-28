@@ -1,4 +1,5 @@
 #include "cli/cli_shared.hpp"
+#include "cli/run_options.hpp"
 
 #include "boot/protocol_abi_contract.hpp"
 
@@ -57,7 +58,7 @@ USAGE:
                    [--root-cause-min-covered N]
                    [--cache-report on|off] [--cache-report-format text|json]
                    [--preflight fast|off] [--run-gate high|all|none] [--reuse] [--no-build]
-                   [--run-timeout-ms MS]
+                   [--run-timeout-ms MS] [--run-cache]
                    [-o|--out PATH] [--out-dir DIR]
                    [-- <program-args...>]
   nebula test [--dir PATH] [--mode debug|release] [--profile auto|fast|deep] [--diag-format text|json]
@@ -254,34 +255,6 @@ static bool parse_positive_int(std::string_view s, int& out) {
   return true;
 }
 
-static bool parse_run_gate(std::string_view s, RunGate& out) {
-  if (s == "high") {
-    out = RunGate::High;
-    return true;
-  }
-  if (s == "all") {
-    out = RunGate::All;
-    return true;
-  }
-  if (s == "none") {
-    out = RunGate::None;
-    return true;
-  }
-  return false;
-}
-
-static bool parse_preflight_mode(std::string_view s, PreflightMode& out) {
-  if (s == "fast") {
-    out = PreflightMode::Fast;
-    return true;
-  }
-  if (s == "off") {
-    out = PreflightMode::Off;
-    return true;
-  }
-  return false;
-}
-
 static bool parse_cross_stage_reuse_mode(std::string_view s, CrossStageReuseMode& out) {
   if (s == "off") {
     out = CrossStageReuseMode::Off;
@@ -461,6 +434,12 @@ bool parse_cli_options(const std::vector<std::string>& args,
       opt.reuse = true;
     } else if (tok == "--no-build" && run_only_options_allowed) {
       opt.no_build = true;
+    } else if (tok == "--run-cache" && run_only_options_allowed) {
+      if (opt.run_cache) {
+        err = "duplicate option: --run-cache";
+        return false;
+      }
+      opt.run_cache = true;
     } else if (tok == "--run-timeout-ms" && run_only_options_allowed) {
       if (opt.run_timeout_ms != 0) {
         err = "duplicate option: --run-timeout-ms";
@@ -815,5 +794,5 @@ bool parse_cli_options(const std::vector<std::string>& args,
     return false;
   }
 
-  return true;
+  return validate_run_cache(opt, err);
 }

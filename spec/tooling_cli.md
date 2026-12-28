@@ -373,6 +373,7 @@ Artifact controls:
 - `-o|--out <path>`
 - `--reuse`
 - `--no-build`
+- `--run-cache` for the [experimental bounded macOS run cache](#experimental-bounded-macos-run-cache)
 
 ### Bounded hosted execution
 
@@ -395,6 +396,51 @@ It provides neither a memory cap nor protection against deliberate
 escape. A POSIX parent killed without cleanup cannot enforce group
 termination. Deploy long-lived services under an [independent
 manager](../docs/backend_operator_guide.md#example-systemd-layout).
+
+### Experimental bounded macOS run cache
+
+For repeated invocations of the same trusted, previously built program, use an
+owner-controlled output directory and opt in on each invocation.
+
+```sh
+nebula build main.nb --mode release --out-dir out
+nebula run main.nb --out-dir out --no-build --run-timeout-ms 3000 --run-cache
+```
+
+`--run-cache` requires `--no-build` and a positive `--run-timeout-ms`. It conflicts with
+`--reuse`. Other hosts reject the option. The cache accepts thin 64-bit Mach-O
+executables up to 64 MiB on volumes supporting atomic name exchange, file locks,
+access-control inspection and extended attributes. The timeout covers the child.
+Verification and cache maintenance are outside that deadline.
+
+The first successful invocation retains one non-executable, owner-readable file
+beside the selected artifact. For `out/main.out` its name is `out/.main.out.nebula-run-v1`.
+Treat it as a private copy of the binary, exclude it from source control and
+distribution, and keep its directory private. It can outlive the public artifact.
+Ordinary runs never consult the slot. To retire an unwanted or stale slot, first
+stop its users and verify that the path still identifies your disposable cache
+file. Remove only that file. The next opted-in run can populate an empty slot.
+
+Each invocation acquires a fresh verified private copy from the current public
+artifact, including the usual execute-permission and quarantine checks. A hit
+requires the same content digest, size, ownership, mode, single link, cache marker
+and allowed attributes. The private execution name is distinct from both the
+public file and idle slot. `argv(0)` retains the logical public name. Hit and
+miss use the same process-group supervisor and cleanup path. The benefit targets
+repeated launches. The first launch and the extra integrity reads still cost time.
+
+The CLI reports `[run-cache]` events on stderr. A busy, unexpected, stale or
+unverifiable slot fails before launch with infrastructure status 125. Source
+validation keeps its own diagnostics. Retention failure after execution also
+returns 125 and explicitly reports that the program ran. Never retry a side
+effect on the basis of that status alone. No automatic retry, unverified execution
+or broad cache eviction is performed. A failed child cannot promote its executed
+copy. The ordinary timeout, child-exit and signal contracts still apply.
+
+The trusted same-user and caller-controlled-directory assumptions of verified
+execution still apply. OS provenance remains opaque. Abrupt termination or power
+loss can leave a reservation or private file behind. See `TST-423` and
+[the acquisition contract](compiler_pipeline.md#hosted-artifact-boundary).
 
 ## 5. Diagnostics controls
 
