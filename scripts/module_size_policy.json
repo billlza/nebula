@@ -186,11 +186,11 @@
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/server.nb",
-      "maximum_logical_lines": 736
+      "maximum_logical_lines": 734
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/store.nb",
-      "maximum_logical_lines": 964
+      "maximum_logical_lines": 963
     },
     {
       "path": "examples/release_control_plane_workspace/apps/service/src/workflow_server.nb",

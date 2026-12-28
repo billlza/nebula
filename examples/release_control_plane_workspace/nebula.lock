@@ -202,8 +202,8 @@ source_kind = "path"
 source_hint = "packages/core"
 resolved_rev = ""
 manifest_hash = "8b1ee81374dd7346"
-source_fingerprint = "7212360e30f1a6f3"
-integrity_fingerprint = "a945573b631a1c"
+source_fingerprint = "47d86b3f5554f83a"
+integrity_fingerprint = "6188ca9de2be456d"
 is_root = 0
 host_cxx = ["host.cpp"]
 dependencies = ["app_config=nebula-config", "jobs_pkg=nebula-jobs"]
@@ -219,8 +219,8 @@ source_kind = "path"
 source_hint = ""
 resolved_rev = ""
 manifest_hash = "7e4900b007a3e5d2"
-source_fingerprint = "cd0777ad299b6092"
-integrity_fingerprint = "347489dc8021ecc"
+source_fingerprint = "a0478558dae6cbdc"
+integrity_fingerprint = "fbfe758bfff2f810"
 is_root = 0
 dependencies = ["auth_pkg=nebula-auth", "core=release-control-plane-core", "crypto=nebula-crypto", "tls=nebula-tls"]
 
@@ -235,7 +235,7 @@ source_kind = "path"
 source_hint = ""
 resolved_rev = ""
 manifest_hash = "1ec254dbcaebd9c8"
-source_fingerprint = "f245d031736c935c"
-integrity_fingerprint = "81583bb4d944683f"
+source_fingerprint = "e29a9a2d909f8643"
+integrity_fingerprint = "4abfdbcd3e70e0b9"
 is_root = 0
 dependencies = ["app_config=nebula-config", "auth_pkg=nebula-auth", "core=release-control-plane-core", "crypto=nebula-crypto", "db_postgres=nebula-db-postgres", "db_sqlite=nebula-db-sqlite", "jobs_pkg=nebula-jobs", "observe=nebula-observe", "service=nebula-service"]

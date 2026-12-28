@@ -1,10 +1,8 @@
 module startup
-import activity
 import auth
 import broker_outbox_store
 import config_store
 import preview
-import review
 import schedule_store
 import store
 import workflow_payload_store
@@ -28,8 +26,7 @@ fn initialize_async_platform_stores() -> Result<Bool, String> {
   initialize_schedule_store()?
   initialize_broker_outbox_store()?
   initialize_workflow_payload_store()?
-  initialize_activity_index()?
-  return initialize_review_index()
+  return Ok(true)
 }
 
 fn preflight() -> Result<Bool, String> {

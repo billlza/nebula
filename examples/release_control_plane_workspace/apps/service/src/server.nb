@@ -1,5 +1,4 @@
 module server
-import activity
 import auth
 import broker_outbox_server
 import config_server
@@ -12,7 +11,6 @@ import service::errors
 import service::health
 import service::middleware
 import platform_server
-import review
 import schedule_server
 import std::http
 import std::http_json
@@ -48,6 +46,10 @@ fn approval_pattern() -> String {
   return "/v1/releases/:app/:channel/approval"
 }
 
+fn audit_pattern() -> String {
+  return "/v1/releases/:app/:channel/audit"
+}
+
 fn apply_pattern() -> String {
   return "/v1/releases/:app/:channel/apply"
 }
@@ -72,7 +74,6 @@ fn is_release_route(request: Request) -> Bool {
          path_matches(release_list_pattern(), request) ||
          path_matches(approval_pattern(), request) ||
          path_matches(audit_pattern(), request) ||
-         path_matches(activity_pattern(), request) ||
          path_matches(apply_pattern(), request)
 }
 
@@ -147,7 +148,7 @@ async fn handle_release_route(ctx: RequestContext, request: Request) -> Result<R
   if path_matches(approval_pattern(), request) {
     return await handle_approval_route_dispatch(ctx, request)
   }
-  if path_matches(audit_pattern(), request) || path_matches(activity_pattern(), request) {
+  if path_matches(audit_pattern(), request) {
     return await handle_audit_route_dispatch(ctx, request)
   }
   if path_matches(apply_pattern(), request) {
@@ -184,9 +185,6 @@ async fn handle_request(ctx: RequestContext, request: Request) -> Result<Respons
 async fn handle_execution_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
   if is_worker_route(request) {
     return await handle_worker_route(ctx, request)
-  }
-  if path_matches(review_pattern(), request) {
-    return await handle_review_route(ctx, request)
   }
   if is_release_route(request) {
     return await handle_release_route(ctx, request)
@@ -332,6 +330,12 @@ fn apply_runner_once_response(ctx: RequestContext, outcome: String, run: ApplyRu
   validate_apply_run(run)?
   let envelope = ApplyRunnerOnceEnvelope(outcome, run, ctx.request_id_text, unix_millis())
   validate_apply_runner_once_envelope(envelope)?
+  return Ok(ok_json(envelope.as_json()))
+}
+
+fn audit_list_response(ctx: RequestContext, app_name: String, channel: String, events: Json) -> Result<Response, String> {
+  let envelope = AuditListEnvelope(app_name, channel, events, ctx.request_id_text, unix_millis())
+  validate_audit_list_envelope(envelope)?
   return Ok(ok_json(envelope.as_json()))
 }
 
@@ -529,8 +533,13 @@ fn release_identity_from_pattern(ctx: RequestContext,
   }
 }
 
-fn release_identity_from_request(ctx: RequestContext, request: Request) -> Result<ReleaseIdentityFields, Response> {
-  return release_identity_from_pattern(ctx, request, release_item_pattern())
+fn scoped_release_identity(ctx: RequestContext,
+                           request: Request,
+                           pattern: String,
+                           permission: String) -> Result<ReleaseIdentityFields, Response> {
+  let identity = release_identity_from_pattern(ctx, request, pattern)?
+  ensure_release_permission_scope(ctx, permission, identity.app, identity.channel)?
+  return Ok(identity)
 }
 
 fn release_expected_revision_from_request(ctx: RequestContext, request: Request) -> Result<Int, Response> {
@@ -591,6 +600,14 @@ fn post_release_put_outcome(mutation: ReleaseMutationInput, updated_by: String, 
   return Ok(true)
 }
 
+fn post_approval_put_outcome(outcome: Json) -> Result<Bool, String> {
+  if get_string(outcome, "kind")? == "applied" {
+    let decision = approval_decision_from_json(get_value(outcome, "decision")?)?
+    reconcile_workflow_runs_for_release(decision.app, decision.channel, decision.release_revision_id)?
+  }
+  return Ok(true)
+}
+
 async fn handle_release_list_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
   return await reject_when_draining_result(ctx, request, handle_release_list_route_authorized)
 }
@@ -631,12 +648,8 @@ async fn handle_release_get_route_authorized(ctx: RequestContext, request: Reque
 }
 
 async fn handle_release_get_route_inner(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  match release_identity_from_request(ctx, request) {
+  match scoped_release_identity(ctx, request, release_item_pattern(), release_read_permission()) {
     Ok(identity) => {
-      match ensure_release_permission_scope(ctx, release_read_permission(), identity.app, identity.channel) {
-        Ok(_) => {}
-        Err(response) => { return Ok(response) }
-      }
       match load_release_entry(identity.app, identity.channel) {
         Ok(entry) => {
           return release_entry_response(ctx, entry)
@@ -697,12 +710,8 @@ async fn handle_approval_get_route_authorized(ctx: RequestContext, request: Requ
 }
 
 async fn handle_approval_get_route_inner(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  match release_identity_from_pattern(ctx, request, approval_pattern()) {
+  match scoped_release_identity(ctx, request, approval_pattern(), approval_read_permission()) {
     Ok(identity) => {
-      match ensure_release_permission_scope(ctx, approval_read_permission(), identity.app, identity.channel) {
-        Ok(_) => {}
-        Err(response) => { return Ok(response) }
-      }
       match load_approval_decision(identity.app, identity.channel) {
         Ok(decision) => {
           return approval_decision_response(ctx, decision)
@@ -740,8 +749,7 @@ async fn handle_approval_put_route_inner(ctx: RequestContext, request: Request) 
         Ok(_) => {}
         Err(response) => { return Ok(response) }
       }
-      let outcome = write_approval_decision(input.mutation.identity.app,
-                                            input.mutation.identity.channel,
+      let outcome = write_approval_decision(input.mutation.identity,
                                             input.approval_request,
                                             input.mutation.expected_revision_id,
                                             decided_by)?
@@ -763,15 +771,8 @@ async fn handle_audit_list_route_authorized(ctx: RequestContext, request: Reques
 }
 
 async fn handle_audit_list_route_inner(ctx: RequestContext, request: Request) -> Result<Response, String> {
-  if path_matches(activity_pattern(), request) {
-    return activity_response(ctx, request)
-  }
-  match release_identity_from_pattern(ctx, request, audit_pattern()) {
+  match scoped_release_identity(ctx, request, audit_pattern(), audit_read_permission()) {
     Ok(identity) => {
-      match ensure_release_permission_scope(ctx, audit_read_permission(), identity.app, identity.channel) {
-        Ok(_) => {}
-        Err(response) => { return Ok(response) }
-      }
       let events = load_audit_events(identity.app, identity.channel)?
       return audit_list_response(ctx, identity.app, identity.channel, events)
     }

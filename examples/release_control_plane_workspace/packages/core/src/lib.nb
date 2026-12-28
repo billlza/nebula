@@ -1,5 +1,4 @@
 module lib
-import activity_contracts
 import app
 import broker_contracts
 import config_contracts

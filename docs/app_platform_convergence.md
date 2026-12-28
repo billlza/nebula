@@ -82,12 +82,6 @@ Current convergence work should anchor to one real sample per important lane:
 - `examples/release_control_plane_workspace`
   - current forcing-app slice for internal control-plane workflows, now including the internal-event
     release/apply workflow lane and pull-based worker leases
-  - [Nebula Console](../examples/release_control_plane_workspace/console/README.md) is a
-    repo-local macOS client. Nebula owns scoped audit projections, release checks, first
-    decisions and workflow reconciliation. SwiftUI owns the window, confirmation sheets,
-    probe history and inspection of independent systemd and recovery evidence. This pilot
-    does not render Nebula UI IR. See `TST-222`, `TST-267`, the Darwin client checks in
-    `TST-344` and the isolated [recovery drills](../examples/release_control_plane_workspace/deploy/operations/README.md#console-evidence).
 - `examples/thin_host_app_core`
   - current host/core split sample for future frontend/native directions
 - `official/nebula-thin-host-bridge`

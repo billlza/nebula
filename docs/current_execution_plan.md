@@ -167,9 +167,6 @@ Allowed now:
 - patch/diff previews
 - guarded native adapter smoke
 - thin-host host shell and bundle/update previews
-- [release console](../examples/release_control_plane_workspace/console/README.md) as a
-  repo-local SwiftUI client for scoped first decisions and operational evidence, with
-  the service retaining authority over permissions, transactions and workflow changes
 
 Not claimed yet:
 

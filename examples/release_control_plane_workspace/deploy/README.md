@@ -28,7 +28,6 @@ They intentionally stay narrow and Linux-first:
 - `k8s/`
   - narrow Kubernetes StatefulSet/Service/PVC/Secret handoff for the current forcing app
 - `operations/`
-  - [systemd snapshot export and isolated recovery drills](operations/README.md#console-evidence)
   - backup, restore, and startup-migration runbook for SQLite default and Postgres preview data
     planes
 - `secrets/`

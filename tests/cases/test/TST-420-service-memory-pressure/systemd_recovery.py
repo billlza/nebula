@@ -232,8 +232,7 @@ class Unit:
             run(*CONTROL, "reset-failed", self.name)
 
 
-def exercise(program, base, record=print):
-    require(os.getuid() != 0, "run under a dedicated unprivileged test account")
+def exercise(program, base):
     with contextlib.ExitStack() as cleanup:
 
         def start(pressure=False):
@@ -254,14 +253,11 @@ def exercise(program, base, record=print):
             "idle service did not report progress",
         )
         print("idle heartbeats confirmed", flush=True)
-        record("heartbeat")
         with victim.queued_request():
             current = victim.replaced(ready, "stalled worker", witness)
-        record("watchdog")
         with victim.queued_request():
             victim.signal("KILL")
             current = victim.replaced(current, "worker killed", witness)
-        record("termination")
         victim.signal("KILL")
         current = victim.replaced(current, "last permitted restart", witness)
         victim.signal("KILL")
@@ -292,7 +288,6 @@ def exercise(program, base, record=print):
             "failed unit retained socket",
         )
         print("restart budget stopped crash loop and released listener", flush=True)
-        record("restart_limit")
         witness.health()
 
         # Tighten only the transient fixture's hard limit to equal its
@@ -312,7 +307,6 @@ def exercise(program, base, record=print):
         drift.stop()
         witness.health()
         print("lost cgroup protection rejected on heartbeat", flush=True)
-        record("protection_loss")
 
         limited = start(pressure=True)
         current = status(limited.name)
@@ -341,7 +335,6 @@ def exercise(program, base, record=print):
             "no kernel memory event in service journal",
         )
         print("manager journal confirmed cgroup OOM", flush=True)
-        record("oom")
         witness.health()
         require(
             status(witness.name)["MainPID"] == first["MainPID"], "other unit restarted"
@@ -360,7 +353,6 @@ def exercise(program, base, record=print):
             released.bind(("127.0.0.1", witness.port))
             released.listen(1)
         print("independent service retained its PID and honored shutdown", flush=True)
-        record("witness")
 
 
 if __name__ == "__main__":
@@ -374,5 +366,6 @@ if __name__ == "__main__":
     if args.child:
         worker_entry(args.child[0], program, Path(args.child[1]))
     else:
+        require(os.getuid() != 0, "run under a dedicated unprivileged test account")
         with tempfile.TemporaryDirectory() as folder:
             exercise(program, Path(folder))

@@ -746,10 +746,6 @@ fn release_conflict_outcome(expected_revision_id: Int, current_revision_id: Int)
                  int_value(current_revision_id))
 }
 
-fn approval_applied_outcome(decision: ApprovalDecision) -> Json {
-  return object2("kind", string_value("applied"), "decision", decision.as_json())
-}
-
 fn apply_run_queued_outcome(run: ApplyRun) -> Json {
   return object2("kind", string_value("queued"), "run", run.as_json())
 }
@@ -814,14 +810,12 @@ fn record_release_revision_tx(tx: Transaction, entry: ReleaseEntry) -> Result<Bo
   return Ok(true)
 }
 
-fn approval_decision_record(app_name: String,
-                            channel: String,
-                            release_revision_id: Int,
+fn approval_decision_record(current: ReleaseEntry,
                             request: ApprovalDecisionRequest,
                             decided_by: String) -> ApprovalDecision {
-  return ApprovalDecision(app_name,
-                          channel,
-                          release_revision_id,
+  return ApprovalDecision(current.app,
+                          current.channel,
+                          current.revision_id,
                           request.decision,
                           request.reason,
                           decided_by,
@@ -940,17 +934,6 @@ fn write_release_entry(app_name: String,
   return write_release_entry_tx(tx, app_name, channel, request, expected_revision_id, updated_by)
 }
 
-fn validate_approval_write_request(app_name: String,
-                                   channel: String,
-                                   request: ApprovalDecisionRequest,
-                                   decided_by: String) -> Result<Bool, String> {
-  validate_app_segment(app_name)?
-  validate_channel_segment(channel)?
-  validate_approval_decision_request(request)?
-  validate_actor_segment(decided_by)?
-  return Ok(true)
-}
-
 fn validate_apply_run_request(app_name: String,
                               channel: String,
                               requested_by: String) -> Result<Bool, String> {
@@ -960,19 +943,35 @@ fn validate_apply_run_request(app_name: String,
   return Ok(true)
 }
 
-fn write_approval_decision_tx(tx: Transaction,
-                              current: ReleaseEntry,
-                              request: ApprovalDecisionRequest,
-                              decided_by: String) -> Result<Json, String> {
-  let decision = approval_decision_record(current.app,
-                                          current.channel,
-                                          current.revision_id,
-                                          request,
-                                          decided_by)
+fn validate_approval_write_request(identity: ReleaseIdentityFields,
+                                   request: ApprovalDecisionRequest,
+                                   decided_by: String) -> Result<Bool, String> {
+  validate_app_segment(identity.app)?
+  validate_channel_segment(identity.channel)?
+  validate_approval_decision_request(request)?
+  return validate_actor_segment(decided_by)
+}
+
+fn commit_approval_decision(tx: Transaction, decision: ApprovalDecision) -> Result<Json, String> {
   tx.execute(insert_approval_decision_sql(), approval_insert_params(decision))?
   append_audit_event_tx(tx, approval_decided_audit_event(decision))?
   tx.commit()?
-  return Ok(approval_applied_outcome(decision))
+  return Ok(object2("kind", string_value("applied"), "decision", decision.as_json()))
+}
+
+fn write_approval_decision(identity: ReleaseIdentityFields,
+                           request: ApprovalDecisionRequest,
+                           expected_revision_id: Int,
+                           decided_by: String) -> Result<Json, String> {
+  validate_approval_write_request(identity, request, decided_by)?
+  let conn = open(release_store_path())?
+  let tx = conn.begin_transaction()?
+  let gate = release_gate_from_tx(tx, identity.app, identity.channel, expected_revision_id)?
+  if !gate.allowed {
+    return Ok(gate.outcome)
+  }
+  let decision = approval_decision_record(gate.current, request, decided_by)
+  return commit_approval_decision(tx, decision)
 }
 
 fn pending_apply_run(app_name: String,
