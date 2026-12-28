@@ -47,15 +47,18 @@ enum EventKind: String, Codable, CaseIterable {
 }
 
 enum ConsoleError: Error, Equatable {
-    case invalid, oversized, wrongScope, denied, missing, unavailable, invalidFile
+    case invalid, oversized, wrongScope, denied, missing, unavailable, invalidFile, conflict, insecure, trust
 
     var message: String {
         switch self {
+        case .conflict: "修订或审批状态已变化，请刷新并核实当前记录。"
+        case .trust: "无法验证本机服务的 TLS 身份，请检查证书、有效期和地址。"
+        case .insecure: "审批仅限启用写入的 HTTPS 连接。"
         case .invalid: "活动数据格式或顺序不正确，无法载入。"
-        case .oversized: "数据超过 64 KiB，请通过分页读取。"
+        case .oversized: "返回数据或文件超出大小上限。"
         case .wrongScope: "返回的应用、通道或分页范围与请求不一致。"
         case .denied: "访问被拒绝。请检查凭据和审计读取范围。"
-        case .missing: "没有找到活动接口，请核对控制面版本。"
+        case .missing: "没有找到请求的接口，请核对控制面版本。"
         case .unavailable: "未能从本机服务读取数据，请检查端口及服务状态。"
         case .invalidFile: "无法读取这个文件，请选择本地 JSON 快照。"
         }

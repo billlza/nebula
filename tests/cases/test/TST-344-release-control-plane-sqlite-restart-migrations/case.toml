@@ -7,13 +7,17 @@ kind = "shell"
 timeout = 600
 run = """
 python3 - <<'PY'
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "tests" / "lib"))
+from process_containment import cooperative_posix_spawn_pass_fds
 from release_activity import check_sqlite_activity, request
+from release_review import check_sqlite_lock_wait, review
 from release_control_plane_workspace import (
     copy_example,
     fetch_workspace,
@@ -37,13 +41,31 @@ for attempt in ("first", "second"):
     try:
         wait_until_health_ok(proc, output, port)
         request(port, "", expected=403)
+        review(port, "", expected=403)
+        review(port, "", expected=403, change={}, tag='"1"')
     finally:
         terminate_process(proc, output)
     print(f"sqlite-{attempt}-start-ok")
 
+# Force invalid ambient configuration to prove that the standalone drill
+# cannot inherit a real operator's data backend or startup switches.
+report = root / "restore.json"
+drill = [sys.executable, "-IB", "-W", "error", repo_root / "tests/lib/recovery_drill.py",
+         "sqlite", service, report]
+poison = dict(os.environ, APP_DATA_BACKEND="invalid", APP_AUTH_MODE="invalid",
+              APP_POSTGRES_PREVIEW="1", NEBULA_SYSTEMD_WATCHDOG="1")
+pass_fds = cooperative_posix_spawn_pass_fds()
+subprocess.run(drill, env=poison, check=True, timeout=90, pass_fds=pass_fds)
+original = report.read_bytes()
+assert json.loads(original)["completed"] is True
+repeat = subprocess.run(drill, env=poison, capture_output=True, timeout=15, pass_fds=pass_fds)
+assert repeat.returncode != 0 and b"FileExistsError" in repeat.stderr
+assert report.read_bytes() == original
+print("release-sqlite-restore-verified")
+check_sqlite_lock_wait(service, root)
 check_sqlite_activity(service, root, repo_root)
 print("release-control-plane-sqlite-restart-migrations-ok")
 PY
 """
 expect_rc = 0
-expect_stdout_contains = ["release-control-plane-sqlite-restart-migrations-ok", "release-activity-restart-pagination-ok"]
+expect_stdout_contains = ["release-control-plane-sqlite-restart-migrations-ok", "release-activity-restart-pagination-ok", "release-review-first-decision-ok", "release-sqlite-restore-verified", "release-review-lock-wait-ok"]

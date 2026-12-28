@@ -1,0 +1,36 @@
+{
+  "schema": "nebula.recovery.drill.v1",
+  "scenario": "systemd",
+  "unix_ms": 1798412939140,
+  "completed": true,
+  "steps": [
+    {
+      "step": "heartbeat",
+      "elapsed_ms": 3538
+    },
+    {
+      "step": "watchdog",
+      "elapsed_ms": 6576
+    },
+    {
+      "step": "termination",
+      "elapsed_ms": 7011
+    },
+    {
+      "step": "restart_limit",
+      "elapsed_ms": 8516
+    },
+    {
+      "step": "protection_loss",
+      "elapsed_ms": 9668
+    },
+    {
+      "step": "oom",
+      "elapsed_ms": 13059
+    },
+    {
+      "step": "witness",
+      "elapsed_ms": 13747
+    }
+  ]
+}

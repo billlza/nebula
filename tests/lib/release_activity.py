@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import secrets
 import sqlite3
-import subprocess
 import sys
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -154,21 +153,9 @@ def check_sqlite_activity(service: Path, root: Path, repo: Path) -> None:
         first = [item["event_id"] for item in page["events"]]
         assert first == list(range(401, 201, -2))
         if sys.platform == "darwin":
-            subprocess.run(
-                [
-                    "bash",
-                    str(
-                        repo
-                        / "examples/release_control_plane_workspace/console/check.sh"
-                    ),
-                    str(port),
-                    str(root.resolve()),
-                ],
-                input=token,
-                text=True,
-                check=True,
-                timeout=180,
-            )
+            from console_tls import run_console
+
+            run_console(service, root, repo, port, token)
     insert_events(db, 1)
     with running(service, env) as port:
         assert request(port, token)["events"][0]["event_id"] == 403

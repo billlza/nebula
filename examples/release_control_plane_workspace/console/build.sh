@@ -22,6 +22,9 @@ xcrun iconutil -c icns "$work/AppIcon.iconset" -o "$contents/Resources/AppIcon.i
 plutil -lint Info.plist
 cp Info.plist "$contents/"
 cp "$sample" "$contents/Resources/Sample.json"
+for scenario in systemd sqlite supervisor-start supervisor-manager supervisor-halt; do
+  cp "$(dirname "$sample")/$scenario.json" "$contents/Resources/"
+done
 codesign --sign - --timestamp=none "$work/Nebula Console.app"
 codesign --verify --strict "$work/Nebula Console.app"
 mv "$work/Nebula Console.app" "$target"

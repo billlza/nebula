@@ -12,6 +12,7 @@ import service::errors
 import service::health
 import service::middleware
 import platform_server
+import review
 import schedule_server
 import std::http
 import std::http_json
@@ -183,6 +184,9 @@ async fn handle_request(ctx: RequestContext, request: Request) -> Result<Respons
 async fn handle_execution_route(ctx: RequestContext, request: Request) -> Result<Response, String> {
   if is_worker_route(request) {
     return await handle_worker_route(ctx, request)
+  }
+  if path_matches(review_pattern(), request) {
+    return await handle_review_route(ctx, request)
   }
   if is_release_route(request) {
     return await handle_release_route(ctx, request)
@@ -583,14 +587,6 @@ fn approval_put_route_input_from_request(ctx: RequestContext, request: Request) 
 fn post_release_put_outcome(mutation: ReleaseMutationInput, updated_by: String, outcome: Json) -> Result<Bool, String> {
   if get_string(outcome, "kind")? == "applied" {
     ensure_default_workflow_definition(mutation.identity.app, mutation.identity.channel, updated_by)?
-  }
-  return Ok(true)
-}
-
-fn post_approval_put_outcome(outcome: Json) -> Result<Bool, String> {
-  if get_string(outcome, "kind")? == "applied" {
-    let decision = approval_decision_from_json(get_value(outcome, "decision")?)?
-    reconcile_workflow_runs_for_release(decision.app, decision.channel, decision.release_revision_id)?
   }
   return Ok(true)
 }

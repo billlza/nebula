@@ -1,0 +1,19 @@
+{
+  "schema": "nebula.supervisor.snapshot.v1",
+  "unit": "nebula-recovery-ec2e30aad3964c53825cb3e1a363263e.service",
+  "manager": "user",
+  "unix_ms": 1798412400340,
+  "state": "active",
+  "substate": "running",
+  "result": "success",
+  "restarts": 0,
+  "watchdog_us": 3000000,
+  "heartbeat_age_us": 668362,
+  "stored_fds": 1,
+  "memory": 708608,
+  "memory_high": 62914560,
+  "memory_max": 67108864,
+  "swap_max": 0,
+  "tasks": 1,
+  "tasks_max": 24
+}

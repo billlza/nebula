@@ -228,3 +228,57 @@ authz, and lease concurrency as separate gates.
 - No ORM/query DSL.
 - No multi-writer SQLite story.
 - No built-in Postgres operator.
+
+## Console evidence
+
+The [macOS console](../../console/README.md) reads manager and drill records independently
+of the release API. A stopped service can still be inspected. All records are offline and
+unsigned. Confirm provenance and capture time before using them for diagnosis. Treat unit
+names, resource limits and timing as private operational data. Use a fresh output path.
+
+### Supervisor snapshot
+
+Run on the Linux host as an operator with read access to the local systemd manager.
+From this operations directory, use the system service name by default.
+
+```sh
+python3 -IB supervisor_snapshot.py supervisor.json
+```
+
+For a user service, add `--user --unit name.service`. The exporter queries a fixed list
+of properties with a five-second timeout. It needs no worker credentials and issues no
+manager changes. Missing properties, an unloaded unit, a different identity or a failed
+command produce a nonzero exit. The target file is created exclusively with mode 0600.
+The `nebula.supervisor.snapshot.v1` record excludes environment values, PIDs and journal
+text. Import it in 独立监督. A null gauge means no reading, and `infinity` means no limit.
+Heartbeat age is measured at collection on the same host. Stored descriptor counts alone
+cannot establish socket identity, request continuity or end-to-end readiness.
+
+### Isolated recovery drills
+
+Run from the repository root. These commands use disposable tests. The SQLite drill accepts
+the release **service binary** built for the local host. It starts isolated instances,
+creates test revisions, stops the source, uses the SQLite backup API, restores into a fresh
+directory, runs integrity and foreign key checks and verifies the recovered service, events,
+approval and permission boundaries. It does not open an operator's backup or production state.
+
+```sh
+python3 -IB -W error tests/lib/recovery_drill.py sqlite /path/to/service/main.out restore.json
+```
+
+The systemd drill is only for a disposable Linux VM with an unprivileged user manager,
+delegated cgroup v2, systemd 254+ and the **test worker** built by
+`tests/cases/test/TST-420-service-memory-pressure/verify.py`. It intentionally stops
+and kills transient test processes and exercises a cgroup OOM. Never pass the release
+service or run this drill on a production host. Copy the reporter and the
+`TST-420-service-memory-pressure/systemd_recovery.py` script with the same relative layout.
+
+```sh
+python3 -IB -W error tests/lib/recovery_drill.py systemd /path/to/test/worker supervision.json
+```
+
+Import `nebula.recovery.drill.v1` records in 恢复演练. Check the command's exit status.
+Only completed stages appear in a failed run. Durations include setup and verification
+within each stage. They are neither service latency nor production recovery objectives.
+Queued connections can survive via the stored listener. Already accepted requests may
+be lost. Neither drill performs production failover or proves production recovery.

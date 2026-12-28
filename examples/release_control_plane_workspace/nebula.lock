@@ -235,7 +235,7 @@ source_kind = "path"
 source_hint = ""
 resolved_rev = ""
 manifest_hash = "1ec254dbcaebd9c8"
-source_fingerprint = "de85e473855a4fd0"
-integrity_fingerprint = "290592ac767eb41"
+source_fingerprint = "f245d031736c935c"
+integrity_fingerprint = "81583bb4d944683f"
 is_root = 0
 dependencies = ["app_config=nebula-config", "auth_pkg=nebula-auth", "core=release-control-plane-core", "crypto=nebula-crypto", "db_postgres=nebula-db-postgres", "db_sqlite=nebula-db-sqlite", "jobs_pkg=nebula-jobs", "observe=nebula-observe", "service=nebula-service"]

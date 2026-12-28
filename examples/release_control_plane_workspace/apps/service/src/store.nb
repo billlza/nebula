@@ -975,21 +975,6 @@ fn write_approval_decision_tx(tx: Transaction,
   return Ok(approval_applied_outcome(decision))
 }
 
-fn write_approval_decision(app_name: String,
-                           channel: String,
-                           request: ApprovalDecisionRequest,
-                           expected_revision_id: Int,
-                           decided_by: String) -> Result<Json, String> {
-  validate_approval_write_request(app_name, channel, request, decided_by)?
-  let conn = open(release_store_path())?
-  let tx = conn.begin_transaction()?
-  let gate = release_gate_from_tx(tx, app_name, channel, expected_revision_id)?
-  if !gate.allowed {
-    return Ok(gate.outcome)
-  }
-  return write_approval_decision_tx(tx, gate.current, request, decided_by)
-}
-
 fn pending_apply_run(app_name: String,
                      channel: String,
                      release_revision_id: Int,

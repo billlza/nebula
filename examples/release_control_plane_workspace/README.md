@@ -5,7 +5,7 @@ Linux-first Nebula forcing-app slice that combines:
 - a backend service under `apps/service`
 - an operator CLI under `apps/ctl`
 - a shared domain/validation core under `packages/core`
-- an optional [read-only macOS console](console/README.md) for scoped activity snapshots
+- an optional [macOS console](console/README.md) for monitoring, recovery evidence and scoped first decisions
   (repo-local SwiftUI preview, separate from service and CLI builds)
 
 This first wave keeps the product surface intentionally narrow:
@@ -46,7 +46,7 @@ It does not yet add:
 - remote distributed deploy agents, rollback orchestration, or broad background job platforms
 - first-party accounts, cookie sessions, OIDC browser login, refresh tokens, or IdP management
 - native edge TLS / HTTP2 / ALPN on the Nebula service itself
-- graphical write access or a cross-platform GUI
+- graphical execution, deployment, configuration editing or cross-platform GUI support
 
 ## Platform Preview Boundaries
 
@@ -426,6 +426,10 @@ Current HTTP surface:
 - `GET /v1/releases/:app/:channel/approval`
 - `PUT /v1/releases/:app/:channel/approval`
 - `GET /v1/releases/:app/:channel/audit`
+- `GET /v1/releases/:app/:channel/activity/:cursor` (bounded audit projection)
+- `GET /v1/releases/:app/:channel/review` (current release and approval state)
+- `POST /v1/releases/:app/:channel/review` (authenticated, pending revision only)
+  with [confirmation and concurrency requirements](console/README.md#first-decisions)
 - `GET /v1/workflows/:app/:channel`
 - `PUT /v1/workflows/:app/:channel`
 - `GET /v1/workflows/:app/:channel/runs`

@@ -14,6 +14,7 @@ from pathlib import Path
 
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "tests" / "lib"))
+from release_review import confirmation, exchange
 from release_control_plane_workspace import (
     copy_example,
     fetch_workspace,
@@ -94,6 +95,22 @@ try:
     reader_token = reader_file.read_text(encoding="utf-8").strip()
     admin_token = admin_file.read_text(encoding="utf-8").strip()
 
+    item = "/v1/releases/control-plane/prod"
+    status, _, _ = exchange(port, writer_token, "PUT", item,
+                            {"version": "3.0", "config_revision": 0, "description": "jwt test"})
+    assert status == 200
+    status, body, _ = exchange(port, reader_token, "GET", item + "/review")
+    assert status == 200 and json.loads(body)["can_decide"] is False
+    status, body, _ = exchange(port, admin_token, "GET", item + "/review")
+    assert status == 200 and json.loads(body)["can_decide"] is True
+    fields = confirmation(json.loads(body))
+    outside = "/v1/releases/control-plane/stage/review"
+    assert exchange(port, admin_token, "GET", outside)[0] == 403
+    assert exchange(port, admin_token, "POST", outside, fields | {"channel":"stage"}, '"1"')[0] == 403
+    assert exchange(port, writer_token, "POST", item + "/review", fields, '"1"')[0] == 403
+    assert exchange(port, admin_token, "POST", item + "/review", fields, '"1"')[0] == 200
+    print("release-jwt-first-review-ok")
+
     writer_put_prod = run_ctl(
         binary, root,
         "config", "put",
@@ -160,4 +177,4 @@ print("release-control-plane-jwt-scope-authz-ok")
 PY
 """
 expect_rc = 0
-expect_stdout_contains = ["release-control-plane-jwt-scope-authz-ok"]
+expect_stdout_contains = ["release-control-plane-jwt-scope-authz-ok", "release-jwt-first-review-ok"]

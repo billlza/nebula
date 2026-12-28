@@ -20,7 +20,8 @@ from pathlib import Path
 repo_root = Path(os.environ["NEBULA_REPO_ROOT"])
 sys.path.insert(0, str(repo_root / "tests" / "lib"))
 from release_control_plane_lease_assertions import required_object, required_positive_int, required_string
-from release_activity import request as activity_request
+from release_activity import request as activity_request, running
+from release_review import exercise_review
 from release_control_plane_workspace import (
     copy_example,
     fetch_workspace,
@@ -119,6 +120,13 @@ try:
         raise SystemExit("PostgreSQL activity snapshot mismatch")
 finally:
     terminate_process(proc, service_output)
+
+# Two independent sessions contend for a first decision. A row lock alone
+# cannot refresh the snapshot held by a REPEATABLE READ transaction.
+review_env = dict(service_env, PGOPTIONS=r"-c default_transaction_isolation=repeatable\\ read")
+service = root / ".service-out" / "main.out"
+with running(service, review_env) as review_port:
+    exercise_review(service, review_env, review_port, "review-" + run_id_suffix)
 
 print("release-control-plane-postgres-live-ok")
 print("release-control-plane-postgres-data-plane-ok")

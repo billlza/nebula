@@ -25,7 +25,7 @@ struct ActivityChecks {
     @MainActor
     static func run() async throws {
         let arguments = CommandLine.arguments
-        guard arguments.count == 3, let token = readLine(),
+        guard arguments.count == 6, let token = readLine(),
               let target = Connection(port: arguments[1], app: "nebula", channel: "stable", token: token),
               let refused = Connection(port: arguments[1], app: "nebula", channel: "other", token: token)
         else { throw Failure.check("test arguments") }
@@ -100,6 +100,7 @@ struct ActivityChecks {
     static func main() async {
         do {
             try await run()
+            try await OperationsChecks.run()
             print("nebula-activity-native-client-ok")
         } catch {
             print("Activity check failed", error)

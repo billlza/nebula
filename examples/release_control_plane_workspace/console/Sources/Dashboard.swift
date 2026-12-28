@@ -3,38 +3,47 @@ import SwiftUI
 struct Dashboard: View {
     @ObservedObject var model: ConsoleModel
     @FocusState private var searching: Bool
+    @StateObject private var drills = EvidenceLibrary<DrillReport>()
+    @StateObject private var snapshots = EvidenceLibrary<ManagerSnapshot>()
+    private var isEvidence: Bool { model.section == .supervisor || model.section == .recovery }
 
     var body: some View {
         let stats = model.breakdown
         let rows = model.visible
         let selected = rows.first { $0.id == model.selected } ?? rows.first
         HStack(spacing: 0) {
-            sidebar(stats)
+            sidebar(stats).disabled(model.submitting)
             Rectangle().fill(Color.rule).frame(width: 1)
             VStack(spacing: 18) {
                 header
-                if let issue = model.issue {
-                    Label(issue + (model.page == nil ? "" : "  当前仍显示上次读取的快照。"),
-                          systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color(rgb: 0xffbf85)).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12).background(.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+                if let issue = model.issue, !isEvidence {
+                    Callout(message: issue + (model.page == nil ? "" : "  发布动态仍显示上次读取的快照。"))
                 }
-                if let page = model.page {
-                    Overview(model: model, stats: stats, count: page.events.count)
-                    HStack(spacing: 16) {
-                        eventList(rows, selected: selected, page: page)
-                        DetailPane(model: model, page: page, event: selected)
-                            .frame(width: 264).frame(maxHeight: .infinity).surface()
-                    }
-                } else {
-                    VStack(spacing: 16) {
-                        if model.busy { ProgressView() }
-                        else {
-                            Orbit()
-                            Text("连接发布服务，或打开一份活动快照").font(.headline)
-                            Button("导入快照", action: model.chooseFile).buttonStyle(ActionStyle())
+                switch model.section {
+                case .supervisor:
+                    SupervisorPanel(library: snapshots)
+                case .recovery:
+                    RecoveryPanel(library: drills)
+                case .monitor:
+                    MonitorPanel(model: model)
+                case .activity:
+                    if let page = model.page {
+                        Overview(model: model, stats: stats, count: page.events.count)
+                        HStack(spacing: 16) {
+                            eventList(rows, selected: selected, page: page)
+                            DetailPane(model: model, page: page, event: selected)
+                                .frame(width: 264).frame(maxHeight: .infinity).surface()
                         }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity).surface()
+                    } else {
+                        VStack(spacing: 16) {
+                            if model.busy { ProgressView() }
+                            else {
+                                Orbit()
+                                Text("连接发布服务，或打开一份活动快照").font(.headline)
+                                Button("导入快照", action: model.chooseFile).buttonStyle(ActionStyle())
+                            }
+                        }.frame(maxWidth: .infinity, maxHeight: .infinity).surface()
+                    }
                 }
             }
             .padding(.horizontal, 26).padding(.top, 38).padding(.bottom, 24)
@@ -44,7 +53,26 @@ struct Dashboard: View {
         .tint(.lilac).preferredColorScheme(.dark).environment(\.colorScheme, .dark)
         .frame(minWidth: 1100, minHeight: 730)
         .sheet(isPresented: $model.connecting) { ConnectSheet(model: model).preferredColorScheme(.dark) }
-        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searching = true }
+        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in
+            if model.page != nil && !model.submitting && model.pendingReview == nil && !model.connecting {
+                model.section = .activity
+                searching = true
+            }
+        }
+    }
+
+    private func destination(_ section: ConsoleModel.Section, icon: String, color: Color) -> some View {
+        let active = model.section == section
+        return Button { model.section = section } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).foregroundStyle(color).font(.system(size: 15, weight: .semibold))
+                    .frame(width: 21)
+                Text(section.rawValue).font(.system(size: 14, weight: active ? .semibold : .regular))
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(active ? Color.lilac : Color.quiet)
+            }.padding(.horizontal, 12).frame(height: 38).contentShape(Rectangle())
+                .background(active ? Color.lilac.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 9))
+        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func sidebar(_ stats: Breakdown) -> some View {
@@ -52,13 +80,18 @@ struct Dashboard: View {
             HStack(spacing: 9) {
                 Orbit()
                 Text("Nebula").font(.system(size: 23, weight: .bold, design: .rounded))
-            }.padding(.horizontal, 10).padding(.top, 45).padding(.bottom, 30)
-            Text("发布控制台").menuLabel().padding(.horizontal, 12).padding(.bottom, 10)
+            }.padding(.horizontal, 10).padding(.top, 42).padding(.bottom, 22)
+            destination(.monitor, icon: "waveform.path.ecg", color: Accent.mint)
+            destination(.supervisor, icon: "cpu", color: .lilac)
+            destination(.recovery, icon: "shield.lefthalf.filled", color: Accent.sky)
+            Divider().padding(.vertical, 14)
+            Text("发布动态").menuLabel().padding(.horizontal, 12).padding(.bottom, 7)
             ForEach(FeedGroup.allCases) { group in
-                let active = model.group == group
+                let active = model.section == .activity && model.group == group
                 let count = group == .all ? model.page?.events.count ?? 0 :
                     stats.slices.first { $0.group == group }?.count ?? 0
                 Button {
+                    model.section = .activity
                     model.clearFilters()
                     model.group = group
                 } label: {
@@ -70,24 +103,24 @@ struct Dashboard: View {
                         Text("\(count)").font(.system(size: 12, weight: .medium, design: .rounded))
                             .foregroundStyle(active ? .white : Color.quiet)
                     }
-                    .padding(.horizontal, 12).frame(height: 40).contentShape(Rectangle())
+                    .padding(.horizontal, 12).frame(height: 38).contentShape(Rectangle())
                     .background(active ? Color.lilac.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 9))
                 }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 2)
             }
             Spacer()
             VStack(alignment: .leading, spacing: 17) {
-                Button(action: model.chooseFile) { Label("导入快照", systemImage: "square.and.arrow.down") }
+                Button(action: model.chooseFile) { Label("导入发布快照", systemImage: "square.and.arrow.down") }
                     .keyboardShortcut("o")
-                Button(action: model.exportPage) { Label("导出本页", systemImage: "square.and.arrow.up") }
-                    .disabled(model.page == nil || model.busy).keyboardShortcut("s")
+                Button(action: model.exportPage) { Label("导出动态页", systemImage: "square.and.arrow.up") }
+                    .disabled(model.page == nil || model.busy || model.section != .activity).keyboardShortcut("s")
                 Button(action: model.loadSample) { Label("打开示例", systemImage: "sparkles.rectangle.stack") }
             }
             .buttonStyle(.plain).foregroundStyle(Color.quiet).padding(.horizontal, 14).padding(.bottom, 23)
             Divider()
             HStack(spacing: 9) {
                 Image(systemName: "lock.shield.fill").font(.system(size: 17)).foregroundStyle(Color.quiet)
-                Text("只读模式").menuLabel()
+                Text(model.reviewsEnabled ? "审批会话" : "只读模式").menuLabel()
                 Spacer()
                 if model.connected {
                     Button("断开", action: model.disconnect).buttonStyle(.plain).foregroundStyle(Color.lilac)
@@ -101,8 +134,13 @@ struct Dashboard: View {
     private var header: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("发布动态").font(.system(size: 26, weight: .semibold))
-                if let page = model.page {
+                Text(model.section.rawValue).font(.system(size: 26, weight: .semibold))
+                if isEvidence {
+                    Text(model.section == .supervisor ? "服务进程外的 systemd 记录" : "历史检查点与恢复路径").menuLabel()
+                } else if model.section == .monitor {
+                    Text(model.scope ?? "未连接服务").font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(Color.quiet).lineLimit(1).truncationMode(.middle).help(model.scope ?? "")
+                } else if let page = model.page {
                     HStack(spacing: 8) {
                         Label(page.app, systemImage: "square.stack.3d.up")
                         Text("/").foregroundStyle(.tertiary)
@@ -112,26 +150,39 @@ struct Dashboard: View {
                 }
             }
             Spacer()
-            if let page = model.page {
-                VStack(alignment: .trailing, spacing: 5) {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.connected ? "server.rack" : "archivebox")
-                        Text(model.source.rawValue)
-                    }.foregroundStyle(model.connected ? FeedGroup.config.color : FeedGroup.approval.color)
-                    Text(Date(timeIntervalSince1970: Double(page.time)/1000), format: .dateTime.month().day().hour().minute().second())
-                        .font(.caption.monospacedDigit()).foregroundStyle(Color.quiet)
-                }.fixedSize().padding(.trailing, 5)
+            if isEvidence {
+                SignalLabel(title: "离线证据", color: .lilac, icon: "archivebox")
+            } else {
+                serviceActions
             }
-            if model.busy {
-                Button("取消", action: model.stop).buttonStyle(ActionStyle())
-            } else if model.connected {
-                Button(action: model.latest) { Label("刷新至最新", systemImage: "arrow.clockwise") }
-                    .keyboardShortcut("r").buttonStyle(ActionStyle())
-            }
-            Button { model.connecting = true } label: {
-                Label(model.connected ? "切换连接" : "连接服务", systemImage: "link")
-            }.buttonStyle(ActionStyle(accent: true)).keyboardShortcut("k").disabled(model.busy)
         }
+    }
+
+    @ViewBuilder private var serviceActions: some View {
+        if model.section == .activity, let page = model.page {
+            VStack(alignment: .trailing, spacing: 5) {
+                HStack(spacing: 6) {
+                    Image(systemName: model.connected ? "server.rack" : "archivebox")
+                    Text(model.source.rawValue)
+                }.foregroundStyle(model.connected ? FeedGroup.config.color : FeedGroup.approval.color)
+                Text(Date(timeIntervalSince1970: Double(page.time)/1000), format: .dateTime.month().day().hour().minute().second())
+                    .font(.caption.monospacedDigit()).foregroundStyle(Color.quiet)
+            }.fixedSize().padding(.trailing, 5)
+        }
+        if model.section == .monitor && model.connected {
+            if model.submitting || model.observing { ProgressView().controlSize(.small) }
+            Button(action: model.refreshMonitor) {
+                Label(model.pausedByErrors ? "恢复监测" : "立即检查", systemImage: "arrow.clockwise")
+            }.buttonStyle(ActionStyle()).keyboardShortcut("r").disabled(model.submitting || model.observing)
+        } else if model.busy {
+            Button("取消", action: model.stop).buttonStyle(ActionStyle())
+        } else if model.connected {
+            Button(action: model.latest) { Label("刷新至最新", systemImage: "arrow.clockwise") }
+                .keyboardShortcut("r").buttonStyle(ActionStyle())
+        }
+        Button { model.connecting = true } label: {
+            Label(model.connected ? "切换连接" : "连接服务", systemImage: "link")
+        }.buttonStyle(ActionStyle(accent: true)).keyboardShortcut("k").disabled(model.busy || model.submitting)
     }
 
     private func eventList(_ rows: [Activity], selected: Activity?, page: Snapshot) -> some View {

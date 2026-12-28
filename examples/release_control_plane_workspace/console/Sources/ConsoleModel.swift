@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class ConsoleModel: ObservableObject {
+    enum Section: String { case activity = "发布动态", monitor = "运行监控", supervisor = "独立监督", recovery = "恢复演练" }
     enum Source: String { case sample = "示例快照", file = "本地快照", service = "服务快照" }
 
     @Published private(set) var page: Snapshot? {
@@ -19,8 +20,26 @@ final class ConsoleModel: ObservableObject {
     @Published var selected: Int64?
     @Published var newestFirst = true
     @Published var connecting = false
+    @Published var section: Section = .activity
+    @Published var interval = 15
+    @Published private(set) var observations = ObservationWindow()
+    @Published private(set) var observing = false
+    @Published private(set) var monitorID = UUID()
+    @Published private(set) var submitting = false
+    @Published private(set) var feedback: ReviewFeedback?
+    @Published var pendingReview: Observation?
+    private var monitorTicket: UUID?
+    private var sessionID = UUID()
+    private var reviewedSample: UUID?
+    private var consecutiveErrors = 0
+    private var requestedCheck = false
+    @Published private(set) var pausedByErrors = false
+    var secure: Bool { target?.transport.secure == true }
+    var reviewsEnabled: Bool { target?.reviewsEnabled == true }
+    var scope: String? { target.map { $0.app + " / " + $0.channel } }
 
-    private var target: Connection?
+
+    @Published private var target: Connection?
     private var cursors: [Int64] = []
     private var operation: Task<Void, Never>?
     private var generation: UInt64 = 0
@@ -65,6 +84,8 @@ final class ConsoleModel: ObservableObject {
     func disconnect() {
         stop()
         target = nil
+        sessionID = UUID()
+        resetMonitoring()
         page = nil
         issue = nil
         cursors = []
@@ -84,6 +105,7 @@ final class ConsoleModel: ObservableObject {
     func load(file: URL, origin: Source = .file) {
         disconnect()
         source = origin
+        section = .activity
         start(path: []) {
             let scoped = file.startAccessingSecurityScopedResource()
             defer { if scoped { file.stopAccessingSecurityScopedResource() } }
@@ -98,6 +120,7 @@ final class ConsoleModel: ObservableObject {
         disconnect()
         target = destination
         source = .service
+        if section != .activity { section = .monitor }
         latest()
     }
 
@@ -139,7 +162,7 @@ final class ConsoleModel: ObservableObject {
             } catch {
                 guard let self, self.generation == ticket else { return }
                 let problem = error as? ConsoleError ?? .unavailable
-                if problem == .denied || problem == .wrongScope {
+                if problem == .denied || problem == .wrongScope || problem == .trust {
                     self.disconnect()
                 }
                 self.issue = problem.message
@@ -155,7 +178,7 @@ final class ConsoleModel: ObservableObject {
     }
 
     func exportPage() {
-        guard let page else { return }
+        guard let page, section == .activity else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "nebula-activity-\(page.time).json"
@@ -171,48 +194,135 @@ final class ConsoleModel: ObservableObject {
     }
 }
 
-struct ConnectSheet: View {
-    @ObservedObject var model: ConsoleModel
-    @State private var port = ""
-    @State private var app = ""
-    @State private var channel = ""
-    @State private var token = ""
-    @Environment(\.dismiss) private var dismiss
+enum ReviewFeedback: Equatable {
+    case recorded(Int64, Decision), conflict, unknown, expired
 
-    private var destination: Connection? {
-        Connection(port: port, app: app, channel: channel, token: token)
+    var message: String {
+        switch self {
+        case .recorded(let revision, let decision): "R\(revision) 审批已记录 · \(decision.label)。请在发布动态中核对审计事件。"
+        case .conflict: "修订或决定已变化，本次提交未生效。请重新核对后操作。"
+        case .unknown: "未收到可靠回执，结果未知。请先核对审批和审计记录，勿重复提交。"
+        case .expired: "监测结果已过期，请重新检查后审批。"
+        }
+    }
+    var recorded: Bool {
+        if case .recorded = self { return true }
+        return false
+    }
+}
+
+extension ConsoleModel {
+    private func resetMonitoring() {
+        monitorTicket = nil
+        observing = false
+        pausedByErrors = false
+        consecutiveErrors = 0
+        pendingReview = nil
+        reviewedSample = nil
+        requestedCheck = false
+        feedback = submitting ? .unknown : nil
+        submitting = false
+        observations = ObservationWindow()
+        monitorID = UUID()
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Label("连接本机服务", systemImage: "lock.shield").font(.title2.bold())
-            Text("仅访问 127.0.0.1 上的发布审计接口。请确认端口属于你信任的服务，并使用限定范围的只读凭据。")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 11) {
-                GridRow { Text("端口"); TextField("40480", text: $port) }
-                GridRow { Text("应用"); TextField("应用标识", text: $app) }
-                GridRow { Text("通道"); TextField("通道标识", text: $channel) }
-                GridRow { Text("凭据"); SecureField("只读令牌，仅本次连接使用", text: $token) }
-            }.textFieldStyle(.roundedBorder)
-            Text("应用和通道限 1–96 个小写字母、数字、点、短横线或下划线。")
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("读取动态") {
-                    if let destination {
-                        token = ""
-                        model.connect(destination)
-                        dismiss()
-                    }
-                }.disabled(destination == nil).keyboardShortcut(.defaultAction)
+    func refreshMonitor() {
+        guard !submitting, !observing, pendingReview == nil else { return }
+        consecutiveErrors = 0
+        pausedByErrors = false
+        requestedCheck = true
+        monitorID = UUID()
+    }
+
+    func monitorLoop() async {
+        let frequency = interval
+        let key = monitorID
+        while connected && !Task.isCancelled && key == monitorID && !pausedByErrors {
+            guard frequency > 0 || requestedCheck else { return }
+            requestedCheck = false
+            await observeOnce()
+            guard frequency > 0, connected, !pausedByErrors else { return }
+            do { try await Task.sleep(for: .seconds(max(5, frequency))) }
+            catch { return }
+        }
+    }
+
+    func observeOnce() async {
+        guard let target, !observing, !submitting, pendingReview == nil else { return }
+        let ticket = UUID()
+        monitorTicket = ticket
+        observing = true
+        defer {
+            if monitorTicket == ticket {
+                monitorTicket = nil
+                observing = false
             }
         }
-        .padding(28).frame(width: 440)
-        .onAppear {
-            port = model.port
-            app = model.page?.app ?? "nebula"
-            channel = model.page?.channel ?? "stable"
+        do {
+            let point = try await target.observe()
+            guard !Task.isCancelled, monitorTicket == ticket else { return }
+            observations.append(point)
+            let available = point.healthy || (point.live == .ok && point.ready == .draining)
+            consecutiveErrors = available ? 0 : consecutiveErrors + 1
+            pausedByErrors = consecutiveErrors >= 3
+        } catch {
+            guard !Task.isCancelled, monitorTicket == ticket else { return }
+            // Authorization failures and identity changes invalidate every prior page.
+            disconnect()
+            issue = (error as? ConsoleError ?? .unavailable).message
+        }
+    }
+
+    func canReview(_ point: Observation, at now: ContinuousClock.Instant = .now) -> Bool {
+        guard connected, secure, reviewsEnabled, !submitting, !busy, !observing,
+              observations.latest?.id == point.id, point.id != reviewedSample,
+              point.instant.duration(to: now) < .seconds(30), point.healthy,
+              let review = point.review, review.canDecide, review.entry?.decision == .pending
+        else { return false }
+        if case .unknown = feedback { return false }
+        return true
+    }
+
+    func submitReview(_ point: Observation, reason: ReviewReason) async {
+        guard !submitting, feedback != .unknown else { return }
+        guard let target, canReview(point), let page = point.review,
+              let input = ReviewSubmission(page: page, reason: reason)
+        else {
+            feedback = .expired
+            pendingReview = nil
+            return
+        }
+        let ticket = sessionID
+        reviewedSample = point.id
+        submitting = true
+        pendingReview = nil
+        feedback = nil
+        defer {
+            if ticket == sessionID {
+                submitting = false
+                refreshMonitor()
+            }
+        }
+        do {
+            _ = try await target.submit(input)
+            guard ticket == sessionID else { return }
+            feedback = .recorded(input.revisionID, input.decision)
+            latest()
+        } catch {
+            guard ticket == sessionID else { return }
+            switch error as? ConsoleError {
+            case .conflict:
+                feedback = .conflict
+            case .denied:
+                disconnect()
+                feedback = nil
+                issue = ConsoleError.denied.message
+            case .wrongScope, .trust:
+                disconnect()
+                issue = (error as? ConsoleError)?.message
+            default:
+                feedback = .unknown
+            }
         }
     }
 }
