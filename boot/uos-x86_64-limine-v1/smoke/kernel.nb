@@ -1,0 +1,65 @@
+// UniverseOS x86-64 serial smoke. The protocol adapter owns _start.
+// COM1, 115200 baud, 8 data bits, no parity, one stop bit.
+fn serial_init() -> Void {
+  unsafe {
+    x86_out8(1017, 0)
+    x86_out8(1019, 128)
+    x86_out8(1016, 1)
+    x86_out8(1017, 0)
+    x86_out8(1019, 3)
+    x86_out8(1018, 7)
+    x86_out8(1020, 3)
+  }
+}
+
+fn serial_write(byte: Int) -> Bool {
+  let remaining = 100000
+  let status = 0
+  while remaining > 0 {
+    unsafe {
+      status = x86_in8(1021)
+    }
+    if status != 255 && (status / 32) % 2 == 1 {
+      unsafe {
+        x86_out8(1016, byte)
+      }
+      return true
+    }
+    remaining = remaining - 1
+  }
+  return false
+}
+
+fn serial_hello() -> Bool {
+  let offset = 0
+  while offset < 4096 {
+    let byte = literal_byte_at("nebula-uos-boot-hello\n", offset)
+    if byte < 0 {
+      return true
+    }
+    if !serial_write(byte) {
+      return false
+    }
+    offset = offset + 1
+  }
+  return false
+}
+
+@entry
+fn kernel_entry() -> Void {
+  serial_init()
+  // The test machine attaches isa-debug-exit at 0xf4. Stop explicitly
+  // after signaling so a missing or delayed device cannot cause a return.
+  if serial_hello() {
+    unsafe {
+      x86_out8(244, 16)
+    }
+  } else {
+    unsafe {
+      x86_out8(244, 17)
+    }
+  }
+  unsafe {
+    x86_halt()
+  }
+}

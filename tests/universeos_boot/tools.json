@@ -1,0 +1,139 @@
+{
+  "contract": "c94c6db641456b7d53e916167456d8c2cc203ddf89f58b082b75d770db39f3ea",
+  "guest": {
+    "host": "ubuntu-26.04-aarch64",
+    "packages": {
+      "libasound2t64": {
+        "sha256": "8c0a91835fb201172e4ab88af2bbaf8f937d1fec2c99c5046da3e4bc905baf29",
+        "version": "1.2.15.3-1ubuntu1.3"
+      },
+      "libbrlapi0.8": {
+        "sha256": "cc89efa7aa24576d251a144ad068079f8664609d10467b39ee807ce83f567f74",
+        "version": "6.7-1ubuntu6"
+      },
+      "libburn4t64": {
+        "sha256": "7d8818a059759258b579ea2b0976ff2a7d9ac9229de1693ba14c7f675232a102",
+        "version": "1.5.6-1.2build1"
+      },
+      "libcacard0": {
+        "sha256": "3b89fa2346a0f81f71d5f9d565bcfd3b170748323cf3ee0844ab33c461feb610",
+        "version": "1:2.8.1-2"
+      },
+      "libdaxctl1": {
+        "sha256": "3b2efaa5a132277c0d81ba154d2b77b768bb0c209203b4924cf8794688de1a32",
+        "version": "81-1ubuntu1"
+      },
+      "libisoburn1t64": {
+        "sha256": "dd606e67fecaba4418ec7dee2d4911568badd94c88fffbc7df8620eeba5815e7",
+        "version": "1:1.5.6-1.1ubuntu4"
+      },
+      "libisofs6t64": {
+        "sha256": "0999db2a2e63f3baec73a871cc275242286fb6c5decd6130de04d17d4817f037",
+        "version": "1.5.6.pl01-1.1ubuntu3"
+      },
+      "libjpeg-turbo8": {
+        "sha256": "cd6cac6155d81d8d2e4a53693a7c91b42b26d1e84d018792d319c24cddaaf9d8",
+        "version": "2.1.5-4ubuntu4"
+      },
+      "libjpeg8": {
+        "sha256": "295ec4d6072c71e33eb3a1746d1f7fc0dc75c15352c4166f814ca8e5f14b85c5",
+        "version": "8c-2ubuntu12"
+      },
+      "libndctl6": {
+        "sha256": "697bb8353e5938a66efedc516c62c903ac267b57dafe0ef62d83ab011ae5ca8d",
+        "version": "81-1ubuntu1"
+      },
+      "libpcsclite1": {
+        "sha256": "e5da7807873b006b8e54fd8128325c672b7dfcf11af2cd5d719a1b73849d9a58",
+        "version": "2.4.1-1"
+      },
+      "libpixman-1-0": {
+        "sha256": "698cfdd737b50da27a926c262b7ce25370d4e95f182151b2b916ceb9a857c0bb",
+        "version": "0.46.4-1"
+      },
+      "libpmem1": {
+        "sha256": "46150f4db7571c8d27b3b927d6869e2ed56828f309f83f310073d15d0524dbcf",
+        "version": "1.13.1-1.1ubuntu4"
+      },
+      "librdmacm1t64": {
+        "sha256": "101930c1b374a80601f2691ea213ea077b1344dcb0f76b125d4c66a9394bdd69",
+        "version": "61.0-2ubuntu3"
+      },
+      "libslirp0": {
+        "sha256": "44a2d4c6b4172eff7663f94cf5617eac6b8739f888f3a9a4dfbeb5597cc0395b",
+        "version": "4.9.1-1ubuntu1.1"
+      },
+      "liburing2": {
+        "sha256": "1e5a4d05866cd186e1a5d2969ecbdfb9da4bc918e753a2d6403a37e3a772f53f",
+        "version": "2.14-1"
+      },
+      "libusbredirparser1t64": {
+        "sha256": "5a9f76957387b89f80bdb77ccb43e302dcf763720134b6744443a255a8228c31",
+        "version": "0.15.0-1build1"
+      },
+      "qemu-system-common": {
+        "sha256": "a0a167a69753d236264f280ebe0fea9d640454b1bb74aaa93e25ff0d5f7f70d8",
+        "version": "1:10.2.1+ds-1ubuntu3.4"
+      },
+      "qemu-system-data": {
+        "sha256": "f2b8f7bbb54feeee9d5d86e822576837f680f2c9d17c355fabe61df4b2b07d8a",
+        "version": "1:10.2.1+ds-1ubuntu3.4"
+      },
+      "qemu-system-x86": {
+        "sha256": "e43919e3bdfca549b4a61712d1110dec1f401cb2931a94bcce771788e5c2e255",
+        "version": "1:10.2.1+ds-1ubuntu3.4"
+      },
+      "seabios": {
+        "sha256": "edb9faf3a6ab0ae2eb9eb8283a7d514c1942ab920aa6836bf4639ee8be32eec1",
+        "version": "1.17.0-1ubuntu1"
+      },
+      "xorriso": {
+        "sha256": "97d52f1ceb516df57b7a02f95f67143d0d941315f6380d9dec8afbe6e9a74b8b",
+        "version": "1:1.5.6-1.1ubuntu4"
+      }
+    },
+    "qemu-system-x86_64": {
+      "libraries": {
+        "libdaxctl.so.1": "8bbd1ecbd4ec0653ab3545cb4cb9eeebd04d165da1452573e95607ca4067c990",
+        "libjpeg.so.8": "ec6372f0d9aa87573648a2cde260c6fd97939258671b9c0c484d3f51bd003177",
+        "libndctl.so.6": "a33bf8db3e395da6c0dd9c6035021aa22aee4774bd8e32b6077db6f1c55a9a7f",
+        "libpixman-1.so.0": "fd3882774933e923241148092404635c4d08a9f009091197b9c855b6331b8f13",
+        "libpmem.so.1": "a1fce47bb7f95d140d052b16ebb401030c51cc82324641143a5fe8f6d9d722e3",
+        "librdmacm.so.1": "fb01e01450e071c3a5eff0d5c4bdbe2f2eed1b2280a81287c87417a3b0081c89",
+        "libslirp.so.0": "f95938829a3c2359065f085b676e5d9f57f5cff1ad73c8fa0a1de9d9648b4dd9",
+        "liburing.so.2": "e8176d47e87622f0cb6035059a4f5503c8593e9556680a5ce91629724077feee"
+      },
+      "sha256": "a89d81daabad476121629e8dbbb7a274e02747dc9d5c772c4d3a3370a6e7e096"
+    },
+    "rom": {
+      "bios-256k.bin": "e26615f9ad430328f49ca105e570b2dc4490a08a34ea73d27cae8b809a30ee06",
+      "kvmvapic.bin": "2ea3e879f31b371c98bb7f89860d67029013dac4f7af04ec213501ef37b9c1b6",
+      "vgabios-stdvga.bin": "c944f5fd404a6553a32e1e0527081d40e6040d3ce1740d39766bff01871e4fde"
+    },
+    "xorriso": {
+      "libraries": {
+        "libburn.so.4": "bbb18fcb3883676af5f8a40dbe009c776414ba6be4827ea0e151867523e7c892",
+        "libisoburn.so.1": "fa152c699ced71f7f2104c0a355349b9b147efff50c98d44d112ea3a21e95c82",
+        "libisofs.so.6": "30d9912956a743e41dd8c6cbc39e1db430b9aa6b8d61d96e09a6cecc95e9c59d"
+      },
+      "sha256": "36a552b7f2be095b84e549bfb2a4e0e5d8b39ce6128afad07d3b5e50d123ec69"
+    }
+  },
+  "limine": {
+    "archive": "https://github.com/Limine-Bootloader/Limine/releases/download/v12.12.0/limine-binary.tar.gz",
+    "members": {
+      "3RDPARTY.md": "bb4be1781472aa50442dbe6ec24ed644ee60308deeda04396d62104093a8e708",
+      "LICENSE": "f174b8ff78f6f8982a1fc992668f8486eb8cf598f6938923c22e9bb50f8338a8",
+      "limine-bios-cd.bin": "cea2d2852def3906591acdb0da22617ce9efc1cd3dca0a8f72dd14ab96366578",
+      "limine-bios.sys": "b1bba82bcb9088ea9d0b6089598aaa0c5fff0f26b0820b9babeb50146b408e55"
+    },
+    "sha256": "c79f417dbda8f431c6907f1306da83205fe4200130d7d5011786d290e860ff40"
+  },
+  "link": {
+    "clang++": "47329d4bda4a5d8b231eafd906eb54d319e430157cd435bd89b7809cdbba70af",
+    "host": "darwin-arm64",
+    "rust-lld": "8f5fe507df7232eac0a610c12a5d11f3202205235f710eb98c6c78df6d3f548d"
+  },
+  "protocol": "bd2fa78d45353725952d7f9bd1fec17e3e19e4721af95f961d4d6b9285a1ffeb",
+  "schema": 1
+}

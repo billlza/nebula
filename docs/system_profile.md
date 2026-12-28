@@ -45,8 +45,9 @@ the compiler/tooling release matrix but rejects this exact request with
 `NBL-CLI-FS-HOST-UNSUPPORTED`.
 
 This path does not use the bundled runtime headers or C++ standard library in the emitted artifact.
-It accepts only reachable `Int`, `Bool`, and `Void` code with direct resolved internal calls and
-stack/non-owning storage, emits an include-free bootstrap translation unit, invokes a fixed
+It accepts reachable `Int`, `Bool`, and `Void` code with direct resolved internal calls,
+stack/non-owning storage and [four target intrinsics](../spec/language_reference.md#experimental-freestanding-byte-operations).
+It emits an include-free bootstrap translation unit, invokes a fixed
 `clang++` cross-target command, and audits the resulting ELF64 relocatable object before a
 no-replace transaction publishes it. Its compiler implementation still depends on C++ and clang;
 it is not a direct object backend or no-std runtime.
@@ -68,6 +69,7 @@ The experimental gate is therefore a contract check, not proof of kernel suitabi
 | `--panic abort` | accepted and recorded in generated artifacts |
 | `--panic trap` | accepted and recorded in generated artifacts |
 | `--panic unwind` with system/no-std | rejected before compilation |
+| `check --target x86_64-unknown-none --panic trap` | checks literal reads, privileged byte I/O and halt without running a target compiler |
 | `build --emit freestanding-object --target x86_64-unknown-none --panic trap --freestanding-toolchain-root <absolute-clang-root>` | emits the experimental primitive-only audited ELF object; target, panic policy, and owner-controlled Clang root must be explicit and exact |
 
 The ordinary smoke fixture commands remain hosted C++23 codegen and use bundled runtime headers.
@@ -97,16 +99,17 @@ Before Nebula can claim a real system profile, these areas need explicit contrac
 The current repo does not claim:
 
 - complete freestanding or no-std builds
-- kernel-mode execution
+- supported kernel-mode execution on physical systems
 - driver APIs
 - interrupt or MMU integration
-- raw hardware access
+- general raw memory access or user-provided assembly
 - stable syscall ABI
 - direct object/backend independence from the C++ bootstrap path
-- a linked image, startup runtime, QEMU boot, kernel entry, or hardware-facing API
+- a supported startup runtime, linker or boot API
 
-Until those contracts exist, universeOS-adjacent work should use Nebula for tools, services,
-control planes, and app-core logic rather than kernel or driver implementation.
+The separate [serial boot experiment](universeos/qemu_boot_hello.md) links one specific
+Nebula payload and tests its entry, stack and serial output on an emulated CPU. Its scripts
+remain outside ordinary build and run commands.
 
 ## Entry Criteria
 

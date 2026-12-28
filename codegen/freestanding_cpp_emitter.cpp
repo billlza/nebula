@@ -2,6 +2,7 @@
 
 #include "boot/protocol_abi_contract.hpp"
 
+#include "codegen/freestanding_primitives.hpp"
 #include "codegen/symbol_names.hpp"
 
 #include <algorithm>
@@ -21,6 +22,11 @@
 namespace nebula::codegen {
 namespace {
 
+using freestanding::annotation_count;
+using freestanding::cpp_type;
+using freestanding::is_scalar_value_type;
+using freestanding::is_supported_return_type;
+using freestanding::type_name;
 using nebula::frontend::Diagnostic;
 using nebula::frontend::DiagnosticRisk;
 using nebula::frontend::DiagnosticStage;
@@ -55,45 +61,6 @@ Diagnostic make_backend_error(std::string code, std::string message, Span span, 
   diagnostic.impact = std::move(impact);
   diagnostic.suggestions = std::move(suggestions);
   return diagnostic;
-}
-
-std::string type_name(const Ty &type) {
-  switch (type.kind) {
-  case Ty::Kind::Int:
-    return "Int";
-  case Ty::Kind::Float:
-    return "Float";
-  case Ty::Kind::Bool:
-    return "Bool";
-  case Ty::Kind::String:
-    return "String";
-  case Ty::Kind::Void:
-    return "Void";
-  case Ty::Kind::Struct:
-    return "struct " + type.name;
-  case Ty::Kind::Enum:
-    return "enum " + type.name;
-  case Ty::Kind::TypeParam:
-    return "type parameter " + type.name;
-  case Ty::Kind::Callable:
-    return "callable";
-  case Ty::Kind::Unknown:
-    return "unknown";
-  }
-  return "unknown";
-}
-
-bool is_scalar_value_type(const Ty &type) {
-  return type.kind == Ty::Kind::Int || type.kind == Ty::Kind::Bool;
-}
-
-bool is_supported_return_type(const Ty &type) {
-  return is_scalar_value_type(type) || type.kind == Ty::Kind::Void;
-}
-
-std::size_t annotation_count(const std::vector<std::string> &annotations,
-                             std::string_view expected) {
-  return static_cast<std::size_t>(std::count(annotations.begin(), annotations.end(), expected));
 }
 
 struct ValidatedProgram {
@@ -163,6 +130,11 @@ private:
         continue;
       const auto &function = std::get<Function>(item.node);
       const std::string identity = nebula::nir::function_identity(function);
+      if (nebula::frontend::target_intrinsic(function.qualified_name)) {
+        fail("NBL-BE-FS-CALL", "function shadows a compiler intrinsic", function.span,
+             "intrinsic identities are reserved", "user code cannot define an instruction");
+        return false;
+      }
       if (identity.empty()) {
         fail("NBL-BE-FS-INTERNAL",
              "freestanding code generation found a function without semantic identity",
@@ -386,6 +358,25 @@ private:
           if (!validate_active_variable(node.var, node.ty, statement.span, "assignment"))
             return false;
           return validate_value(function, node.value.get(), node.ty, statement.span);
+        } else if constexpr (std::is_same_v<Node, Stmt::Unsafe>) {
+          // Authorize only each immediate instruction, never an argument,
+          // nested call or unrelated operation in the same lexical block.
+          if (node.body.stmts.empty())
+            return reject_unsafe(statement.span);
+          for (const auto &inner : node.body.stmts) {
+            const Expr *expr = freestanding::privileged_expression(inner);
+            if (!expr || !inner.annotations.empty())
+              return reject_unsafe(inner.span);
+            if (const auto *read = std::get_if<Stmt::AssignVar>(&inner.node)) {
+              if (read->ty.kind != Ty::Kind::Int)
+                return fail_type(read->ty, inner.span, "port input destination");
+              if (!validate_active_variable(read->var, read->ty, inner.span, "port input"))
+                return false;
+            }
+            if (!validate_call(function, *expr, std::get<Expr::Call>(expr->node), true))
+              return false;
+          }
+          return true;
         } else if constexpr (std::is_same_v<Node, Stmt::If>) {
           if (!validate_value(function, node.cond.get(), Ty::Bool(), statement.span))
             return false;
@@ -415,7 +406,7 @@ private:
         } else {
           fail("NBL-BE-FS-FEATURE",
                "reachable statement is unsupported in freestanding object emission", statement.span,
-               "field writes, region blocks, and unsafe blocks are outside the primitive allowlist",
+               "field writes and region blocks are outside the primitive allowlist",
                "emitting the statement would require an undefined low-level contract");
           return false;
         }
@@ -490,8 +481,15 @@ private:
       expression->node);
   }
 
-  bool validate_call(const Function &function, const Expr &expression, const Expr::Call &call) {
-    (void)function;
+  bool reject_unsafe(const Span &span) {
+    fail("NBL-BE-FS-FEATURE", "expected explicit target operation inside unsafe", span,
+         "only x86_out8, x86_halt and assignments from x86_in8 are supported",
+         "other unsafe operations have no freestanding contract");
+    return false;
+  }
+
+  bool validate_call(const Function &function, const Expr &expression, const Expr::Call &call,
+                     bool direct_privileged = false) {
     if (call.kind != nebula::nir::CallKind::Direct || !call.resolved_callee.has_value() ||
         call.resolved_callee->empty()) {
       fail("NBL-BE-FS-CALL", "freestanding calls must be direct and fully resolved",
@@ -507,6 +505,18 @@ private:
       return false;
     }
 
+    if (const auto op = nebula::frontend::target_intrinsic(*call.resolved_callee)) {
+      if (*op != nebula::frontend::TargetIntrinsic::LiteralByteAt && !direct_privileged)
+        return reject_unsafe(expression.span);
+      const auto error = freestanding::invalid_operands(*op, expression, call);
+      if (!error.empty()) {
+        fail("NBL-BE-FS-CALL", "invalid freestanding intrinsic", expression.span,
+             std::string(error), "a target instruction requires exactly typed operands");
+        return false;
+      }
+      return call.args.size() <= 1 ||
+             validate_value(function, call.args[1].get(), Ty::Int(), expression.span);
+    }
     const std::string identity = call.resolved_callee->display_name();
     const auto target_it = functions_.find(identity);
     if (target_it == functions_.end()) {
@@ -676,19 +686,6 @@ private:
 
   void blank() { output_ << '\n'; }
 
-  static std::string cpp_type(const Ty &type) {
-    switch (type.kind) {
-    case Ty::Kind::Int:
-      return "__nebula_i64";
-    case Ty::Kind::Bool:
-      return "bool";
-    case Ty::Kind::Void:
-      return "void";
-    default:
-      return {};
-    }
-  }
-
   static std::string variable_name(VarId variable) {
     return "__nebula_v_" + std::to_string(variable);
   }
@@ -697,36 +694,22 @@ private:
     const auto used = [&](BinOp operation) {
       return program_.arithmetic_operations.find(operation) != program_.arithmetic_operations.end();
     };
-    if (used(BinOp::Add)) {
-      line("static __nebula_i64 __nebula_checked_add(__nebula_i64 lhs, __nebula_i64 rhs) {");
+    const auto checked = [&](BinOp op, const std::string &name) {
+      if (!used(op))
+        return;
+      line("static __nebula_i64 __nebula_checked_" + name +
+           "(__nebula_i64 lhs, __nebula_i64 rhs) {");
       ++indent_;
       line("__nebula_i64 result = 0;");
-      line("if (__builtin_add_overflow(lhs, rhs, &result)) __builtin_trap();");
+      line("if (__builtin_" + name + "_overflow(lhs, rhs, &result)) __builtin_trap();");
       line("return result;");
       --indent_;
       line("}");
       blank();
-    }
-    if (used(BinOp::Sub)) {
-      line("static __nebula_i64 __nebula_checked_sub(__nebula_i64 lhs, __nebula_i64 rhs) {");
-      ++indent_;
-      line("__nebula_i64 result = 0;");
-      line("if (__builtin_sub_overflow(lhs, rhs, &result)) __builtin_trap();");
-      line("return result;");
-      --indent_;
-      line("}");
-      blank();
-    }
-    if (used(BinOp::Mul)) {
-      line("static __nebula_i64 __nebula_checked_mul(__nebula_i64 lhs, __nebula_i64 rhs) {");
-      ++indent_;
-      line("__nebula_i64 result = 0;");
-      line("if (__builtin_mul_overflow(lhs, rhs, &result)) __builtin_trap();");
-      line("return result;");
-      --indent_;
-      line("}");
-      blank();
-    }
+    };
+    checked(BinOp::Add, "add");
+    checked(BinOp::Sub, "sub");
+    checked(BinOp::Mul, "mul");
     if (used(BinOp::Div) || used(BinOp::Mod)) {
       line("static constexpr __nebula_i64 __nebula_i64_min = "
            "static_cast<__nebula_i64>(-9223372036854775807LL - 1LL);");
@@ -807,6 +790,8 @@ private:
           line("(void)(" + emit_expression(*node.expr) + ");");
         } else if constexpr (std::is_same_v<Node, Stmt::AssignVar>) {
           line(variable_name(node.var) + " = " + emit_expression(*node.value) + ";");
+        } else if constexpr (std::is_same_v<Node, Stmt::Unsafe>) {
+          emit_block(node.body);
         } else if constexpr (std::is_same_v<Node, Stmt::If>) {
           line("if (" + emit_expression(*node.cond) + ") {");
           ++indent_;
@@ -863,6 +848,9 @@ private:
         } else if constexpr (std::is_same_v<Node, Expr::Call>) {
           if (!node.resolved_callee.has_value())
             return fail("unresolved call reached emitter");
+          if (const auto op = nebula::frontend::target_intrinsic(*node.resolved_callee))
+            return freestanding::emit_intrinsic(
+                *op, node, node.args.size() == 2 ? emit_expression(*node.args[1]) : "");
           const auto target = functions_.find(node.resolved_callee->display_name());
           if (target == functions_.end())
             return fail("unknown call target reached emitter");

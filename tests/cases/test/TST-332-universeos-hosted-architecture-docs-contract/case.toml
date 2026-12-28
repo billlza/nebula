@@ -22,7 +22,9 @@ grep -F 'Universe CLI tools' "$NEBULA_REPO_ROOT/docs/universeos/architecture.md"
 grep -F 'Universe service manager' "$NEBULA_REPO_ROOT/docs/universeos/architecture.md"
 grep -F 'Thin-host app shell' "$NEBULA_REPO_ROOT/docs/universeos/architecture.md"
 grep -F 'Future no-std/freestanding substrate' "$NEBULA_REPO_ROOT/docs/universeos/architecture.md"
-grep -F 'Phase 1: Hosted Control-Plane Forcing App' "$NEBULA_REPO_ROOT/docs/universeos/roadmap.md"
+grep -F 'Hosted regression fixtures' "$NEBULA_REPO_ROOT/docs/universeos/roadmap.md"
+grep -F 'Next operating system milestones' "$NEBULA_REPO_ROOT/docs/universeos/roadmap.md"
+grep -F 'examples/universe_control_plane' "$NEBULA_REPO_ROOT/docs/universeos/roadmap.md"
 grep -F 'x86_64-unknown-none' "$NEBULA_REPO_ROOT/rfcs/0002-freestanding-target.md"
 grep -F 'x86_64-universe-none' "$NEBULA_REPO_ROOT/rfcs/0002-freestanding-target.md"
 grep -F 'Rollback Strategy' "$NEBULA_REPO_ROOT/rfcs/0002-freestanding-target.md"
@@ -30,7 +32,14 @@ grep -F 'Limine' "$NEBULA_REPO_ROOT/docs/universeos/qemu_boot_hello.md"
 grep -F 'Multiboot2' "$NEBULA_REPO_ROOT/docs/universeos/qemu_boot_hello.md"
 grep -F 'UEFI' "$NEBULA_REPO_ROOT/docs/universeos/qemu_boot_hello.md"
 grep -F 'nebula-uos-boot-hello' "$NEBULA_REPO_ROOT/docs/universeos/qemu_boot_hello.md"
-grep -F 'This is a future implementation plan' "$NEBULA_REPO_ROOT/docs/universeos/qemu_boot_hello.md"
+for operation in link image run; do
+  grep -F "tests/universeos_boot/smoke.py $operation" "$NEBULA_REPO_ROOT/docs/universeos/qemu_boot_hello.md"
+done
+grep -F 'tests/universeos_boot/verify_image.py' "$NEBULA_REPO_ROOT/docs/universeos/qemu_boot_hello.md"
+grep -F '`UOS-BOOT-005` remain planned' "$NEBULA_REPO_ROOT/docs/universeos/qemu_boot_hello.md"
+test -f "$NEBULA_REPO_ROOT/boot/uos-x86_64-limine-v1/smoke/kernel.nb"
+test -f "$NEBULA_REPO_ROOT/tests/universeos_boot/smoke.py"
+test -f "$NEBULA_REPO_ROOT/tests/universeos_boot/verify_image.py"
 '''
 expect_rc = 0
 expect_stdout_contains = ["Kernel and driver support is blocked", "nebula-uos-boot-hello"]

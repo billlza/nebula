@@ -12,6 +12,7 @@ namespace nebula::frontend {
 struct TypecheckOptions {
   bool warnings_as_errors = false;
   bool no_std = false;
+  bool freestanding_x86_64 = false;
 };
 
 struct CompilationUnit {

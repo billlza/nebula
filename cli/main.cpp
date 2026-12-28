@@ -2885,6 +2885,8 @@ static std::string compile_pipeline_cache_key(const std::string &src,
   os << "compiler_schema=" << kCompilePipelineCompilerSchemaVersion;
   if (opt.disk_cache_compiler_sha256)
     os << "|compiler_sha256=" << *opt.disk_cache_compiler_sha256;
+  if (opt.freestanding_x86_64)
+    os << "|intrinsics=x86_64";
   os << "|cache_schema=" << kCompilePipelineCacheSchemaVersion << "|h=" << hash_source(src)
      << "|path_h=" << hash_source(opt.source_path) << "|mode=" << static_cast<int>(opt.mode)
      << "|profile=" << static_cast<int>(opt.profile)
@@ -3424,7 +3426,8 @@ analyze_sources(const std::vector<nebula::frontend::SourceFile> &sources,
   };
 
   try {
-    auto tc = nebula::cli::typecheck_sources(sources, std::move(programs), {opt.warnings_as_errors, opt.no_std});
+    auto tc = nebula::cli::typecheck_sources(
+        sources, std::move(programs), {opt.warnings_as_errors, opt.no_std, opt.freestanding_x86_64});
     append_diags(result.diags, tc.diags, opt.stage);
 
     summarize_diag_levels(result);
@@ -4319,16 +4322,13 @@ int cmd_check(const fs::path &file, const CliOptions &opt) {
   popt.analysis_tier = tier;
   popt.strict_region = effective_strict_region(opt.runtime_profile, opt.strict_region, opt.no_std);
   popt.warnings_as_errors = opt.warnings_as_errors;
-  popt.no_std = effective_no_std(opt.runtime_profile, opt.no_std);
-  popt.runtime_profile = opt.runtime_profile;
-  popt.panic_policy = opt.panic_policy;
+  popt.select_target(opt, true);
   popt.include_lint = true;
   popt.dump_ownership = opt.dump_ownership;
   popt.dump_cfg_ir = opt.dump_cfg_ir;
   popt.budget_ms = opt.diag_budget_ms;
   popt.source_path = effective_file.string();
   popt.cache_key_source = loaded.cache_key_source;
-  popt.target = opt.target;
   popt.stage = nebula::frontend::DiagnosticStage::Build;
 
   auto result = run_compile_pipeline(loaded.compile_sources, popt);

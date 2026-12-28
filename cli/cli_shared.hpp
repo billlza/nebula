@@ -218,6 +218,18 @@ struct CompilePipelineOptions {
   std::string target = "host";
   nebula::frontend::DiagnosticStage stage = nebula::frontend::DiagnosticStage::Build;
 
+  bool freestanding_x86_64 = false;
+
+  void select_target(const CliOptions &opt, bool allow_freestanding) {
+    no_std = effective_no_std(opt.runtime_profile, opt.no_std);
+    runtime_profile = opt.runtime_profile;
+    panic_policy = opt.panic_policy;
+    target = opt.target;
+    freestanding_x86_64 = allow_freestanding && runtime_profile == RuntimeProfile::System &&
+                          target == nebula::cli::kFreestandingTargetTriple &&
+                          panic_policy == PanicPolicy::Trap;
+  }
+
   void enable_disk_cache(const CliOptions &opt, const std::string &compiler_sha256) {
     disk_cache_compiler_sha256 = compiler_sha256;
     disk_cache_ttl_sec = opt.disk_cache_ttl_sec;

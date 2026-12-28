@@ -202,7 +202,8 @@ Not claimed yet:
 
 Goal:
 
-- Keep universeOS as a staged direction, not a current implementation claim.
+- Advance Nebula's freestanding language subset and the UniverseOS boot path in staged,
+  independently verifiable steps.
 
 Current evidence:
 
@@ -210,9 +211,10 @@ Current evidence:
   `x86_64-unknown-none`/trap request.
 - `UOS-BOOT-001` now has a strict Limine v12.12.0 protocol/ABI candidate, but remains planned because
   compiler/linker/boot/image-tool provenance and compatibility are incomplete.
-- These remove only narrow object and protocol/ABI prerequisites; they do not satisfy the runtime,
-  complete toolchain closure (`UOS-BOOT-001`), linked-kernel ELF (`UOS-BOOT-003`), boot-media
-  (`UOS-BOOT-004`), QEMU (`UOS-BOOT-005`), direct-backend, or kernel prerequisites below.
+- [The x86-64 experiment](universeos/qemu_boot_hello.md) links the object with a Limine
+  adapter, boots a BIOS image, switches to reserved physical pages for its stack and checks
+  the Nebula serial output. Full promotion of `UOS-BOOT-003` through `UOS-BOOT-005`
+  remains contingent on ABI, runtime, toolchain and cross-host evidence.
 - Readiness is tracked by the non-additive evidence ledger in
   `docs/universeos/readiness_assessment.md`; product-completion percentages are intentionally not
   used.
@@ -221,7 +223,7 @@ Blocked until:
 
 - system profile has explicit allocation, panic, ABI, unsafe, and hosted-std rejection answers
 - no-std/freestanding runtime prototype exists
-- app/runtime/platform forcing apps have exposed the necessary abstractions
+- guest tests exercise allocation failure, privilege boundaries and fault recovery
 - direct object backend or LLVM/Cranelift direction has been evaluated
 - a reproducible compiler bootstrap plan has been selected; hardening the hosted C++ boundary does
   not by itself make Nebula self-hosting or toolchain-independent

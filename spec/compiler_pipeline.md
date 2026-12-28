@@ -65,8 +65,19 @@ hosted `Backend` implementation. `cli/build_run.cpp` enters it only for the exac
 
 The emitter consumes the existing analyzed NIR and `RepOwnerResult`; it does not fork the frontend,
 resolver, typechecker, NIR, or ownership analyses. It validates a single reachability graph before
-emitting only `Int`, `Bool`, `Void`, direct resolved internal calls, and stack/non-owning storage.
+emitting `Int`, `Bool`, `Void`, direct resolved internal calls, stack/non-owning storage and
+[target byte operations](language_reference.md#experimental-freestanding-byte-operations).
 Unsupported reachable nodes produce `NBL-BE-FS-*` diagnostics with no hosted fallback.
+
+Only the exact target check and object build install `@intrinsic` identities. This selection
+participates in the pipeline cache key. The frontend checks unsafe effects and literal bounds.
+The NIR validator independently checks identity, direct call shape, operands, active assignment
+destination and the immediate unsafe statement. A spelling alone never authorizes a port
+instruction. The emitter uses fixed instruction templates and numeric literal bytes. It evaluates
+dynamic operands once and traps before an invalid read or write. `BLD-030` covers the boundary.
+
+The separate [UniverseOS serial experiment](../docs/universeos/qemu_boot_hello.md)
+consumes the published object. These link, image and QEMU stages run outside the compiler.
 
 The CLI artifact boundary then:
 

@@ -1,8 +1,9 @@
-# Hosted UniverseOS Architecture
+# UniverseOS architecture and hosted dependencies
 
-UniverseOS is a staged product direction for Nebula. The current credible lane is hosted tools,
-services, control planes, and thin-host app cores. Kernel and driver support is blocked by
-system-profile, ABI, backend, runtime, and boot gates.
+UniverseOS is a staged product direction for Nebula. The [x86-64 boot experiment](qemu_boot_hello.md)
+links a Nebula entry with a minimal Limine adapter. Kernel and driver support is blocked by
+system-profile, ABI, backend, runtime, and boot gates. The hosted inventory below records compiler
+regression coverage separately from OS evidence.
 
 This document maps the hosted architecture without claiming that Nebula is a kernel, driver
 framework, bootloader, interrupt model, MMU model, scheduler, syscall ABI, freestanding runtime, or
@@ -31,7 +32,7 @@ backend-independent object backend.
 | Universe package/build manager | Workspace/package/build/update flows for hosted projects | `nebula fetch`, `nebula build`, `nebula run`, `nebula test`, `nebula bench`, `nebula.lock`, `spec/tooling_cli.md` | existing compiler/tooling lane |
 | Universe observe/config/state plane | Hosted operator state, config, health, logs, and preview embedded state | `official/nebula-observe`, `official/nebula-config`, `official/nebula-db-sqlite`, `official/nebula-auth`, `official/nebula-jobs`, release-control-plane example | installed-preview/backend-first lane |
 | Thin-host app shell | Nebula owns state transitions and validated snapshots; host owns rendering and platform I/O | `official/nebula-thin-host-bridge`, `official/nebula-ui`, `examples/thin_host_app_core`, `examples/thin_host_gui_host_shell` | preview only |
-| Future no-std/freestanding substrate | Experimental primitive object prerequisite and pinned protocol/ABI candidate; future runtime, general ABI, linker, boot, and hardware-facing APIs | `boot/uos-x86_64-limine-v1/contract.manifest`, `docs/system_profile.md`, `docs/universeos/no_std_runtime.md`, `rfcs/0002-freestanding-target.md`, `docs/universeos/qemu_boot_hello.md` | object slice experimental; protocol/ABI candidate implemented; complete toolchain/link/boot blocked |
+| Future no-std/freestanding substrate | Experimental object emission and an opt-in serial boot path | `boot/uos-x86_64-limine-v1/contract.manifest`, `docs/system_profile.md`, `docs/universeos/no_std_runtime.md`, `rfcs/0002-freestanding-target.md`, `docs/universeos/qemu_boot_hello.md` | Full ABI, runtime and qualified toolchain remain open |
 
 ## Hosted MVP Shape
 
@@ -79,7 +80,7 @@ hosted service registry and desired-state transitions. It does not supervise rea
 | Backend boundary | `UOS-BE-001` | experimental backend interface boundary |
 | Primitive `x86_64-unknown-none` relocatable object | `UOS-BOOT-002` | experimental `Int/Bool/Void` clang-backed artifact gate only |
 | Object backend or LLVM/Cranelift support | future backend gate beyond `UOS-BE-001` | unsupported |
-| Bootable QEMU hello | `UOS-BOOT-001` through `UOS-BOOT-005` | future only |
+| Bootable QEMU hello | `UOS-BOOT-001` through `UOS-BOOT-005` | opt-in BIOS experiment only, release gates pending |
 | Kernel or driver support | future boot/runtime/driver gates after QEMU hello | blocked |
 
 ## Non-Goals For The Current Release

@@ -6,6 +6,9 @@ ordinal within a row and must not be added or converted into an overall completi
 
 Assessment date: 2026-07-16.
 
+For later boot evidence see the [x86-64 serial experiment](qemu_boot_hello.md).
+The dated scores and fingerprints below refer only to the historical snapshot.
+
 Revision basis: this assessment covers the source-frozen working tree rooted at
 `0a1429a9a596ce8fc9d6681bdfaac30435059231`, with its uncommitted changes identified by source
 fingerprint `acf269f15b5f7bc0e5cfdf2dfd2a539da1d114a70b097e480c187f803fa92565`. The fingerprint

@@ -630,10 +630,7 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
   popt.analysis_tier = tier;
   popt.strict_region = effective_strict_region(opt.runtime_profile, opt.strict_region, opt.no_std);
   popt.warnings_as_errors = opt.warnings_as_errors;
-  popt.no_std = effective_no_std(opt.runtime_profile, opt.no_std);
-  popt.runtime_profile = opt.runtime_profile;
-  popt.panic_policy = opt.panic_policy;
-  popt.target = opt.target;
+  popt.select_target(opt, freestanding_object);
   popt.include_lint = should_include_lint_in_build_stage(opt);
   popt.allow_cross_stage_reuse = false;
   popt.budget_ms = opt.diag_budget_ms;

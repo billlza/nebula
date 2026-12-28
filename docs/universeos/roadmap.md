@@ -1,56 +1,40 @@
-# Hosted UniverseOS Roadmap
+# UniverseOS and Nebula roadmap
 
-UniverseOS work should grow from hosted evidence, not from kernel claims. The current goal is to
-make Nebula useful for tools, services, control planes, and thin-host app cores while future
-freestanding work remains blocked by explicit gates.
+UniverseOS is staged and evidence-gated. The current development path connects
+Nebula source to a freestanding x86-64 image. Hosted package examples remain
+useful regression fixtures for the compiler. No application UI is required to
+boot or verify the operating system.
 
-## Phase 0: Current Baseline
+## Current language and boot work
 
-- Keep C++23 as the default and only production backend.
-- Keep system/no-std behavior documented as an experimental hosted codegen gate.
-- Keep the primitive freestanding object path experimental and isolated from hosted behavior.
-- Keep hosted service/profile tests and full contract tests green.
-- Keep GA, installed-preview, repo-local preview, experimental, and future surfaces distinct.
+- Preserve the hosted C++23 production backend and its strict regression suite.
+- Check the exact `x86_64-unknown-none` target with `--panic trap`. Keep port I/O
+  explicit in `unsafe` and reject unsupported operations before object emission.
+- Verify the path from `kernel.nb` through the audited relocatable object, C entry
+  adapter, high-half ELF, BIOS image and QEMU guest using the
+  [serial boot experiment](qemu_boot_hello.md).
+- Require separate evidence for valid and exhausted bootstrap memory, malformed
+  transfers, link layout, image integrity, exact serial output and termination.
+  Preserve the compiler's normal hosted behavior on every platform.
 
-## Phase 1: Hosted Control-Plane Forcing App
+## Next operating system milestones
 
-- Maintain `examples/universe_control_plane` as the smallest hosted control-plane slice.
-- Demonstrate service registry state and desired-state transitions.
-- Keep the example file-backed until the preview embedded data package is intentionally adopted.
-- Avoid real process supervision, privilege, boot, kernel, or driver claims.
+1. Define the general freestanding ABI and startup contract under `UOS-ABI-002`
+   and `UOS-CORE-002`. Pin the remaining host dependencies and test rollback
+   before promoting the boot gates.
+2. Extend the one-time bootstrap reservation to a bounded physical page allocator.
+   Preserve firmware, loader, kernel and stack ownership and test recovery from
+   exhaustion before reclaiming memory.
+3. Establish faults, page tables, privilege transitions and resource accounting.
+   Require a test showing a failed task cannot take down its supervisor before
+   making any process-isolation claim.
+4. Exercise independent recovery and a minimal userspace on the guest. Keep
+   [kernel boundary requirements](kernel_boundary.md) and
+   [the gate registry](gate_registry.md) authoritative for each claim.
 
-## Phase 2: Package, Build, Observe, Config, State
+## Hosted regression fixtures
 
-- Reuse existing workspace, lockfile, build, run, test, and bench flows.
-- Promote only the hosted pieces that have contract tests and operator documentation.
-- Keep `official/nebula-db-sqlite`, `official/nebula-config`, `official/nebula-auth`, and
-  `official/nebula-jobs` as explicit preview dependencies until release review promotes them.
-
-## Phase 3: Thin-Host App Shell
-
-- Continue the host/core split: Nebula owns state, validation, transitions, events, and snapshots.
-- Keep rendering, platform I/O, signing, accessibility, and distribution host-owned.
-- Promote thin-host APIs only through bridge contract tests and compatibility docs.
-
-## Phase 4: Future Freestanding Substrate
-
-- Keep the draft freestanding RFC synchronized with the implemented primitive object prerequisite.
-- Expand beyond the current `UOS-BOOT-002` `Int/Bool/Void` object slice only after target ABI and
-  runtime contracts are explicit.
-- Add the still-missing startup/runtime work, complete the pinned toolchain closure around the
-  existing Limine protocol/ABI candidate, and then implement the linked-kernel ELF, boot-media
-  assembly, and QEMU serial hello gates in order.
-- Keep hosted CLI/service behavior unaffected by freestanding experiments.
-- Do not promote kernel/driver support until boot/runtime/ABI/driver gates exist and pass.
-
-## Roadmap Gate Summary
-
-| Phase | Current gate | Promotion blocker |
-| --- | --- | --- |
-| Hosted CLI/service baseline | full contract suite | warnings, flaky contracts, or undocumented support drift |
-| Hosted control plane | example smoke and docs | no tested state transition path |
-| Observe/config/state | package-specific contract tests | preview packages without release posture |
-| Thin-host shell | bridge contract tests | host/core ownership ambiguity |
-| Freestanding substrate | `UOS-BOOT-*`, ABI/backend/core gates | primitive object evidence plus a pinned protocol/ABI candidate only; no complete toolchain closure, startup/runtime, linked kernel ELF, boot medium, or QEMU evidence |
-
-The roadmap intentionally allows hosted UniverseOS work to ship before freestanding work exists.
+`examples/universe_control_plane` exercises service registry state and
+desired-state transitions. Existing workspace, package, service and thin-host
+examples exercise compiler compatibility. They run on their host OS. Their
+results contribute no boot, native process isolation or recovery evidence.

@@ -1,0 +1,13 @@
+id = "BLD-030-freestanding-byte-io"
+suite = "build"
+tags = ["freestanding-toolchain"]
+description = "Freestanding target identities, byte I/O boundaries and static literal reads"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 -IB -W error "$NEBULA_TESTS_ROOT/cases/build/BLD-030-freestanding-byte-io/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["freestanding-byte-io-ok"]

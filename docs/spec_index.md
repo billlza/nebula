@@ -53,9 +53,9 @@ Goal-mode work.
 - `docs/universeos/gates.md`: human-readable staged UniverseOS gates
 - `docs/universeos/gate_registry.md`: machine-checkable UniverseOS gate registry
 - `docs/universeos/no_std_runtime.md`: no-std runtime entry criteria, not implementation claims
-- `docs/universeos/architecture.md`: hosted UniverseOS architecture, not kernel support
-- `docs/universeos/roadmap.md`: one-page staged hosted UniverseOS roadmap
-- `docs/universeos/qemu_boot_hello.md`: future QEMU boot hello plan, not implemented support
+- [UniverseOS architecture and hosted dependencies](universeos/architecture.md)
+- [Nebula and UniverseOS roadmap](universeos/roadmap.md)
+- [Opt-in x86-64 link, BIOS image and QEMU serial checks](universeos/qemu_boot_hello.md)
 - `docs/universeos/kernel_boundary.md`: future kernel/userspace boundary, not implementation claims
 
 ## Current Non-Claims

@@ -263,13 +263,16 @@ Current 1.0 GA scope:
     headers remain their implementation path
   - `build --emit freestanding-object --target x86_64-unknown-none --panic trap
     --freestanding-toolchain-root <absolute-clang-root>` is a separate exact
-    experimental path for reachable `Int/Bool/Void`, direct resolved internal calls, and
-    stack/non-owning storage only
+    experimental path for reachable `Int/Bool/Void`, direct resolved internal calls,
+    stack/non-owning storage and [target intrinsics](language_reference.md#experimental-freestanding-byte-operations)
+  - `check --target x86_64-unknown-none --panic trap` enables the same target names
+    and operand checks. Only object emission validates the full reachable NIR subset.
+    Ordinary hosted builds keep their existing builtin names.
   - the experimental publication implementation currently supports macOS/Linux hosts; Windows
     compiler/tooling builds remain supported but reject the request with
     `NBL-CLI-FS-HOST-UNSUPPORTED`
   - that path produces an audited ELF64 relocatable object with exactly one global
-    `__nebula_uos_payload_entry_v1`, rejects payload ownership of the future image `_start`, has no
+    `__nebula_uos_payload_entry_v1`, rejects payload ownership of the image entry `_start`, has no
     undefined symbols, and binds metadata to object size, SHA-256, and the immutable toolchain
     snapshot; the build key also embeds the configured canonical protocol/ABI manifest size and
     SHA-256, so a contract-byte change invalidates provenance; unsupported semantics,
@@ -281,6 +284,8 @@ Current 1.0 GA scope:
     it is not a hostile shared-directory sandbox or a power-loss-durable filesystem transaction
   - the object path remains clang-backed and does not link, execute, provide a runtime, or claim a
     direct object backend
+  - the [UniverseOS serial boot experiment](../docs/universeos/qemu_boot_hello.md)
+    handles the separate link, image and guest checks outside the CLI
 - current complex-application positioning is intentionally narrow:
   - credible today for multi-file CLI/tools, especially file-oriented utilities, async service
     cores, backend-first internal app slices, and host-bridged modules

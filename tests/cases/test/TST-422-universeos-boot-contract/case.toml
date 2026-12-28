@@ -1,0 +1,23 @@
+id = "TST-422-universeos-boot-contract"
+suite = "test"
+description = "Bound startup memory and reject ambiguous or incomplete UniverseOS boot transfers"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) compiler=clang ;;
+  *) compiler=cc ;;
+esac
+boot="$NEBULA_REPO_ROOT/boot/uos-x86_64-limine-v1"
+cases="$NEBULA_TESTS_ROOT/cases/test/TST-422-universeos-boot-contract"
+mkdir -p work
+"$compiler" -std=c11 -ffreestanding -nostdinc -Wall -Wextra -Wpedantic -Werror \
+  -I "$boot/smoke" -I "$boot/smoke/include" -I "$boot/protocol" \
+  "$cases/stack.c" -o work/stack-test
+./work/stack-test
+python3 -IB -W error "$cases/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["boot-boundaries-ok"]

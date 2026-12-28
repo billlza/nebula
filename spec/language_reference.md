@@ -284,6 +284,49 @@ pipeline.
 See `docs/system_profile.md`, `docs/universeos_convergence.md`, and
 `docs/universeos/gate_registry.md`.
 
+## Experimental freestanding byte operations
+
+`check --target x86_64-unknown-none --panic trap` and the corresponding
+`build --emit freestanding-object` request enable four target-specific intrinsics.
+The system profile implies no-std. Hosted builds, `--no-std` alone, other targets and
+other panic policies do not install these builtins.
+
+| Expression | Result | Contract |
+| --- | --- | --- |
+| `x86_in8(port)` | `Int` | Read one unsigned byte from an integer literal port in 0..65535. |
+| `x86_out8(port, value)` | `Void` | Write one `Int` in 0..255 to a literal port in 0..65535. |
+| `x86_halt()` | `Void` | Disable maskable interrupts and halt the local CPU in a loop. Execution never returns. |
+| `literal_byte_at(text, i)` | `Int` | Read an unsigned byte from a string literal, or return -1 at exactly the end. |
+
+Both port operations and `x86_halt()` require an explicit `unsafe` context. The object
+emitter accepts direct writes, halt statements and direct reads assigned to existing
+`Int` locals in such a block. Halt terminates execution on this CPU. It provides
+neither a power-off interface nor a scheduler yield.
+Nested port operations, indirect calls, unrelated statements in the block and
+user-supplied assembly are outside the contract. The caller must own the device
+and the privilege to use it. The compiler cannot verify that device contract.
+
+```nebula
+let status = 0
+unsafe {
+  status = x86_in8(1021)
+}
+if status != 255 && (status / 32) % 2 == 1 {
+  unsafe {
+    x86_out8(1016, 65)
+  }
+}
+```
+
+`literal_byte_at` operates on at most 4096 decoded bytes, including embedded zeroes.
+It takes a byte offset, independent of Unicode character boundaries. The end value for
+`literal_byte_at("", 0)` is -1. Out-of-range literal operands produce `NBL-T272`.
+Dynamic indices below zero or past the end and dynamic output bytes outside 0..255
+trap before memory access or port output. Each dynamic operand is evaluated once.
+The literal has static storage. The operation supplies no runtime string object,
+heap allocation or raw pointer. See `BLD-030` and the
+[Nebula boot payload](../boot/uos-x86_64-limine-v1/smoke/kernel.nb).
+
 ## Related Specifications
 
 - `spec/type_system.md`

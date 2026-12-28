@@ -31,10 +31,13 @@ Nebula is a minimal language + compiler pipeline focused on:
   claim is made.
 - **Experimental primitive object gate**: `nebula build <path> --emit freestanding-object --target
   x86_64-unknown-none --panic trap --freestanding-toolchain-root <absolute-clang-root>` emits a
-  reachable `Int/Bool/Void` subset as an audited ELF64
-  relocatable object on macOS/Linux compiler hosts; Windows explicitly reports
-  `NBL-CLI-FS-HOST-UNSUPPORTED`. It is clang-backed and is not a linker, runtime, boot, kernel, or
-  direct object-backend claim.
+  reachable `Int/Bool/Void` subset with [bounded literal reads, port I/O and halt](spec/language_reference.md#experimental-freestanding-byte-operations)
+  as an audited ELF64 relocatable object on macOS/Linux compiler hosts. Windows explicitly
+  reports `NBL-CLI-FS-HOST-UNSUPPORTED`. The bootstrap uses clang.
+- **[UniverseOS x86-64 experiment](docs/universeos/qemu_boot_hello.md)** links the
+  [Nebula payload](boot/uos-x86_64-limine-v1/smoke/kernel.nb) with a Limine adapter.
+  The opt-in test boots a BIOS image under QEMU with and without COM1. Kernel and
+  freestanding runtime support remain gated.
 
 This repo implements a practical compiler in **C++**:
 

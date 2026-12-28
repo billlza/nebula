@@ -16,10 +16,11 @@ contract boundary, not proof of freestanding execution.
 
 `build --emit freestanding-object --target x86_64-unknown-none --panic trap
 --freestanding-toolchain-root <absolute-clang-root>` is a separate
-experimental prerequisite. It emits only a reachable `Int/Bool/Void` subset as an audited ELF64
-relocatable object with no hosted runtime or C++ standard-library references in the artifact. It
-does not supply startup, allocation, strings/bytes, aggregate ABI, linker, serial I/O, or boot
-behavior, and its compiler-side bootstrap still invokes `clang++`.
+experimental prerequisite. Its audited ELF64 relocatable object supports `Int/Bool/Void`,
+bounded literal byte reads and explicit unsafe byte port I/O without hosted runtime or
+C++ standard-library references. The bootstrap invokes `clang++`. The separate
+[serial boot experiment](qemu_boot_hello.md) supplies the adapter and linker inputs for
+one payload. It has no general startup API, heap, owned strings, or aggregate ABI.
 
 The current smoke fixture at `examples/system_no_std_smoke` is allowed to exercise:
 

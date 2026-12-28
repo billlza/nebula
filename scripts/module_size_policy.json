@@ -54,7 +54,7 @@
     },
     {
       "path": "cli/build_run.cpp",
-      "maximum_logical_lines": 1301
+      "maximum_logical_lines": 1298
     },
     {
       "path": "cli/compiler_process.cpp",
@@ -118,7 +118,7 @@
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
-      "maximum_logical_lines": 908
+      "maximum_logical_lines": 898
     },
     {
       "path": "examples/cli_service_workspace/apps/ctl/src/args.nb",
@@ -226,7 +226,7 @@
     },
     {
       "path": "frontend/typecheck.cpp",
-      "maximum_logical_lines": 3056
+      "maximum_logical_lines": 3055
     },
     {
       "path": "nir/cfg_ir.cpp",

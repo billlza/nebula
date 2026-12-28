@@ -1,11 +1,11 @@
 # RFC 0002: Freestanding Target Support
 
-Status: Draft; the primitive object prerequisite is experimental, while runtime/link/boot design
-remains unimplemented
+Status: Draft. The primitive object prerequisite and a narrow serial boot path are experimental.
 
-This RFC defines freestanding target support for Nebula. The repository now implements only the
-`UOS-BOOT-002` primitive object prerequisite described below. It does not implement a freestanding
-runtime, linker/boot flow, allocator, hardware APIs, or production freestanding support.
+This RFC defines freestanding target support for Nebula. A follow-up to the original object
+experiment adds [byte operations](../spec/language_reference.md#experimental-freestanding-byte-operations)
+and a [repository-local QEMU smoke](../docs/universeos/qemu_boot_hello.md). General runtime, ABI,
+memory management and production boot support remain open.
 
 ## Current Support
 

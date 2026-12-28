@@ -307,6 +307,8 @@ Implemented candidate subset (not gate completion):
 - typed parsing/serialization rejects unknown, reordered, duplicated, missing, non-ASCII,
   non-canonical, or unsafe-path fields
 - image `_start` and payload `__nebula_uos_payload_entry_v1` ownership are separated
+- the [serial experiment](qemu_boot_hello.md) pins one link and image tool combination in
+  `tests/universeos_boot/tools.json` with an explicit host trust boundary
 - the gate stays planned because complete clang/ld.lld/bootloader/image-tool provenance and
   compatibility evidence do not yet exist
 
@@ -351,9 +353,9 @@ Current experimental evidence:
 - the exact request `nebula build <path> --emit freestanding-object --target
   x86_64-unknown-none --panic trap --freestanding-toolchain-root <absolute-clang-root>` produces an
   ELF64 `ET_REL` / `EM_X86_64` object
-- the reachable subset is deliberately limited to `Int`, `Bool`, `Void`, direct resolved
-  Nebula-defined calls, and stack/non-owning storage; unsupported features fail before toolchain
-  execution with stable `NBL-BE-FS-*` diagnostics
+- the reachable subset covers `Int`, `Bool`, `Void`, direct resolved Nebula-defined calls,
+  bounded literal byte reads, explicit unsafe byte port I/O and halt, and stack/non-owning storage.
+  Unsupported features fail before toolchain execution with stable `NBL-BE-FS-*` diagnostics
 - generated bootstrap C++ has no includes, hosted Nebula runtime reference, C++ standard-library
   reference, exceptions, RTTI, allocation, or hosted service surface
 - one explicitly rooted, content-bound, pre/post-revalidated, minimal-environment,
@@ -373,6 +375,8 @@ Current experimental evidence:
   deterministic output, isolated toolchain, concurrency lock, no-replace publication, and failure
   cleanup paths, including external `SIGINT`/`SIGTERM`
 - hosted C++23 default build/run behavior remains separately protected by `BLD-014` and `RUN-081`
+- `BLD-030` covers target isolation, operand diagnostics, unsafe operations and actual target
+  emission on supported hosts. `TST-422` covers the bootstrap stack and transfer boundaries.
 
 Exit criteria before candidate promotion:
 
@@ -399,6 +403,10 @@ bounded, audited kernel ELF with explicit segment, section, entry, and provenanc
 Status: planned.
 
 Depends on: `UOS-BOOT-001`, `UOS-BOOT-002`, `UOS-CORE-002`.
+
+Partial evidence from [the experiment](qemu_boot_hello.md) covers the fixed script, adapter,
+three load segments, bounded ELF reader and corrupt-copy checks. The linked image is specific
+to this payload. ABI and runtime prerequisites remain open.
 
 Required evidence before promotion:
 
@@ -433,6 +441,9 @@ Status: planned.
 
 Depends on: `UOS-BOOT-003`.
 
+The experiment builds a fixed BIOS ISO, verifies boot catalog and file extents, and checks
+the embedded ELF against the preceding link transfer. Qualified toolchain closure is pending.
+
 Required evidence before promotion:
 
 - repository-owned, version-pinned Limine configuration with the exact protocol and kernel path
@@ -462,6 +473,10 @@ line.
 Status: planned.
 
 Depends on: `UOS-BOOT-004`.
+
+The opt-in QEMU command requires exact serial bytes, status 33 and an empty diagnostic stream.
+Its guest result is separate from the ordinary compiler contracts. Production boot acceptance
+still depends on the preceding gates.
 
 Required evidence before promotion:
 

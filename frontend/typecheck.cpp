@@ -19,6 +19,7 @@
 #include "frontend/struct_cycles.hpp"
 #include "frontend/record_layout.hpp"
 #include "frontend/unit_names.hpp"
+#include "frontend/target_intrinsics.hpp"
 #include "frontend/typed_builders.hpp"
 #include "frontend/types.hpp"
 
@@ -886,22 +887,9 @@ private:
   }
 
   void install_builtins() {
-    auto add_builtin = [&](std::string name, std::vector<Ty> params, Ty ret) {
-      TFunctionSig s;
-      s.name = name;
-      s.qualified_name.local_name = name;
-      s.params = std::move(params);
-      s.params_ref.assign(s.params.size(), false);
-      s.ret = std::move(ret);
-      builtins_.emplace(std::move(name), FuncSigInfo{Span{}, std::move(s)});
-    };
-
-    add_builtin("expect_eq", {Ty::Int(), Ty::Int()}, Ty::Void());
-    add_builtin("print", {Ty::String()}, Ty::Void());
-    add_builtin("panic", {Ty::String()}, Ty::Void());
-    add_builtin("assert", {Ty::Bool(), Ty::String()}, Ty::Void());
-    add_builtin("argc", {}, Ty::Int());
-    add_builtin("argv", {Ty::Int()}, Ty::String());
+    install_language_builtins(opt_.no_std && opt_.freestanding_x86_64, [&](auto name, auto sig) {
+      builtins_.emplace(std::move(name), FuncSigInfo{Span{}, std::move(sig)});
+    });
   }
 
   void register_function(const QualifiedName& qualified, Span span, TFunctionSig sig) {
@@ -1279,7 +1267,8 @@ private:
           error("NBL-T003", "duplicate function name: " + fn.name, fn.span);
           continue;
         }
-        if (builtins_.find(fn.name) != builtins_.end() && !fn.is_extern) {
+        if (auto builtin = builtins_.find(fn.name); builtin != builtins_.end() &&
+            (!fn.is_extern || target_intrinsic(builtin->second.sig.qualified_name))) {
           error("NBL-T003", "duplicate function name: " + fn.name, fn.span);
           continue;
         }
@@ -3219,6 +3208,15 @@ private:
             }
             if (!probe_ && resolved_callee && !inferred.empty()) {
               copies_.record_call(enclosing_function_, *resolved_callee, std::move(inferred), e.span);
+            }
+            if (const auto op = target_intrinsic(sig.qualified_name); op && !resolved_callee) {
+              resolved_callee = sig.qualified_name;
+              if (!args.empty() && args.size() == sig.params.size()) {
+                const auto detail = intrinsic_operand_error(
+                    *op, *args[0], args.size() == 2 ? args[1].get() : nullptr);
+                if (!detail.empty())
+                  error("NBL-T272", std::string(detail), e.span);
+              }
             }
             TExpr::Call direct_call;
             direct_call.callee = n.callee;

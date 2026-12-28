@@ -1,8 +1,8 @@
 # UniverseOS Kernel Boundary
 
-Status: boundary document only. Nebula does not currently implement a UniverseOS kernel,
-freestanding kernel runtime, syscall ABI, driver framework, scheduler, MMU integration, interrupt
-model, or bootable artifact.
+Status: boundary document. The [serial boot experiment](qemu_boot_hello.md) runs a Nebula
+payload under QEMU. A general freestanding kernel runtime, syscall ABI, driver framework,
+scheduler, MMU integration and interrupt model remain open.
 
 This document defines the future line between a UniverseOS kernel and hosted/userspace components.
 Every kernel-facing claim below is a dependency statement tied to gates in
@@ -22,8 +22,9 @@ Current Nebula support remains hosted:
   startup/runtime/link/boot behavior.
 - A strict Limine v12.12.0 protocol/ABI candidate fixes image/payload entry ownership and protocol
   bytes, but complete compiler/linker/image-tool closure is absent and `UOS-BOOT-001` remains planned.
-- No direct object backend, linker-script flow, boot image, QEMU boot, syscall ABI, driver ABI,
-  scheduler, interrupt model, MMU model, or kernel entry path exists.
+- `tests/universeos_boot` links a fixed adapter and a Nebula payload, assembles a BIOS image
+  and checks a bounded serial exchange. The one-time stack reservation uses mappings supplied
+  by Limine. It establishes neither page-table ownership nor a general-purpose allocator.
 
 ## Required Gate Dependencies
 

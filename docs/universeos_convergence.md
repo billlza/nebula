@@ -18,7 +18,7 @@ release candidate at score 3.
 
 These row scores are not additive and are not a delivery estimate. One passing object gate cannot
 be interpreted as a fraction of an operating system. A complete usable UniverseOS still lacks its
-freestanding runtime, boot chain, kernel subsystems, drivers, userspace isolation, storage,
+freestanding runtime, qualified boot chain, kernel subsystems, drivers, userspace isolation, storage,
 networking, recovery, and operating ecosystem.
 
 The strongest Nebula-owned assets today are:
@@ -31,6 +31,8 @@ The strongest Nebula-owned assets today are:
 - a strict Limine v12.12.0 protocol/ABI candidate with content-addressed vendored protocol bytes and
   separate image `_start` / versioned payload entry ownership; full toolchain/link/boot closure is
   still missing
+- a later [x86-64 boot experiment](universeos/qemu_boot_hello.md) with an audited ELF, BIOS ISO,
+  bootstrap stack reservation and a Nebula COM1 payload. The historical scores above are unchanged.
 - project/workspace/package tooling, formatter, explain, LSP, and contract tests
 - narrow but real `std` slices for CLI, async, TCP, HTTP, JSON, files, process, and logging
 - backend-first official packages for service, observe, data, auth, jobs, TLS, crypto, and UI
@@ -60,12 +62,11 @@ C++23-class gaps:
 - independent native/object backend; production remains hosted C++23, while the experimental
   primitive object slice still bootstraps through generated C++ and fixed `clang++`
 
-UniverseOS substrate gaps after the primitive object slice and protocol/ABI candidate:
+UniverseOS substrate gaps after the serial experiment:
 
 - freestanding/no-std runtime profile
-- general target specification, aggregate layout, broader calling conventions, linker scripts,
-  complete boot-tool provenance, runtime ABI, and syscall ABI; only the exact primitive object and
-  narrow boot-entry ABI candidate exist
+- general target specification, aggregate layout, broader calling conventions, portable linker
+  support, complete boot-tool provenance, runtime ABI and syscall ABI
 - panic/unwind policy, atomics, volatile memory, intrinsics, inline assembly, and hardware-facing APIs
 - driver, interrupt, MMU, scheduler, sandbox, capability, and process-isolation models
 
