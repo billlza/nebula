@@ -10,7 +10,8 @@
 #include "cli/termination_signal.hpp"
 #include "cli/verified_executable_lease.hpp"
 
-#include <cctype>
+#include "cli/build_output.hpp"
+#include "cli/build_wasm.hpp"
 #include <cerrno>
 #include <cstring>
 #include <iostream>
@@ -39,56 +40,6 @@ struct CacheReportScope {
 } // namespace
 
 namespace {
-
-static std::string sanitize_artifact_stem(std::string_view text) {
-  std::string out;
-  out.reserve(text.size());
-  for (char ch : text) {
-    if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '-') {
-      out.push_back(ch);
-    } else {
-      out.push_back('_');
-    }
-  }
-  return out.empty() ? std::string("nebula_artifact") : out;
-}
-
-static std::string default_header_stem(const LoadedCompileInput &loaded,
-                                       const fs::path &effective_file) {
-  const std::string base =
-    !loaded.project_name.empty() ? loaded.project_name : effective_file.stem().string();
-  return sanitize_artifact_stem(base);
-}
-
-static fs::path default_build_artifact_path(const LoadedCompileInput &loaded,
-                                            const fs::path &effective_file, const CliOptions &opt) {
-  if (opt.out_path.has_value())
-    return *opt.out_path;
-  const std::string stem = default_header_stem(loaded, effective_file);
-  switch (opt.artifact_kind) {
-  case BuildArtifactKind::Executable:
-    return opt.out_dir / (effective_file.stem().string() + ".out");
-  case BuildArtifactKind::StaticLib:
-    return opt.out_dir / ("lib" + stem + ".a");
-  case BuildArtifactKind::SharedLib:
-#if defined(_WIN32)
-    return opt.out_dir / (stem + ".dll");
-#elif defined(__APPLE__)
-    return opt.out_dir / ("lib" + stem + ".dylib");
-#else
-    return opt.out_dir / ("lib" + stem + ".so");
-#endif
-  case BuildArtifactKind::FreestandingObject:
-    return opt.out_dir / (effective_file.stem().string() + ".o");
-  }
-  return opt.out_dir / (effective_file.stem().string() + ".out");
-}
-
-static fs::path header_output_path_for(const LoadedCompileInput &loaded,
-                                       const fs::path &effective_file,
-                                       const fs::path &artifact_path) {
-  return artifact_path.parent_path() / (default_header_stem(loaded, effective_file) + ".h");
-}
 
 static std::optional<ArtifactBuildKey> derive_build_key_or_emit(
   const CliOptions &opt, AnalysisProfile resolved_profile, const std::string &source_graph,
@@ -644,6 +595,8 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
     return finish_freestanding_session({1, 0});
 
   const fs::path out_bin = default_build_artifact_path(loaded, effective_file, opt);
+  if (opt.artifact_kind == BuildArtifactKind::Wasm)
+    return build_wasm(loaded, *analysis.nir_prog, *analysis.rep_owner, out_bin, opt);
   const fs::path out_cpp =
     freestanding_object ? out_bin.parent_path() / (out_bin.stem().string() + ".freestanding.cpp")
                         : cpp_output_path(effective_file, opt, "");

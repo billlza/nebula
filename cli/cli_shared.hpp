@@ -49,13 +49,6 @@ enum class CrossStageReuseMode : std::uint8_t { Off, Safe };
 enum class DiskCacheMode : std::uint8_t { Off, On };
 enum class CompileFlavor : std::uint8_t { Normal, Test, Bench };
 enum class CacheReportFormat : std::uint8_t { Text, Json };
-enum class BuildArtifactKind : std::uint8_t {
-  Executable,
-  StaticLib,
-  SharedLib,
-  FreestandingObject,
-};
-
 using nebula::frontend::effective_no_std;
 using nebula::frontend::effective_strict_region;
 using nebula::frontend::is_system_profile;

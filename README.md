@@ -43,6 +43,12 @@ This repo implements a practical compiler in **C++**:
 
 Source → AST → Typed AST → NIR/CFG → EscapeAnalysis → Rep×Owner inference → C++23 → clang++
 
+### Try two programs from source
+
+- [Count a UTF-8 file](examples/parallel_text/README.md) with two scoped workers sharing a read-only string.
+- [Compile a pricing rule to WebAssembly](spec/wasm.md) and call it from JavaScript without a host
+  compiler at module build time. This experimental output supports scalar functions.
+
 ## Current Boundary
 
 Nebula is ready for:

@@ -48,6 +48,7 @@ RUNTIME_HEADER_PATHS = (
     "include/runtime/region_allocator.hpp",
     "include/runtime/scoped_threads.hpp",
     "include/runtime/shared_capture.hpp",
+    "include/runtime/text.hpp",
     "include/runtime/vec.hpp",
 )
 

@@ -2836,20 +2836,6 @@ static void summarize_diag_levels(CompilePipelineResult &res) {
 constexpr int kCompilePipelineCompilerSchemaVersion = 1;
 constexpr int kCompilePipelineCacheSchemaVersion = nebula::cli::pipeline_cache::kSchemaVersion;
 
-static const char *artifact_kind_name(BuildArtifactKind kind) {
-  switch (kind) {
-  case BuildArtifactKind::Executable:
-    return "executable";
-  case BuildArtifactKind::StaticLib:
-    return "staticlib";
-  case BuildArtifactKind::SharedLib:
-    return "sharedlib";
-  case BuildArtifactKind::FreestandingObject:
-    return "freestanding-object";
-  }
-  return "executable";
-}
-
 static const char *runtime_profile_name(RuntimeProfile profile) {
   switch (profile) {
   case RuntimeProfile::Hosted:
@@ -3778,8 +3764,8 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
                 BuildArtifactKind artifact_kind, const fs::path &public_artifact_path,
                 const std::optional<fs::path> &import_library_path,
                 nebula::cli::HostedNativeDependencySnapshot *compiled_native_dependencies) {
-  if (artifact_kind == BuildArtifactKind::FreestandingObject) {
-    std::cerr << "error: internal: freestanding object must use its isolated toolchain path\n";
+  if (artifact_kind == BuildArtifactKind::FreestandingObject || artifact_kind == BuildArtifactKind::Wasm) {
+    std::cerr << "error: internal: non-hosted artifact requested from the hosted toolchain\n";
     return 1;
   }
   std::vector<nebula::frontend::Diagnostic> preflight_diags;

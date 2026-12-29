@@ -115,6 +115,11 @@ Repo-local preview example matrix:
 - `examples/thin_host_bridge_contract`: development/smoke on compiler/tooling hosts from a repo
   checkout; focused v1 envelope and negative-path smoke for `official/nebula-thin-host-bridge`
 
+The [WebAssembly emitter](../spec/wasm.md) is experimental. Its scalar output
+does not change the supported native backend or the UniverseOS gates.
+The bundled `std::text` queries work on hosted strings. Using them across a
+[threaded join](../spec/scoped_borrows.md) remains experimental.
+
 UniverseOS gate support posture:
 
 No UniverseOS gate is accepted in this support matrix. Planned and experimental gates are release

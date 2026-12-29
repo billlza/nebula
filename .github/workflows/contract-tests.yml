@@ -17,12 +17,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+        with: {persist-credentials: false}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26"
-          package-manager-cache: false
+        with: &ci-node {node-version: "26", package-manager-cache: false}
       - name: Build and test the VS Code extension
         working-directory: tooling/vscode
         run: |
@@ -385,8 +382,7 @@ jobs:
 
       - name: Setup minimum supported registry Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
+        with: {python-version: "3.11"}
 
       - name: Check the registry and gap analysis dependencies on Python 3.11
         run: bash scripts/test_minimum_python.sh
@@ -403,6 +399,11 @@ jobs:
 
       - name: Build
         run: cmake --build build -j
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: *ci-node
+      - name: Execute standalone WebAssembly modules
+        run: node tests/wasm/execute.mjs
 
       - name: Verify tracked project locks before running fixtures
         shell: bash

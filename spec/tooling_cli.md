@@ -19,6 +19,7 @@ Nebula CLI is defined by three orthogonal axes:
 - `nebula build <file.nb>`: compile/link artifact, never execute
   - default output kind: executable
   - `--emit staticlib|sharedlib` switches build output to a library artifact and emits a matching C header
+  - [`--emit wasm`](wasm.md) writes an experimental standalone WebAssembly module for scalar exports
   - `--emit freestanding-object` selects the isolated experimental primitive ELF object path and
     requires explicit exact `--target x86_64-unknown-none --panic trap` plus an absolute
     `--freestanding-toolchain-root` containing `bin/clang++`

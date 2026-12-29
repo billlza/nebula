@@ -26,6 +26,10 @@ This path is a C++ bootstrap for one exact target and a deliberately small reach
 not `default_backend()`, does not create a CLI backend selector, and does not provide direct machine
 code generation, linking, a runtime, or boot execution.
 
+The experimental [WebAssembly output](wasm.md) takes analyzed NIR and
+ownership decisions directly to a standalone module. It has no host
+compiler step and does not participate in hosted executable reuse.
+
 ## Stage Contract
 
 | Stage | Current responsibility | Current owner files |
@@ -35,8 +39,8 @@ code generation, linking, a runtime, or boot execution.
 | Typed AST | Name resolution, type checking, imports, annotations, generic instantiation, diagnostics | `frontend/typecheck.*` |
 | NIR/CFG | Lowered internal representation and control-flow graph used by compiler analyses | `nir/lower.*`, `nir/ir.hpp`, `nir/cfg.*`, `nir/cfg_ir.*` |
 | Analysis | Escape analysis, borrow/exclusivity assists, Rep x Owner inference, async/call-target support | `passes/escape_analysis.*`, `passes/borrow_xstmt.*`, `passes/rep_owner_infer.*`, `passes/call_target_resolver.*` |
-| Backend/codegen | Hosted backend emission plus the isolated primitive freestanding emitter from analyzed NIR | `codegen/backend.hpp`, `codegen/cpp_backend.*`, `codegen/freestanding_cpp_emitter.*` |
-| Toolchain/artifact | Compile hosted outputs or invoke the fixed experimental target compiler, then validate and publish artifacts | `cli/build_run.*`, `cli/main.cpp`, `cli/freestanding_object.*`, `cli/elf_object.*` |
+| Backend/codegen | Hosted C++, freestanding C++ bootstrap or direct WebAssembly from analyzed NIR | `codegen/wasm_backend.*`, `codegen/backend.hpp`, `codegen/cpp_backend.*`, `codegen/freestanding_cpp_emitter.*` |
+| Toolchain/artifact | Publish a scalar Wasm module directly or use the appropriate external toolchain | `cli/build_wasm.*`, `cli/build_run.*`, `cli/main.cpp`, `cli/freestanding_object.*`, `cli/elf_object.*` |
 
 ## Backend Boundary
 
@@ -232,7 +236,7 @@ current CLI has no backend selector, so there is no hidden fallback path.
 
 ## Lowering Strategy
 
-The current lowering strategy remains:
+The hosted lowering strategy remains:
 
 1. Parse source into AST.
 2. Resolve names and type check into typed AST/module state.
@@ -252,7 +256,8 @@ That exception does not change the hosted production lowering strategy.
 ## Diagnostics Strategy
 
 This MVP should not add backend-selection diagnostics because there is no backend-selection input.
-Existing diagnostics remain the contract:
+The explicit Wasm artifact uses `NBL-BE-WASM` for unsupported source and
+`NBL-CLI-WASM-OUTPUT` for publication errors. Existing diagnostics remain the contract:
 
 - parser/typechecker diagnostics stay owned by frontend stages
 - system/no-std profile diagnostics stay owned by CLI/project loading

@@ -45,6 +45,11 @@ Primary gates:
 - `python3 scripts/app_platform_bench.py verify`
 - full contract suite before release-facing claims
 
+The [WebAssembly path](../spec/wasm.md) is a bounded experiment in direct
+code generation. Keep the engine execution checks and the standard hosted
+path independent. The [parallel text example](../examples/parallel_text/README.md)
+exercises scoped shared reads and installed standard library queries.
+
 ### P1: Thin-Host Media Player Real App
 
 Goal:

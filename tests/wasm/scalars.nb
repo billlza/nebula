@@ -1,0 +1,49 @@
+module scalars
+
+fn twice(n: Int) -> Int { return n * 2 }
+
+@export @abi_c
+fn add(a: Int, b: Int) -> Int { return a + b }
+@export @abi_c
+fn sub(a: Int, b: Int) -> Int { return a - b }
+@export @abi_c
+fn mul(a: Int, b: Int) -> Int { return a * b }
+@export @abi_c
+fn div(a: Int, b: Int) -> Int { return a / b }
+@export @abi_c
+fn rem(a: Int, b: Int) -> Int { return a % b }
+
+@export @abi_c
+fn safe(n: Int) -> Bool {
+  return n == 0 || (n > 0 && 14 / n >= 2)
+}
+
+@export @abi_c
+fn scale(x: Float, y: Float) -> Float {
+  if x < y { return (x + y) / 2.0 }
+  return x * y
+}
+
+@export @abi_c
+fn sum(limit: Int) -> Int {
+  let total = 0
+  for i in 0..limit {
+    if i == 7 { break }
+    if i % 2 == 0 { continue }
+    total = total + twice(i)
+  }
+  return total
+}
+
+@export @abi_c
+fn gcd(a: Int, b: Int) -> Int {
+  while b != 0 {
+    let rest = a % b
+    a = b
+    b = rest
+  }
+  return a
+}
+
+@export @abi_c
+fn ping() -> Void {}

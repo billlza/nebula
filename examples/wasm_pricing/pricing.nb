@@ -1,0 +1,14 @@
+// All amounts are in cents. The caller supplies a nonnegative count and price.
+fn subtotal(count: Int, unit_price: Int) -> Int {
+  return count * unit_price
+}
+
+@export
+@abi_c
+fn amount_due(count: Int, unit_price: Int, member: Bool) -> Int {
+  let total = subtotal(count, unit_price)
+  if member && total >= 10000 {
+    return total - total / 10
+  }
+  return total
+}
