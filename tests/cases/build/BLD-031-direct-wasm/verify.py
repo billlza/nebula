@@ -20,6 +20,14 @@ def build(source, target, *options, code=0, error=""):
     assert result.returncode == code and error in result.stderr, result
 
 
+def check_only_output():
+    # MSYS2 may mix separators when reconstructing Path objects in iterdir().
+    # Compare the complete directory listing, including case, in its own namespace.
+    entries = os.listdir(output.parent)
+    assert entries == [output.name], f"unexpected WebAssembly output entries: {entries!r}"
+    assert output.is_file() and not output.is_symlink(), output
+
+
 # Single () -> i64 type, function 0, export "answer", no locals, i64.const 42,
 # return, unreachable guard at the syntactic join, end.
 expected = bytes.fromhex(
@@ -28,12 +36,13 @@ expected = bytes.fromhex(
 src.write_text("@export @abi_c fn answer() -> Int { return 42 }\n", encoding="utf-8")
 build(src, output)
 assert output.read_bytes() == expected
-assert list(output.parent.iterdir()) == [output]
+check_only_output()
 build(example, output, "--mode", "release", "--warnings-as-errors")
 first = output.read_bytes()
 assert first.startswith(b"\x00asm\x01\x00\x00\x00") and b"amount_due" in first
 build(example, output, "--target", "wasm32-unknown-unknown", "--panic", "trap")
 assert output.read_bytes() == first
+check_only_output()
 for options in (["--emit-cpp"], ["--panic", "abort"], ["--target", "host"], ["--profile", "hosted"]):
     build(src, output, *options, code=2, error="--emit wasm requires")
     assert output.read_bytes() == first
@@ -54,6 +63,7 @@ assert src.read_bytes() == before
 output.write_bytes(b"unrelated payload")
 build(example, output, code=1, error="NBL-CLI-WASM-OUTPUT")
 assert output.read_bytes() == b"unrelated payload"
+check_only_output()
 if os.name == "posix":
     link = output.parent / "indirect.wasm"
     link.symlink_to(output.name)
