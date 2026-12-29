@@ -7,6 +7,7 @@ outside its own capped unit. No system unit or persistent file is installed.
 import argparse
 import contextlib
 import http.client
+import mmap
 import os
 import socket
 import subprocess
@@ -86,8 +87,12 @@ def worker_entry(name, program, root):
             wait_for((root / "pressure").exists, "pressure gate timed out", 30)
             (root / "arm-pressure").unlink()
             check_limits(group_path(), name)
-            held = [bytearray(1024 * 1024) for _ in range(80)]
-            raise RuntimeError(f"kernel allowed {len(held)} MiB past hard limit")
+            # A page fault per write may spend the whole watchdog window
+            # in memory.high reclaim without ever reaching memory.max.
+            # Request one bounded, writable prefault inside the verified unit.
+            flags = mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS | mmap.MAP_POPULATE
+            with mmap.mmap(-1, MAXIMUM + 16 * 1024 * 1024, flags=flags):
+                raise RuntimeError("prefault returned without a group OOM kill")
         (root / "helper").write_text(str(pid))
     os.execv(program, [str(program)])
 
@@ -196,7 +201,15 @@ class Unit:
                 return current
             return None
 
-        current = wait_for(active, cause, 60 if self.pressure else 12)
+        try:
+            current = wait_for(active, cause, 60 if self.pressure else 12)
+        except TimeoutError as exc:
+            if self.pressure:
+                group = Path("/sys/fs/cgroup") / before["ControlGroup"].lstrip("/")
+                events = group / "memory.events"
+                if events.is_file():
+                    exc.add_note(f"worker memory events: {events.read_text().strip()}")
+            raise
         require(
             int(current["NRestarts"]) == int(before["NRestarts"]) + 1,
             "unbounded restart",

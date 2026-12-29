@@ -186,7 +186,13 @@ The opt-in test creates transient user units with unique names, checks
 their active limits, stalls and kills only its fixture, drives a capped
 child into group OOM and checks the journal for the cause. It uses
 shorter deadlines for stall detection and a 64 MiB memory ceiling for
-the test units. After confirming that the worker has stopped, the test
+the test units. The helper rechecks the unit limits and requests one 80 MiB
+writable anonymous mapping with Linux `MAP_POPULATE`. Incremental page
+faults can otherwise spend the observation window throttled at the 60 MiB
+soft limit. The test still requires a real kernel OOM in the unit journal,
+a single replacement and removal of the old helper. A successful mapping
+or an allocation error alone does not meet those conditions.
+After confirming that the worker has stopped, the test
 queues one HTTP request and reads the response on that same TCP connection
 after watchdog expiry, SIGKILL and a kernel OOM in separate trials. It
 also tightens a disposable unit's memory maximum to remove the gap above
