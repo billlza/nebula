@@ -4979,10 +4979,6 @@ inline std::int64_t __nebula_rt_bytes_len(nebula::rt::Bytes b) {
   return nebula::rt::bytes_len(b);
 }
 
-inline std::int64_t __nebula_rt_string_len(std::string value) {
-  return nebula::rt::string_byte_count(value);
-}
-
 inline bool __nebula_rt_bytes_is_empty(nebula::rt::Bytes b) {
   return nebula::rt::bytes_is_empty(b);
 }

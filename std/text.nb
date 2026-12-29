@@ -1,0 +1,23 @@
+module text
+
+@param0_noescape
+extern fn __nebula_rt_string_len(value: String) -> Int
+@param0_noescape
+extern fn __nebula_rt_text_line_count(value: String) -> Int
+@param0_noescape
+extern fn __nebula_rt_text_ascii_word_count(value: String) -> Int
+
+// Count bytes, including embedded NULs. Unicode scalars can occupy several bytes.
+fn byte_len(value: String) -> Int {
+  return __nebula_rt_string_len(value)
+}
+
+// Count LF-terminated lines and one final nonempty unterminated line.
+fn line_count(value: String) -> Int {
+  return __nebula_rt_text_line_count(value)
+}
+
+// A word is a maximal run of bytes other than ASCII whitespace.
+fn ascii_word_count(value: String) -> Int {
+  return __nebula_rt_text_ascii_word_count(value)
+}

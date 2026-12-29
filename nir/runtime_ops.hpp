@@ -41,10 +41,27 @@ struct RuntimeStdCall {
       : name(target), borrows_string_literals(borrows) {}
 };
 
+// A worker may use only the same resolved, synchronous string operations
+// that lower to the read-only runtime views. Never trust a local spelling.
+inline std::optional<RuntimeStdCall> text_query(const Expr::Call& call) {
+  if (call.kind != CallKind::Direct || !call.resolved_callee ||
+      call.resolved_callee->package_name != "std" || call.resolved_callee->module_name != "text" ||
+      call.args.size() != 1 || call.args.front()->ty.kind != Ty::Kind::String ||
+      (!call.args_ref.empty() && (call.args_ref.size() != 1 || call.args_ref.front()))) {
+    return std::nullopt;
+  }
+  const auto& name = call.resolved_callee->local_name;
+  if (name == "byte_len") return RuntimeStdCall{"nebula::rt::string_byte_count", true};
+  if (name == "line_count") return RuntimeStdCall{"nebula::rt::text_line_count", true};
+  if (name == "ascii_word_count") return RuntimeStdCall{"nebula::rt::text_ascii_word_count", true};
+  return std::nullopt;
+}
+
 inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
   const auto& qualified = call.resolved_callee;
   if (call.kind == CallKind::Direct && qualified && qualified->package_name == "std") {
     const auto views = [](const char* target) { return RuntimeStdCall{target, true}; };
+    if (qualified->module_name == "text") return text_query(call);
     if (qualified->module_name == "bench") {
       if (qualified->local_name == "black_box") return "nebula::rt::black_box";
     }

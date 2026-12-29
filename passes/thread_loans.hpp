@@ -63,6 +63,7 @@ private:
       using N = std::decay_t<decltype(part)>;
       if constexpr (std::is_same_v<N, Expr::Call>) {
         if (nir::is_direct_std_call(part, "task", "yield_now")) return;
+        if (value.ty.kind == Ty::Kind::Int && nir::text_query(part)) return;
         const auto* target = resolve(part);
         if (!target || target->qualified_name.package_name == "std") {
           issue = Issue{"unsupported worker call to " + part.callee, value.span};

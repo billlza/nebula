@@ -1,0 +1,16 @@
+module main
+import std::task
+@param0_noescape
+extern fn line_count(source: String) -> Int
+async fn scan<'a>(ref shared 'a source: String) -> Int {
+  return line_count(source)
+}
+async fn side<'a>(ref 'a flag: Bool) { flag = true }
+async fn main() {
+  let s = "text"
+  let flag = false
+  let a = side(flag)
+  let b = scan(s)
+  let n = await join_threaded(a, b)
+  expect_eq(n, 1)
+}

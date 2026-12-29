@@ -236,8 +236,12 @@ and schedulers.
 The initial subset excludes untracked futures, nested worker creation,
 native and indirect calls, callable fields, pinned storage, opaque
 resources, enums, and closures with shared cells or unresolved generic
-environments. `yield_now` is the supported standard operation within a
-worker. A join cannot escape through a return, a stored future, a timeout
+environments. `yield_now` can suspend a worker. Direct calls to the
+[read-only text queries](../examples/parallel_text/README.md) in `std::text`
+are also supported. Each borrows one string for the duration of the call
+and returns an integer. The same worker restriction applies to all other
+native calls, including identically named externs with no-escape annotations.
+A join cannot escape through a return, a stored future, a timeout
 or a detached task.
 
 ## Consuming a handle

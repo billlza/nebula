@@ -1,0 +1,33 @@
+id = "RUN-369-text-values"
+suite = "run"
+source = "work/text_values.nb"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 - <<'PY'
+from pathlib import Path
+# Inject a real zero byte. The source lexer has no hexadecimal string escapes.
+Path("work/text_values.nb").write_bytes("""module main
+import std::text
+
+fn main() {
+  let measure = ascii_word_count
+  expect_eq(measure("a\x00b c\\n"), 2)
+  expect_eq(line_count("\\nlast"), 2)
+  expect_eq(byte_len("a🪐界"), 8)
+  expect_eq(byte_len("x\x00y"), 3)
+  print("text-values-ok")
+}
+""".encode("utf-8"))
+PY
+'''
+expect_rc = 0
+
+[[steps]]
+kind = "nebula"
+command = "run"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["text-values-ok"]

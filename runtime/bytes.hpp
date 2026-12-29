@@ -1,5 +1,7 @@
 #pragma once
 
+#include "runtime/text.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -136,10 +138,6 @@ inline std::string bytes_to_string_value(Bytes&& b) noexcept {
 
 inline bool bytes_equal_string(const Bytes& b, std::string_view text) {
   return b.data == text;
-}
-
-inline std::int64_t string_byte_count(std::string_view text) noexcept {
-  return static_cast<std::int64_t>(text.size());
 }
 
 inline std::int64_t bytes_len(const Bytes& b) {

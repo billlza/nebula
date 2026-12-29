@@ -1,0 +1,14 @@
+module main
+import std::task
+import std::text
+async fn scan<'a>(ref shared 'a source: String) -> Int {
+  return line_count(source)
+}
+async fn change<'a>(ref 'a source: String) { source = "replacement" }
+async fn main() {
+  let s = "data"
+  let read = scan(s)
+  let write = change(s)
+  let n = await join_threaded(write, read)
+  expect_eq(n, 1)
+}
