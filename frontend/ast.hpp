@@ -240,6 +240,10 @@ struct Stmt {
   std::variant<Let, LetStruct, Return, ExprStmt, AssignVar, AssignField, Region, Unsafe, If, For,
                While, Break, Continue, Match>
       node;
+
+  // Explicitly select Let instead of asking variant to infer whether the
+  // nested aggregate is default-constructible while Stmt is incomplete.
+  Stmt();
 };
 
 struct Field {
@@ -297,6 +301,7 @@ struct Function {
 // Both MatchExprArm and Function must be complete before variant cleanup
 // can instantiate their unique_ptr destructors.
 inline Expr::Expr() : node(IntLit{}) {}
+inline Stmt::Stmt() : node(Let{}) {}
 
 struct Interface {
   Span span{};

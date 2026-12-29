@@ -36,6 +36,14 @@ template <typename Expr, typename Arm> bool check_match() {
 } // namespace
 
 int main() {
+  using nebula::frontend::Stmt;
+  Stmt statement;
+  const auto *initial = std::get_if<Stmt::Let>(&statement.node);
+  if (!initial || initial->value || initial->is_ref || initial->shared || !initial->name.empty()) {
+    std::cerr << "unexpected initial statement storage or borrow mode\n";
+    return EXIT_FAILURE;
+  }
+
   if (!check_match<nebula::frontend::Expr, nebula::frontend::MatchExprArm>() ||
       !check_match<nebula::frontend::TExpr, nebula::frontend::TMatchExprArm>() ||
       !check_match<nebula::nir::Expr, nebula::nir::MatchExprArm>()) {
