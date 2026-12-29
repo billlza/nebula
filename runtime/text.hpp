@@ -29,17 +29,31 @@ inline std::int64_t text_ascii_word_count(std::string_view text) noexcept {
   return words;
 }
 
+inline bool append_utf8(std::string& out, std::uint32_t code_point) {
+  if (code_point <= 0x7F) {
+    out.push_back(static_cast<char>(code_point));
+    return true;
+  }
+  if (code_point <= 0x7FF) {
+    out.push_back(static_cast<char>(0xC0 | ((code_point >> 6) & 0x1F)));
+    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+    return true;
+  }
+  if (code_point >= 0xD800 && code_point <= 0xDFFF) return false;
+  if (code_point <= 0xFFFF) {
+    out.push_back(static_cast<char>(0xE0 | ((code_point >> 12) & 0x0F)));
+    out.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+    return true;
+  }
+  if (code_point <= 0x10FFFF) {
+    out.push_back(static_cast<char>(0xF0 | ((code_point >> 18) & 0x07)));
+    out.push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+    return true;
+  }
+  return false;
+}
+
 } // namespace nebula::rt
-
-// Preserve the owning runtime ABI for first-class function values.
-inline std::int64_t __nebula_rt_string_len(std::string value) {
-  return nebula::rt::string_byte_count(value);
-}
-
-inline std::int64_t __nebula_rt_text_line_count(std::string value) {
-  return nebula::rt::text_line_count(value);
-}
-
-inline std::int64_t __nebula_rt_text_ascii_word_count(std::string value) {
-  return nebula::rt::text_ascii_word_count(value);
-}
