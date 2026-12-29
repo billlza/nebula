@@ -6,6 +6,10 @@ Linux/macOS development and internal east-west service links.
 Current scope:
 
 - server-side TLS listener and accepted stream support
+- `TlsListener_accept_timeout` bounds the entire accept, including
+  early disconnects and handshakes. Expiry closes the pending accepted
+  socket and returns `timeout`. Untimed accepts remain unbounded.
+  See the [service fault contract](../../spec/fault_containment.md#internal-tls-services).
 - TLS 1.2 / TLS 1.3 version policy via `tls::client::*` policy types
 - explicit client-auth policy for mTLS:
   - `Disabled`

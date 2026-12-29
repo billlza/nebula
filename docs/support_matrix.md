@@ -89,7 +89,9 @@ Repo-local preview package matrix:
   HTTP/2 client path
 - `nebula-tls-server`: macOS + Linux; preview inbound TLS listener/server stream package for
   internal east-west service hops, plus the thin `service::tls` integration seam and narrow
-  preview HTTP/2 service-to-service path
+  preview HTTP/2 service-to-service path. Optional listener recovery for
+  the draining TLS service requires Linux, systemd 254+ and cgroup v2.
+  See the [operator guide](backend_operator_guide.md#listener-recovery).
 - `nebula-pqc-protocols`: same host reach as `nebula-crypto`; current preview includes signed
   payload helpers, ciphertext-only KEM envelopes, and `pqc::channel` with pinned signed initiator
   acceptance for server-side mutual-auth experiments

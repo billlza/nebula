@@ -144,7 +144,12 @@ class Unit:
             "NEBULA_KEEP_ALIVE=1",
             "NEBULA_KEEP_ALIVE_IDLE_TIMEOUT_MS=250",
         ]
-        command = ["systemd-run", "--user", "--unit=" + self.name]
+        command = [
+            "systemd-run",
+            "--user",
+            "--unit=" + self.name,
+            "--working-directory=" + str(self.root),
+        ]
         command.extend("--property=" + item for item in properties)
         command.extend("--setenv=" + item for item in environment)
         run(
@@ -197,12 +202,11 @@ class Unit:
             "unbounded restart",
         )
         require(current["NFileDescriptorStore"] == "1", "listener store lost")
-        self.health()
         print(cause, before["MainPID"], "->", current["MainPID"], flush=True)
         return current
 
     @contextlib.contextmanager
-    def queued_request(self):
+    def queued_connection(self):
         # Wait for the main process to stop before connecting. The worker
         # cannot have accepted this connection. Send only once, with no
         # client retry or reconnect, then read from the very same socket.
@@ -213,6 +217,11 @@ class Unit:
             "worker never stopped",
         )
         with socket.create_connection(("127.0.0.1", self.port), timeout=2) as conn:
+            yield conn
+
+    @contextlib.contextmanager
+    def queued_request(self):
+        with self.queued_connection() as conn:
             conn.sendall(
                 b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
             )
@@ -232,11 +241,12 @@ class Unit:
             run(*CONTROL, "reset-failed", self.name)
 
 
-def exercise(program, base):
+def exercise(program, base, *, unit_type=Unit):
+    require(os.getuid() != 0, "run under a dedicated unprivileged test account")
     with contextlib.ExitStack() as cleanup:
 
         def start(pressure=False):
-            unit = Unit(base, program, pressure)
+            unit = unit_type(base, program, pressure)
             cleanup.callback(unit.stop)
             return unit.start()
 
@@ -255,11 +265,14 @@ def exercise(program, base):
         print("idle heartbeats confirmed", flush=True)
         with victim.queued_request():
             current = victim.replaced(ready, "stalled worker", witness)
+        victim.health()
         with victim.queued_request():
             victim.signal("KILL")
             current = victim.replaced(current, "worker killed", witness)
+        victim.health()
         victim.signal("KILL")
         current = victim.replaced(current, "last permitted restart", witness)
+        victim.health()
         victim.signal("KILL")
         failed = wait_for(
             lambda: (
@@ -323,6 +336,7 @@ def exercise(program, base):
                 "helper did not run",
             )
             limited.replaced(current, "cgroup pressure", witness)
+        limited.health()
         require(
             str(helper) not in (group / "cgroup.procs").read_text().split(),
             "old helper survived",
@@ -366,6 +380,5 @@ if __name__ == "__main__":
     if args.child:
         worker_entry(args.child[0], program, Path(args.child[1]))
     else:
-        require(os.getuid() != 0, "run under a dedicated unprivileged test account")
         with tempfile.TemporaryDirectory() as folder:
             exercise(program, Path(folder))

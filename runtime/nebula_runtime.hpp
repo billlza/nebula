@@ -449,7 +449,9 @@ struct TlsServerConfig {
 };
 
 struct TlsServerListener {
+  // Accepted sessions retain configuration, never the listening socket.
   std::shared_ptr<TlsServerListenerState> state;
+  TcpListener transport;
 };
 
 struct TlsServerStream {
@@ -1244,15 +1246,18 @@ class IoAwaitable {
   NativeSocket fd_;
   Reactor::Interest interest_;
   IoOutcome result_;
+  Reactor::Deadline deadline_;
 
 public:
-  IoAwaitable(std::shared_ptr<SocketHandle> owner, Reactor::Interest interest)
-      : owner_(std::move(owner)), fd_(owner_ ? owner_->fd : kInvalidNativeSocket), interest_(interest) {}
+  IoAwaitable(std::shared_ptr<SocketHandle> owner, Reactor::Interest interest,
+              Reactor::Deadline deadline = std::nullopt)
+      : owner_(std::move(owner)), fd_(owner_ ? owner_->fd : kInvalidNativeSocket),
+        interest_(interest), deadline_(deadline) {}
 
   bool await_ready() const noexcept { return false; }
 
   bool await_suspend(std::coroutine_handle<> handle) {
-    return current_scheduler().reactor().add_waiter(fd_, interest_, handle, result_);
+    return current_scheduler().reactor().add_waiter(fd_, interest_, handle, result_, deadline_);
   }
 
   [[nodiscard]] IoOutcome await_resume() const noexcept {
@@ -1774,53 +1779,15 @@ inline Future<Result<TcpStream, std::string>> connect_stream_host(std::string ho
       result_ok_move(resolved));
 }
 
-inline Future<Result<TcpStream, std::string>> accept_stream(TcpListener listener) {
+inline Future<Result<TcpStream, std::string>> accept_stream_until(TcpListener listener,
+                                                                  Reactor::Deadline deadline) {
   std::string error;
   auto handle = require_open_handle(listener.handle, "listener", error);
   if (!handle) co_return err_result<TcpStream>(std::move(error));
-
   while (true) {
-    if (!handle->valid()) {
-      co_return err_result<TcpStream>("listener is closed");
-    }
-    sockaddr_storage client_addr{};
-    SocketLength client_len = static_cast<SocketLength>(sizeof(client_addr));
-    NativeSocket client_fd =
-        ::accept(handle->fd, reinterpret_cast<sockaddr*>(&client_addr), &client_len);
-    if (native_socket_valid(client_fd)) {
-      auto client = std::make_shared<SocketHandle>(SocketHandle(client_fd));
-      if (!set_socket_nonblocking(client_fd)) {
-        const int err = last_socket_error_code();
-        close_socket_handle(client);
-        co_return err_result<TcpStream>("failed to configure accepted stream nonblocking: " +
-                                        socket_error_message(err));
-      }
-      co_return ok_result(TcpStream{std::move(client)});
-    }
-    const int err = last_socket_error_code();
-    if (socket_error_is_interrupted(err)) continue;
-    if (!socket_error_is_would_block(err)) {
-      co_return err_result<TcpStream>("accept failed: " + socket_error_message(err));
-    }
-    if (const auto io = co_await IoAwaitable{handle, Reactor::Interest::Read}; !io)
-      co_return err_result<TcpStream>(io.message("listener is closed"));
-  }
-}
-
-inline Future<Result<TcpStream, std::string>> accept_stream_timeout(TcpListener listener,
-                                                                    std::int64_t timeout_ms) {
-  if (timeout_ms <= 0) {
-    co_return err_result<TcpStream>("accept timeout must be positive");
-  }
-  std::string error;
-  auto handle = require_open_handle(listener.handle, "listener", error);
-  if (!handle) co_return err_result<TcpStream>(std::move(error));
-  const auto deadline = Scheduler::Clock::now() + std::chrono::milliseconds(timeout_ms);
-
-  while (true) {
-    if (!handle->valid()) {
-      co_return err_result<TcpStream>("listener is closed");
-    }
+    if (!handle->valid()) co_return err_result<TcpStream>("listener is closed");
+    if (deadline && Scheduler::Clock::now() >= *deadline)
+      co_return err_result<TcpStream>("timeout");
     sockaddr_storage client_addr{};
     SocketLength client_len = static_cast<SocketLength>(sizeof(client_addr));
     const NativeSocket client_fd =
@@ -1835,21 +1802,30 @@ inline Future<Result<TcpStream, std::string>> accept_stream_timeout(TcpListener 
       }
       co_return ok_result(TcpStream{std::move(client)});
     }
-
     const int err = last_socket_error_code();
     if (socket_error_is_interrupted(err)) continue;
-    if (!socket_error_is_would_block(err)) {
+    if (!socket_error_is_would_block(err))
       co_return err_result<TcpStream>("accept failed: " + socket_error_message(err));
-    }
-
-    const auto now = Scheduler::Clock::now();
-    if (now >= deadline) {
-      co_return err_result<TcpStream>("timeout");
-    }
-    const auto remaining_ms =
-        std::max<std::int64_t>(1, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
-    co_await sleep(Duration{std::min<std::int64_t>(remaining_ms, 10)});
+    if (const auto io = co_await IoAwaitable{handle, Reactor::Interest::Read, deadline}; !io)
+      co_return err_result<TcpStream>(io.message("listener is closed"));
   }
+}
+
+inline Future<Result<TcpStream, std::string>> accept_stream(TcpListener listener) {
+  return accept_stream_until(std::move(listener), std::nullopt);
+}
+
+inline Scheduler::Clock::time_point socket_deadline(std::int64_t milliseconds) {
+  using Clock = Scheduler::Clock;
+  const auto now = Clock::now();
+  const auto room = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::time_point::max() - now);
+  return milliseconds >= room.count() ? Clock::time_point::max() : now + std::chrono::milliseconds{milliseconds};
+}
+
+inline Future<Result<TcpStream, std::string>> accept_stream_timeout(TcpListener listener,
+                                                                    std::int64_t timeout_ms) {
+  if (timeout_ms <= 0) co_return err_result<TcpStream>("accept timeout must be positive");
+  co_return co_await accept_stream_until(std::move(listener), socket_deadline(timeout_ms));
 }
 
 inline Future<Result<Bytes, std::string>> read_stream(TcpStream stream, std::int64_t max_bytes) {

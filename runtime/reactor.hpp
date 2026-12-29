@@ -8,6 +8,7 @@
 #include <coroutine>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -27,7 +28,7 @@
 namespace nebula::rt {
 
 struct IoOutcome {
-  enum Kind : std::uint8_t { Pending, Ready, Closed, Registration, Removal, Wait, Event };
+  enum Kind : std::uint8_t { Pending, Ready, Closed, TimedOut, Registration, Removal, Wait, Event };
   Kind kind = Pending;
   int code = 0;
 
@@ -36,6 +37,7 @@ struct IoOutcome {
   std::string message(const char* closed) const {
     switch (kind) {
     case Closed: return closed;
+    case TimedOut: return "timeout";
     case Registration: return "socket registration failed: " + socket_error_message(code);
     case Removal: return "socket deregistration failed: " + socket_error_message(code);
     case Wait: return "socket wait failed: " + socket_error_message(code);
@@ -77,11 +79,21 @@ class Reactor {
 public:
   enum class Interest : std::uint8_t { Read, Write };
   using Handle = std::coroutine_handle<>;
+  using Clock = std::chrono::steady_clock;
+  using Deadline = std::optional<Clock::time_point>;
 
 private:
+  struct Target {
+    NativeSocket fd;
+    Interest interest;
+    IoOutcome* outcome;
+  };
+  using Expirations = std::multimap<Clock::time_point, Target>;
+  Expirations deadlines_;
   struct Watch {
     Handle handle;
     IoOutcome* outcome;
+    std::optional<Expirations::iterator> timer;
   };
   struct Mask {
     bool read, write;
@@ -167,8 +179,9 @@ private:
     return error;
   }
 
-  static void finish(std::vector<Watch>& bucket, IoOutcome outcome, const auto& enqueue) {
+  void finish(std::vector<Watch>& bucket, IoOutcome outcome, const auto& enqueue) {
     for (auto& watch : bucket) {
+      if (watch.timer) deadlines_.erase(*watch.timer);
       *watch.outcome = outcome;
       enqueue(watch.handle);
     }
@@ -186,6 +199,31 @@ private:
     if (wake.read) finish(waits.read, status, enqueue);
     if (wake.write) finish(waits.write, status, enqueue);
     if (remaining.empty()) waiters_.erase(it);
+  }
+
+  // Expire only the matching operation. Other waits can share the same
+  // socket and interest. All other completion paths remove their timer first.
+  bool expire(Clock::time_point now, const auto& enqueue) {
+    bool fired = false;
+    while (!deadlines_.empty() && deadlines_.begin()->first <= now) {
+      const auto timer = deadlines_.begin();
+      const auto [fd, interest, outcome] = timer->second;
+      auto& waits = waiters_.at(fd);
+      auto& bucket = interest == Interest::Read ? waits.read : waits.write;
+      const auto item = std::find_if(bucket.begin(), bucket.end(),
+                                     [outcome](const Watch& w) { return w.outcome == outcome; });
+      if (item == bucket.end()) throw std::logic_error("orphaned socket deadline");
+      const auto before = waits.mask();
+      const auto handle = item->handle;
+      bucket.erase(item);
+      deadlines_.erase(timer);
+      const int error = remove(fd, before, waits.mask());
+      if (waits.mask().empty()) waiters_.erase(fd);
+      *outcome = error ? IoOutcome{IoOutcome::Removal, error} : IoOutcome{IoOutcome::TimedOut};
+      enqueue(handle);
+      fired = true;
+    }
+    return fired;
   }
 
   static int milliseconds(Timeout timeout) {
@@ -285,7 +323,8 @@ public:
   bool has_waiters() const { return !waiters_.empty(); }
   const std::optional<IoOutcome>& degradation() const { return degraded_; }
 
-  [[nodiscard]] bool add_waiter(NativeSocket fd, Interest interest, Handle handle, IoOutcome& result) {
+  [[nodiscard]] bool add_waiter(NativeSocket fd, Interest interest, Handle handle, IoOutcome& result,
+                                Deadline deadline = std::nullopt) {
     if (!native_socket_valid(fd)) {
       result = {IoOutcome::Closed};
       return false;
@@ -299,13 +338,18 @@ public:
     auto& waits = waiters_[fd];
     const auto before = waits.mask();
     auto& bucket = interest == Interest::Read ? waits.read : waits.write;
+    const auto previous_size = bucket.size();
     try {
-      bucket.push_back({handle, &result});
+      bucket.push_back({handle, &result, std::nullopt});
+      if (deadline)
+        bucket.back().timer = deadlines_.emplace(*deadline, Target{fd, interest, &result});
     } catch (...) {
+      if (bucket.size() != previous_size) bucket.pop_back();
       if (before.empty()) waiters_.erase(fd);
       throw;
     }
     if (const int error = update(fd, before, waits.mask())) {
+      if (bucket.back().timer) deadlines_.erase(*bucket.back().timer);
       bucket.pop_back();
       if (before.empty()) waiters_.erase(fd);
       result = {IoOutcome::Registration, error};
@@ -327,12 +371,24 @@ public:
   template <class Wait = NativeSocketWait>
   void poll(Timeout timeout, const auto& enqueue) {
     if (!has_waiters()) return;
+    if (!deadlines_.empty()) {
+      const auto now = Clock::now();
+      if (expire(now, enqueue)) {
+        if (!has_waiters()) return;
+        // A stream of expirations must not starve unrelated ready sockets.
+        timeout = std::chrono::milliseconds{0};
+      } else {
+        const auto delay = std::chrono::ceil<std::chrono::milliseconds>(deadlines_.begin()->first - now);
+        if (!timeout || delay < *timeout) timeout = delay;
+      }
+    }
 #if defined(_WIN32)
     const int error = poll_sockets<Wait>(timeout, enqueue);
 #else
     const int error = degraded_ ? poll_sockets<Wait>(timeout, enqueue) : poll_queue<Wait>(timeout, enqueue);
 #endif
     if (!error) {
+      if (!deadlines_.empty()) expire(Clock::now(), enqueue);
       interruptions_ = 0;
       return;
     }

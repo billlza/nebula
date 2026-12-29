@@ -199,7 +199,14 @@ Current guarantees for this package revision:
   - request and lifecycle events now include a stable `classification = { reason, detail }`
     object for operator/collector consumption
 - preview internal TLS listener integration now exists through `service::tls`
-  - same narrow request/read, handler, write, keep-alive, and drain/shutdown boundaries as `service::server`
+  - Handshake and request read each have a separate request-timeout budget.
+    Continuous loops report peer rejection as `tls_handshake_failed` and
+    return to the listener without dispatching a request. Finite calls
+    propagate handshake errors.
+  - Draining TLS services can opt into the Linux
+    [watchdog and listener store](../../docs/backend_operator_guide.md#listener-recovery).
+    Use the TLS-specific descriptor name and include a handshake allowance.
+    A fresh worker must rebuild its TLS policy and authenticate each peer.
   - default HTTP/1.1 sequential reuse still remains the primary/most-mature path
   - preview `h2` service handling now exists when ALPN negotiates `h2`
     - scope stays intentionally narrow: sequential request handling only, no multiplexing claim

@@ -21,15 +21,21 @@ struct ServiceWatch {
   last_ms: Int
 }
 
+fn service_poll_ms(drain_cfg: DrainConfig) -> Int {
+  if drain_cfg.enabled() { return drain_cfg.poll_interval_ms }
+  return 0
+}
+
+fn service_idle_ms(cfg: ServiceConfig) -> Int {
+  if cfg.keep_alive_enabled { return cfg.keep_alive_idle_timeout_ms }
+  return 0
+}
+
 fn start_service_watch(listener: TcpListener,
                        cfg: ServiceConfig,
                        drain_cfg: DrainConfig) -> Result<ServiceWatch, String> {
-  let poll_ms = 0
-  if drain_cfg.enabled() { poll_ms = drain_cfg.poll_interval_ms }
-  let idle_ms = 0
-  if cfg.keep_alive_enabled { idle_ms = cfg.keep_alive_idle_timeout_ms }
-  let interval = __nebula_service_watchdog_start(listener, poll_ms, cfg.request_timeout_ms,
-                                                cfg.handler_timeout_ms, cfg.write_timeout_ms, idle_ms)?
+  let interval = __nebula_service_watchdog_start(listener, service_poll_ms(drain_cfg), cfg.request_timeout_ms,
+                                                cfg.handler_timeout_ms, cfg.write_timeout_ms, service_idle_ms(cfg))?
   return Ok(ServiceWatch(interval, steady_millis()))
 }
 
