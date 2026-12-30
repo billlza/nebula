@@ -1,0 +1,35 @@
+import std::result
+import std::task
+import std::vec
+
+fn strings() -> Vec<String> { return Vec() }
+
+async fn size<'a>(ref shared 'a data: Vec<String>, ref 'a n: Int) {
+  await yield_now()
+  if !is_empty(data) { n = len(data) }
+}
+
+async fn read<'a>(ref shared 'a data: Vec<String>) -> Result<String, String> {
+  await yield_now()
+  return at(data, 0)
+}
+
+async fn main() {
+  let values = strings()
+  push(values, "before")
+  let n = 0
+  let a = size(values, n)
+  let b = read(values)
+  let result = await join_threaded(a, b)
+  expect_eq(n, 1)
+  match set_at(values, 0, "after") {
+    Err(why) => { panic(why) }
+    Ok(_) => {}
+  }
+  match result {
+    Err(why) => { panic(why) }
+    Ok(old) => { if old != "before" { panic("worker leaked a reference") } }
+  }
+  if get_or(values, 0, "missing") != "after" { panic("write was lost") }
+  print("vec-shared-ok")
+}

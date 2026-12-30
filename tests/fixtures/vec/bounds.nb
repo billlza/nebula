@@ -1,0 +1,51 @@
+import std::result
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+
+fn missing(ref v: Vec<Int>, index: Int) {
+  let n = len(v)
+  match at(v, index) {
+    Ok(_) => { panic("read past end") }
+    Err(why) => { if why != "vector index out of bounds" { panic(why) } }
+  }
+  match set_at(v, index, 99) {
+    Ok(_) => { panic("write past end") }
+    Err(why) => { if why != "vector index out of bounds" { panic(why) } }
+  }
+  expect_eq(len(v), n)
+  expect_eq(get_or(v, index, 42), 42)
+}
+
+fn drain(ref v: Vec<Int>) -> Result<Int, String> {
+  let before = at(v, 0)?
+  expect_eq(before, 0)
+  match set_at(v, 0, 41) {
+    Ok(_) => {}
+    Err(why) => { return Err(why) }
+  }
+  let last = pop(v)?
+  expect_eq(last, 1)
+  let first = pop(v)?
+  return Ok(first + last)
+}
+
+fn main() {
+  let v = ints()
+  missing(v, 0)
+  push(v, 0)
+  push(v, 1)
+  missing(v, -1)
+  missing(v, 2)
+  missing(v, 9223372036854775807)
+  match drain(v) {
+    Err(reason) => { panic(reason) }
+    Ok(n) => { expect_eq(n, 42) }
+  }
+  match pop(v) {
+    Ok(_) => { panic("empty pop returned a value") }
+    Err(why) => { if why != "cannot pop an empty vector" { panic(why) } }
+  }
+  if !is_empty(v) { panic("failed pop changed size") }
+  print("vec-bounds-ok")
+}

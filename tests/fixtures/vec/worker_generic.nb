@@ -1,0 +1,12 @@
+import std::task
+import std::vec
+fn ints() -> Vec<Int> { return Vec() }
+fn inspect<T>(input: T) -> Int { return 7 }
+async fn scan<'a>(ref shared 'a data: Vec<Int>) -> Int { return inspect(data) }
+async fn observe<'a>(ref shared 'a data: Vec<Int>) { let n = len(data) }
+async fn main() {
+  let values = ints()
+  let a = observe(values)
+  let b = scan(values)
+  let answer = await join_threaded(a, b)
+}

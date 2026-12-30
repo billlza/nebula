@@ -1,0 +1,7 @@
+id = "RUN-371-vec-owned"
+suite = "run"
+command = "run"
+source = "fixtures/vec/owned.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["vec-owned-ok"]

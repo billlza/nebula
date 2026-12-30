@@ -12,32 +12,36 @@
 
 namespace nebula::frontend {
 
-// Record a single signature for the type checker and for the downstream
-// loan and escape passes. Unlike a source extern, these four declarations
-// have compiler-known reference modes and always lower to the hosted runtime.
-class PinnedOperations {
-  std::vector<TFunction> declarations_;
+// Keep type checking, borrowing and escape analysis on the same signatures.
+// Only the resolved standard-library types can introduce these operations.
+class CollectionOperations {
+  std::vector<TFunction> vectors_;
+  std::vector<TFunction> pins_;
   bool enabled_ = false;
 
 public:
-  void declare(const Struct &definition, CopyRequirements &copies, const auto &install,
-               const auto &report) {
+  void declare(const QualifiedName &owner, const Struct &definition, CopyRequirements &copies,
+               const auto &install, const auto &report) {
+    const bool vector = is_vector_name(owner);
     const auto &span = definition.span;
     if (definition.type_params.size() != 1 || !definition.fields.empty() ||
         !definition.lifetimes.empty()) {
-      report("NBL-T270", "std::pin requires an opaque Pinned<T> declaration", span);
+      report(vector ? "NBL-T273" : "NBL-T270",
+             "std::" + owner.module_name + " requires an opaque " + owner.local_name +
+                 "<T> declaration",
+             span);
       return;
     }
     enabled_ = true;
-    copies.require(std_name("pin", "Pinned"), definition.type_params.front(),
-                   CopyUse::PinnedStorage);
+    const auto use = vector ? CopyUse::VectorElement : CopyUse::PinnedStorage;
+    copies.require(owner, definition.type_params.front(), use);
     const auto t = Ty::TypeParam("T");
-    const auto pin = std_struct_ty("pin", "Pinned", {t});
+    const auto vec = std_struct_ty("vec", "Vec", {t});
     const auto add = [&](const char *name, bool shared, std::vector<Ty> params, Ty result) {
-      auto &fn = declarations_.emplace_back();
+      auto &fn = (vector ? vectors_ : pins_).emplace_back();
       fn.span = span;
       fn.name = name;
-      fn.qualified_name = std_name("pin", name);
+      fn.qualified_name = std_name(owner.module_name, name);
       fn.type_params = {"T"};
       fn.is_extern = true;
       fn.ret = std::move(result);
@@ -60,12 +64,22 @@ public:
         sig.params_ref.push_back(i == 0);
       }
       sig.params = std::move(params);
-      copies.require(fn.qualified_name, "T", CopyUse::PinnedStorage);
+      if (!vector) copies.require(fn.qualified_name, "T", use);
       install(fn.qualified_name, span, std::move(sig));
     };
 
-    add("pin_at", true, {std_struct_ty("vec", "Vec", {t}), Ty::Int()},
-        result_ty(pin, Ty::String()));
+    if (vector) {
+      add("len", true, {vec}, Ty::Int());
+      add("is_empty", true, {vec}, Ty::Bool());
+      add("get_or", true, {vec, Ty::Int(), t}, t);
+      add("at", true, {vec, Ty::Int()}, result_ty(t, Ty::String()));
+      add("push", false, {vec, t}, Ty::Void());
+      add("set_at", false, {vec, Ty::Int(), t}, result_ty(Ty::Void(), Ty::String()));
+      add("pop", false, {vec}, result_ty(t, Ty::String()));
+      return;
+    }
+    const auto pin = std_struct_ty("pin", "Pinned", {t});
+    add("pin_at", true, {vec, Ty::Int()}, result_ty(pin, Ty::String()));
     add("pin_read", true, {pin}, t);
     add("pin_write", false, {pin, t}, Ty::Void());
     add("pin_select", false, {pin, Ty::Int()}, result_ty(Ty::Void(), Ty::String()));
@@ -93,7 +107,12 @@ public:
       if (type.type_args.empty() || !type.qualified_name)
         continue;
       const auto &name = *type.qualified_name;
-      if (name.package_name == "std" && !is_pinned_name(name))
+      if (name.package_name == "std" && !is_pinned_name(name) && !is_vector_name(name))
+        continue;
+      // Vec<Vec<...>> has one storage obligation at the innermost
+      // element. Rechecking each suffix would make this walk quadratic.
+      if (is_vector_name(name) && type.type_args.size() == 1 &&
+          matches_std_name(type.type_args.front().qualified_name, "vec", "Vec"))
         continue;
       const auto bind = [&](const auto &table) {
         if (const auto it = table.find(name); it != table.end()) {
@@ -122,11 +141,12 @@ public:
   }
 
   void emit(TProgram &out) {
-    if (out.package_name != "std" || out.module_name != "pin")
+    if (out.package_name != "std" || (out.module_name != "pin" && out.module_name != "vec"))
       return;
-    for (auto &fn : declarations_)
+    auto &declarations = out.module_name == "vec" ? vectors_ : pins_;
+    for (auto &fn : declarations)
       out.items.push_back(TItem{fn.span, std::move(fn)});
-    declarations_.clear();
+    declarations.clear();
   }
 };
 
@@ -147,7 +167,7 @@ inline void check_pinned_externs(const auto &programs, const auto &structs, cons
   for (const auto &program : programs) {
     for (const auto &item : program.items) {
       const auto *fn = std::get_if<TFunction>(&item.node);
-      if (fn && fn->is_extern && !is_pinned_operation(fn->qualified_name) &&
+      if (fn && fn->is_extern && !is_collection_operation(fn->qualified_name) &&
           (contains(fn->ret) || std::ranges::any_of(fn->params, contains, &TParam::ty)))
         report("NBL-T271", "native declarations cannot carry a pinned owner: " + fn->name,
                fn->span);

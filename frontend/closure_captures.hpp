@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -46,7 +47,19 @@ public:
   }
 };
 
-enum class CopyUse { Capture, SelfReference, OwnedResult, CaptureStorage, PinnedStorage };
+enum class CopyUse { Capture, SelfReference, OwnedResult, CaptureStorage, PinnedStorage, VectorElement };
+
+inline std::pair<const char*, const char*> copy_diagnostic(CopyUse use) {
+  switch (use) {
+    case CopyUse::CaptureStorage: return {"NBL-T260", "capture needs independent storage in "};
+    case CopyUse::OwnedResult: return {"NBL-T252", "cannot prove ownership of generic result in "};
+    case CopyUse::PinnedStorage: return {"NBL-T270", "unsupported pinned element in "};
+    case CopyUse::VectorElement: return {"NBL-T273", "vector element needs an owned, copyable value in "};
+    case CopyUse::SelfReference: return {"NBL-T242", "unsupported self-referencing storage in "};
+    case CopyUse::Capture: return {"NBL-T142", "cannot copy a task or future into a closure in "};
+  }
+  throw std::logic_error("unknown copy requirement");
+}
 
 // The list selects a policy for an existing free binding. Unlisted
 // values still snapshot and a shadowing parameter cannot satisfy the list.
@@ -167,7 +180,11 @@ public:
     std::vector<const Ty*> parameters;
     if (layout_contains(value, structs, enums, [&](const Ty& ty, bool in_caller) {
           if (in_caller && ty.kind == Ty::Kind::TypeParam) parameters.push_back(&ty);
-          if (use == CopyUse::CaptureStorage) {
+          // A returned or nested vector copies its buffer. Its arguments
+          // and their nominal fields are still checked by the layout walk.
+          if ((use == CopyUse::OwnedResult || use == CopyUse::VectorElement) &&
+              ty.qualified_name && is_vector_name(*ty.qualified_name)) return false;
+          if (use == CopyUse::CaptureStorage || use == CopyUse::VectorElement) {
             // Copying a pinned owner duplicates the complete block and
             // rebinds the interior pointer. Still validate its payload.
             if (ty.qualified_name && is_pinned_name(*ty.qualified_name)) return false;

@@ -63,6 +63,7 @@ Preview library/domain types:
 - `Bytes` is provided by `std::bytes`
 - `Future<T>` and `Task<T>` are provided by `std::task`
 - `Result<T, E>` is provided by `std::result` and is also recognized by postfix `?`
+- [`Vec<T>`](vectors.md) is provided by `std::vec` for hosted, checked element access
 
 Not yet implemented:
 
@@ -235,6 +236,7 @@ Implemented:
 - `spawn(fut)`
 - async `main`, `@test`, and `@bench` harness paths
 - single-thread cooperative runtime backed by the bundled runtime and [reactor I/O](fault_containment.md)
+- experimental [`join_threaded`](scoped_borrows.md#borrow-across-a-native-thread) for two scoped workers
 - `await` diagnostics such as `NBL-T132`, `NBL-T133`, and `NBL-T134`
 
 Current restrictions:

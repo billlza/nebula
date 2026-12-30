@@ -1,0 +1,8 @@
+import std::vec
+import std::task
+import std::json
+struct Callback<T> { run: T }
+fn invalid_empty(values: Vec<Void>) {}
+fn invalid_task(values: Vec<Vec<Task<Int>>>) {}
+fn invalid_callback(values: Vec<Callback<Fn(Int) -> Int>>) {}
+fn invalid_opaque(values: Vec<Json>) {}

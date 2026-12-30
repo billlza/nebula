@@ -1,0 +1,25 @@
+id = "CHK-653-vec-borrowed"
+suite = "check"
+source = "fixtures/vec/borrowed.nb"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T175"
+severity = "error"
+line = 3
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T175"
+severity = "error"
+line = 3

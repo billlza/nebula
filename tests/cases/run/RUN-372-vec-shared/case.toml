@@ -1,0 +1,7 @@
+id = "RUN-372-vec-shared"
+suite = "run"
+command = "run"
+source = "fixtures/vec/shared.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["vec-shared-ok"]

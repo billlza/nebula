@@ -1,0 +1,11 @@
+import std::task
+async fn tick<'a>(ref shared 'a n: Int) { let x = n }
+@param0_noescape
+extern fn at(value: Int) -> Int
+async fn scan<'a>(ref shared 'a input: Int) -> Int { return at(input) }
+async fn main() {
+  let input = 42
+  let a = tick(input)
+  let b = scan(input)
+  let answer = await join_threaded(a, b)
+}

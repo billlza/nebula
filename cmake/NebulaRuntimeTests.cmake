@@ -1,4 +1,4 @@
-set(runtime_components result bytes json http file_io lifetimes pinned reactor region)
+set(runtime_components result vec bytes json http file_io lifetimes pinned reactor region)
 if(UNIX)
   list(APPEND runtime_components process)
 endif()

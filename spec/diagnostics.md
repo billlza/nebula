@@ -215,6 +215,7 @@ Example: a warning can still be high-risk.
 - `NBL-T272` rejects a nonliteral or out-of-range port, an invalid output byte literal,
   or a nonliteral, oversized or incorrectly indexed [freestanding byte literal](language_reference.md#experimental-freestanding-byte-operations).
   A direct port operation or halt outside an unsafe context reports `NBL-U001`.
+- `NBL-T273` rejects an element without a verified copyable layout in a [vector](vectors.md).
 - `NBL-CLI-SYSTEM-STD`: system/no-std project loading rejects bundled `std::...` imports
 - `NBL-CLI-SYSTEM-NATIVE`: system/no-std project loading rejects reachable `host_cxx` or
   `[native]` sources because they target the hosted bridge/toolchain profile

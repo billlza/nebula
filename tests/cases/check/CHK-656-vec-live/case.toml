@@ -1,0 +1,25 @@
+id = "CHK-656-vec-live"
+suite = "check"
+source = "fixtures/vec/live.nb"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 11
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T169"
+severity = "error"
+line = 11

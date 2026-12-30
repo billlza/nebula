@@ -1,0 +1,25 @@
+id = "CHK-659-vec-worker-shadow"
+suite = "check"
+source = "fixtures/vec/worker_shadow.nb"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T263"
+severity = "error"
+line = 10
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T263"
+severity = "error"
+line = 10

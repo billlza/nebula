@@ -1,0 +1,6 @@
+import std::vec
+fn update(ref shared v: Vec<Int>) {
+  push(v, 3)
+  let changed = set_at(v, 0, 5)
+  let removed = pop(v)
+}

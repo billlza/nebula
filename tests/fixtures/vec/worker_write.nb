@@ -1,0 +1,12 @@
+import std::task
+import std::vec
+async fn insert<'a>(ref 'a data: Vec<Int>) { push(data, 11) }
+async fn read<'a>(ref shared 'a other: Vec<Int>) -> Int { return len(other) }
+fn ints() -> Vec<Int> { return Vec() }
+async fn main() {
+  let data = ints()
+  let other = ints()
+  let left = insert(data)
+  let right = read(other)
+  let n = await join_threaded(left, right)
+}

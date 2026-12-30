@@ -1,0 +1,12 @@
+import std::task
+import std::vec
+struct Item { count: Int }
+fn items() -> Vec<Item> { return Vec() }
+async fn read<'a>(ref shared 'a data: Vec<Item>) -> Int { return len(data) }
+async fn size<'a>(ref shared 'a data: Vec<Item>) { let n = len(data) }
+async fn main() {
+  let data = items()
+  let left = size(data)
+  let right = read(data)
+  let n = await join_threaded(left, right)
+}

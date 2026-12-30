@@ -11,7 +11,7 @@
 #include "frontend/match_decisions.hpp"
 #include "frontend/interfaces.hpp"
 #include "frontend/lifetimes.hpp"
-#include "frontend/pinned_references.hpp"
+#include "frontend/collection_operations.hpp"
 #include "frontend/return_paths.hpp"
 #include "frontend/self_references.hpp"
 #include "frontend/statement_borrows.hpp"
@@ -124,7 +124,7 @@ private:
     collect_ui_sigs();
     validate_c_abi_annotations();
     typecheck_type_bodies();
-    pins_.link_fields(structs_, enums_, copies_);
+    collections_.link_fields(structs_, enums_, copies_);
     const auto report = [&](auto code, auto message, auto span) {
       error(code, std::move(message), span);
     };
@@ -174,7 +174,7 @@ private:
               it.node);
         }
 
-        pins_.emit(out);
+        collections_.emit(out);
         out.nested_variants = std::exchange(committed_.nested_variants, {});
         result.programs.push_back(std::move(out));
       }
@@ -194,16 +194,8 @@ private:
       dynamic_.emit(result.programs, structs_, enums_);
       check_pinned_externs(result.programs, structs_, enums_, report);
       copies_.validate(structs_, enums_, [&](const auto& name, const auto& span, CopyUse use) {
-        if (use == CopyUse::CaptureStorage)
-          error("NBL-T260", "capture needs independent storage in " + name.local_name, span);
-        else if (use == CopyUse::OwnedResult)
-          error("NBL-T252", "cannot prove ownership of generic result in " + name.local_name, span);
-        else if (use == CopyUse::PinnedStorage)
-          error("NBL-T270", "unsupported pinned element in " + name.local_name, span);
-        else if (use == CopyUse::SelfReference)
-          error("NBL-T242", "unsupported self-referencing storage in " + name.local_name, span);
-        else
-          error("NBL-T142", "cannot copy a task or future into a closure in " + name.local_name, span);
+        const auto [code, message] = copy_diagnostic(use);
+        error(code, message + name.local_name, span);
       });
       if (emits_closures_ || dynamic_.uses_host_callbacks())
         check_native_callbacks(result.programs, structs_, enums_, [&](const auto& fn) {
@@ -230,7 +222,7 @@ private:
 
   DynamicInterfaces dynamic_{interfaces_, opt_.no_std};
   SelfTypeUses self_types_;
-  PinnedOperations pins_;
+  CollectionOperations collections_;
   std::unordered_map<QualifiedName, StructInfo, QualifiedNameHash> structs_;
   std::unordered_map<QualifiedName, EnumInfo, QualifiedNameHash> enums_;
   std::unordered_map<QualifiedName, FuncSigInfo, QualifiedNameHash> funcs_;
@@ -1043,8 +1035,8 @@ private:
                 }
                 auto layout = layouts.declare(n, report);
                 self_types_.declare(qualified, n);
-                if (is_pinned_name(qualified))
-                  pins_.declare(n, copies_, [&](const auto& name, auto span, auto sig) {
+                if (is_pinned_name(qualified) || is_vector_name(qualified))
+                  collections_.declare(qualified, n, copies_, [&](const auto& name, auto span, auto sig) {
                     register_function(name, span, std::move(sig));
                   }, report);
                 structs_.insert({qualified, StructInfo{n.span, n.type_params, {}, std::move(layout), {}}});
@@ -1220,8 +1212,8 @@ private:
     if (!probe_) {
       const auto& owner = fn.name.empty() ? enclosing_function_ : name;
       for (std::size_t i = 0; i < sig.params.size(); ++i)
-        pins_.link(owner, sig.params[i], fn.params[i].span, structs_, enums_, copies_);
-      pins_.link(owner, sig.body_ret, fn.span, structs_, enums_, copies_);
+        collections_.link(owner, sig.params[i], fn.params[i].span, structs_, enums_, copies_);
+      collections_.link(owner, sig.body_ret, fn.span, structs_, enums_, copies_);
     }
     return sig;
   }
@@ -2739,7 +2731,7 @@ private:
               }
               const auto& info = *fn_matches.front();
               if (info.sig.borrows.scoped_async || info.sig.borrows.returns_loan() ||
-                  !info.sig.borrows.shared_inputs.empty() || is_pinned_operation(info.sig.qualified_name) ||
+                  !info.sig.borrows.shared_inputs.empty() || is_collection_operation(info.sig.qualified_name) ||
                   has_record_parameter(info.sig.params)) {
                 error("NBL-T160", "a borrow contract requires a direct call: " + n.ident, e.span);
               }
@@ -3317,7 +3309,7 @@ private:
         e.node);
 
     if (!probe_ && !out->ty.type_args.empty() && std::holds_alternative<TExpr::Construct>(out->node))
-      pins_.link(enclosing_function_, out->ty, e.span, structs_, enums_, copies_);
+      collections_.link(enclosing_function_, out->ty, e.span, structs_, enums_, copies_);
     return out;
   }
 };

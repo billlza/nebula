@@ -233,9 +233,16 @@ The [native tests](../tests/cpp/runtime_lifetimes_test.cpp) require both
 threads to reach a bounded rendezvous with different thread identities
 and schedulers.
 
-The initial subset excludes untracked futures, nested worker creation,
+For [vectors](vectors.md), workers may share a concrete `Vec<Int>`,
+`Vec<Bool>`, `Vec<Float>` or `Vec<String>` through `ref shared`. The supported
+queries are `len`, `is_empty`, `get_or` and `at`. A helper receiving the vector
+must declare the same concrete shared parameter. An owned
+`Result<T, String>` with a scalar or string success value can cross the join.
+The [range example](../examples/parallel_range/README.md) checks every read.
+
+The subset excludes untracked futures, nested worker creation,
 native and indirect calls, callable fields, pinned storage, opaque
-resources, enums, and closures with shared cells or unresolved generic
+resources, other enums, and closures with shared cells or unresolved generic
 environments. `yield_now` can suspend a worker. Direct calls to the
 [read-only text queries](../examples/parallel_text/README.md) in `std::text`
 are also supported. Each borrows one string for the duration of the call

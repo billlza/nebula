@@ -1,0 +1,11 @@
+import std::vec
+import std::task
+struct Envelope<T> { contents: T }
+struct Batch<T> { jobs: Vec<Envelope<T>> }
+enum Reply<T> { Pending(Batch<T>) Complete(T) }
+fn finish<A>(item: A) -> Reply<A> { return Complete(item) }
+fn forward<B>(value: B) -> Reply<B> { return finish(value) }
+async fn number() -> Int { return 42 }
+fn main() {
+  let hidden = forward(number())
+}

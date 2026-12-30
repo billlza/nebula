@@ -1,0 +1,3 @@
+import std::vec
+struct Window<'a, T> { ref 'a value: T }
+fn invalid_borrowed(values: Vec<Window<Int>>) {}

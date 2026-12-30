@@ -1,0 +1,5 @@
+import std::vec
+fn main() {
+  let read = at
+  let write = set_at
+}

@@ -1,0 +1,9 @@
+id = "TST-425-parallel-range"
+suite = "test"
+description = "Compute extremes over shared checked vector reads and reject invalid arguments"
+
+[[steps]]
+kind = "shell"
+run = 'python3 -IB -W error "$NEBULA_TESTS_ROOT/cases/test/TST-425-parallel-range/verify.py"'
+expect_rc = 0
+expect_stdout_contains = ["parallel-range-ok"]

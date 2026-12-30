@@ -1,0 +1,45 @@
+id = "CHK-654-vec-readonly"
+suite = "check"
+source = "fixtures/vec/readonly.nb"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 5
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 3
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 4
+
+[[steps.expect_diag]]
+code = "NBL-T181"
+severity = "error"
+line = 5

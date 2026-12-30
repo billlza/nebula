@@ -1,0 +1,74 @@
+module main
+import std::json
+import std::result
+import std::task
+import std::vec
+
+fn integers() -> Vec<Int> { return Vec() }
+
+fn read_integer(token: String) -> Result<Int, String> {
+  let value = parse(token)?
+  return as_int(value)
+}
+
+fn read_values() -> Result<Vec<Int>, String> {
+  let values = integers()
+  let i = 1
+  while i < argc() {
+    match read_integer(argv(i)) {
+      Ok(number) => { push(values, number) }
+      Err(why) => {
+        return Err(stringify(object2("argument", int_value(i), "error", string_value(why))))
+      }
+    }
+    i += 1
+  }
+  return Ok(values)
+}
+
+fn extreme(ref shared values: Vec<Int>, initial: Result<Int, String>, lower: Bool) -> Result<Int, String> {
+  let best = initial?
+  let i = 1
+  while i < len(values) {
+    let value = at(values, i)?
+    if (lower && value < best) || (!lower && value > best) {
+      best = value
+    }
+    i += 1
+  }
+  return Ok(best)
+}
+
+async fn minimum<'a>(ref shared 'a values: Vec<Int>, ref 'a result: Result<Int, String>) {
+  result = extreme(values, result, true)
+}
+
+async fn maximum<'a>(ref shared 'a values: Vec<Int>) -> Result<Int, String> {
+  return extreme(values, at(values, 0), false)
+}
+
+fn report(low: Result<Int, String>, high: Result<Int, String>, count: Int) -> Result<String, String> {
+  let smallest = low?
+  let largest = high?
+  return Ok(stringify(object3("count", int_value(count), "min", int_value(smallest), "max", int_value(largest))))
+}
+
+async fn summarize() -> Result<String, String> {
+  let values = read_values()?
+  let low = at(values, 0)
+  let a = minimum(values, low)
+  let b = maximum(values)
+  let high = await join_threaded(a, b)
+  return report(low, high, len(values))
+}
+
+async fn main() -> Int {
+  if argc() < 2 {
+    print("usage: range <integer> [<integer> ...]")
+    return 2
+  }
+  match await summarize() {
+    Ok(output) => { print(output) return 0 }
+    Err(reason) => { print(reason) return 1 }
+  }
+}

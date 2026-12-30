@@ -84,7 +84,20 @@ inline bool is_pinned_name(const QualifiedName& name) {
   return name.package_name == "std" && name.module_name == "pin" && name.local_name == "Pinned";
 }
 
-inline bool is_pinned_operation(const QualifiedName& name) {
+inline bool is_vector_name(const QualifiedName& name) {
+  return name.package_name == "std" && name.module_name == "vec" && name.local_name == "Vec";
+}
+
+inline bool is_vector_query(const QualifiedName& name) {
+  return name.package_name == "std" && name.module_name == "vec" &&
+         (name.local_name == "len" || name.local_name == "is_empty" ||
+          name.local_name == "get_or" || name.local_name == "at");
+}
+
+inline bool is_collection_operation(const QualifiedName& name) {
+  if (is_vector_query(name)) return true;
+  if (name.package_name == "std" && name.module_name == "vec")
+    return name.local_name == "push" || name.local_name == "set_at" || name.local_name == "pop";
   return name.package_name == "std" && name.module_name == "pin" &&
          (name.local_name == "pin_at" || name.local_name == "pin_read" ||
           name.local_name == "pin_write" || name.local_name == "pin_select");

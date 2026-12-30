@@ -43,10 +43,6 @@ template <class T> class Pinned {
   explicit Pinned(const std::vector<T> &values, std::size_t position)
       : block_(std::make_unique<Block>(values, position)) {}
 
-  static bool valid(std::int64_t index, std::size_t size) {
-    return index >= 0 && std::cmp_less(index, size);
-  }
-
   const Block &storage() const {
     if (!block_)
       throw std::logic_error("use of a moved pinned owner");
@@ -55,7 +51,7 @@ template <class T> class Pinned {
 
 public:
   static std::optional<Pinned> at(const Vec<T> &values, std::int64_t index) {
-    if (!valid(index, values.data.size()))
+    if (!valid_vec_index(index, values.data.size()))
       return std::nullopt;
     return Pinned(values.data, static_cast<std::size_t>(index));
   }
@@ -71,7 +67,7 @@ public:
   }
 
   bool select(std::int64_t index) {
-    if (!valid(index, storage().slots.size()))
+    if (!valid_vec_index(index, storage().slots.size()))
       return false;
     block_->index = static_cast<std::size_t>(index);
     block_->selected = std::addressof(block_->slots[block_->index].value);

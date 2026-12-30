@@ -1664,7 +1664,7 @@ static void emit_function(Cpp& declarations, Cpp& out, const RepOwnerResult& rep
                           const EmitOptions& opt, const FunctionSymbolMap& function_symbols,
                           const Function& fn, const BoxedPayloads& boxed) {
   // The pin declarations carry ownership contracts for analysis only.
-  if (frontend::is_pinned_operation(fn.qualified_name)) return;
+  if (frontend::is_collection_operation(fn.qualified_name)) return;
   if (!fn.type_params.empty()) {
     const auto tmpl = template_head(fn.type_params);
     declarations.line(tmpl);

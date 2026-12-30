@@ -1,0 +1,13 @@
+import std::vec
+import std::task
+async fn read<'a>(ref shared 'a data: Vec<Int>) -> Int {
+  await yield_now()
+  return len(data)
+}
+fn ints() -> Vec<Int> { return Vec() }
+async fn main() {
+  let data = ints()
+  let pending = read(data)
+  push(data, 17)
+  let n = await pending
+}

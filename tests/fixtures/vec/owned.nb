@@ -1,0 +1,56 @@
+import std::result
+import std::vec
+
+fn ints() -> Vec<Int> { return Vec() }
+fn rows() -> Vec<Vec<Int>> { return Vec() }
+fn bits() -> Vec<Bool> { return Vec() }
+
+fn edited(v: Vec<Int>) -> Int {
+  push(v, 3)
+  return len(v)
+}
+
+fn take<T>(ref shared v: Vec<T>) -> Result<T, String> {
+  return at(v, 0)
+}
+
+fn verify_copies(ref shared original: Vec<Int>, ref shared values: Vec<Int>) {
+  expect_eq(edited(original), 2)
+  expect_eq(len(original), 1)
+  expect_eq(len(values), 1)
+}
+
+fn nested() -> Result<Int, String> {
+  let values = ints()
+  push(values, 41)
+  let matrix = rows()
+  push(matrix, values)
+  let row = take(matrix)?
+  push(row, 1)
+  let original = pop(matrix)?
+  verify_copies(original, values)
+  let n = take(original)?
+  let m = pop(row)?
+  return Ok(n + m)
+}
+
+fn check_bits() -> Result<Bool, String> {
+  let v = bits()
+  push(v, true)
+  let value = pop(v)?
+  push(v, false)
+  let other = at(v, 0)?
+  return Ok(value && !other)
+}
+
+fn main() {
+  match nested() {
+    Err(why) => { panic(why) }
+    Ok(n) => { expect_eq(n, 42) }
+  }
+  match check_bits() {
+    Err(why) => { panic(why) }
+    Ok(value) => { if !value { panic("packed bit aliased its slot") } }
+  }
+  print("vec-owned-ok")
+}

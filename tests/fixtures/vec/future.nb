@@ -1,0 +1,9 @@
+import std::vec
+import std::task
+fn batch() -> Vec<Future<Int>> { return Vec() }
+async fn read() -> Int { return 3 }
+fn main() {
+  let v = batch()
+  push(v, read())
+  let f = get_or(v, 0, read())
+}

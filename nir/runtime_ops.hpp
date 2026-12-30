@@ -72,6 +72,9 @@ inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
       if (qualified->local_name == "pin_select") return "nebula::rt::pin_select";
     }
     if (qualified->module_name == "vec") {
+      if (qualified->local_name == "at") return "nebula::rt::vec_at";
+      if (qualified->local_name == "set_at") return "nebula::rt::vec_set_at";
+      if (qualified->local_name == "pop") return "nebula::rt::vec_pop";
       if (qualified->local_name == "push") return "nebula::rt::vec_push";
       if (qualified->local_name == "len") return "nebula::rt::vec_len";
       if (qualified->local_name == "is_empty") return "nebula::rt::vec_is_empty";

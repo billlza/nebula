@@ -1,31 +1,15 @@
 module vec
+import std::result
 
-// A contiguous, growable vector backed by the runtime (std::vector). Construct
-// an empty vector with `Vec()`; the element type is supplied by the surrounding
-// type, e.g. `fn ints() -> Vec<Int> { return Vec() }`.
+// Construct an empty Vec() in a context that supplies the element type.
+// The compiler registers these signatures and lowers them to the runtime.
+// Reads return owned values. Failed writes leave the vector unchanged.
 //
-// The operations below are declared for type checking only. Their calls are
-// lowered directly to the runtime (nebula::rt::vec_*), so the stub bodies here
-// are never emitted -- mirroring std::bench::black_box.
-struct Vec<T> {
-}
-
-// Append a value, growing the vector.
-fn push<T>(ref v: Vec<T>, value: T) -> Void {
-}
-
-// Number of elements.
-fn len<T>(ref v: Vec<T>) -> Int {
-  return 0
-}
-
-// Whether the vector has no elements.
-fn is_empty<T>(ref v: Vec<T>) -> Bool {
-  return true
-}
-
-// The element at `index`, or `fallback` when `index` is out of bounds (so there
-// is no out-of-bounds undefined behaviour).
-fn get_or<T>(ref v: Vec<T>, index: Int, fallback: T) -> T {
-  return fallback
-}
+// len<T>(ref shared v: Vec<T>) -> Int
+// is_empty<T>(ref shared v: Vec<T>) -> Bool
+// get_or<T>(ref shared v: Vec<T>, index: Int, fallback: T) -> T
+// at<T>(ref shared v: Vec<T>, index: Int) -> Result<T, String>
+// push<T>(ref v: Vec<T>, value: T) -> Void
+// set_at<T>(ref v: Vec<T>, index: Int, value: T) -> Result<Void, String>
+// pop<T>(ref v: Vec<T>) -> Result<T, String>
+struct Vec<T> {}
