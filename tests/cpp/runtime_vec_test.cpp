@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace {
@@ -22,6 +23,9 @@ static_assert(!CanPush<const Numbers> && !CanSet<const Numbers> && !CanPop<const
 static_assert(std::same_as<decltype(vec_at(std::declval<const Numbers &>(), 0)),
                            Result<std::int64_t, std::string>>);
 
+using ImmediateRead = decltype(vec_try_at(std::declval<const Numbers &>(), 0));
+static_assert(std::is_trivially_destructible_v<ImmediateRead>);
+
 bool boundaries() {
   Numbers numbers;
   if (result_is_ok(vec_pop(numbers)))
@@ -29,13 +33,16 @@ bool boundaries() {
   vec_push(numbers, 0);
   for (auto index : {std::numeric_limits<std::int64_t>::min(), std::int64_t{-1}, std::int64_t{1},
                      std::numeric_limits<std::int64_t>::max()}) {
+    auto read = vec_try_at(numbers, index);
+    if (!result_is_err(read) || std::string(result_err_move(read)) != "vector index out of bounds")
+      return false;
     if (result_is_ok(vec_at(numbers, index)) || result_is_ok(vec_set_at(numbers, index, 99)) ||
         vec_get_or(numbers, index, 42) != 42 || vec_len(numbers) != 1 ||
         result_ok_ref(vec_at(numbers, 0)) != 0)
       return false;
   }
-  return result_is_ok(vec_set_at(numbers, 0, 7)) && result_ok_ref(vec_pop(numbers)) == 7 &&
-         vec_is_empty(numbers);
+  return result_is_ok(vec_set_at(numbers, 0, 7)) && result_ok_ref(vec_try_at(numbers, 0)) == 7 &&
+         result_ok_ref(vec_pop(numbers)) == 7 && vec_is_empty(numbers);
 }
 
 bool packed_bits() {

@@ -1,0 +1,23 @@
+id = "BLD-032-vec-try"
+suite = "build"
+description = "Preserve typed errors and evaluate each vector index once during postfix propagation"
+source = "fixtures/vec/propagate.nb"
+
+[[steps]]
+kind = "nebula"
+command = "run"
+args = ["--profile", "deep", "--warnings-as-errors", "--mode", "release", "--out-dir", "work/try"]
+expect_rc = 0
+expect_stdout_contains = ["vec-try-ok"]
+
+[[steps]]
+kind = "shell"
+run = '''
+python3 -IB -W error - <<'PY'
+from pathlib import Path
+code = Path("work/try/propagate.cpp").read_text(encoding="utf-8")
+assert code.count("nebula::rt::vec_try_at(") == 3
+assert code.count("nebula::rt::vec_at(") == 1
+PY
+'''
+expect_rc = 0

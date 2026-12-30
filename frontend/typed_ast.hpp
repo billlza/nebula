@@ -66,6 +66,8 @@ struct TExpr {
     LocalBindingId callee_binding_id = kInvalidLocalBindingId;
     // Only the compiler-generated synchronous C provider adapter sets this.
     bool host_callback = false;
+    // Only a postfix ? consumes this call's result before it can escape.
+    bool immediate_try = false;
   };
   struct FieldRef {
     std::string base;

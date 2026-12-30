@@ -41,6 +41,12 @@ mutations leave the vector unchanged. Capacity and allocation failures
 follow the host runtime's allocation policy. These bounds checks cannot
 guarantee a successful allocation.
 
+In `let value = at(v, i)?`, a failed read returns the same owned error
+string from the enclosing function. The hosted compiler defers constructing
+that string until the error branch. It evaluates the index exactly once.
+Storing the call result first preserves the ordinary `Result<T, String>`
+representation.
+
 A vector owns its buffer. Copies, including nested vectors, own independent
 buffers. A successful read keeps its value across subsequent writes, growth
 and removal. No operation exposes an interior pointer or packed Boolean

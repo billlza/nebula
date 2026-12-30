@@ -37,6 +37,8 @@ inline bool vec_is_empty(const Vec<T>& v) {
   return v.data.empty();
 }
 
+inline constexpr char vec_bounds_error[] = "vector index out of bounds";
+
 inline bool valid_vec_index(std::int64_t index, std::size_t size) {
   return index >= 0 && std::cmp_less(index, size);
 }
@@ -47,16 +49,25 @@ inline T vec_get_or(const Vec<T>& v, std::int64_t index, std::type_identity_t<T>
   return v.data[static_cast<std::size_t>(index)];
 }
 
+template <class T, class Error = std::string>
+inline Result<T, Error> vec_at(const Vec<T>& v, std::int64_t index) {
+  using R = Result<T, Error>;
+  if (!valid_vec_index(index, v.data.size())) return typename R::Err{vec_bounds_error};
+  return typename R::Ok{v.data[static_cast<std::size_t>(index)]};
+}
+
+// For at(...)? the error has static storage until the enclosing Err
+// constructs its owned String. Successful scalar reads have no String
+// destructor, so the optimizer can vectorize a loop bounded by len(v).
 template <class T>
-inline Result<T, std::string> vec_at(const Vec<T>& v, std::int64_t index) {
-  if (!valid_vec_index(index, v.data.size())) return err_result<T>("vector index out of bounds");
-  return ok_result<T>(v.data[static_cast<std::size_t>(index)]);
+inline Result<T, const char*> vec_try_at(const Vec<T>& v, std::int64_t index) {
+  return vec_at<T, const char*>(v, index);
 }
 
 template <class T>
 inline Result<void, std::string> vec_set_at(Vec<T>& v, std::int64_t index,
                                             std::type_identity_t<T> value) {
-  if (!valid_vec_index(index, v.data.size())) return err_void_result("vector index out of bounds");
+  if (!valid_vec_index(index, v.data.size())) return err_void_result(vec_bounds_error);
   v.data[static_cast<std::size_t>(index)] = std::move(value);
   return ok_void_result();
 }

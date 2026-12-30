@@ -1,0 +1,63 @@
+import std::result
+import std::task
+import std::vec
+
+fn integers() -> Vec<Int> { return Vec() }
+
+fn next(ref counter: Int) -> Int {
+  let index = counter
+  counter += 1
+  return index
+}
+
+fn sum(ref shared v: Vec<Int>, ref counter: Int) -> Result<Int, String> {
+  let a = at(v, next(counter))?
+  let b = at(v, next(counter))?
+  return Ok(a + b)
+}
+
+fn keep_error(ref shared v: Vec<Int>) -> Result<Int, String> {
+  let stored = at(v, -1)
+  return stored
+}
+
+async fn suspended<'a>(ref shared 'a v: Vec<Int>, index: Int) -> Result<Int, String> {
+  await yield_now()
+  let value = at(v, index)?
+  return Ok(value)
+}
+
+fn check_error(value: Result<Int, String>) {
+  match value {
+    Ok(_) => { panic("expected bounds error") }
+    Err(why) => { if why != "vector index out of bounds" { panic(why) } }
+  }
+}
+
+fn check_sum(ref values: Vec<Int>) {
+  let i = 0
+  check_error(sum(values, i))
+  expect_eq(i, 1)
+  push(values, 20)
+  i = 0
+  check_error(sum(values, i))
+  expect_eq(i, 2)
+  push(values, 22)
+  i = 0
+  match sum(values, i) {
+    Ok(n) => { expect_eq(n, 42) }
+    Err(why) => { panic(why) }
+  }
+  expect_eq(i, 2)
+}
+
+async fn main() {
+  let values = integers()
+  check_sum(values)
+  let saved = keep_error(values)
+  let async_error = await suspended(values, 2)
+  push(values, 17)
+  check_error(saved)
+  check_error(async_error)
+  print("vec-try-ok")
+}

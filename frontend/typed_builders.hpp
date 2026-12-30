@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace nebula::frontend {
@@ -118,6 +119,15 @@ inline TStmt make_let_stmt(std::string name,
   let_stmt.binding_id = binding_id;
   stmt.node = std::move(let_stmt);
   return stmt;
+}
+
+// Mark the compiler-owned result before splitting ? into a test and
+// projections. A source binding with a similar name is never eligible.
+inline TStmt make_try_operand(std::string name, TExprPtr value, Span span, LocalBindingId id) {
+  if (auto* call = std::get_if<TExpr::Call>(&value->node)) call->immediate_try = true;
+  // Read the type before moving value, regardless of argument evaluation order.
+  Ty type = value->ty;
+  return make_let_stmt(std::move(name), std::move(type), std::move(value), span, id);
 }
 
 inline TStmt make_declare_stmt(std::string name,

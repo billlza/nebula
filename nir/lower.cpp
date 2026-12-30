@@ -135,16 +135,16 @@ static ExprPtr lower_expr(const nebula::frontend::TExpr& e, Ctx& ctx) {
           ctx.has_local_refs |= n.scoped();
           out->node = Expr::Closure{n.target, lower_args(n.captures, ctx), n.modes};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TExpr::Call>) {
-          Expr::Call c;
-          c.callee = n.callee;
-          c.resolved_callee = n.resolved_callee;
-          c.args = lower_args(n.args, ctx);
-          c.args_ref = n.args_ref;
-          c.kind = lower_call_kind(n.kind);
-          c.host_callback = n.host_callback;
-          c.callee_var =
-              (c.kind == CallKind::Indirect) ? ctx.lookup(n.callee, n.callee_binding_id) : 0;
-          out->node = std::move(c);
+          const auto kind = lower_call_kind(n.kind);
+          out->node = Expr::Call{
+              .callee = n.callee,
+              .resolved_callee = n.resolved_callee,
+              .args = lower_args(n.args, ctx),
+              .args_ref = n.args_ref,
+              .kind = kind,
+              .callee_var = kind == CallKind::Indirect ? ctx.lookup(n.callee, n.callee_binding_id) : 0,
+              .host_callback = n.host_callback,
+              .immediate_try = n.immediate_try};
         } else if constexpr (std::is_same_v<N, nebula::frontend::TExpr::FieldRef>) {
           const VarId id = ctx.lookup(n.base, n.base_binding_id);
           out->node = Expr::FieldRef{id, n.base, n.field};

@@ -83,6 +83,8 @@ struct Expr {
     CallKind kind = CallKind::Direct;
     VarId callee_var{};
     bool host_callback = false;
+    // Only a postfix ? consumes this call's result before it can escape.
+    bool immediate_try = false;
   };
   struct FieldRef {
     VarId base_var{};
