@@ -221,3 +221,33 @@ connection after replacement and rechecks client authentication. It also
 withholds the replacement's CA file during a crash. The unit must exhaust
 its start budget, release the socket and leave the independent service
 running. The manager, kernel, trust files and host remain shared dependencies.
+
+## Release-control-plane host and data recovery
+
+The [optional writer profile](../examples/release_control_plane_workspace/deploy/operations/writer_fence.md)
+uses a single PostgreSQL authority. Unconfirmed authority rejects requests with 503
+except for liveness. A new appointment requires operator approval and independent
+supervisor progress. A stale or stopped observer cannot prolong an expired appointment.
+An in-flight database transaction can outlive its lease. Promotion must serialize
+with that transaction. External effects require separate reconciliation.
+
+Run the private PostgreSQL gate against a disposable socket-only cluster.
+
+```sh
+python3 -W error scripts/test_postgres_contracts.py --binary build/nebula --pg-bin "$(pg_config --bindir)"
+python3 -W error tests/run.py --suite test --filter 'TST-440-*' --binary build/nebula --fail-on-skip
+```
+
+The database gate checks distinct login roles, repeat and stale observations, live
+handover denial, an open transaction spanning expiry, trigger loss, offline and
+restarted authority, and logical restore with fresh identities. TST-440 exercises
+a pinned SQLite image while committed changes remain in the WAL. It rejects damage,
+mixed sidecars and existing destinations and checks authorization after restart.
+
+For an isolated two-host drill, use the sample systemd unit on one worker and
+the separate observer identity. Disconnect the observer from the manager while
+the worker remains alive. Verify expiry at the primary, continued liveness,
+denied writes and rejection of late renewal. Nominate the next worker, compare
+revision history, commit once and retry on the stale host. Preserve evidence of
+each denial and the final commit. These operator checks require separate hosts
+and are outside the single-cluster automated gate.

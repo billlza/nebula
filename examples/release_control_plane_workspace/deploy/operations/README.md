@@ -39,92 +39,102 @@ migration. Pick one data plane per service deployment.
 
 ## SQLite Backup
 
-Use a stopped-service backup for this sample. The app can run with WAL enabled, so copying only the
-main `.db` file while the process is running is not a safe handoff.
-
-Host `systemd` flow:
+Use the bundled POSIX tool from this directory with Python 3.11 or later. It uses the
+[SQLite backup API](https://sqlite.org/backup.html) to capture committed state including
+the WAL. An online snapshot can fall behind new commits. Drain and stop the service before
+the last checkpoint for a planned move. Never copy `release-control-plane.db*` into a live
+or previously used directory.
 
 ```bash
 sudo touch /run/release-control-plane/drain
 sudo systemctl stop release-control-plane
-sudo install -d -m 0700 /var/backups/release-control-plane
-sudo cp -a /var/lib/release-control-plane/release-control-plane.db* \
-  /var/backups/release-control-plane/
-sudo systemctl start release-control-plane
+# Run as the state owner. Both parent directories must already be private.
+python3 -IB sqlite_recovery.py backup /var/lib/release-control-plane /srv/checkpoints/release-42
 ```
 
-Kubernetes flow:
+Record the printed SHA-256 with the environment, generation, capture time and last known
+committed revision in an independently protected operator record. Require successful exit.
+Keep a separately protected off-host copy. The digest alone cannot authenticate the author or
+select the latest checkpoint. Never accept a replacement pin from the backup location.
 
-```bash
-kubectl -n release-control-plane scale statefulset/release-control-plane --replicas=0
-kubectl -n release-control-plane wait --for=delete pod/release-control-plane-0 --timeout=120s
-# Take a storage-provider VolumeSnapshot of the release-control-plane-state PVC here.
-kubectl -n release-control-plane scale statefulset/release-control-plane --replicas=1
-kubectl -n release-control-plane rollout status statefulset/release-control-plane
-```
+Use trusted, stable local directories, a filesystem with hard links and directory fsync, and
+enough free space for a separate database. The tool limits each image to 1 GiB and checks
+a 120-second budget between backup, validation and copy steps. A blocked filesystem call
+can outlast that budget. An external job timeout is still appropriate.
 
-If your storage platform does not provide PVC snapshots, run an operator-owned copy from a temporary
-maintenance Pod while the StatefulSet is scaled down.
+For Kubernetes, stop the StatefulSet and wait for the writer Pod to exit before a final
+snapshot. Run the same tool in a maintenance Pod with the state volume and a separate
+destination. Fence the previous writer before attaching the replacement volume.
 
 ## SQLite Restore
 
-Restore with the service stopped, then restart and verify `/healthz`, `/readyz`, and a CLI read path.
-
-Host `systemd` flow:
-
-```bash
-sudo systemctl stop release-control-plane
-sudo install -d -m 0750 -o nebula -g nebula /var/lib/release-control-plane
-sudo cp -a /var/backups/release-control-plane/release-control-plane.db* \
-  /var/lib/release-control-plane/
-sudo chown nebula:nebula /var/lib/release-control-plane/release-control-plane.db*
-sudo systemctl start release-control-plane
-nebula run apps/ctl --run-gate none -- status --url http://127.0.0.1:40480 --token "$APP_READ_TOKEN"
-```
-
-Kubernetes restore uses your storage provider's restore-from-snapshot mechanism, then:
+Take the failed host out of rotation and stop or fence all writers first. Retrieve the
+approved pin independently. Supply an unused directory under a private parent owned by
+the account performing recovery.
 
 ```bash
-kubectl -n release-control-plane rollout restart statefulset/release-control-plane
-kubectl -n release-control-plane rollout status statefulset/release-control-plane
+python3 -IB sqlite_recovery.py restore /srv/checkpoints/release-42 /var/lib/plane-states/recovered-42 \
+  --sha256 "$APPROVED_SHA256"
 ```
+
+The tool checks the pinned bytes before opening the staged copy, then verifies SQLite
+integrity, foreign keys, the 14 migration names, application tables and the config and
+release heads against their revisions. It publishes a checked file without replacing an
+existing destination. Keep the old state for investigation. A failed or interrupted job can
+leave staging files or an unconfirmed directory. Quarantine those paths, resolve the cause
+and retry into a fresh destination. Never start the service against an empty recovery path.
+The ordinary startup path can initialize a new database there.
+
+Only after a successful receipt, set `APP_STATE_DIR` to the new directory and start one
+isolated instance with the original access policy. Compare the approved revision and history,
+test denied and authenticated access, and verify `/healthz` and `/readyz` before routing.
+If validation fails, keep traffic drained. Selecting an older checkpoint requires an explicit
+decision about lost commits and external side effects.
 
 ## Postgres Backup
 
-Postgres backup is operator-owned. The Nebula service does not run `pg_dump` for you.
-
-Recommended logical backup:
+Use an operator-only libpq service profile and a dedicated database. Keep passwords out of
+commands. Capture the application data separately from identities, triggers, grants and
+supervision state. Preserve the matching service version, migration history and approved
+digest independently. For a planned move quiesce writers first.
 
 ```bash
 pg_dump --format=custom --no-owner --no-privileges \
-  --file release-control-plane.pgcustom \
-  "$APP_POSTGRES_DSN"
+  --data-only --schema=public --exclude-table-data=public.__nebula_schema_migrations \
+  --file release-control-plane.pgcustom 'service=plane_backup'
 ```
-
-Keep the DSN out of shell history where possible. In production, prefer `APP_POSTGRES_DSN_FILE`,
-your platform's secret manager, or a protected environment file readable only by the operator
-account.
 
 ## Postgres Restore
 
-Restore into an empty database or a maintenance window. Stop the Nebula service first so it does not
-write while the restore is running.
+Fence the old database and writers before switching targets. Verify the archive against
+the independently approved digest. Bootstrap **a new empty dedicated database** with the
+matching binary and schema owner, off the network, then stop the bootstrap service. Check
+that the migration history matches the source and the application tables are empty.
 
 ```bash
-sudo systemctl stop release-control-plane
-pg_restore --clean --if-exists --no-owner --no-privileges \
-  --dbname "$APP_POSTGRES_DSN" \
-  release-control-plane.pgcustom
-sudo systemctl start release-control-plane
-nebula run apps/ctl --run-gate none -- status --url http://127.0.0.1:40480 --token "$APP_READ_TOKEN"
+pg_restore --exit-on-error --single-transaction --no-owner --no-privileges \
+  --role=plane_owner --dbname 'service=plane_restore' release-control-plane.pgcustom
 ```
 
-For Kubernetes, rotate/update the Secret containing the DSN if the target database changes, then
-restart the StatefulSet so the process takes a fresh startup snapshot.
+If any step fails, isolate this target. Retain the previous database and the error evidence.
+For the fenced profile, install the guard afresh and use new login credentials. Never transfer
+a live grant or reuse a writer or observer login from a previous database. Verify the head,
+history, next sequence value, authorization and health before admitting traffic. Rotate the
+mounted DSN and restart the service with the recovered target. A data-only dump cannot recover
+changes committed after its snapshot or reconcile external deliveries.
+
+## Optional cross-host writer fencing
+
+[Writer handover](writer_fence.md) describes the opt-in PostgreSQL profile. It requires a
+separate database authority, externally controlled promotion and a separate observer identity.
+The default single-instance profiles do not acquire leases.
 
 ## Upgrade And Migration
 
-The service runs official package migrations during startup. Treat migration as part of rollout:
+Only the unfenced bootstrap runs migrations. A fenced worker performs read-only validation
+and refuses pending or inconsistent schema history. Keep the operator connection and bootstrap
+listener isolated. Run the owner phase before installing the guard. For a later schema change,
+use a fresh target and validate trigger coverage for every new writable relation before handover.
 
 1. Back up the active data plane first.
 2. Check the migration status in staging or rollout automation before applying a new binary.
@@ -223,7 +233,7 @@ authz, and lease concurrency as separate gates.
 ## Non-Claims
 
 - No automatic SQLite-to-Postgres migration.
-- No online backup API.
+- No service-exposed backup API or automatic restore.
 - No connection pool.
 - No ORM/query DSL.
 - No multi-writer SQLite story.

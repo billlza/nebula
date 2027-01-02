@@ -150,6 +150,10 @@ Near-term modules:
 - Keep internal TLS recovery gated by TST-418, TST-421 and the
   [systemd fault exercise](../spec/fault_containment.md#hosted-worker-failures).
   Cross-host failover and recovery of accepted sessions remain outside this preview.
+- Exercise the release-control-plane [writer handover](../examples/release_control_plane_workspace/deploy/operations/writer_fence.md)
+  in the private PostgreSQL gate and keep SQLite restore covered by TST-440.
+  Independent physical hosts, database failover and external effect reconciliation
+  still require deployment-specific evidence.
 
 Exit criteria:
 

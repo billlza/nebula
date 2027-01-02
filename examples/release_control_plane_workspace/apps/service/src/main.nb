@@ -1,11 +1,16 @@
 module main
 import core::app
 import core::validate
+import postgres_backend
+import server
 import service::config
+import service::context
 import service::drain
 import service::server
-import server
 import startup
+import std::http
+import std::result
+import writer
 
 fn runtime_failed(msg: String) -> Int {
   print(msg)
@@ -17,10 +22,22 @@ fn preflight_failed(msg: String) -> Int {
   return 1
 }
 
+async fn serve_authorized_host(ctx: RequestContext, request: Request) -> Result<Response, String> {
+  if writer_fenced() && !path_matches("/healthz", request) {
+    match writer_admission(ctx) {
+      Ok(_) => {}
+      Err(response) => {
+        return Ok(response)
+      }
+    }
+  }
+  return await handle_request(ctx, request)
+}
+
 async fn run_service(cfg: ServiceConfig, drain_cfg: DrainConfig) -> Int {
   match await bind_listener(cfg) {
     Ok(listener) => {
-      match await serve_requests_result_until_drained(listener, cfg, drain_cfg, handle_request) {
+      match await serve_requests_result_until_drained(listener, cfg, drain_cfg, serve_authorized_host) {
         Ok(_) => {
           return 0
         }

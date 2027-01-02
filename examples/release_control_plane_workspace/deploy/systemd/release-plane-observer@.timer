@@ -1,0 +1,11 @@
+[Unit]
+Description=Check release control plane writer epoch %i
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=5s
+AccuracySec=500ms
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -268,6 +268,13 @@ The kernel, host storage, power and the manager itself remain shared
 dependencies. Host loss requires another failure domain, independent
 health checks and an operator-owned data recovery plan.
 
+For the release-control-plane sample, the [optional writer fence](../examples/release_control_plane_workspace/deploy/operations/writer_fence.md)
+lets a separate PostgreSQL primary enforce time-limited authority across hosts.
+Loss of fresh manager observations stops renewal. Route on readiness and verify
+committed revisions before switching. Keep observer and owner credentials out of
+the worker. For local state, restore a [pinned SQLite checkpoint](../examples/release_control_plane_workspace/deploy/operations/README.md#sqlite-restore)
+to a fresh directory while previous writers are fenced.
+
 See the systemd references for [service supervision](https://man7.org/linux/man-pages/man5/systemd.service.5.html),
 [resource controls](https://man7.org/linux/man-pages/man5/systemd.resource-control.5.html)
 and [start limits](https://man7.org/linux/man-pages/man5/systemd.unit.5.html).

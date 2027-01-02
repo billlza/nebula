@@ -1,0 +1,14 @@
+id = "TST-440-release-state-recovery"
+suite = "test"
+description = "Restore a bounded SQLite checkpoint with live WAL, pinned identity, revision history and authorization"
+
+[preconditions]
+platforms = ["linux", "macos"]
+reason = "the operator checkpoint tool uses POSIX directory fsync and no-replace hard links"
+
+[[steps]]
+kind = "shell"
+timeout = 360
+run = 'python3 -IB -W error "$NEBULA_TESTS_ROOT/cases/test/TST-440-release-state-recovery/verify.py"'
+expect_rc = 0
+expect_stdout_contains = ["release-state-recovery-ok"]

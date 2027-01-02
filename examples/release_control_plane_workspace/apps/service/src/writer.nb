@@ -1,0 +1,38 @@
+module writer
+import postgres_backend
+import service::context
+import service::errors
+import std::http
+import std::json
+import std::result
+
+fn require_installed_slice(conn: PostgresConnection, migrations: Json) -> Result<Int, String> {
+  let status = conn.value.migration_status(migrations)?
+  if get_string(status, "status")? != "up_to_date" {
+    return Err("fenced writer requires completed owner migrations")
+  }
+  return get_int(status, "target_version")
+}
+
+fn check_installed_schema(conn: PostgresConnection, target: Int) -> Result<Bool, String> {
+  let rows = conn.query0("SELECT max(version) AS version FROM public.__nebula_schema_migrations")?
+  if rows.row(0)?.get_int("version")? != target {
+    return Err("fenced writer requires matching schema version")
+  }
+  conn.query0("SELECT plane_guard.check_installation()")?
+  return Ok(true)
+}
+
+fn writer_admission(ctx: RequestContext) -> Result<Bool, Response> {
+  match check_writer() {
+    Ok(ready) => {
+      if ready {
+        return Ok(true)
+      }
+      return Err(for_request(503, ctx, "writer_inactive", "write authority inactive"))
+    }
+    Err(_) => {
+      return Err(for_request(503, ctx, "writer_unavailable", "write authority unavailable"))
+    }
+  }
+}

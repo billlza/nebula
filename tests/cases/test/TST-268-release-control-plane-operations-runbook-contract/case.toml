@@ -26,7 +26,12 @@ for fragment in [
     "## Postgres Backup",
     "pg_dump --format=custom --no-owner --no-privileges",
     "## Postgres Restore",
-    "pg_restore --clean --if-exists --no-owner --no-privileges",
+    "pg_restore --exit-on-error --single-transaction --no-owner --no-privileges",
+    "--data-only --schema=public --exclude-table-data=public.__nebula_schema_migrations",
+    "sqlite_recovery.py backup",
+    "sqlite_recovery.py restore",
+    "--sha256",
+    "writer_fence.md",
     "## Upgrade And Migration",
     "Back up the active data plane first.",
     "Connection_migration_status",
@@ -53,6 +58,21 @@ for fragment in [
 ]:
     if fragment not in operations:
         raise SystemExit(f"operations/README.md missing fragment: {fragment!r}")
+
+for suffix, required in {
+    "service": ["DynamicUser=yes", "LoadCredential=observer.conf:/etc/nebula/observer-%i.conf",
+                "PGSERVICEFILE=%d/observer.conf", "renew_writer.py --epoch %i",
+                "TimeoutStartSec=8s", "Restart=no"],
+    "timer": ["OnUnitInactiveSec=5s", "Persistent=false"],
+}.items():
+    unit = (deploy_root / "systemd" / f"release-plane-observer@.{suffix}").read_text(encoding="utf-8")
+    for fragment in required:
+        if fragment not in unit:
+            raise SystemExit(f"observer {suffix} missing {fragment!r}")
+
+for destructive in ("pg_restore --clean", "sudo cp -a"):
+    if destructive in operations:
+        raise SystemExit(f"operations runbook allows destructive restore: {destructive}")
 
 for fragment in [
     "operations/",

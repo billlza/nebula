@@ -1,0 +1,18 @@
+[Unit]
+Description=Observe release control plane watchdog for writer epoch %i
+After=network-online.target release-control-plane.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+LoadCredential=observer.conf:/etc/nebula/observer-%i.conf
+Environment=PGSERVICEFILE=%d/observer.conf PGSERVICE=observer
+ExecStart=/usr/bin/python3 -IB /srv/release-control-plane/deploy/operations/renew_writer.py --epoch %i
+TimeoutStartSec=8s
+TimeoutStopSec=2s
+Restart=no
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+LimitCORE=0

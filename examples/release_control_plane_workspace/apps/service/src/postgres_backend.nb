@@ -1,6 +1,7 @@
 module postgres_backend
 import app_config::config
 import db_postgres::postgres
+import std::env
 import std::json
 import std::result
 
@@ -28,8 +29,37 @@ fn postgres_dsn() -> Result<String, String> {
   return Err("postgres data backend requires APP_POSTGRES_DSN or APP_POSTGRES_DSN_FILE")
 }
 
+fn writer_fenced() -> Bool {
+  return has("APP_WRITER_EPOCH")
+}
+
+fn attach_writer(conn: Connection) -> Result<Bool, String> {
+  let epoch = required_int_env("APP_WRITER_EPOCH")?
+  if epoch <= 0 {
+    return Err("APP_WRITER_EPOCH must be a positive integer")
+  }
+  let params = array_build(array_push(array_builder(), int_value(epoch)))
+  let rows = conn.query("SELECT plane_guard.attach(?) AS authorized", params)?
+  return rows.row(0)?.get_bool("authorized")
+}
+
+fn check_writer() -> Result<Bool, String> {
+  return attach_writer(connect(postgres_dsn()?)?)
+}
+
+// A standby may validate an installed schema before the first grant.
+fn inspect_writer_schema() -> Result<PostgresConnection, String> {
+  let conn = connect(postgres_dsn()?)?
+  attach_writer(conn)?
+  return Ok(PostgresConnection(conn))
+}
+
 fn postgres_open() -> Result<PostgresConnection, String> {
-  return Ok(PostgresConnection(connect(postgres_dsn()?)?))
+  let conn = connect(postgres_dsn()?)?
+  if writer_fenced() && !attach_writer(conn)? {
+    return Err("writer is inactive")
+  }
+  return Ok(PostgresConnection(conn))
 }
 
 fn postgres_migration(version: Int, name: String, sql: String) -> Json {

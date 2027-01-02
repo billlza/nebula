@@ -84,6 +84,10 @@ def exercise_cluster(binary: Path, pg_bin: Path, root: Path) -> None:
         check=True,
         timeout=60,
     )
+    sys.path.insert(0, str(REPO / "tests/lib"))
+    from release_control_plane_postgres_fence import exercise_fence, prepare_logins
+
+    prepare_logins(data)
     try:
         subprocess.run(
             [
@@ -113,6 +117,7 @@ def exercise_cluster(binary: Path, pg_bin: Path, root: Path) -> None:
         ).strip()
         if row != f"{data.resolve()}||t":
             raise RuntimeError(f"unexpected database directory or listener: {row}")
+        exercise_fence(binary, pg_bin, root)
         env["NEBULA_TEST_POSTGRES_DSN"] = dsn
         for index, case in enumerate(CASES):
             run_case(binary, case, root / f"{index}-{case}.json", env)

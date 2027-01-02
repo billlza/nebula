@@ -12,6 +12,9 @@ They intentionally stay narrow and Linux-first:
     and HTTP readiness before routing traffic
   - rebuild the matching worker before switching the unit to notify mode
   - stderr goes to the observe log stream
+- `systemd/release-plane-observer@.timer` and `systemd/release-plane-observer@.service`
+  - optional PostgreSQL [writer handover](operations/writer_fence.md) only.
+    The instance number identifies the operator-approved epoch.
 - `systemd/release-control-plane.env.example`
   - non-secret runtime config plus mounted-secret file paths
 - `systemd/release-control-plane.tmpfiles.conf`

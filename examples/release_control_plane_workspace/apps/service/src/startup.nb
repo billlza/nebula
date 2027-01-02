@@ -2,11 +2,13 @@ module startup
 import auth
 import broker_outbox_store
 import config_store
+import postgres_backend
 import preview
 import schedule_store
 import store
 import workflow_payload_store
 import workflow_store
+import writer
 import std::result
 
 fn validate_startup_contracts() -> Result<Bool, String> {
@@ -29,7 +31,28 @@ fn initialize_async_platform_stores() -> Result<Bool, String> {
   return Ok(true)
 }
 
+fn check_fenced_stores() -> Result<Bool, String> {
+  if !postgres_backend_required()? {
+    return Err("APP_WRITER_EPOCH requires APP_DATA_BACKEND=postgres")
+  }
+  let conn = inspect_writer_schema()?
+  require_installed_slice(conn, release_migrations())?
+  require_installed_slice(conn, config_migrations())?
+  require_installed_slice(conn, workflow_migrations())?
+  return check_fenced_async_stores(conn)
+}
+
+fn check_fenced_async_stores(conn: PostgresConnection) -> Result<Bool, String> {
+  require_installed_slice(conn, schedule_migrations())?
+  require_installed_slice(conn, broker_outbox_migrations())?
+  let target = require_installed_slice(conn, workflow_payload_migrations())?
+  return check_installed_schema(conn, target)
+}
+
 fn preflight() -> Result<Bool, String> {
   validate_startup_contracts()?
+  if writer_fenced() {
+    return check_fenced_stores()
+  }
   return initialize_startup_stores()
 }

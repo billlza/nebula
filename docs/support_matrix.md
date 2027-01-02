@@ -69,6 +69,10 @@ Repo-local preview package matrix:
   query/execute helpers, and row getters; repo-local path dependency only in this wave. The release
   control-plane forcing app may opt into it with `APP_DATA_BACKEND=postgres`, while SQLite remains
   the default data plane.
+  This example has an optional [PostgreSQL writer fence](../examples/release_control_plane_workspace/deploy/operations/writer_fence.md)
+  using a Linux systemd observer and a single primary. Its [SQLite checkpoint tool](../examples/release_control_plane_workspace/deploy/operations/README.md#sqlite-backup)
+  targets macOS and Linux. Both are repository-local operator previews. Automatic
+  cross-database failover and recovery of accepted sessions remain unsupported.
 - `nebula-auth`: macOS + Linux; current preview resource-server authentication slice for
   backend-first internal apps, with RS256 JWT verification against caller-provided JWKS text and no
   local accounts, browser login flow, JWKS URL fetch/cache, or session platform claim. It is
