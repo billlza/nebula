@@ -12,7 +12,7 @@ namespace nebula::frontend {
 
 // The synthetic package cannot be spelled by a source module. A same-named
 // local, dependency or FFI function never grants access to an instruction.
-enum class TargetIntrinsic { In8, Out8, Halt, LiteralByteAt };
+enum class TargetIntrinsic { In8, Out8, Halt, LiteralByteAt, Load64, Store64, Syscall };
 
 inline std::optional<TargetIntrinsic> target_intrinsic(const QualifiedName &name) {
   if (name.package_name != "@intrinsic" || name.module_name != "x86_64")
@@ -25,6 +25,12 @@ inline std::optional<TargetIntrinsic> target_intrinsic(const QualifiedName &name
     return TargetIntrinsic::Halt;
   if (name.local_name == "literal_byte_at")
     return TargetIntrinsic::LiteralByteAt;
+  if (name.local_name == "x86_load64")
+    return TargetIntrinsic::Load64;
+  if (name.local_name == "x86_store64")
+    return TargetIntrinsic::Store64;
+  if (name.local_name == "uos_syscall")
+    return TargetIntrinsic::Syscall;
   return std::nullopt;
 }
 
@@ -48,8 +54,18 @@ std::string_view intrinsic_operand_error(TargetIntrinsic op, const Expression &f
     }
     return {};
   }
-  const auto *port = std::get_if<Integer>(&first.node);
-  if (!port || port->value < 0 || port->value > 65535)
+  const auto *number = std::get_if<Integer>(&first.node);
+  if (op == TargetIntrinsic::Load64 || op == TargetIntrinsic::Store64) {
+    if (number && number->value % 8 != 0)
+      return "x86 word access requires an 8-byte aligned address";
+    return {};
+  }
+  if (op == TargetIntrinsic::Syscall) {
+    if (!number || number->value < 0 || number->value > 65535)
+      return "uos_syscall requires a service number literal in 0..65535";
+    return {};
+  }
+  if (!number || number->value < 0 || number->value > 65535)
     return "x86 port must be an integer literal in 0..65535";
   if (second) {
     const auto *byte = std::get_if<Integer>(&second->node);
@@ -86,6 +102,9 @@ template <class Register> void install_language_builtins(bool freestanding_x86_6
     declare("x86_out8", {Ty::Int(), Ty::Int()}, Ty::Void(), true, true);
     declare("x86_halt", {}, Ty::Void(), true, true);
     declare("literal_byte_at", {Ty::String(), Ty::Int()}, Ty::Int(), true);
+    declare("x86_load64", {Ty::Int()}, Ty::Int(), true, true);
+    declare("x86_store64", {Ty::Int(), Ty::Int()}, Ty::Void(), true, true);
+    declare("uos_syscall", {Ty::Int(), Ty::Int()}, Ty::Int(), true, true);
   }
 }
 

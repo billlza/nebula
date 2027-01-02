@@ -1,0 +1,13 @@
+id = "BLD-033-freestanding-scalar-abi"
+suite = "build"
+tags = ["freestanding-toolchain"]
+description = "Verify the restricted x86-64 export ABI, word accesses and user trap gate"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 -IB -W error "$NEBULA_TESTS_ROOT/cases/build/BLD-033-freestanding-scalar-abi/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["freestanding-scalar-abi-ok"]

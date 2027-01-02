@@ -17,6 +17,7 @@ from workspace_command import nebula
 
 binary = os.environ["NEBULA_BINARY"]
 source = repo / "boot/uos-x86_64-limine-v1/smoke/kernel.nb"
+task = source.with_name("task.nb")
 target = ("--target", "x86_64-unknown-none", "--panic", "trap")
 work = Path("work/byte-io")
 work.mkdir(parents=True)
@@ -45,6 +46,8 @@ def fixture(label, body, prefix=""):
 
 
 invoke("check", source, target)
+invoke("check", task, target)
+invoke("check", task, (), "NBL-T052")
 invoke("check", source, (), "NBL-T052")
 invoke("check", source, ("--no-std",), "NBL-T052")
 invoke("check", source, ("--target", target[1], "--panic", "abort"), "NBL-T052")
@@ -118,6 +121,8 @@ if os.name != "nt":
     assert stub.startswith(IDENT + b"\x01\x00\x3e\x00")
     assert (
         b"__nebula_uos_payload_entry_v1" in stub
+        and b"nebula_uos_v1_i_iii_next_ready" in stub
+        and b"nebula_uos_v1_b_iiiiib_report" in stub
         and b"nebula-uos-boot-hello" not in stub
     )
     try:
@@ -153,15 +158,26 @@ if os.name != "nt":
         "let n = 0\nunsafe { n = x86_in8(65535)\nx86_out8(0, 255)\nx86_out8(0, n) }\n"
         'if literal_byte_at("", 0) == (0 - 1) && literal_byte_at("π", 2) == (0 - 1) {}',
     )
-    for path, mode in [(edge, "debug"), (source, "debug"), (source, "release")]:
+    for path, mode in [
+        (edge, "debug"),
+        (source, "debug"),
+        (source, "release"),
+        (task, "release"),
+    ]:
         dest = work / (path.stem + "-" + mode)
         invoke("build", path, (*build, "--mode", mode, "--out-dir", dest))
         obj = (dest / (path.stem + ".o")).read_bytes()
         cpp = (dest / (path.stem + ".freestanding.cpp")).read_text()
         assert obj[:7] == b"\x7fELF\x02\x01\x01" and obj[16:20] == b"\x01\x00>\x00"
         assert "__nebula_uos_payload_entry_v1" in cpp
-        assert "inb %w1, %b0" in cpp and "outb %b0, %w1" in cpp
-        assert "b < 0 || b > 255" in cpp and "__builtin_trap()" in cpp
+        assert "inb %w1, %b0" in cpp and "__builtin_trap()" in cpp
+        if path == task:
+            assert "int $0x80" in cpp and b"\xcd\x80" in obj
+            assert "movq (%1), %0" in cpp and "movq %1, (%0)" in cpp
+            assert cpp.count("const auto __nebula_operand_0 = ") >= 3
+            assert "outb %b0, %w1" not in cpp and b"nebula_uos_v1_" not in obj
+        else:
+            assert "outb %b0, %w1" in cpp and "b < 0 || b > 255" in cpp
         assert not any(
             word in cpp for word in ("#include", "std::", "nebula::rt", "throw ")
         )
@@ -172,7 +188,9 @@ if os.name != "nt":
         assert meta["artifact_sha256"] == hashlib.sha256(obj).hexdigest()
         if path == edge:
             assert "207, 128, 0" in cpp and "i == 0 ? -1" in cpp
-        else:
+        elif path == source:
+            assert b"nebula_uos_v1_i_iii_next_ready" in obj
+            assert b"nebula_uos_v1_b_iiiiib_report" in obj
             assert b"nebula-uos-boot-hello\n" in obj
             assert '__volatile__("cli"' in cpp and '__volatile__("hlt"' in cpp
 print("freestanding-byte-io-ok")

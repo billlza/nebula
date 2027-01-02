@@ -22,6 +22,7 @@ namespace nebula::posix {
 class ExitWatch {
   int fd_ = -1;
   bool attempted_ = false;
+  unsigned char early_rechecks_ = 0;
 
   int retire() noexcept {
     if (fd_ < 0 || ::close(std::exchange(fd_, -1)) == 0) return 0;
@@ -32,7 +33,11 @@ class ExitWatch {
     if (int rc = retire()) return rc;
     // Registration can race exit or run out of descriptors. Keep the
     // caller's bounded timer in these cases, without retrying allocation.
-    if (error == ESRCH || error == ENOSYS || error == EINTR || error == EMFILE ||
+    if (error == ESRCH) {
+      early_rechecks_ = 2;
+      return 0;
+    }
+    if (error == ENOSYS || error == EINTR || error == EMFILE ||
         error == ENFILE || error == ENOMEM || error == ENOBUFS || error == EAGAIN)
       return 0;
     return error;
@@ -46,6 +51,13 @@ public:
 
   bool attempted() const noexcept { return attempted_; }
   int fd() const noexcept { return fd_; }
+
+  // A one-shot wakeup can precede a waitable status. Bound the next two
+  // sleeps in that narrow race, without shortening ordinary timer fallback
+  // under descriptor pressure or turning a long-running child into a spin.
+  int next_wait_ms(int requested) const noexcept {
+    return early_rechecks_ && requested > 1 ? 1 : requested;
+  }
 
   int arm(pid_t pid) noexcept {
     if (attempted_ || pid <= 0) return EINVAL;
@@ -72,11 +84,16 @@ public:
 
   int wait(int output, int errors, int timeout_ms) noexcept {
     std::array<pollfd, 3> fds{{{output, POLLIN, 0}, {errors, POLLIN, 0}, {fd_, POLLIN, 0}}};
-    if (::poll(fds.data(), fds.size(), timeout_ms) < 0) return errno == EINTR ? 0 : errno;
+    const int timeout = next_wait_ms(timeout_ms);
+    if (early_rechecks_ && timeout > 0) --early_rechecks_;
+    if (::poll(fds.data(), fds.size(), timeout) < 0) return errno == EINTR ? 0 : errno;
     for (const auto& entry : fds)
       if (entry.revents & POLLNVAL) return EBADF;
     if (fds[2].revents & POLLERR) return EIO;
-    if (fds[2].revents & (POLLIN | POLLHUP)) return retire();
+    if (fds[2].revents & (POLLIN | POLLHUP)) {
+      early_rechecks_ = 2;
+      return retire();
+    }
     return 0;
   }
 };

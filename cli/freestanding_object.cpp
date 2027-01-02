@@ -1605,7 +1605,7 @@ build_freestanding_object(const FreestandingObjectRequest &request,
       "NBL-CLI-FS-OBJECT", "clang++ did not produce an inspectable regular object", detail,
       "no unverified compiler output was published"));
   }
-  const auto inspection = nebula::cli::inspect_freestanding_elf64_x86_64(*object_bytes);
+  const auto inspection = nebula::cli::inspect_freestanding_elf64_x86_64(*object_bytes, request.exports);
   if (!inspection.ok()) {
     return fail_with_cleanup(make_fs_diagnostic(
       "NBL-CLI-FS-OBJECT", "freestanding ELF audit rejected compiler output",

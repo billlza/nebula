@@ -18,6 +18,7 @@ struct FreestandingObjectRequest {
   std::string translation_unit;
   ArtifactBuildKey build_key;
   BuildMode mode = BuildMode::Debug;
+  std::vector<std::string> exports;
 };
 
 enum class FreestandingObjectFailure : std::uint8_t {

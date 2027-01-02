@@ -58,7 +58,7 @@ USAGE:
                    [--root-cause-min-covered N]
                    [--cache-report on|off] [--cache-report-format text|json]
                    [--preflight fast|off] [--run-gate high|all|none] [--reuse] [--no-build]
-                   [--run-timeout-ms MS] [--run-cache]
+                   [--run-timeout-ms MS] [--run-cache|--no-run-cache]
                    [-o|--out PATH] [--out-dir DIR]
                    [-- <program-args...>]
   nebula test [--dir PATH] [--mode debug|release] [--profile auto|fast|deep] [--diag-format text|json]
@@ -414,12 +414,9 @@ bool parse_cli_options(const std::vector<std::string>& args,
       opt.reuse = true;
     } else if (tok == "--no-build" && run_only_options_allowed) {
       opt.no_build = true;
-    } else if (tok == "--run-cache" && run_only_options_allowed) {
-      if (opt.run_cache) {
-        err = "duplicate option: --run-cache";
+    } else if ((tok == "--run-cache" || tok == "--no-run-cache") && run_only_options_allowed) {
+      if (!select_run_cache(tok, opt, err))
         return false;
-      }
-      opt.run_cache = true;
     } else if (tok == "--run-timeout-ms" && run_only_options_allowed) {
       if (opt.run_timeout_ms != 0) {
         err = "duplicate option: --run-timeout-ms";

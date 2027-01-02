@@ -143,6 +143,7 @@ void check_exit_watch() {
   require(::setrlimit(RLIMIT_NOFILE, &original) == 0, "restore descriptor budget");
   require(registered == 0 && waited == 0 && timer.fd() < 0 && timer.arm(child) == EINVAL,
           "descriptor pressure lost timed wait or retried registration");
+  require(timer.next_wait_ms(20) == 20, "descriptor exhaustion generated a false exit hint");
 
   nebula::posix::ExitWatch watch;
   require(watch.arm(child) == 0, "arm exit notification");
@@ -155,6 +156,7 @@ void check_exit_watch() {
             "missing Linux exit notification");
 #endif
   if (fd >= 0) {
+    require(watch.next_wait_ms(20) == 20, "live child forced a shorter polling interval");
     const int flags = ::fcntl(fd, F_GETFD);
     require(fd > STDERR_FILENO && flags >= 0 && (flags & FD_CLOEXEC), "public exit descriptor");
     require(watch.wait(-1, -1, 0) == 0 && watch.fd() == fd, "early exit notification");
@@ -166,6 +168,12 @@ void check_exit_watch() {
       require(watch.wait(-1, -1, 100) == 0, "wait for exit notification");
     require(watch.fd() < 0 && ::fcntl(fd, F_GETFD) < 0 && errno == EBADF,
             "missing or retained exit notification");
+    require(watch.next_wait_ms(0) == 0 && watch.wait(-1, -1, 0) == 0,
+            "exit notification changed a nonblocking check");
+    for (int n = 0; n < 2; ++n)
+      require(watch.next_wait_ms(20) == 1 && watch.wait(-1, -1, 20) == 0,
+              "lost early wait-status recheck");
+    require(watch.next_wait_ms(20) == 20, "exit recheck budget was not bounded");
   }
   int status = 0;
   require(::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 42,

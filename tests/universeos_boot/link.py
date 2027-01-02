@@ -5,7 +5,7 @@ from __future__ import annotations
 import platform
 from pathlib import Path
 
-from .elf import IDENT, inspect_kernel
+from .elf import IDENT, PAGE, inspect_kernel
 from .verified import (
     BOOT,
     MIB,
@@ -21,28 +21,45 @@ from .verified import (
 
 TARGET = "x86_64-unknown-none"
 SOURCES = (
+    "apic.h",
+    "context.h",
+    "dispatch.h",
     "early_faults.h",
+    "frame.h",
+    "frames.h",
+    "paging.h",
+    "runqueue.h",
+    "scheduler.h",
+    "workload.h",
+    "task.ld",
+    "task_image.S",
+    "task.nb",
     "early_stack.h",
     "kernel.nb",
     "limine_adapter.c",
     "include/stdint.h",
     "linker.ld",
 )
-NEBULA_ARGS = (
-    "build",
-    "kernel.nb",
-    "--emit",
-    "freestanding-object",
-    "--target",
-    TARGET,
-    "--panic",
-    "trap",
-    "--mode",
-    "release",
-    "--warnings-as-errors",
-    "--out-dir",
-    "payload",
-)
+
+
+def compile_args(stem: str) -> tuple[str, ...]:
+    return (
+        "build",
+        stem + ".nb",
+        "--emit",
+        "freestanding-object",
+        "--target",
+        TARGET,
+        "--panic",
+        "trap",
+        "--mode",
+        "release",
+        "--warnings-as-errors",
+        "--out-dir",
+        stem,
+    )
+
+
 # Mirror kUosX86_64RequiredCompilerAbiArguments for the C-only adapter.
 ABI_ARGS = (
     "-m64",
@@ -84,7 +101,7 @@ ADAPTER_ARGS = (
     "--",
     "limine_adapter.c",
 )
-LINK_ARGS = (
+LINK_BASE = (
     "-flavor",
     "gnu",
     "-m",
@@ -99,14 +116,48 @@ LINK_ARGS = (
     "max-page-size=4096",
     "-z",
     "noexecstack",
+)
+
+TASK_LINK = (
+    *LINK_BASE,
+    "--oformat=binary",
+    "-T",
+    "task.ld",
+    "-o",
+    "task.bin",
+    "task.o",
+)
+TASK_EMBED = (
+    "--target=" + TARGET,
+    "--no-default-config",
+    "-x",
+    "assembler",
+    "-c",
+    "-o",
+    "task_image.o",
+    "--",
+    "task_image.S",
+)
+LINK_ARGS = (
+    *LINK_BASE,
     "-T",
     "linker.ld",
     "-o",
     "kernel.elf",
     "limine_adapter.o",
     "kernel.o",
+    "task_image.o",
 )
-LINK_MEMBERS = {"kernel.o", "kernel.o.nebmeta", "limine_adapter.o", "kernel.elf"}
+LINK_MEMBERS = {
+    "kernel.o",
+    "kernel.o.nebmeta",
+    "limine_adapter.o",
+    "kernel.elf",
+    "task.o",
+    "task.o.nebmeta",
+    "task.bin",
+    "task_image.o",
+}
 
 
 def check_object(obj: bytes, metadata: bytes) -> None:
@@ -155,7 +206,17 @@ def identity(inputs: dict[str, bytes], compiler: str) -> dict:
     return {
         "sources": {k: sha(v) for k, v in inputs.items()},
         "compiler": compiler,
-        "flags": [list(NEBULA_ARGS), list(ADAPTER_ARGS), list(LINK_ARGS)],
+        "flags": [
+            list(cmd)
+            for cmd in (
+                compile_args("kernel"),
+                compile_args("task"),
+                ADAPTER_ARGS,
+                TASK_LINK,
+                TASK_EMBED,
+                LINK_ARGS,
+            )
+        ],
     }
 
 
@@ -172,12 +233,15 @@ def check_link(data: bytes) -> bytes:
         proof == identity(sources(), compiler),
         "different compiler options or boot sources",
     )
-    check_object(files["kernel.o"], files["kernel.o.nebmeta"])
-    require(
-        files["limine_adapter.o"].startswith(IDENT + b"\x01\x00\x3e\x00"),
-        "adapter is not ET_REL",
-    )
-    inspect_kernel(files["kernel.elf"])
+    for name in ("kernel", "task"):
+        check_object(files[name + ".o"], files[name + ".o.nebmeta"])
+    for name in ("limine_adapter.o", "task_image.o"):
+        require(
+            files[name].startswith(IDENT + b"\x01\x00\x3e\x00")
+            and len(files[name]) <= MIB,
+            "adapter is not ET_REL",
+        )
+    inspect_kernel(files["kernel.elf"], files["task.bin"])
     return files["kernel.elf"]
 
 
@@ -195,35 +259,40 @@ def build(work: Path, compiler: Path, digest: str, clang: Path, lld: Path) -> by
     stage_executable(compiler, work / "nebula", digest)
     stage_executable(clang, bindir / "clang++", PROFILE["link"]["clang++"])
     stage_executable(lld, work / "rust-lld", PROFILE["link"]["rust-lld"])
-    execute(
-        work,
-        [
-            str(work / "nebula"),
-            *NEBULA_ARGS,
-            "--freestanding-toolchain-root",
-            str(bindir.parent),
-        ],
-        60,
-    )
-    obj = snapshot(work / "payload/kernel.o", MIB)
-    metadata = snapshot(work / "payload/kernel.o.nebmeta", 4096)
-    check_object(obj, metadata)
-    (work / "kernel.o").write_bytes(obj)
-    execute(work, [str(bindir / "clang++"), *ADAPTER_ARGS], 30)
-    adapter = snapshot(work / "limine_adapter.o", MIB)
-    execute(work, [str(work / "rust-lld"), *LINK_ARGS], 30)
-    kernel = snapshot(work / "kernel.elf", 2 * MIB)
-    require(
-        snapshot(work / "kernel.o", MIB) == obj
-        and snapshot(work / "limine_adapter.o", MIB) == adapter,
-        "link input changed",
-    )
-    files = {
-        "kernel.o": obj,
-        "kernel.o.nebmeta": metadata,
-        "limine_adapter.o": adapter,
-        "kernel.elf": kernel,
-    }
+    tool = str(bindir / "clang++")
+    linker = str(work / "rust-lld")
+    files = {}
+    for name in ("kernel", "task"):
+        execute(
+            work,
+            [
+                str(work / "nebula"),
+                *compile_args(name),
+                "--freestanding-toolchain-root",
+                str(bindir.parent),
+            ],
+            60,
+        )
+        objname = name + ".o"
+        obj = snapshot(work / name / objname, MIB)
+        metadata = snapshot(work / name / (objname + ".nebmeta"), 4096)
+        check_object(obj, metadata)
+        (work / objname).write_bytes(obj)
+        files[objname] = obj
+        files[objname + ".nebmeta"] = metadata
+    execute(work, [tool, *ADAPTER_ARGS], 30)
+    files["limine_adapter.o"] = snapshot(work / "limine_adapter.o", MIB)
+    execute(work, [linker, *TASK_LINK], 30)
+    files["task.bin"] = snapshot(work / "task.bin", PAGE)
+    execute(work, [tool, *TASK_EMBED], 30)
+    files["task_image.o"] = snapshot(work / "task_image.o", MIB)
+    execute(work, [linker, *LINK_ARGS], 30)
+    for name, content in files.items():
+        if not name.endswith(".nebmeta"):
+            require(snapshot(work / name, MIB) == content, "link input changed")
+    for name, content in inputs.items():
+        require(snapshot(work / name, 65536) == content, "boot source changed")
+    files["kernel.elf"] = snapshot(work / "kernel.elf", 2 * MIB)
     result = archive("link", files, identity(inputs, digest))
     check_link(result)
     return result

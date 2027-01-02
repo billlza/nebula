@@ -4098,7 +4098,7 @@ ArtifactBuildKeyResult derive_freestanding_artifact_build_key_for(
   const CliOptions &opt, AnalysisProfile resolved_profile, const std::string &source_graph_sha256,
   const nebula::cli::ResolvedFreestandingToolchain &toolchain) {
   std::ostringstream identity;
-  identity << "freestanding-artifact-build-inputs-v4\n";
+  identity << "freestanding-artifact-build-inputs-v5\n";
   identity << "source_graph_sha256=" << source_graph_sha256 << '\n';
   identity << "nebula_version=" << NEBULA_VERSION << '\n';
   identity << "host_os=" << host_operating_system_name() << '\n';

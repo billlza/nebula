@@ -20,6 +20,7 @@ struct FreestandingEmitOptions {
 struct FreestandingCppEmission {
   std::optional<std::string> translation_unit;
   std::vector<nebula::frontend::Diagnostic> diagnostics;
+  std::vector<std::string> exports;
 
   [[nodiscard]] bool ok() const { return translation_unit.has_value() && diagnostics.empty(); }
 };
