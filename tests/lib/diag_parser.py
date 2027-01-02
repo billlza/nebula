@@ -1,7 +1,23 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
+
+# A shell step may run several CLIs with different diagnostic formats. Match
+# print_diagnostic's location and stage, including a possible Windows path.
+_PREFLIGHT_NOTE = re.compile(
+    r"^note:(?:[^\r\n]+:)?[0-9]+:[0-9]+: NBL-PR001: [^\r\n]* "
+    r"\[stage=preflight(?:, [^\]\r\n]+)?\]\r?$",
+    re.MULTILINE,
+)
+
+
+def count_budget_notes(output: str, diagnostics: list[dict[str, Any]]) -> int:
+    structured = sum(d.get("code") == "NBL-PR001" for d in diagnostics)
+    if "NBL-PR001" not in output:
+        return structured
+    return structured + sum(1 for _ in _PREFLIGHT_NOTE.finditer(output))
 
 
 def _scan_json_array_segments(text: str) -> list[str]:

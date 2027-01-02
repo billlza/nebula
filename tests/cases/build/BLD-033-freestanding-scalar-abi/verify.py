@@ -47,6 +47,28 @@ def body(stmt):
     )
 
 
+def check_c_caller(source, obj):
+    executable = root / source.stem
+    for cmd in (
+        [
+            "cc",
+            "-std=c11",
+            "-Werror",
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-no-pie",
+            source,
+            obj,
+            "-o",
+            executable,
+        ],
+        [executable],
+    ):
+        run = subprocess.run(cmd, capture_output=True, check=True, timeout=30)
+        assert not run.stderr and not run.stdout, run
+
+
 ops = body(
     "unsafe {\nword = uos_syscall(0, 0)\nx86_store64(4096, word)\nword = x86_load64(4096)\n}"
 )
@@ -133,6 +155,10 @@ fn ping() -> Void {}
         ),
     ):
         test(name, text, *target, diagnostic=code, command="build")
+    kernel = repo / "boot/uos-x86_64-limine-v1/smoke/kernel.nb"
+    test("kernel", kernel.read_text(encoding="utf-8"), *target, command="build")
+    guest = root / "kernel/kernel.o"
+    assert guest.read_bytes().count(b"nebula_uos_v1_i_iii_next_ready\0") == 1
     if sys.platform == "linux" and platform.machine() == "x86_64":
         caller = root / "caller.c"
         caller.write_text(
@@ -149,22 +175,6 @@ int main(void) {
 """,
             encoding="ascii",
         )
-        for cmd in (
-            [
-                "cc",
-                "-std=c11",
-                "-Werror",
-                "-Wall",
-                "-Wextra",
-                "-Wpedantic",
-                "-no-pie",
-                caller,
-                obj,
-                "-o",
-                root / "caller",
-            ],
-            [root / "caller"],
-        ):
-            run = subprocess.run(cmd, capture_output=True, check=True, timeout=30)
-            assert not run.stderr and not run.stdout, run
+        check_c_caller(caller, obj)
+        check_c_caller(Path(__file__).with_name("round_robin.c"), guest)
 print("freestanding-scalar-abi-ok")
