@@ -6,7 +6,8 @@ ordinal within a row and must not be added or converted into an overall completi
 
 Assessment date: 2026-07-16.
 
-For later boot evidence see the [x86-64 serial experiment](qemu_boot_hello.md).
+For later boot evidence see the [x86-64 experiment](qemu_boot_hello.md) and
+its [process, memory and syscall contract](x86_64_guest.md).
 The dated scores and fingerprints below refer only to the historical snapshot.
 
 Revision basis: this assessment covers the source-frozen working tree rooted at

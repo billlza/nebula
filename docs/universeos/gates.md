@@ -354,7 +354,8 @@ Current experimental evidence:
   x86_64-unknown-none --panic trap --freestanding-toolchain-root <absolute-clang-root>` produces an
   ELF64 `ET_REL` / `EM_X86_64` object
 - the reachable subset covers `Int`, `Bool`, `Void`, direct resolved Nebula-defined calls,
-  bounded literal byte reads, explicit unsafe byte port I/O and halt, and stack/non-owning storage.
+  bounded literal byte reads, scalar exports, explicit unsafe byte port I/O, halt, aligned
+  word loads and stores, a fixed user gate and stack/non-owning storage.
   Unsupported features fail before toolchain execution with stable `NBL-BE-FS-*` diagnostics
 - generated bootstrap C++ has no includes, hosted Nebula runtime reference, C++ standard-library
   reference, exceptions, RTTI, allocation, or hosted service surface
@@ -377,6 +378,8 @@ Current experimental evidence:
 - hosted C++23 default build/run behavior remains separately protected by `BLD-014` and `RUN-081`
 - `BLD-030` covers target isolation, operand diagnostics, unsafe operations and actual target
   emission on supported hosts. `TST-422` covers the bootstrap stack and transfer boundaries.
+- `BLD-033` checks the typed export list, register and symbol count bounds and a C caller
+  on Linux x86-64. `TST-426` and `TST-427` check the portable memory and task logic.
 
 Exit criteria before candidate promotion:
 
@@ -467,14 +470,14 @@ support, or complete freestanding runtime support.
 
 ## UOS-BOOT-005: QEMU Serial Hello Gate
 
-Purpose: prove the future boot artifact can run under QEMU and emit a single exact serial hello
-line.
+The future boot artifact must run under QEMU and emit an exact declared serial transcript.
 
 Status: planned.
 
 Depends on: `UOS-BOOT-004`.
 
-The opt-in QEMU command requires exact serial bytes, status 33 and an empty diagnostic stream.
+The [opt-in guest](x86_64_guest.md) requires exact serial bytes, status 33,
+an empty diagnostic stream, a failed UART control and independent CPU trace replay.
 Its guest result is separate from the ordinary compiler contracts. Production boot acceptance
 still depends on the preceding gates.
 
@@ -490,7 +493,7 @@ Required evidence before promotion:
 
 Exit criteria for a future implementation:
 
-- QEMU serial output contains exactly the expected hello line
+- QEMU serial output matches the declared transcript including the final hello line
 - failure modes are bounded and explicit
 - the support matrix still marks the result experimental until runtime and ABI gates mature
 

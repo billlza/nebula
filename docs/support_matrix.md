@@ -138,10 +138,10 @@ documentation and contract-test evidence only; they do not create a supported OS
 | `UOS-BE-001` | `experimental` | contract evidence only; C++23 backend boundary, not backend independence |
 | `UOS-BE-002` | `planned` | future-only, not supported; no direct production backend or reproducible independent compiler bootstrap |
 | `UOS-BOOT-001` | `planned` | future-only, not supported; a strict Limine v12.12.0 protocol/ABI candidate is pinned, but complete clang/ld.lld/boot/image-tool provenance and compatibility evidence are still missing |
-| `UOS-BOOT-002` | `experimental` | contract evidence only; macOS/Linux-host primitive `Int/Bool/Void` ELF object slice with bounded literal reads and explicit unsafe byte I/O |
+| `UOS-BOOT-002` | `experimental` | contract evidence only for macOS/Linux-host `Int/Bool/Void` ELF objects with scalar exports, byte I/O, word operations and a user gate |
 | `UOS-BOOT-003` | `planned` | future-only, not supported; opt-in fixed ELF experiment with a C adapter, general ABI and runtime pending |
 | `UOS-BOOT-004` | `planned` | future-only, not supported; opt-in BIOS ISO experiment pending toolchain qualification |
-| `UOS-BOOT-005` | `planned` | future-only, not supported; [opt-in serial experiment](universeos/qemu_boot_hello.md) for one instrumented QEMU machine |
+| `UOS-BOOT-005` | `planned` | future-only, not supported. [Opt-in isolation and serial experiment](universeos/qemu_boot_hello.md) for one instrumented QEMU machine |
 
 Important caveat:
 

@@ -1,78 +1,80 @@
-# UniverseOS x86-64 serial boot experiment
+# UniverseOS x86-64 boot and isolation experiment
 
-The repository contains an opt-in Limine BIOS experiment. It runs a Nebula `@entry`
-payload from a linked high-half ELF on a single emulated x86-64 CPU. The acceptance
-signal is exactly 22 bytes on COM1, including one LF, plus QEMU status 33 and empty
-stderr. The guest has no network device, host filesystem share or interactive monitor.
+The opt-in Limine BIOS image runs a Nebula scheduler and nine ring-3 processes
+on one emulated CPU. Read the [guest contract](x86_64_guest.md) for the ABI,
+address map, page lifetimes, scheduling rules and six system calls.
+
+A successful boot emits exactly 29 bytes on COM1, including both LFs, with
+QEMU status 33 and empty stderr.
 
 ```text
+AB 6 1
 nebula-uos-boot-hello
 ```
 
-This is a repository experiment. `UOS-BOOT-002` is experimental. `UOS-BOOT-001`,
-`UOS-BOOT-003`, `UOS-BOOT-004` and `UOS-BOOT-005` remain planned in
+`A` and `B` come from two processes with separate pages at the same virtual
+addresses. Six tasks fault as expected. The timer expires one CPU-bound task.
+The supervisor checks the outcomes, releases the task pages and validates
+its free list before permitting the Nebula receipt and completion signal.
+
+`UOS-BOOT-002` is experimental. `UOS-BOOT-001`, `UOS-BOOT-003`,
+`UOS-BOOT-004` and `UOS-BOOT-005` remain planned in
 [the gate registry](gate_registry.md). General ABI and runtime prerequisites,
-complete tool provenance and release-host qualification remain open. The ordinary
-CLI still stops at an audited relocatable object for `--emit freestanding-object`.
+complete tool provenance and release-host qualification remain open. The
+ordinary CLI stops at an audited relocatable object for `--emit freestanding-object`.
 
 ## What executes
 
-1. The Nebula compiler typechecks the [payload](../../boot/uos-x86_64-limine-v1/smoke/kernel.nb),
-   validates reachable NIR, and emits an include-free translation unit for the pinned
-   clang bootstrap. The object owns `__nebula_uos_payload_entry_v1`.
-2. A C adapter owns `_start`. It checks Limine base revision 6 and the requested
-   loader stack, memory map and higher-half direct map. Before entering the payload it
-   validates the entire sorted map (at most 4096 entries), reserves one 64 KiB stack
-   above the first MiB from usable pages, zeroes it and switches RSP. Invalid,
-   overlapping usable regions and exhaustion trap before the payload. Protocol
-   pointers and initial mappings come from the trusted loader. This reservation
-   belongs to the bootstrap CPU only. There is no heap, guard page or page recycler.
-3. The linker script separates executable, read-only and writable data onto different
-   pages starting at `0xffffffff80000000`. The ELF reader checks entry ownership,
-   section bounds, program headers, permissions, zero-fill and Limine request bytes.
-4. xorriso creates a BIOS El Torito ISO with fixed dates. A bounded independent reader
-   checks the boot catalog, extents, boot information table, bootloader bytes,
-   configuration and embedded ELF. Neither Multiboot2 nor UEFI is a fallback.
-5. Nebula initializes COM1, polls at most 100000 times per byte, writes the literal
-   and signals `isa-debug-exit` on port `0xf4`. The harness first boots with no UART
-   and requires status 35 with no output. It then boots the same medium with COM1
-   and requires status 33 with the exact line. A reset, a timeout, any diagnostic,
-   any extra byte or a missing newline fails the run. The adapter contains no
-   serial message or success write.
-   It can report unsupported loader responses (65), duplicate reservation (67),
-   invalid memory map (69), invalid direct mapping (71) and exhausted stack
-   space (73) independently of COM1. A missing exit device leaves the guest
-   halted. The host deadline treats that outcome as a failure.
+1. The compiler emits [kernel.nb](../../boot/uos-x86_64-limine-v1/smoke/kernel.nb)
+   and [task.nb](../../boot/uos-x86_64-limine-v1/smoke/task.nb) separately. Each
+   object has its own payload entry. The kernel also exports two scalar functions
+   to C. The user link has no external symbols, dynamic loader or writable section.
+2. The C adapter owns `_start`. The kernel link places three page-separated load
+   segments at `0xffffffff80000000` and embeds the linked user image in read-only
+   data. The ELF reader checks the load mappings, entry and export identities,
+   task bytes and padding, descriptor tables, process storage, zero-fill and
+   exact Limine requests.
+3. xorriso creates a BIOS El Torito ISO with fixed dates. A bounded independent
+   reader checks catalog and file extents, loader bytes, boot information,
+   configuration and embedded ELF. There is no Multiboot2 or UEFI fallback.
+4. The adapter checks base revision 6, the requested stack, the memory map,
+   direct map and executable location. It reserves a 64 KiB stack, constructs
+   the kernel mappings and switches CR3 and RSP. The guest then checks rollback
+   under physical memory pressure before running the complete process batch.
+5. A privileged interrupt gate on vector 64 receives the periodic local APIC
+   timer. Only the system call gate on vector 128 is user-callable. The TSS
+   supplies a private entry stack, a 4 KiB emergency stack on IST1 and a
+   separate 4 KiB double-fault stack on IST2. Exceptions from ring 3 terminate
+   the affected task. A supervisor fault halts the machine. The design follows
+   the [Intel system programming manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+6. Nebula programs COM1, polls at most 100000 times per byte and uses port
+   `0xf4` for the test machine's `isa-debug-exit` device. The adapter cannot
+   emit the successful serial transcript or signal status 33.
 
-## Early exception boundary
+## Failure checks
 
-The [bootstrap CPU state](../../boot/uos-x86_64-limine-v1/smoke/early_faults.h)
-owns a ring-0 GDT, a TSS and 32 interrupt gates. The first interrupt stack
-table entry uses a 4 KiB emergency stack. The double-fault gate uses a different
-4 KiB stack. Both are in the kernel's zero-fill segment and independent of the
-64 KiB normal stack reservation. The ELF reader checks both descriptor pointers
-and limits. The layout follows the 64-bit exception handling and task state
-sections in the [Intel system programming guide](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-system-programming-manual-325384.pdf).
+The normal harness first requires status 35 with no UART and no output. It then
+requires the positive transcript on the same ISO with COM1, both without and
+with CPU tracing. A reset, timeout, additional byte, missing newline or QEMU
+diagnostic fails the run. The [status map](../../tests/universeos_boot/media.py)
+distinguishes invalid loader responses (65–77), exhaustion (79), unsupported CPU
+state (81), bad mappings (83), invalid scheduling or return (85, 87), wrong
+task outcomes (89), incomplete reclamation (91) and timer failure (93).
+Fatal supervisor traps signal 97, 99, 101, 103 or 105 independently of COM1.
 
-Handlers report invalid opcode or a Nebula trap (97), general protection (99),
-page fault (101), double fault (103) or other exceptions (105), then halt.
-They do not allocate, call the payload, use COM1 or resume the failing instruction.
-Maskable interrupts stay disabled. The fault boundary starts after loading the
-descriptor tables. Loader failures before that point, corrupted mappings,
-concurrent faults and recovery after a crash require separate work.
+Keep diagnostic variations in separate disposable trees and outside positive
+receipts. The following comparisons use the same toolchain and guest policy.
 
-For negative checks, build each variation in a **separate disposable checkout**
-on both hosts, with the normal verifier unchanged. Keep failed runs out of the
-positive receipt set. A CPU trace at `_start`, the payload and the exception
-symbols can distinguish an emergency stack switch from a reset.
-
-| Change in the disposable copy | Required observation |
+| Change | Required observation |
 | --- | --- |
-| Raise `UOS_LOW_LIMIT` to 512 MiB with the 256 MiB guest | Status 73 before payload entry |
-| Clear RSP and issue `ud2` immediately before the payload call | Vector 6, IST1, status 97 |
+| Limit collected frames to 78, then 79 | Status 79, then full completion with the minimal pool |
+| Raise `UOS_LOW_LIMIT` to 512 MiB with 256 MiB guest RAM | Status 73 before the payload |
+| Disable NX on the QEMU CPU | Status 81 with no serial receipt |
+| Add IOPL to an initial user frame or expose the kernel root entry to user mode | Status 87 before return to the task |
+| Start each task by jumping to its stack | Nine ring-3 instruction-fetch faults at `0x5ffff8`, error `0x15`, status 89 |
+| Clear RSP and issue `ud2` in the supervisor | Vector 6, IST1, status 97 |
 | Mark gate 13 absent and load an out-of-range data selector | Vector 13 followed by 8, IST2, status 103 |
-| Initialize the literal offset from a ready COM1 status or send `byte + status * 2` | Bounds trap before the first data byte |
-| Change only `hello` to `probe` in `kernel.nb` | Different serial line, identical adapter, rejected transcript |
+| Remove the exit device | Guest halts after serial output. The host deadline fails the run. |
 
 ## Inputs and trust
 
@@ -133,30 +135,37 @@ python3 -IB -W error tests/universeos_boot/verify_image.py \
   --input image.zip --sha256 "$IMAGE_SHA" --run run.zip --run-sha256 "$RUN_SHA"
 ```
 
-`run` uses one Q35 CPU under TCG, 256 MiB RAM, a private firmware directory,
-a seccomp policy and a 15-second deadline per QEMU invocation. See the exact argument lists in
-[link.py](../../tests/universeos_boot/link.py) and
-[media.py](../../tests/universeos_boot/media.py). Every archive contains
-`receipt.json`. Verification cross-checks the transcript, command, image and
-preceding bundle, then mutates copies of the real ELF and ISO in memory to test
-the rejection paths. It never boots a mutated copy.
+`run` uses Q35 under TCG, 256 MiB RAM, no network, no host filesystem
+share, no interactive monitor, a private firmware directory, a seccomp policy
+and a 15-second deadline per invocation. See [link.py](../../tests/universeos_boot/link.py)
+and [media.py](../../tests/universeos_boot/media.py) for the exact arguments.
 
-Repeat each stage with a fresh output path. Compare `kernel.o`, `limine_adapter.o`,
-`kernel.elf` and `universeos.iso` byte for byte. The compiler metadata includes the
-private toolchain path in `build_inputs_sha256`. Independent link directories can
-therefore produce different metadata and enclosing receipts for identical boot
-bytes. Repeated assembly from the same link transfer must reproduce the entire
-image bundle.
+Each transfer contains a version 2 `receipt.json`. The traced run filters
+hardware state to the linked transition addresses. The trace has a 2 MiB
+file limit. The [independent replay](../../tests/universeos_boot/trace.py)
+checks task identity, separate CR3 roots, privilege changes, register frames,
+scheduling, syscall arguments, fault addresses and both scalar calls. A timer
+can interrupt an initial user entry before the first instruction retires.
+A repeated entry requires a timer observation with pristine registers and no
+previous syscall for that task.
+
+`verify_image.py` validates the chain, then modifies copies of the real transfer,
+ELF, ISO and CPU trace in memory and requires rejection. It never boots
+a modified copy. Compare `kernel.o`, `task.o`, `task.bin`, `task_image.o`,
+`limine_adapter.o`, `kernel.elf` and `universeos.iso` across fresh builds.
+The private compiler path contributes to `build_inputs_sha256`. Separate link
+directories can produce different metadata even when the boot bytes match.
+Repeated assembly from the same link transfer must reproduce the complete
+image bundle. Interrupt timing and trace bytes can vary between boots.
 
 ## Regression and support boundary
 
-`BLD-030` exercises target diagnostics, the real adapter and supported-host object emission.
-`TST-422` exercises the actual reservation code and transfer rejection paths.
-Running the standard contracts alone provides no QEMU result. The three opt-in
-stages above are required for a guest receipt. Removing the experimental bundles
-and omitting these stages leaves hosted CLI and service behavior unchanged.
+`BLD-030` builds the real adapter and both Nebula inputs on supported hosts.
+`BLD-033` checks scalar exports, the syscall gate and word operations.
+`TST-422` checks stack reservation and bounded transfers. `TST-426` and
+`TST-427` exercise the frame allocator, page tables, dispatcher and run queue
+against aligned host memory. Only the three opt-in stages produce a QEMU run.
 
-The experiment supplies no general freestanding runtime, device framework, IRQ
-routing, page-table ownership, scheduler, syscall ABI, process isolation, persistent
-storage, independent recovery or physical machine qualification. Those require
-separate evidence under [the kernel boundary](kernel_boundary.md).
+This workload covers one compiled image. A general userspace, stable kernel
+ABI, persistent recovery, driver framework, storage, networking and physical
+hardware qualification remain open under [the kernel boundary](kernel_boundary.md).

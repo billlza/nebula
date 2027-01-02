@@ -1,8 +1,9 @@
 # UniverseOS Kernel Boundary
 
-Status: boundary document. The [serial boot experiment](qemu_boot_hello.md) runs a Nebula
-payload under QEMU. A general freestanding kernel runtime, syscall ABI, driver framework,
-scheduler, MMU integration and interrupt model remain open.
+The [boot experiment](qemu_boot_hello.md) runs a Nebula scheduler and a fixed
+user workload under QEMU. The [guest contract](x86_64_guest.md) defines exactly
+which ABI, memory, interrupt and scheduling operations that image exercises.
+Release support and a general kernel interface remain open.
 
 This document defines the future line between a UniverseOS kernel and hosted/userspace components.
 Every kernel-facing claim below is a dependency statement tied to gates in
@@ -22,9 +23,9 @@ Current Nebula support remains hosted:
   startup/runtime/link/boot behavior.
 - A strict Limine v12.12.0 protocol/ABI candidate fixes image/payload entry ownership and protocol
   bytes, but complete compiler/linker/image-tool closure is absent and `UOS-BOOT-001` remains planned.
-- `tests/universeos_boot` links a fixed adapter and a Nebula payload, assembles a BIOS image
-  and checks a bounded serial exchange. The one-time stack reservation uses mappings supplied
-  by Limine. It establishes neither page-table ownership nor a general-purpose allocator.
+- `tests/universeos_boot` links a fixed adapter, kernel object and user image, assembles
+  a BIOS ISO and checks the serial exchange and CPU trace. The guest replaces the
+  loader mappings with a kernel root and nine user roots on one CPU.
 
 ## Required Gate Dependencies
 
@@ -63,7 +64,9 @@ be claimed.
 | Driver coordination | Own hardware-facing registration, interrupt routing, DMA policy, and device capability grants after future driver gates exist. | `UOS-BOOT-005`, future driver gate |
 | Scheduling | Own execution-context selection only after timer/context-switch assumptions are specified and tested. | `UOS-ABI-001`, `UOS-BOOT-005`, future scheduler gate |
 
-No row above is implemented today.
+Frame management, context switching, bounded scheduling and syscall dispatch
+have experimental implementations for that guest. Each row still needs separate
+qualification for a supported kernel.
 
 ## Userspace Responsibilities
 
@@ -90,10 +93,9 @@ kernel scheduling, init, service isolation, or driver management.
 
 ## Syscall ABI Boundary
 
-Current status: no syscall ABI exists.
-
-Future syscall ABI work may begin only after the ABI/layout and object/boot prerequisites are in
-place. The first syscall ABI specification must define:
+The [x86-64 user gate](x86_64_guest.md#user-gate-v1) accepts one scalar
+argument for each of six requests. It is private to a matched kernel and
+embedded image. A stable syscall ABI needs answers for all of the following.
 
 - target triple and architecture scope
 - ABI versioning and compatibility policy
@@ -117,7 +119,7 @@ Gate ties:
 | "Syscall kernel ELF can participate in a boot medium" | `UOS-BOOT-004` |
 | "Syscall path can be smoke-tested under QEMU" | `UOS-BOOT-005`, plus a future syscall gate |
 
-Until those gates exist and pass, any syscall examples must be pseudocode only.
+Keep runnable examples scoped to the experimental guest until these gates pass.
 
 ## Driver Boundary
 
@@ -174,16 +176,12 @@ and release-support gates.
 
 ## Scheduler Assumptions
 
-Current status: no UniverseOS scheduler exists.
-
-The first kernel milestone should assume the smallest possible scheduling surface:
-
-- A QEMU serial hello may run as a single boot execution path and does not require a scheduler.
-- No preemptive scheduling claim exists without timer interrupt, context-frame layout, and
-  save/restore tests.
-- No process isolation claim exists without address-space, memory manager, syscall, and scheduler
-  gates.
-- Hosted service manager examples are userspace control-plane examples, not scheduler evidence.
+The bootstrap CPU runs a bounded round-robin scheduler. The Nebula policy
+chooses a ready index. The supervisor checks it, switches CR3, restores the
+task frame and enters ring 3. The guest must preempt a CPU loop, preserve
+two healthy tasks across yields and isolate six user faults. CPU trace replay
+checks the selected context, user root, privilege transitions and trap stack.
+Hosted service-manager examples remain outside this evidence.
 
 Gate ties:
 
@@ -195,13 +193,14 @@ Gate ties:
 | "Scheduler kernel ELF participates in a boot medium" | `UOS-BOOT-004` |
 | "Scheduler behavior is smoke-tested" | `UOS-BOOT-005`, plus future scheduler/interrupt gates |
 
-No scheduler claim is current.
+SMP, priorities, blocking I/O, dynamic process creation and time guarantees remain open.
 
 ## Memory Manager Assumptions
 
-Current status: no UniverseOS kernel memory manager exists.
-
-Future memory-manager work must define:
+The guest uses a maximum of 256 frames beyond the reserved main stack. The
+kernel and each user address space have separate four-level roots. The workload
+checks partial creation rollback, quota exhaustion, zeroing and reclamation.
+Qualification across other machines and runtimes must address the following.
 
 - boot memory map ownership and parsing
 - physical frame allocator policy
@@ -223,14 +222,12 @@ Gate ties:
 | "Memory-manager-linked ELF participates in a boot medium" | `UOS-BOOT-004` |
 | "Memory-manager smoke reaches QEMU serial output" | `UOS-BOOT-005`, plus future memory/MMU gates |
 
-No MMU, page-table, allocator, or kernel heap support is current.
+The fixed page pool does not provide a general kernel heap or allocator ABI.
 
 ## Implementation Boundary
 
-Do not add kernel code until the gate registry has positive implementation gates for the target
-slice. Current acceptable work includes the isolated primitive object prerequisite, documentation,
-design review, and contract-test planning; linker/runtime/boot work must receive its own positive
-gate before it is presented as kernel progress.
+Keep this kernel experiment separate from the installed compiler and default
+hosted workflow. Independent artifact, runtime and boot gates govern promotion.
 
 Future implementation work must remain reversible:
 
@@ -258,7 +255,7 @@ gates are promoted and the claim is tied to passing evidence:
 
 ## Non-Goals
 
-The current release does not provide:
+The following remain outside the supported release surface.
 
 - kernel code
 - bootloader integration

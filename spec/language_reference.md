@@ -289,7 +289,7 @@ See `docs/system_profile.md`, `docs/universeos_convergence.md`, and
 ## Experimental freestanding byte operations
 
 `check --target x86_64-unknown-none --panic trap` and the corresponding
-`build --emit freestanding-object` request enable four target-specific intrinsics.
+`build --emit freestanding-object` request enable seven target-specific intrinsics.
 The system profile implies no-std. Hosted builds, `--no-std` alone, other targets and
 other panic policies do not install these builtins.
 
@@ -299,14 +299,16 @@ other panic policies do not install these builtins.
 | `x86_out8(port, value)` | `Void` | Write one `Int` in 0..255 to a literal port in 0..65535. |
 | `x86_halt()` | `Void` | Disable maskable interrupts and halt the local CPU in a loop. Execution never returns. |
 | `literal_byte_at(text, i)` | `Int` | Read an unsigned byte from a string literal, or return -1 at exactly the end. |
+| `x86_load64(address)` | `Int` | Read one aligned 64-bit word at the supplied virtual address. |
+| `x86_store64(address, value)` | `Void` | Write one aligned 64-bit word at the supplied virtual address. |
+| `uos_syscall(number, arg)` | `Int` | Enter the UniverseOS user gate with a literal number from 0 through 65535 and one `Int` argument. |
 
-Both port operations and `x86_halt()` require an explicit `unsafe` context. The object
-emitter accepts direct writes, halt statements and direct reads assigned to existing
-`Int` locals in such a block. Halt terminates execution on this CPU. It provides
-neither a power-off interface nor a scheduler yield.
-Nested port operations, indirect calls, unrelated statements in the block and
-user-supplied assembly are outside the contract. The caller must own the device
-and the privilege to use it. The compiler cannot verify that device contract.
+Every operation except `literal_byte_at` requires an explicit `unsafe` context.
+Inside that block the object emitter accepts direct writes and halt statements,
+and direct reads or syscall results assigned to existing `Int` locals. Halt
+stops this CPU. Nested target effects, indirect calls, unrelated statements in
+the block and user-supplied assembly are outside the contract. Callers must
+establish the device, mapping, privilege and trap-handler preconditions.
 
 ```nebula
 let status = 0
@@ -328,6 +330,52 @@ trap before memory access or port output. Each dynamic operand is evaluated once
 The literal has static storage. The operation supplies no runtime string object,
 heap allocation or raw pointer. See `BLD-030` and the
 [Nebula boot payload](../boot/uos-x86_64-limine-v1/smoke/kernel.nb).
+
+Word operations use the address bit pattern in the current address space.
+Literal addresses must be multiples of eight. A dynamically misaligned address
+traps before the access and before evaluating a store value. An aligned address
+can still cause a CPU fault. The instructions have compiler memory barriers
+and supply no atomic ordering, ownership or lifetime checks.
+
+Within this object profile, function arguments, arithmetic and comparisons
+evaluate their effectful operands once from left to right. `&&` and `||` retain
+short-circuit evaluation. The [user program](../boot/uos-x86_64-limine-v1/smoke/task.nb)
+checks the result on a real mapped page. The syscall template uses `int $0x80`
+with RAX as the number and result, RDI as the argument. It requires the
+[UniverseOS user gate](../docs/universeos/x86_64_guest.md#user-gate-v1).
+
+## Freestanding scalar exports
+
+One root-package `@entry fn name() -> Void` supplies
+`__nebula_uos_payload_entry_v1`. Its wrapper traps on return. The loader
+adapter owns `_start`. Other root-package functions can expose scalar symbols
+through `@export` and `@abi_c` together.
+
+```nebula
+@export
+@abi_c
+fn choose(value: Int, enabled: Bool) -> Int {
+  if enabled { return value }
+  return 0
+}
+```
+
+This emits `nebula_uos_v1_i_ib_choose`. A C caller declares
+`extern int64_t nebula_uos_v1_i_ib_choose(int64_t, _Bool);`.
+The symbol contains a version, result code, parameter codes and local name.
+`i` denotes signed 64-bit `Int`, `b` denotes `Bool`, `v` a `Void` result and
+`n` an empty argument list. Use at most six by-value scalar arguments and
+64 exports per object. Names must be unique ASCII identifiers of at most
+96 bytes across the root package. Dependency annotations grant no exports.
+References, aggregates, floating-point values, generics, async functions
+and additional annotations are excluded.
+
+The calling convention is the integer subset of the
+[x86-64 System V ABI](https://gitlab.com/x86-psABIs/x86-64-ABI).
+The caller supplies the stack and uses RDI, RSI, RDX, RCX, R8 and R9 in order.
+Use C `_Bool` for Boolean arguments and results. An `Int` result uses RAX.
+The full function and ELF export checks run during object emission. See
+`BLD-019`, `BLD-030` and `BLD-033`.
 
 ## Related Specifications
 

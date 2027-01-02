@@ -32,7 +32,9 @@ The strongest Nebula-owned assets today are:
   separate image `_start` / versioned payload entry ownership; full toolchain/link/boot closure is
   still missing
 - a later [x86-64 boot experiment](universeos/qemu_boot_hello.md) with an audited ELF, BIOS ISO,
-  bootstrap stack reservation and a Nebula COM1 payload. The historical scores above are unchanged.
+  a Nebula scheduler and a [ring-3 workload](universeos/x86_64_guest.md). A separate CPU
+  trace checks that the guest uses distinct page tables, handles faults and delivers timer
+  interrupts and system calls. The historical scores above are unchanged.
 - project/workspace/package tooling, formatter, explain, LSP, and contract tests
 - narrow but real `std` slices for CLI, async, TCP, HTTP, JSON, files, process, and logging
 - backend-first official packages for service, observe, data, auth, jobs, TLS, crypto, and UI
@@ -62,13 +64,13 @@ C++23-class gaps:
 - independent native/object backend; production remains hosted C++23, while the experimental
   primitive object slice still bootstraps through generated C++ and fixed `clang++`
 
-UniverseOS substrate gaps after the serial experiment:
+UniverseOS substrate gaps beyond the single-CPU experiment
 
 - freestanding/no-std runtime profile
 - general target specification, aggregate layout, broader calling conventions, portable linker
   support, complete boot-tool provenance, runtime ABI and syscall ABI
 - panic/unwind policy, atomics, volatile memory, intrinsics, inline assembly, and hardware-facing APIs
-- driver, interrupt, MMU, scheduler, sandbox, capability, and process-isolation models
+- general driver, interrupt, MMU, scheduler, capability and process-isolation contracts
 
 ## Execution Order
 

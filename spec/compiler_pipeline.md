@@ -70,7 +70,7 @@ hosted `Backend` implementation. `cli/build_run.cpp` enters it only for the exac
 The emitter consumes the existing analyzed NIR and `RepOwnerResult`; it does not fork the frontend,
 resolver, typechecker, NIR, or ownership analyses. It validates a single reachability graph before
 emitting `Int`, `Bool`, `Void`, direct resolved internal calls, stack/non-owning storage and
-[target byte operations](language_reference.md#experimental-freestanding-byte-operations).
+[target operations](language_reference.md#experimental-freestanding-byte-operations).
 Unsupported reachable nodes produce `NBL-BE-FS-*` diagnostics with no hosted fallback.
 
 Only the exact target check and object build install `@intrinsic` identities. This selection
@@ -78,10 +78,17 @@ participates in the pipeline cache key. The frontend checks unsafe effects and l
 The NIR validator independently checks identity, direct call shape, operands, active assignment
 destination and the immediate unsafe statement. A spelling alone never authorizes a port
 instruction. The emitter uses fixed instruction templates and numeric literal bytes. It evaluates
-dynamic operands once and traps before an invalid read or write. `BLD-030` covers the boundary.
+dynamic operands once, sequences competing calls and traps before a misaligned
+word access. CPU page permissions govern aligned accesses.
 
-The separate [UniverseOS serial experiment](../docs/universeos/qemu_boot_hello.md)
-consumes the published object. These link, image and QEMU stages run outside the compiler.
+The root entry and each [scalar export](language_reference.md#freestanding-scalar-exports)
+start the reachability walk. The typed emitter passes an exact symbol list to the
+ELF reader before publication. Missing, aliased, overlapping, unexpected, hidden
+or weak exports fail the audit. The artifact input identity advances to
+`freestanding-artifact-build-inputs-v5`. The clang command schema is unchanged.
+The separate [UniverseOS experiment](../docs/universeos/qemu_boot_hello.md)
+consumes the kernel and user objects. Linking, image assembly and QEMU execution
+run outside the compiler. `BLD-030` and `BLD-033` cover the object boundary.
 
 The CLI artifact boundary then:
 
@@ -163,9 +170,14 @@ only `ctime`. Every other field and byte must remain identical, and the refreshe
 the exception for the remainder of the transaction. Other files, other attributes, repeated
 changes, unsupported metadata inspection, and ambiguous observations fail closed.
 
-The [opt-in macOS run cache](tooling_cli.md#experimental-bounded-macos-run-cache)
-operates after ordinary `--no-build` lease acquisition, exclusively on bounded
-hosted runs. The fresh copy supplies the digest for every read. A first use
+The [macOS snapshot policies](tooling_cli.md#experimental-bounded-macos-run-cache)
+operate after ordinary `--no-build` lease acquisition on bounded hosted runs.
+Automatic storage requires a matching, private hosted metadata file. A
+nonblocking lock on that file covers the interval from before slot lookup
+through final exchange, independent of the build transaction. Contenders
+use their own fresh leases. Automatic snapshots live below a separate
+owner-only directory. Only an explicit request can touch the adjacent
+opt-in slot. The fresh copy supplies the digest for every launch. A first use
 reserves a zero-length owner-only file before launch. A hit holds nonblocking
 locks on both inodes and uses [atomic name exchange](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/rename.2)
 to move the verified cached object under the private execution name. The newly
@@ -173,7 +185,10 @@ verified copy remains non-executable in the idle slot. Descriptor ownership move
 with each exchange. Only the active copy gains execute permission. A successful
 contained exit permits a second verification and exchange, followed by normal
 identity-checked transient cleanup. Failure retires the executed object and any
-empty reservation. `TST-423` covers concurrent first use, contention, changed
+empty reservation. Automatic refresh verifies the old marker and bytes
+twice, retains the old file on an unsuccessful run and exchanges it only
+after contained success. The retired bytes never gain execute permission.
+`TST-423` and `TST-428` cover concurrent first use, contention, changed
 bytes, missing public artifacts, permissions, metadata, termination and replacement.
 The cache never selects a compiler, boot tool or freestanding artifact.
 
