@@ -141,7 +141,8 @@ if os.name == "posix":
 
 
 def execute(caller, obj):
-    executable = work / caller.stem
+    executable = work / "bin" / caller.stem
+    executable.parent.mkdir(exist_ok=True)
     subprocess.run(
         ["cc", "-std=c11", "-Werror", "-Wall", "-Wextra", "-Wpedantic", "-O2",
          caller, obj, "-o", executable],

@@ -86,8 +86,9 @@ UniverseOS substrate gaps beyond the single-CPU experiment
      their semantics align with the safety model.
 
 3. Industrialize the compiler.
-   - Compare the native emitter against the bootstrap path across hosts, including
-     relocation, arithmetic, stack bounds and failure behavior.
+   - Evaluate LLVM, Cranelift, or a direct object backend for production use.
+     Compare the experimental x86-64 emitter with the bootstrap path across hosts.
+     Check relocations, arithmetic, stack bounds and failure behavior.
    - Add debug info, stable ABI planning, optimization passes, and incremental build/indexing.
    - Split oversized implementation units before adding more platform surface.
 
@@ -111,7 +112,8 @@ Public universeOS positioning should stay behind these gates:
   and ABI behavior; see `docs/system_profile.md`
 - experimental `--target system` / `--no-std` gates remain green and keep rejecting hosted `std`
   imports instead of silently falling back to the hosted runtime
-- both experimental object paths pass their own tests. The audited object, linked image,
-  guest trace and independent bootstrap each require separate evidence.
+- both experimental object paths pass their own tests. A successful clang bootstrap
+  alone cannot establish a direct object backend, linked image, QEMU boot, kernel, or supported OS substrate.
+  Verify the direct emitter, the linked image and the guest trace separately.
 - direct OS-substrate claims still require a no-std/freestanding runtime prototype and boot evidence
   rather than relying on the host compiler process or the primitive object gate alone
