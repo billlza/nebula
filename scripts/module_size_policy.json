@@ -362,7 +362,7 @@
     },
     {
       "path": "tests/cpp/host_process_test.cpp",
-      "maximum_logical_lines": 871
+      "maximum_logical_lines": 867
     },
     {
       "path": "tests/cpp/hosted_artifact_transaction_test.cpp",
