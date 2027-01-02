@@ -28,6 +28,28 @@ if os.name == "nt":
     _WAIT_TIMEOUT = 258
 
 
+_PROBE_INPUT = Path("fixtures") / "nested" / "input.txt"
+_PROBE_CONTENT = b"runner input\n"
+
+
+def infrastructure_root() -> Path:
+    """Give each nested runner a real fixture, independent of the compiler corpus."""
+    # The outer case owns work/ and removes it after the probe. The nested
+    # runner must still copy the input, create its shim and clean its sandbox.
+    root = Path(tempfile.mkdtemp(prefix="runner-", dir="work")).resolve()
+    source = root / _PROBE_INPUT
+    source.parent.mkdir(parents=True)
+    source.write_bytes(_PROBE_CONTENT)
+    return root
+
+
+def verify_infrastructure_copy(root: Path, sandbox: Path) -> None:
+    source = root / _PROBE_INPUT
+    copied = sandbox / _PROBE_INPUT
+    if copied.is_symlink() or copied.samefile(source) or copied.read_bytes() != _PROBE_CONTENT:
+        raise RuntimeError("nested runner did not copy its input into an independent file")
+
+
 def publish_state(path: Path, value: str) -> None:
     """Make a complete record visible before another process can read it."""
 

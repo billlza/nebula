@@ -1281,13 +1281,16 @@ def _verify_structured_infrastructure_failure() -> int:
     from lib import nebula_invoker as invoker_module
     from lib import process_containment as containment_module
     from lib import runner as runner_module
-    from lib.fs_sandbox import cleanup_case_sandbox
+    from lib.fs_sandbox import cleanup_case_sandbox, make_case_sandbox
     from lib.process_containment import InvocationError
 
     calls: list[str] = []
     original_run_step = runner_module.run_step
 
-    def fake_run_step(*args: object, **kwargs: object) -> dict[str, object]:
+    def fake_run_step(
+        step: object, binary: Path, sandbox: Path, **kwargs: object
+    ) -> dict[str, object]:
+        checks.verify_infrastructure_copy(config.tests_root, sandbox)
         calls.append("called")
         return {
             "kind": "shell",
@@ -1313,9 +1316,7 @@ def _verify_structured_infrastructure_failure() -> int:
         },
     ]
     config = runner_module.RunnerConfig(
-        binary=Path(sys.executable),
-        tests_root=repo_root / "tests",
-        keep_temp=False,
+        binary=Path(sys.executable), tests_root=checks.infrastructure_root(), keep_temp=False
     )
     results: list[dict[str, object]] = []
     runner_module.run_step = fake_run_step
@@ -1434,10 +1435,7 @@ def _verify_structured_infrastructure_failure() -> int:
     fs_sandbox_module.shutil.copytree = fail_copytree
     try:
         try:
-            fs_sandbox_module.make_case_sandbox(
-                "transactional-sandbox-probe",
-                repo_root / "tests",
-            )
+            make_case_sandbox("transactional-sandbox-probe", config.tests_root)
         except fs_sandbox_module.SandboxCreationError as exc:
             if "failed to initialize case sandbox" not in str(exc):
                 raise RuntimeError(f"sandbox initialization diagnostic drifted: {exc}") from exc
@@ -1461,10 +1459,7 @@ def _verify_structured_infrastructure_failure() -> int:
     partial_path: Path | None = None
     try:
         try:
-            fs_sandbox_module.make_case_sandbox(
-                "sandbox-cleanup-failure-probe",
-                repo_root / "tests",
-            )
+            make_case_sandbox("sandbox-cleanup-failure-probe", config.tests_root)
         except fs_sandbox_module.SandboxCreationError as exc:
             partial_path = exc.partial_path
             if partial_path is None or "failed to remove" not in str(exc):
@@ -1503,7 +1498,10 @@ def _verify_structured_infrastructure_failure() -> int:
             },
         ]
 
-        def successful_run_step(*args: object, **kwargs: object) -> dict[str, object]:
+        def successful_run_step(
+            step: object, binary: Path, sandbox: Path, **kwargs: object
+        ) -> dict[str, object]:
+            checks.verify_infrastructure_copy(config.tests_root, sandbox)
             boundary_calls.append("called")
             return {
                 "kind": "shell",
