@@ -30,6 +30,20 @@ class AnchorCompletionTests(unittest.TestCase):
             close.result(timeout=5)
         self.assertFalse(runner._posix_anchor_has_writers(self.read_fd))
 
+    def test_delayed_close_uses_remaining_budget(self) -> None:
+        # A final writer can disappear after a periodic scan interval.
+        # The existing cleanup deadline is the bound for this single wait.
+        def delayed_close() -> None:
+            time.sleep(0.3)
+            self.writer.close()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            close = pool.submit(delayed_close)
+            confirmed = runner._wait_for_anchor_eof(self.read_fd, time.monotonic() + 2)
+            close.result(timeout=2)
+        self.assertTrue(confirmed)
+        self.assertFalse(runner._posix_anchor_has_writers(self.read_fd))
+
     def test_persistent_writer_does_not_confirm(self) -> None:
         self.assertFalse(
             runner._wait_for_anchor_eof(self.read_fd, time.monotonic() + 0.01)
@@ -71,6 +85,8 @@ class AnchorCompletionTests(unittest.TestCase):
                     domain, deadline=time.monotonic() + 5
                 )
             self.writer.close()
+            with self.assertRaises(runner._PosixAuditDeadline):
+                runner._audit_posix_descendant_domain(domain, deadline=time.monotonic())
             self.assertEqual(
                 runner._audit_posix_descendant_domain(
                     domain, deadline=time.monotonic() + 5

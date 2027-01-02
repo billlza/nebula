@@ -2134,9 +2134,9 @@ def _wait_for_anchor_eof(read_fd: int, deadline: float) -> bool:
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(read_fd, selectors.EVENT_READ)
-            timeout = min(
-                POSIX_DESCENDANT_AUDIT_INTERVAL_SECONDS, deadline - time.monotonic()
-            )
+            # This is a single event wait after tracking has stopped. The
+            # periodic scan interval does not bound a final EOF notification.
+            timeout = deadline - time.monotonic()
             if timeout <= 0 or not selector.select(timeout):
                 return False
     except OSError as exc:
@@ -2149,6 +2149,8 @@ def _audit_posix_descendant_domain(
 ) -> tuple[_PosixProcessRecord, ...]:
     for attempt in range(2):
         records = _refresh_posix_descendant_domain(domain, audit_deadline=deadline)
+        if not records and time.monotonic() >= deadline:
+            raise _PosixAuditDeadline("POSIX descendant audit exceeded its deadline")
         if records or not _posix_anchor_has_writers(domain.anchor_read_fd):
             return records
         if attempt or sys.platform != "darwin":
