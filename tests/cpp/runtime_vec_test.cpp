@@ -45,23 +45,57 @@ bool boundaries() {
          result_ok_ref(vec_pop(numbers)) == 7 && vec_is_empty(numbers);
 }
 
+bool slice_boundaries() {
+  const Numbers empty;
+  if (!result_is_ok(vec_slice(empty, 0, 0)) ||
+      !result_is_err(vec_slice(empty, std::numeric_limits<std::int64_t>::min(), 0)) ||
+      !result_is_err(vec_slice(empty, 0, std::numeric_limits<std::int64_t>::max())))
+    return false;
+  const Numbers source{{2, 3, 5}};
+  for (std::int64_t start = -2; start <= 5; ++start) {
+    for (std::int64_t end = -2; end <= 5; ++end) {
+      auto result = vec_slice(source, start, end);
+      const bool contained = 0 <= start && start <= end && end <= 3;
+      if (result_is_ok(result) != contained)
+        return false;
+      if (!contained) {
+        if (result_err_ref(result) != "invalid vector range")
+          return false;
+        continue;
+      }
+      const auto &window = result_ok_ref(result);
+      if (vec_len(window) != end - start)
+        return false;
+      for (auto i = start; i < end; ++i) {
+        if (result_ok_ref(vec_at(window, i - start)) != result_ok_ref(vec_at(source, i)))
+          return false;
+      }
+    }
+  }
+  return true;
+}
+
 bool packed_bits() {
   Vec<bool> bits;
   for (int i = 0; i < 129; ++i)
     vec_push(bits, i == 128);
+  auto slice = vec_slice(bits, 63, 129);
   auto top = vec_pop(bits);
   auto previous = vec_at(bits, 64);
   if (!result_is_ok(vec_set_at(bits, 64, true)))
     return false;
   for (int i = 0; i < 1024; ++i)
     vec_push(bits, false);
-  return result_ok_ref(top) && !result_ok_ref(previous) && result_ok_ref(vec_at(bits, 64)) &&
-         !result_ok_ref(vec_at(bits, 63)) && !result_ok_ref(vec_at(bits, 65));
+  const auto &copy = result_ok_ref(slice);
+  return vec_len(copy) == 66 && !result_ok_ref(vec_at(copy, 1)) &&
+         result_ok_ref(vec_at(copy, 65)) && result_ok_ref(top) && !result_ok_ref(previous) &&
+         result_ok_ref(vec_at(bits, 64)) && !result_ok_ref(vec_at(bits, 63)) &&
+         !result_ok_ref(vec_at(bits, 65));
 }
 } // namespace
 
 int main() {
-  if (!boundaries() || !packed_bits()) {
+  if (!boundaries() || !slice_boundaries() || !packed_bits()) {
     std::fputs("checked vector access failed\n", stderr);
     return 1;
   }

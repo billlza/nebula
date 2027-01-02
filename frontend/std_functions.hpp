@@ -30,6 +30,9 @@ inline void install_std_functions(const auto &install) {
   for (const auto* op : {"join_scoped", "join_threaded"})
     register_std_function("task", op, {"T"}, {future_ty(Ty::Void()), future_ty(Ty::TypeParam("T"))},
                           future_ty(Ty::TypeParam("T")));
+  const auto left = Ty::TypeParam("A"), right = Ty::TypeParam("B");
+  register_std_function("task", "join_pair", {"A", "B"}, {future_ty(left), future_ty(right)},
+                        future_ty(std_struct_ty("task", "Joined", {left, right})));
   register_std_function("task", "join", {"T"}, {task_ty(Ty::TypeParam("T"))},
                         task_ty(Ty::TypeParam("T")));
   register_std_function("task", "block_on", {"T"}, {future_ty(Ty::TypeParam("T"))},

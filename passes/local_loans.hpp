@@ -133,7 +133,7 @@ class LocalLoans {
                              e.span, stmt.span);
             } else {
               for (const auto& arg : part.args) {
-                if (nir::is_direct_std_call(part, "task", "join_threaded"))
+                if (nir::is_threaded_join(part))
                   scoped_.check_worker(cfg, *arg, e.span);
                 awaited.insert(arg.get());
               }

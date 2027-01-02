@@ -184,8 +184,9 @@ AsyncExplainEntry make_async_call_entry(const AsyncFunctionFacts& facts,
     entry.reason =
         "spawn moves the future handle into TaskStateImpl and schedules that task-owned state";
     break;
+  case RuntimeAsyncCallKind::JoinPair:
   case RuntimeAsyncCallKind::JoinThreaded:
-    entry.kind = "join_threaded";
+    entry.kind = kind == RuntimeAsyncCallKind::JoinPair ? "join_pair" : "join_threaded";
     entry.summary = "scoped worker thread";
     entry.allocation = "thread-and-coroutine-frame";
     entry.reason = "run one child on a worker and join it before resuming the parent";

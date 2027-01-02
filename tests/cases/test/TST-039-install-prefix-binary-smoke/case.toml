@@ -118,12 +118,15 @@ cp fixtures/pin_shared_async.nb fixtures/thread_pair.nb work/
 cp "$NEBULA_REPO_ROOT/examples/parallel_text/count.nb" work/
 cp "$NEBULA_REPO_ROOT/examples/parallel_range/range.nb" work/
 cp "$NEBULA_REPO_ROOT/examples/wasm_pricing/pricing.nb" work/
+cp "$NEBULA_REPO_ROOT/tests/wasm/match.nb" work/
 cd work
 printf 'one two\nthree' > counts.txt
 "install-root/bin/$bin" run count.nb --profile deep --warnings-as-errors --out-dir count-out -- counts.txt
 "install-root/bin/$bin" run range.nb --profile deep --warnings-as-errors --out-dir range-out -- 0 -17 65 43
 CXX="$PWD/no-host-cxx" "install-root/bin/$bin" build pricing.nb --emit wasm -o pricing.wasm
 test -s pricing.wasm
+CXX="$PWD/no-host-cxx" "install-root/bin/$bin" build match.nb --emit wasm -o match.wasm
+test -s match.wasm
 "install-root/bin/$bin" run pin_shared_async.nb --profile deep --warnings-as-errors --out-dir pinned-out
 "install-root/bin/$bin" run thread_pair.nb --profile deep --warnings-as-errors --out-dir threaded-out
 '''

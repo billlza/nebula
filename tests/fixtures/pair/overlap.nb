@@ -1,0 +1,11 @@
+import std::task
+struct Value { n: Int }
+async fn write<'a>(ref 'a n: Int) -> Int { n += 1 return n }
+async fn read<'a>(ref shared 'a n: Int) -> Int { return n }
+async fn main() {
+  let owner = shared Value(10)
+  let alias = owner
+  let first = read(owner.n)
+  let second = write(alias.n)
+  let result = await join_pair(first, second)
+}

@@ -1,0 +1,49 @@
+import std::result
+import std::task
+import std::vec
+
+fn names() -> Vec<String> { return Vec() }
+
+async fn value<'a>(ref shared 'a names: Vec<String>, index: Int) -> Result<String, String> {
+  await yield_now()
+  return at(names, index)
+}
+
+async fn count<'a>(ref shared 'a names: Vec<String>) -> Int {
+  return len(names)
+}
+
+fn check_mixed(pair: Joined<Int, Result<String, String>>) {
+  expect_eq(pair.first, 2)
+  match pair.second {
+    Ok(label) => { if label != "alpha" { panic("stale or reordered result") } }
+    Err(why) => { panic(why) }
+  }
+}
+
+fn check_both(first: Result<String, String>, second: Result<String, String>) {
+  match first {
+    Ok(_) => { panic("expected an out of range read") }
+    Err(why) => { if why != "vector index out of bounds" { panic(why) } }
+  }
+  match second {
+    Ok(label) => { if label != "beta" { panic("valid sibling result lost") } }
+    Err(why) => { panic(why) }
+  }
+}
+
+async fn main() {
+  let input = names()
+  push(input, "alpha")
+  push(input, "beta")
+  let a = count(input)
+  let b = value(input, 0)
+  let mixed = await join_pair(a, b)
+  let c = value(input, 2)
+  let d = value(input, 1)
+  let both = await join_pair(c, d)
+  input = names()
+  check_mixed(mixed)
+  check_both(both.first, both.second)
+  print("joined-values-ok")
+}

@@ -9,6 +9,7 @@ import std::result
 // is_empty<T>(ref shared v: Vec<T>) -> Bool
 // get_or<T>(ref shared v: Vec<T>, index: Int, fallback: T) -> T
 // at<T>(ref shared v: Vec<T>, index: Int) -> Result<T, String>
+// slice<T>(ref shared v: Vec<T>, start: Int, end: Int) -> Result<Vec<T>, String>
 // push<T>(ref v: Vec<T>, value: T) -> Void
 // set_at<T>(ref v: Vec<T>, index: Int, value: T) -> Result<Void, String>
 // pop<T>(ref v: Vec<T>) -> Result<T, String>

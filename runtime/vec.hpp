@@ -49,6 +49,18 @@ inline T vec_get_or(const Vec<T>& v, std::int64_t index, std::type_identity_t<T>
   return v.data[static_cast<std::size_t>(index)];
 }
 
+// Copy a half-open interval. Check the original signed inputs before
+// narrowing to iterator offsets or allocating an output buffer.
+template <class T>
+inline Result<Vec<T>, std::string> vec_slice(const Vec<T>& v, std::int64_t start, std::int64_t end) {
+  if (start < 0 || start > end || std::cmp_greater(end, v.data.size()))
+    return err_result<Vec<T>>("invalid vector range");
+  using Offset = typename std::vector<T>::difference_type;
+  const auto first = v.data.cbegin() + static_cast<Offset>(start);
+  const auto last = v.data.cbegin() + static_cast<Offset>(end);
+  return ok_result(Vec<T>{std::vector<T>(first, last)});
+}
+
 template <class T, class Error = std::string>
 inline Result<T, Error> vec_at(const Vec<T>& v, std::int64_t index) {
   using R = Result<T, Error>;

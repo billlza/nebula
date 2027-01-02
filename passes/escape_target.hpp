@@ -1,6 +1,7 @@
 #pragma once
 
 #include "passes/call_target_resolver.hpp"
+#include "nir/runtime_ops.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -30,6 +31,14 @@ inline void add_dependencies(auto& deps, const nir::Expr::Closure& closure, cons
 
 inline void add_dependencies(auto& deps, const nir::Expr::Construct& init, const auto& evaluate) {
   for (const auto& arg : init.args) deps.join(evaluate(*arg));
+}
+
+// join_pair exposes both results. In a side-effect join only the
+// second result can carry dependencies back to the caller.
+inline auto join_dependencies(const nir::Expr::Call& call, const auto& dependencies) {
+  auto result = dependencies.back();
+  if (nir::is_direct_std_call(call, "task", "join_pair")) result.join(dependencies.front());
+  return result;
 }
 
 inline std::optional<std::string> resolve_call_target(const nir::Expr::Call& call,

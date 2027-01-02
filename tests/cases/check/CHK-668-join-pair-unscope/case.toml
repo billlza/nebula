@@ -1,0 +1,25 @@
+id = "CHK-668-join-pair-unscope"
+suite = "check"
+source = "fixtures/pair/unscope.nb"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T262"
+severity = "error"
+line = 8
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T262"
+severity = "error"
+line = 8

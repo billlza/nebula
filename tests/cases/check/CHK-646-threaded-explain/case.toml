@@ -23,3 +23,23 @@ CHECK
 '''
 expect_rc = 0
 expect_stdout_contains = ["thread-boundary-ok"]
+
+[[steps]]
+kind = "shell"
+run = """
+set -eu
+file="$NEBULA_REPO_ROOT/tests/fixtures/pair/values.nb"
+"$NEBULA_BINARY" explain "$file" --file "$file" --format json > work/pair.json
+python3 - <<'CHECK'
+import json
+from pathlib import Path
+
+entries = json.loads(Path("work/pair.json").read_text(encoding="utf-8"))["async"]
+pairs = [entry for entry in entries if entry["kind"] == "join_pair"]
+assert len(pairs) == 2, pairs
+assert all(e["task_boundary"] and e["allocation"] == "thread-and-coroutine-frame" for e in pairs)
+print("joined-results-explain-ok")
+CHECK
+"""
+expect_rc = 0
+expect_stdout_contains = ["joined-results-explain-ok"]

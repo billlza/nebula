@@ -51,7 +51,7 @@ Source → AST → Typed AST → NIR/CFG → EscapeAnalysis → Rep×Owner infer
 - [Count a UTF-8 file](examples/parallel_text/README.md) with two scoped workers sharing a read-only string.
 - [Find the range of signed integers](examples/parallel_range/README.md) with checked [vector reads](spec/vectors.md).
 - [Compile a pricing rule to WebAssembly](spec/wasm.md) and call it from JavaScript without a host
-  compiler at module build time. This experimental output supports scalar functions.
+  compiler at module build time. This experimental output supports scalar exports.
 
 ## Current Boundary
 

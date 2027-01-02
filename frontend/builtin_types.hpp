@@ -88,6 +88,14 @@ inline bool is_vector_name(const QualifiedName& name) {
   return name.package_name == "std" && name.module_name == "vec" && name.local_name == "Vec";
 }
 
+inline bool is_joined_name(const QualifiedName& name) {
+  return name.package_name == "std" && name.module_name == "task" && name.local_name == "Joined";
+}
+
+inline bool has_storage_requirements(const QualifiedName& name) {
+  return is_pinned_name(name) || is_vector_name(name) || is_joined_name(name);
+}
+
 inline bool is_vector_query(const QualifiedName& name) {
   return name.package_name == "std" && name.module_name == "vec" &&
          (name.local_name == "len" || name.local_name == "is_empty" ||
@@ -97,7 +105,8 @@ inline bool is_vector_query(const QualifiedName& name) {
 inline bool is_collection_operation(const QualifiedName& name) {
   if (is_vector_query(name)) return true;
   if (name.package_name == "std" && name.module_name == "vec")
-    return name.local_name == "push" || name.local_name == "set_at" || name.local_name == "pop";
+    return name.local_name == "push" || name.local_name == "set_at" ||
+           name.local_name == "pop" || name.local_name == "slice";
   return name.package_name == "std" && name.module_name == "pin" &&
          (name.local_name == "pin_at" || name.local_name == "pin_read" ||
           name.local_name == "pin_write" || name.local_name == "pin_select");
@@ -105,7 +114,7 @@ inline bool is_collection_operation(const QualifiedName& name) {
 
 inline bool is_non_constructible_runtime_backed_struct(const QualifiedName& name) {
   if (name.package_name == "std") {
-    if (is_pinned_name(name)) return true;
+    if (is_pinned_name(name) || is_joined_name(name)) return true;
     if (name.module_name == "bytes" && name.local_name == "Bytes") return true;
     if (name.module_name == "json" && name.local_name == "Json") return true;
     if (name.module_name == "json" && name.local_name == "JsonArrayBuilder") return true;

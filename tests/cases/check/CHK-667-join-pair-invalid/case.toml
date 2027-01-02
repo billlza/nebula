@@ -1,0 +1,35 @@
+id = "CHK-667-join-pair-invalid"
+suite = "check"
+source = "fixtures/pair/invalid.nb"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T274"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T274"
+severity = "error"
+line = 8
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T274"
+severity = "error"
+line = 6
+
+[[steps.expect_diag]]
+code = "NBL-T274"
+severity = "error"
+line = 8

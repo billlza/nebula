@@ -1,0 +1,50 @@
+module choices
+
+enum State { Waiting(Void) Ready(Void) Done(Void) }
+
+fn choose(code: Int) -> State {
+  return match code == 0 {
+    true => Waiting(),
+    false => match code == 1 { true => Ready(), false => Done() },
+  }
+}
+
+@export @abi_c
+fn guarded(code: Int, divisor: Int) -> Int {
+  return match choose(code) {
+    Ready if 10 / divisor == 2 => 42,
+    Ready => 41,
+    Done => 43,
+    _ => 0,
+  }
+}
+
+@export @abi_c
+fn mixed(flag: Bool, x: Float, y: Float) -> Float {
+  return match flag {
+    true if x > y => x,
+    true => y,
+    false => x + y,
+  }
+}
+
+@export @abi_c
+fn selected(a: Int, b: Int) -> Bool {
+  return match a == 0 {
+    true => true,
+    false => match b == 0 { true => false, false => a / b == 2 },
+  }
+}
+
+@export @abi_c
+fn tally(limit: Int) -> Int {
+  let total = 0
+  for i in 0..limit {
+    match choose(i % 3) {
+      Waiting => { continue }
+      Ready => { total += 2 }
+      Done => { total += 3 }
+    }
+  }
+  return total
+}

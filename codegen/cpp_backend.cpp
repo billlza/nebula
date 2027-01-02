@@ -184,12 +184,10 @@ static std::string cpp_type(const Ty& t) {
           matches_std_type(t, "pin", "Pinned"))
         return "nebula::rt::" + t.qualified_name->local_name + "<" + cpp_type(t.type_args.front()) + ">";
     }
-    if (matches_std_type(t, "time", "Duration")) {
-      return "nebula::rt::Duration";
-    }
-    if (matches_std_type(t, "bytes", "Bytes")) {
-      return "nebula::rt::Bytes";
-    }
+    if (t.type_args.size() == 2 && matches_std_type(t, "task", "Joined"))
+      return "std::pair<" + cpp_type(t.type_args[0]) + ", " + cpp_type(t.type_args[1]) + ">";
+    if (matches_std_type(t, "time", "Duration")) return "nebula::rt::Duration";
+    if (matches_std_type(t, "bytes", "Bytes")) return "nebula::rt::Bytes";
     if (matches_std_type(t, "net", "SocketAddr")) {
       return "nebula::rt::SocketAddr";
     }

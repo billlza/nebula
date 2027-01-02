@@ -1,0 +1,25 @@
+id = "CHK-666-join-pair-void"
+suite = "check"
+source = "fixtures/pair/void.nb"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T274"
+severity = "error"
+line = 8
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T274"
+severity = "error"
+line = 8

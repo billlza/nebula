@@ -1,0 +1,9 @@
+import std::task
+async fn see<'a>(ref shared 'a n: Int) { let v = n }
+async fn read<'a>(ref shared 'a n: Int) -> Int { return n }
+async fn main() {
+  let n = 4
+  let a = see(n)
+  let b = read(n)
+  let values = await join_pair(a, b)
+}

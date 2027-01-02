@@ -220,6 +220,7 @@ Example: a warning can still be high-risk.
   [scalar export](language_reference.md#freestanding-scalar-exports), including a conflicting
   entry annotation, an ambiguous local name, an invalid type or a register or symbol count overflow.
 - `NBL-T273` rejects an element without a verified copyable layout in a [vector](vectors.md).
+- `NBL-T274` rejects a [paired worker result](scoped_borrows.md#borrow-across-a-native-thread) with a missing or unsupported storage layout.
 - `NBL-CLI-SYSTEM-STD`: system/no-std project loading rejects bundled `std::...` imports
 - `NBL-CLI-SYSTEM-NATIVE`: system/no-std project loading rejects reachable `host_cxx` or
   `[native]` sources because they target the hosted bridge/toolchain profile

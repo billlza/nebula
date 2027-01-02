@@ -42,7 +42,37 @@ function checkIntegers(f) {
   }
 }
 
+function checkMatches() {
+  const m = compile("tests/wasm/match.nb", "match");
+  // Neither a failed pattern nor a previously selected arm may run a guard.
+  assert.deepEqual(Object.keys(m).sort(), ["guarded", "mixed", "selected", "tally"]);
+  assert.throws(() => m.mixed(2, 0, 0), WebAssembly.RuntimeError);
+  for (const code of [min, -1n, 0n, 1n, 2n, max]) {
+    for (let divisor = -12n; divisor <= 12n; ++divisor) {
+      if (code === 1n && divisor === 0n) continue; // Assert the active trap separately below.
+      const expected = code === 0n ? 0n : code !== 1n ? 43n : 10n / divisor === 2n ? 42n : 41n;
+      assert.equal(m.guarded(code, divisor), expected);
+    }
+  }
+  assert.equal(m.guarded(0n, 0n), 0n);
+  assert.equal(m.guarded(2n, 0n), 43n);
+  assert.throws(() => m.guarded(1n, 0n), WebAssembly.RuntimeError);
+  assert.equal(m.guarded(1n, 5n), 42n);
+  assert.equal(m.guarded(1n, 1n), 41n);
+  assert.equal(m.mixed(1, 1.5, 0.5), 1.5);
+  assert.equal(m.mixed(1, 0.5, 1.5), 1.5);
+  assert.equal(m.mixed(0, -1.5, 0.5), -1);
+  assert.equal(m.selected(0n, 0n), 1);
+  assert.equal(m.selected(1n, 0n), 0);
+  assert.equal(m.selected(4n, 2n), 1);
+  assert.equal(m.selected(1n, 3n), 0);
+  for (let n = 0n; n <= 128n; ++n) {
+    assert.equal(m.tally(n), n / 3n * 5n + (n % 3n === 2n ? 2n : 0n));
+  }
+}
+
 try {
+  checkMatches();
   const price = compile("examples/wasm_pricing/pricing.nb", "price");
   assert.deepEqual(Object.keys(price), ["amount_due"]);
   assert.equal(price.amount_due(3n, 5000n, 1), 13500n);

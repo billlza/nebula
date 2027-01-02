@@ -1035,7 +1035,7 @@ private:
                 }
                 auto layout = layouts.declare(n, report);
                 self_types_.declare(qualified, n);
-                if (is_pinned_name(qualified) || is_vector_name(qualified))
+                if (has_storage_requirements(qualified))
                   collections_.declare(qualified, n, copies_, [&](const auto& name, auto span, auto sig) {
                     register_function(name, span, std::move(sig));
                   }, report);
