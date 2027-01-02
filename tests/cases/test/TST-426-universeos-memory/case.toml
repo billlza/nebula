@@ -1,0 +1,23 @@
+id = "TST-426-universeos-memory"
+suite = "test"
+description = "Frame ownership, exhaustion, scrubbing, independent address spaces and rollback"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) compiler=clang ;;
+  *) compiler=cc ;;
+esac
+boot="$NEBULA_REPO_ROOT/boot/uos-x86_64-limine-v1"
+cases="$NEBULA_TESTS_ROOT/cases/test/TST-426-universeos-memory"
+mkdir -p work
+"$compiler" -std=c11 -ffreestanding -nostdinc -Wall -Wextra -Wpedantic -Werror \
+  -I "$boot/smoke" -I "$boot/smoke/include" -I "$boot/protocol" \
+  "$cases/memory.c" -o work/memory
+./work/memory
+echo memory-contract-ok
+'''
+expect_rc = 0
+expect_stdout_contains = ["memory-contract-ok"]

@@ -203,6 +203,12 @@ cat >"$root/root-selection/dep/src/main.nb" <<'NB'
 fn dependency_entry() -> Void {
 }
 
+@export
+@abi_c
+fn dependency_export() -> Int {
+  return 19
+}
+
 fn dependency_value() -> Int {
   return 7
 }
@@ -236,6 +242,7 @@ NB
   --out-dir "$root/root-selection/out" >"$root/root-selection.log" 2>&1
 grep -F 'dependency_value' "$root/root-selection/out/main.freestanding.cpp"
 ! grep -F 'dependency_entry' "$root/root-selection/out/main.freestanding.cpp"
+! grep -F 'dependency_export' "$root/root-selection/out/main.freestanding.cpp"
 test "$(grep -c ' void __nebula_uos_payload_entry_v1()' "$root/root-selection/out/main.freestanding.cpp")" -eq 1
 
 cat >"$root/root-selection/app/src/main.nb" <<'NB'

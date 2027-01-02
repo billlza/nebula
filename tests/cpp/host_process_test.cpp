@@ -109,23 +109,16 @@ int child_main(int argc, char **argv) {
              ? 0
              : 117;
   }
-  if (mode == "infinite-output") {
-    const std::string chunk(4096U, 'x');
+  if (mode == "infinite-output" || mode == "paced-output") {
+    const bool paced = mode == "paced-output";
+    const std::string chunk(4096U, paced ? 'p' : 'x');
     while (true) {
       std::cout << chunk;
       std::cerr << chunk;
       std::cout.flush();
       std::cerr.flush();
-    }
-  }
-  if (mode == "paced-output") {
-    const std::string chunk(4096U, 'p');
-    while (true) {
-      std::cout << chunk;
-      std::cerr << chunk;
-      std::cout.flush();
-      std::cerr.flush();
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (paced)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
   }
   if (mode == "containment-report") {
@@ -180,7 +173,8 @@ int child_main(int argc, char **argv) {
              ? 0
              : 93;
   }
-  if (mode == "overflow" || mode == "stdout-overflow" || mode == "stderr-overflow")
+  if (mode == "overflow" || mode == "stdout-overflow" || mode == "stderr-overflow" ||
+      mode == "term-write")
     return nebula::test::write_capture_fixture(mode, argc, argv);
   if (mode == "discard") {
     std::cout << "discarded stdout\n";
@@ -610,9 +604,11 @@ int main(int argc, char **argv) {
   output_timeout_request.timeout_milliseconds = 50U;
   const auto output_timeout_started = std::chrono::steady_clock::now();
   const HostProcessResult output_timeout = nebula::cli::run_host_process(output_timeout_request);
-  expect(output_timeout.timed_out &&
-           output_timeout.containment == HostProcessContainment::Confirmed,
+  expect(output_timeout.timed_out,
          "continuous output must not starve timeout observation", failures);
+  expect(output_timeout.containment == HostProcessContainment::Confirmed &&
+           output_timeout.infrastructure_error.empty(),
+         "continuous-output termination failed: " + output_timeout.infrastructure_error, failures);
   expect(std::chrono::steady_clock::now() - output_timeout_started < std::chrono::seconds(3),
          "continuous-output timeout cleanup must remain bounded", failures);
 

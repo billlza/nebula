@@ -1,0 +1,23 @@
+id = "TST-427-universeos-dispatch"
+suite = "test"
+description = "Check address-space transitions, syscall buffers, time slices and process teardown"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) compiler=clang ;;
+  *) compiler=cc ;;
+esac
+boot="$NEBULA_REPO_ROOT/boot/uos-x86_64-limine-v1"
+cases="$NEBULA_TESTS_ROOT/cases/test/TST-427-universeos-dispatch"
+mkdir -p work
+"$compiler" -std=c11 -ffreestanding -nostdinc -Wall -Wextra -Wpedantic -Werror \
+  -I "$boot/smoke" -I "$boot/smoke/include" -I "$boot/protocol" \
+  "$cases/dispatch.c" -o work/dispatch
+./work/dispatch
+echo dispatch-contract-ok
+'''
+expect_rc = 0
+expect_stdout_contains = ["dispatch-contract-ok"]

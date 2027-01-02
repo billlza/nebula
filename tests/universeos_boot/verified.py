@@ -157,7 +157,7 @@ def canonical(value: dict) -> bytes:
 def receipt(stage: str, files: dict[str, bytes], evidence: dict) -> bytes:
     return canonical(
         {
-            "version": 1,
+            "version": 2,
             "stage": stage,
             "profile": sha(canonical(PROFILE)),
             "files": {k: sha(data) for k, data in files.items()},

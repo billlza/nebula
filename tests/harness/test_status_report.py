@@ -2,12 +2,37 @@ from __future__ import annotations
 
 import json
 import unittest
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from tests.lib.assertions import evaluate_step_assertions
 from tests.lib.report import render_json, render_junit, render_perf_json, render_text
 
 
 class StatusReportTests(unittest.TestCase):
+    def test_budget_counts_text_and_json_from_nested_commands_once(self) -> None:
+        text = (
+            "note:1:1: NBL-PR001: preflight exceeded 200ms/file budget "
+            "[stage=preflight, risk=low, category=cli]"
+        )
+        nested = text.replace("note:", "note:C:\\project files\\main.nb:")
+        output = "\n".join(
+            [
+                text,
+                json.dumps(
+                    [{"severity": "note", "code": "NBL-PR001", "message": text}]
+                ),
+                nested + "\r",
+                "client emitted NBL-PR001",
+                "note:1:1: NBL-PR002: unrelated note [stage=preflight]",
+                "note:1:1: NBL-PR001: example in program output",
+            ]
+        )
+        result = evaluate_step_assertions({}, {"rc": 0, "output": output}, Path("."))
+        self.assertTrue(result["ok"])
+        self.assertEqual(3, result["budget_warning_count"])
+        self.assertEqual(1, result["diag_count"])
+
     def _results(self) -> list[dict[str, object]]:
         base = {
             "suite": "test",

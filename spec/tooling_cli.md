@@ -273,7 +273,9 @@ Current 1.0 GA scope:
     compiler/tooling builds remain supported but reject the request with
     `NBL-CLI-FS-HOST-UNSUPPORTED`
   - that path produces an audited ELF64 relocatable object with exactly one global
-    `__nebula_uos_payload_entry_v1`, rejects payload ownership of the image entry `_start`, has no
+    `__nebula_uos_payload_entry_v1` and up to 64
+    [typed scalar exports](language_reference.md#freestanding-scalar-exports).
+    It rejects payload ownership of the image entry `_start`, has no
     undefined symbols, and binds metadata to object size, SHA-256, and the immutable toolchain
     snapshot; the build key also embeds the configured canonical protocol/ABI manifest size and
     SHA-256, so a contract-byte change invalidates provenance; unsupported semantics,
@@ -374,7 +376,7 @@ Artifact controls:
 - `-o|--out <path>`
 - `--reuse`
 - `--no-build`
-- `--run-cache` for the [experimental bounded macOS run cache](#experimental-bounded-macos-run-cache)
+- `--run-cache` or `--no-run-cache` for the [bounded macOS snapshot policies](#experimental-bounded-macos-run-cache)
 
 ### Bounded hosted execution
 
@@ -400,8 +402,40 @@ manager](../docs/backend_operator_guide.md#example-systemd-layout).
 
 ### Experimental bounded macOS run cache
 
-For repeated invocations of the same trusted, previously built program, use an
-owner-controlled output directory and opt in on each invocation.
+The following bounded invocation uses the automatic policy on macOS.
+
+```sh
+nebula build main.nb --mode release --out-dir out
+nebula run main.nb --out-dir out --no-build --run-timeout-ms 3000
+```
+
+The default can retain one verified, non-executable file per eligible program.
+For this example the file is `out/.nebula-run/.main.out.nebula-run-auto-v1`.
+The directory is owner-only (0700) and the file owner-readable (0400). Both
+can outlive the public executable. Use `--no-run-cache` to request a fresh
+execution without consulting or updating either store. This flag works on
+all hosts. It conflicts with `--run-cache`. Build-enabled, unbounded and
+non-macOS runs retain the fresh-only policy.
+
+Automatic retention requires a single-link program and an owner-controlled
+output directory, with no group or other write bits. The private 0600
+`.nebmeta` file must describe a hosted executable with the same size and
+digest as the newly acquired lease. Missing or mismatched metadata, a busy
+lock, an oversized or unsupported executable, or unsupported exchange
+capabilities select one fresh launch before any cache mutation. The usual
+source and directory checks apply first. A failed identity, access-control,
+marker or content check on a selected snapshot stops the launch. A verified
+older automatic snapshot is replaced only after the new program succeeds.
+The CLI reports `[cmd] snapshot` events on stderr. `TST-428` checks these cases.
+
+Keep both stores out of distribution. Registry publication rejects private
+execution files selected as package sources, including through native include
+directories. To retire a copy, stop its users, verify ownership and remove
+only the intended file. A cache never authorizes execution on its own.
+
+#### Explicit slot
+
+For a strict policy that rejects a busy or outdated slot, opt in on each invocation.
 
 ```sh
 nebula build main.nb --mode release --out-dir out
@@ -418,7 +452,7 @@ The first successful invocation retains one non-executable, owner-readable file
 beside the selected artifact. For `out/main.out` its name is `out/.main.out.nebula-run-v1`.
 Treat it as a private copy of the binary, exclude it from source control and
 distribution, and keep its directory private. It can outlive the public artifact.
-Ordinary runs never consult the slot. To retire an unwanted or stale slot, first
+Ordinary runs never consult this explicit slot. To retire an unwanted or stale slot, first
 stop its users and verify that the path still identifies your disposable cache
 file. Remove only that file. The next opted-in run can populate an empty slot.
 

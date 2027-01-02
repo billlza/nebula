@@ -44,6 +44,7 @@ enum class WarnPolicy : std::uint8_t { Strict, Balanced, Lenient };
 enum class GateProfile : std::uint8_t { Strict, Balanced, Lenient };
 enum class RootCauseV2Mode : std::uint8_t { Auto, On, Off };
 enum class RunGate : std::uint8_t { High, All, None };
+enum class RunCacheMode : std::uint8_t { Automatic, Required, Disabled };
 enum class PreflightMode : std::uint8_t { Fast, Off };
 enum class CrossStageReuseMode : std::uint8_t { Off, Safe };
 enum class DiskCacheMode : std::uint8_t { Off, On };
@@ -127,7 +128,7 @@ struct CliOptions {
   bool reuse = false;
   bool no_build = false;
   int run_timeout_ms = 0;
-  bool run_cache = false;
+  RunCacheMode run_cache = RunCacheMode::Automatic;
   bool profile_explicit = false;
   bool analysis_tier_explicit = false;
   bool warn_policy_explicit = false;

@@ -1993,17 +1993,17 @@ HostProcessResult run_posix_host_process(const HostProcessRequest &request) {
     }
 
     if (post_spawn_failure && !ownership_lost) {
-      stdout_stream.parent_read.reset();
-      stderr_stream.parent_read.reset();
-      // A timeout is a normal cancellation boundary for long-running tools:
-      // give the leader a short, bounded opportunity to run its SIGTERM
-      // cleanup before sealing the entire containment group. Capture
-      // overflow and other infrastructure failures remain fail-fast and use
-      // immediate group cleanup.
+      // Keep both readers connected until cleanup finishes. Closing them
+      // first can deliver SIGPIPE before SIGTERM or interrupt the child's
+      // cleanup writes. Stop accumulating output at the original boundary.
+      // Only timeouts receive a grace period. All other failures seal the
+      // process group immediately.
       CompilerContainmentOutcome cleanup =
         result.timed_out
           ? terminate_compiler_process_group(process_control, pid, std::chrono::milliseconds(200))
           : clean_compiler_process_group(process_control, pid);
+      stdout_stream.parent_read.reset();
+      stderr_stream.parent_read.reset();
       bounded_containment = cleanup.confirmed() ? CompilerProcessContainment::Confirmed
                                                 : CompilerProcessContainment::Unconfirmed;
       child_ownership.record_explicit_cleanup(cleanup.confirmed(), cleanup.resource_state);

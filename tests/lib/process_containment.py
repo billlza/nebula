@@ -18,10 +18,17 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from types import TracebackType
 from typing import BinaryIO
+
+if __package__:
+    from .output_window import OutputWindow
+else:
+    from output_window import OutputWindow
 
 if os.name != "nt":
     import fcntl
+    import select
 
 
 TIMEOUT_RETURN_CODE = 124
@@ -166,7 +173,28 @@ def _check_output_failures(
     raise InvocationError(detail, output=snapshot()) from cause
 
 
-class BoundedOutputCollector:
+@dataclass(frozen=True)
+class _WorkerFailureHandoff:
+    """Keep worker failures for the owning thread, including their original causes."""
+
+    record: Callable[[BaseException], None]
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> bool:
+        if error is None:
+            return False
+        self.record(error)
+        return True
+
+
+class BoundedOutputCollector(OutputWindow):
     """Drain a binary pipe continuously while retaining a bounded head and tail."""
 
     def __init__(
@@ -177,20 +205,12 @@ class BoundedOutputCollector:
         thread_name: str = "nebula-output-drain",
         chunk_observer: Callable[[bytes], None] | None = None,
     ):
-        if type(max_captured_bytes) is not int or max_captured_bytes < 1:
-            raise ValueError("max_captured_bytes must be >= 1")
+        super().__init__(max_captured_bytes)
         self._stream = stream
         self._fd = stream.fileno()
         self._chunk_observer = chunk_observer
-        self._head_limit = (max_captured_bytes + 1) // 2
-        self._tail_limit = max_captured_bytes - self._head_limit
-        self._head = bytearray()
-        self._tail = bytearray()
-        self._ring: memoryview | None = None
-        self._tail_next = 0
-        self._total_bytes = 0
         self._failures: list[tuple[str, BaseException]] = []
-        self._lock = threading.Lock()
+        self._fd_guard = threading.Lock()
         self._stop_requested = threading.Event()
         self._finished = threading.Event()
         self._drain_entered = threading.Event()
@@ -222,131 +242,73 @@ class BoundedOutputCollector:
         self._started = True
         return self
 
-    def _retain(self, chunk: bytes) -> None:
-        with self._lock:
-            self._total_bytes += len(chunk)
-            if self._total_bytes <= self._head_limit:
-                self._head.extend(chunk)
-                return
-            limit = self._tail_limit
-            ring = self._ring
-            if ring is None:
-                remaining = self._head_limit - len(self._head)
-                if remaining:
-                    self._head.extend(chunk[:remaining])
-                    chunk = chunk[remaining:]
-                if not limit:
-                    return
-                # Grow only as data arrives. At overflow, pin the storage and
-                # overwrite the oldest bytes without compacting the entire tail.
-                space = limit - len(self._tail)
-                if len(chunk) <= space:
-                    self._tail.extend(chunk)
-                    return
-                if len(chunk) >= limit:
-                    self._tail = bytearray(chunk[-limit:])
-                    self._ring = memoryview(self._tail)
-                    return
-                self._tail.extend(chunk[:space])
-                chunk = chunk[space:]
-                ring = self._ring = memoryview(self._tail)
-
-            if len(chunk) >= limit:
-                ring[:] = chunk[-limit:]
-                self._tail_next = 0
-                return
-            start = self._tail_next
-            end = start + len(chunk)
-            if end <= limit:
-                ring[start:end] = chunk
-            else:
-                split = limit - start
-                ring[start:] = chunk[:split]
-                ring[: end - limit] = chunk[split:]
-            self._tail_next = end % limit
-
     def _drain(self) -> None:
         self._drain_entered.set()
         selector: selectors.BaseSelector | None = None
         try:
-            if os.name != "nt":
-                selector = selectors.DefaultSelector()
-                selector.register(self._fd, selectors.EVENT_READ)
-            while not self._stop_requested.is_set():
-                if os.name == "nt":
-                    chunk = _read_windows_pipe_chunk(self._fd)
-                else:
-                    assert selector is not None
-                    if not selector.select(OUTPUT_DRAIN_POLL_SECONDS):
+            with self._handoff("failed while draining command output"):
+                if os.name != "nt":
+                    selector = selectors.DefaultSelector()
+                    selector.register(self._fd, selectors.EVENT_READ)
+                while not self._stop_requested.is_set():
+                    if os.name == "nt":
+                        chunk = _read_windows_pipe_chunk(self._fd)
+                    else:
+                        assert selector is not None
+                        if not selector.select(OUTPUT_DRAIN_POLL_SECONDS):
+                            continue
+                        try:
+                            chunk = os.read(self._fd, 64 * 1024)
+                        except BlockingIOError:
+                            chunk = None
+                    if chunk is None:
+                        self._stop_requested.wait(
+                            WINDOWS_OUTPUT_DRAIN_POLL_SECONDS
+                            if os.name == "nt"
+                            else OUTPUT_DRAIN_POLL_SECONDS
+                        )
                         continue
-                    try:
-                        chunk = os.read(self._fd, 64 * 1024)
-                    except BlockingIOError:
-                        chunk = None
-                if chunk is None:
-                    self._stop_requested.wait(
-                        WINDOWS_OUTPUT_DRAIN_POLL_SECONDS
-                        if os.name == "nt"
-                        else OUTPUT_DRAIN_POLL_SECONDS
-                    )
-                    continue
-                if not chunk:
-                    break
-                self._retain(chunk)
-                if self._chunk_observer is not None:
-                    self._chunk_observer(chunk)
-        except BaseException as exc:
-            # Transfer any worker failure to the owner after both resources close.
-            self._failures.append(("failed while draining command output", exc))
+                    if not chunk:
+                        break
+                    self._retain(chunk)
+                    if self._chunk_observer is not None:
+                        self._chunk_observer(chunk)
         finally:
             self._close_resources(selector)
 
+    def _handoff(self, context: str) -> _WorkerFailureHandoff:
+        return _WorkerFailureHandoff(lambda exc: self._failures.append((context, exc)))
+
     def _close_resources(self, selector: selectors.BaseSelector | None = None) -> None:
-        try:
-            for resource in (selector, self._stream):
-                if resource is not None:
-                    try:
-                        resource.close()
-                    except BaseException as exc:
-                        self._failures.append(
-                            ("failed to close command output resources", exc)
-                        )
-        finally:
-            self._finished.set()
+        with self._fd_guard:
+            try:
+                for resource in (selector, self._stream):
+                    if resource is not None:
+                        with self._handoff("failed to close command output resources"):
+                            resource.close()
+            finally:
+                self._finished.set()
 
-    @property
-    def total_bytes(self) -> int:
-        with self._lock:
-            return self._total_bytes
-
-    @property
-    def retained_bytes(self) -> int:
-        with self._lock:
-            return len(self._head) + len(self._tail)
+    def has_posix_writer(self) -> bool:
+        # A pipe can have queued bytes and no writers (POLLIN | POLLHUP).
+        # Do not consume bytes or race the collector closing and reusing the
+        # descriptor. finish() still requires complete drainage and checks
+        # every worker and resource-close failure after the process audit.
+        with self._fd_guard:
+            if self._finished.is_set():
+                return False
+            probe = select.poll()
+            probe.register(self._fd, select.POLLIN)
+            events = probe.poll(0)
+            if not events:
+                return True
+            mask = events[0][1]
+            if mask & (select.POLLERR | select.POLLNVAL):
+                raise InvocationError("cannot inspect command output pipe")
+            return not (mask & select.POLLHUP)
 
     def is_finished(self) -> bool:
         return self._finished.is_set()
-
-    def snapshot(self) -> str:
-        with self._lock:
-            head = bytes(self._head)
-            cursor = self._tail_next
-            tail = (
-                b"".join((self._ring[cursor:], self._ring[:cursor]))
-                if cursor and self._ring is not None
-                else bytes(self._tail)
-            )
-            total_bytes = self._total_bytes
-        retained_bytes = len(head) + len(tail)
-        if total_bytes == retained_bytes:
-            return (head + tail).decode("utf-8", errors="replace")
-        omitted_bytes = total_bytes - retained_bytes
-        return (
-            head.decode("utf-8", errors="replace")
-            + "\n[nebula-output-truncated] omitted "
-            + f"{omitted_bytes} of {total_bytes} bytes\n"
-            + tail.decode("utf-8", errors="replace")
-        )
 
     def abort(self) -> None:
         self._stop_requested.set()
@@ -403,6 +365,11 @@ class _CapturedStreams:
     def all_finished(self) -> bool:
         return self.stdout.is_finished() and (
             self.stderr is None or self.stderr.is_finished()
+        )
+
+    def has_posix_writers(self) -> bool:
+        return self.stdout.has_posix_writer() or (
+            self.stderr is not None and self.stderr.has_posix_writer()
         )
 
     def snapshot(self) -> tuple[str, str]:
@@ -850,34 +817,26 @@ if os.name == "nt":
                 )
         except BaseException as exc:
             primary_error = exc
-
-        close_errors: list[str] = []
-        if thread_handle is not None:
-            try:
-                _close_windows_handle(thread_handle)
-            except OSError as exc:
-                close_errors.append(f"thread handle: {exc}")
-        try:
-            _close_windows_handle(snapshot)
-        except OSError as exc:
-            close_errors.append(f"snapshot handle: {exc}")
-
-        if primary_error is not None:
+            raise
+        finally:
+            close_errors: list[str] = []
+            for name, handle in (("thread", thread_handle), ("snapshot", snapshot)):
+                if handle is not None:
+                    try:
+                        _close_windows_handle(handle)
+                    except OSError as exc:
+                        close_errors.append(f"{name} handle: {exc}")
             if close_errors:
-                if not isinstance(primary_error, Exception):
-                    primary_error.add_note(
-                        "Windows suspended-thread handle cleanup failures: "
-                        + "; ".join(close_errors)
-                    )
-                    raise primary_error
-                raise InvocationError(
-                    f"{primary_error}; handle cleanup failed: {'; '.join(close_errors)}"
-                ) from primary_error
-            raise primary_error
-        if close_errors:
-            raise InvocationError(
-                f"Windows thread handle cleanup failed: {'; '.join(close_errors)}"
-            )
+                detail = "; ".join(close_errors)
+                if primary_error is None:
+                    raise InvocationError(f"Windows thread handle cleanup failed: {detail}")
+                if isinstance(primary_error, Exception):
+                    raise InvocationError(
+                        f"{primary_error}; handle cleanup failed: {detail}"
+                    ) from primary_error
+                primary_error.add_note(
+                    "Windows suspended-thread handle cleanup failures: " + detail
+                )
 
 
 def _require_posix_primitives() -> None:
@@ -2175,9 +2134,9 @@ def _wait_for_anchor_eof(read_fd: int, deadline: float) -> bool:
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(read_fd, selectors.EVENT_READ)
-            timeout = min(
-                POSIX_DESCENDANT_AUDIT_INTERVAL_SECONDS, deadline - time.monotonic()
-            )
+            # This is a single event wait after tracking has stopped. The
+            # periodic scan interval does not bound a final EOF notification.
+            timeout = deadline - time.monotonic()
             if timeout <= 0 or not selector.select(timeout):
                 return False
     except OSError as exc:
@@ -2190,6 +2149,8 @@ def _audit_posix_descendant_domain(
 ) -> tuple[_PosixProcessRecord, ...]:
     for attempt in range(2):
         records = _refresh_posix_descendant_domain(domain, audit_deadline=deadline)
+        if not records and time.monotonic() >= deadline:
+            raise _PosixAuditDeadline("POSIX descendant audit exceeded its deadline")
         if records or not _posix_anchor_has_writers(domain.anchor_read_fd):
             return records
         if attempt or sys.platform != "darwin":
@@ -2298,16 +2259,17 @@ class _PosixDescendantTracker:
         ) from failure
 
     def _audit_loop(self) -> None:
-        try:
+        with _WorkerFailureHandoff(self._record_failure):
             while not self._stop_requested.wait(
                 POSIX_DESCENDANT_AUDIT_INTERVAL_SECONDS
             ):
                 with self._lock:
                     _refresh_posix_descendant_domain(self._domain)
-        except BaseException as exc:
-            with self._lock:
-                self._failure = exc
-            self._stop_requested.set()
+
+    def _record_failure(self, error: BaseException) -> None:
+        with self._lock:
+            self._failure = error
+        self._stop_requested.set()
 
     def raise_if_failed(self) -> None:
         with self._lock:
@@ -2777,7 +2739,7 @@ def _run_posix_process(
 
         initial_records = descendant_tracker.stop_and_audit()
         if leader_exited:
-            output_was_open = not streams.all_finished()
+            output_was_open = streams.has_posix_writers()
             had_live_descendants = any(
                 record.identity != descendant_tracker._domain.leader
                 for record in initial_records

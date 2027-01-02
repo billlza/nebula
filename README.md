@@ -31,13 +31,16 @@ Nebula is a minimal language + compiler pipeline focused on:
   claim is made.
 - **Experimental primitive object gate**: `nebula build <path> --emit freestanding-object --target
   x86_64-unknown-none --panic trap --freestanding-toolchain-root <absolute-clang-root>` emits a
-  reachable `Int/Bool/Void` subset with [bounded literal reads, port I/O and halt](spec/language_reference.md#experimental-freestanding-byte-operations)
+  reachable `Int/Bool/Void` subset with [scalar exports](spec/language_reference.md#freestanding-scalar-exports),
+  [word operations, port I/O, halt and the user gate](spec/language_reference.md#experimental-freestanding-byte-operations)
   as an audited ELF64 relocatable object on macOS/Linux compiler hosts. Windows explicitly
   reports `NBL-CLI-FS-HOST-UNSUPPORTED`. The bootstrap uses clang.
-- **[UniverseOS x86-64 experiment](docs/universeos/qemu_boot_hello.md)** links the
-  [Nebula payload](boot/uos-x86_64-limine-v1/smoke/kernel.nb) with a Limine adapter.
-  The opt-in test boots a BIOS image under QEMU with and without COM1. Kernel and
-  freestanding runtime support remain gated.
+- **[UniverseOS x86-64 experiment](docs/universeos/qemu_boot_hello.md)** links a
+  [Nebula scheduler](boot/uos-x86_64-limine-v1/smoke/kernel.nb) and
+  [user image](boot/uos-x86_64-limine-v1/smoke/task.nb) with a C and assembly
+  supervisor. The [single-CPU guest](docs/universeos/x86_64_guest.md) exercises
+  page exhaustion and rollback, nine address spaces, six system calls, timer
+  preemption and per-process faults under QEMU. Release support remains gated.
 
 This repo implements a practical compiler in **C++**:
 
@@ -329,6 +332,9 @@ Git dependency requirement:
     experimental primitive relocatable object on macOS/Linux hosts (Windows fails explicitly as
     host-unsupported)
 - `nebula run <path> [-- <program-args...>]`: preflight, build, execute
+  - On macOS, `--no-build --run-timeout-ms N` can retain a verified private
+    snapshot under `.nebula-run/` for repeated launches. Use `--no-run-cache`
+    for fresh-only execution. See [storage and cleanup](spec/tooling_cli.md#experimental-bounded-macos-run-cache).
 - `nebula test`: run `@test` harness; `--dir` accepts a raw source dir or a project/workspace root
 - `nebula bench` runs the `@bench` harness with clock, platform and performance counter metadata.
   `--dir` accepts a raw source directory or a project or workspace root. A run needs at least

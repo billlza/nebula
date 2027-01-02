@@ -212,9 +212,13 @@ Example: a warning can still be high-risk.
 - `NBL-T210` rejects a [match guard](nested_patterns.md) whose expression does not have type `Bool`.
 - `NBL-T211` reports the [coverage or projection limit](nested_patterns.md#evaluation-and-checks) for a recursive pattern.
 - `NBL-T220` through `NBL-T222` check [host interface and adapter declarations](host_dispatch.md).
-- `NBL-T272` rejects a nonliteral or out-of-range port, an invalid output byte literal,
-  or a nonliteral, oversized or incorrectly indexed [freestanding byte literal](language_reference.md#experimental-freestanding-byte-operations).
-  A direct port operation or halt outside an unsafe context reports `NBL-U001`.
+- `NBL-T272` rejects a nonliteral or out-of-range port or service number, an invalid output
+  byte literal, an unaligned word address literal or an invalid
+  [freestanding literal access](language_reference.md#experimental-freestanding-byte-operations).
+  Port, halt, word and syscall operations require an unsafe context under `NBL-U001`.
+- `NBL-BE-FS-ABI` rejects an unsupported root
+  [scalar export](language_reference.md#freestanding-scalar-exports), including a conflicting
+  entry annotation, an ambiguous local name, an invalid type or a register or symbol count overflow.
 - `NBL-T273` rejects an element without a verified copyable layout in a [vector](vectors.md).
 - `NBL-CLI-SYSTEM-STD`: system/no-std project loading rejects bundled `std::...` imports
 - `NBL-CLI-SYSTEM-NATIVE`: system/no-std project loading rejects reachable `host_cxx` or

@@ -1,7 +1,9 @@
 # UniverseOS architecture and hosted dependencies
 
 UniverseOS is a staged product direction for Nebula. The [x86-64 boot experiment](qemu_boot_hello.md)
-links a Nebula entry with a minimal Limine adapter. Kernel and driver support is blocked by
+links a Nebula scheduler and user program with a Limine adapter. Its
+[guest contract](x86_64_guest.md) describes the fixed image, frame ownership, privilege
+changes, syscall interface and fault policy. Kernel and driver support is blocked by
 system-profile, ABI, backend, runtime, and boot gates. The hosted inventory below records compiler
 regression coverage separately from OS evidence.
 

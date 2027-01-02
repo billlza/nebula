@@ -19,6 +19,7 @@ struct ElfInspectionResult {
 
 // Validate the exact ELF64 relocatable-object contract accepted by the first
 // x86_64 freestanding gate. Every offset/count is checked before dereference.
-ElfInspectionResult inspect_freestanding_elf64_x86_64(std::span<const std::uint8_t> bytes);
+ElfInspectionResult inspect_freestanding_elf64_x86_64(std::span<const std::uint8_t> bytes,
+                                                      std::span<const std::string> exports = {});
 
 } // namespace nebula::cli

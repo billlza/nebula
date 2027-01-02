@@ -2,6 +2,7 @@
 
 #include "boot/protocol_abi_contract.hpp"
 
+#include "codegen/freestanding_abi.hpp"
 #include "codegen/freestanding_primitives.hpp"
 #include "codegen/symbol_names.hpp"
 
@@ -65,6 +66,7 @@ Diagnostic make_backend_error(std::string code, std::string message, Span span, 
 
 struct ValidatedProgram {
   const Function *entry = nullptr;
+  freestanding::Exports exports;
   std::vector<const Function *> reachable;
   std::set<BinOp> arithmetic_operations;
 };
@@ -101,6 +103,19 @@ public:
     result.entry = entry;
     queue_.push_back(entry);
     queued_.insert(nebula::nir::function_identity(*entry));
+    for (const auto &[identity, fn] : functions_) {
+      if (!is_root_function(*fn) || !freestanding::is_export(*fn))
+        continue;
+      if (const auto error = freestanding::collect_export(*fn, result.exports); !error.empty()) {
+        fail("NBL-BE-FS-ABI", "invalid freestanding export: " + fn->name, fn->span,
+             std::string(error), "the object would expose an ambiguous or unsupported ABI");
+        return std::nullopt;
+      }
+    }
+    for (const auto &[symbol, fn] : result.exports) {
+      queued_.insert(nebula::nir::function_identity(*fn));
+      queue_.push_back(fn);
+    }
 
     for (std::size_t index = 0; index < queue_.size() && diagnostics_.empty(); ++index) {
       const Function &function = *queue_[index];
@@ -209,6 +224,8 @@ private:
     }
     for (const auto &annotation : function.annotations) {
       if (is_entry && annotation == "entry")
+        continue;
+      if (is_root_function(function) && (annotation == "export" || annotation == "abi_c"))
         continue;
       fail("NBL-BE-FS-FEATURE",
            "unsupported annotation on reachable freestanding function: @" + annotation,
@@ -369,8 +386,8 @@ private:
               return reject_unsafe(inner.span);
             if (const auto *read = std::get_if<Stmt::AssignVar>(&inner.node)) {
               if (read->ty.kind != Ty::Kind::Int)
-                return fail_type(read->ty, inner.span, "port input destination");
-              if (!validate_active_variable(read->var, read->ty, inner.span, "port input"))
+                return fail_type(read->ty, inner.span, "target operation destination");
+              if (!validate_active_variable(read->var, read->ty, inner.span, "target operation"))
                 return false;
             }
             if (!validate_call(function, *expr, std::get<Expr::Call>(expr->node), true))
@@ -483,7 +500,7 @@ private:
 
   bool reject_unsafe(const Span &span) {
     fail("NBL-BE-FS-FEATURE", "expected explicit target operation inside unsafe", span,
-         "only x86_out8, x86_halt and assignments from x86_in8 are supported",
+         "expected an immediate port, halt, memory or system call operation",
          "other unsafe operations have no freestanding contract");
     return false;
   }
@@ -514,6 +531,10 @@ private:
              std::string(error), "a target instruction requires exactly typed operands");
         return false;
       }
+      if ((*op == freestanding::TargetIntrinsic::Load64 ||
+           *op == freestanding::TargetIntrinsic::Store64) &&
+          !validate_value(function, call.args[0].get(), Ty::Int(), expression.span))
+        return false;
       return call.args.size() <= 1 ||
              validate_value(function, call.args[1].get(), Ty::Int(), expression.span);
     }
@@ -654,7 +675,7 @@ public:
     line("static_assert(alignof(__nebula_i64) == 8);");
     line("static_assert(sizeof(bool) == 1);");
     blank();
-    emit_checked_arithmetic();
+    freestanding::emit_checked_arithmetic(program_.arithmetic_operations, output_);
 
     for (const Function *function : program_.reachable)
       emit_function_declaration(*function);
@@ -663,6 +684,8 @@ public:
       emit_function(*function);
       blank();
     }
+    for (const auto &[symbol, fn] : program_.exports)
+      line(freestanding::export_wrapper(symbol, *fn));
     line("extern \"C\" __attribute__((noreturn, used, visibility(\"default\"))) void " +
          std::string(nebula::boot::kUosX86_64PayloadEntrySymbol) + "() {");
     ++indent_;
@@ -688,51 +711,6 @@ private:
 
   static std::string variable_name(VarId variable) {
     return "__nebula_v_" + std::to_string(variable);
-  }
-
-  void emit_checked_arithmetic() {
-    const auto used = [&](BinOp operation) {
-      return program_.arithmetic_operations.find(operation) != program_.arithmetic_operations.end();
-    };
-    const auto checked = [&](BinOp op, const std::string &name) {
-      if (!used(op))
-        return;
-      line("static __nebula_i64 __nebula_checked_" + name +
-           "(__nebula_i64 lhs, __nebula_i64 rhs) {");
-      ++indent_;
-      line("__nebula_i64 result = 0;");
-      line("if (__builtin_" + name + "_overflow(lhs, rhs, &result)) __builtin_trap();");
-      line("return result;");
-      --indent_;
-      line("}");
-      blank();
-    };
-    checked(BinOp::Add, "add");
-    checked(BinOp::Sub, "sub");
-    checked(BinOp::Mul, "mul");
-    if (used(BinOp::Div) || used(BinOp::Mod)) {
-      line("static constexpr __nebula_i64 __nebula_i64_min = "
-           "static_cast<__nebula_i64>(-9223372036854775807LL - 1LL);");
-      blank();
-    }
-    if (used(BinOp::Div)) {
-      line("static __nebula_i64 __nebula_checked_div(__nebula_i64 lhs, __nebula_i64 rhs) {");
-      ++indent_;
-      line("if (rhs == 0 || (lhs == __nebula_i64_min && rhs == -1)) __builtin_trap();");
-      line("return lhs / rhs;");
-      --indent_;
-      line("}");
-      blank();
-    }
-    if (used(BinOp::Mod)) {
-      line("static __nebula_i64 __nebula_checked_mod(__nebula_i64 lhs, __nebula_i64 rhs) {");
-      ++indent_;
-      line("if (rhs == 0 || (lhs == __nebula_i64_min && rhs == -1)) __builtin_trap();");
-      line("return lhs % rhs;");
-      --indent_;
-      line("}");
-      blank();
-    }
   }
 
   std::string signature(const Function &function) {
@@ -793,7 +771,7 @@ private:
         } else if constexpr (std::is_same_v<Node, Stmt::Unsafe>) {
           emit_block(node.body);
         } else if constexpr (std::is_same_v<Node, Stmt::If>) {
-          line("if (" + emit_expression(*node.cond) + ") {");
+          line("if " + condition(*node.cond) + " {");
           ++indent_;
           emit_block(node.then_body);
           --indent_;
@@ -814,7 +792,7 @@ private:
           --indent_;
           line("}");
         } else if constexpr (std::is_same_v<Node, Stmt::While>) {
-          line("while (" + emit_expression(*node.cond) + ") {");
+          line("while " + condition(*node.cond) + " {");
           ++indent_;
           emit_block(node.body);
           --indent_;
@@ -828,6 +806,13 @@ private:
         }
       },
       statement.node);
+  }
+
+  std::string condition(const Expr &expr) {
+    // Binary Bool expressions already own their grouping. A second pair
+    // around an equality looks like an accidental assignment to clang.
+    const auto text = emit_expression(expr);
+    return std::holds_alternative<Expr::Binary>(expr.node) ? text : "(" + text + ")";
   }
 
   std::string emit_expression(const Expr &expression) {
@@ -849,46 +834,43 @@ private:
           if (!node.resolved_callee.has_value())
             return fail("unresolved call reached emitter");
           if (const auto op = nebula::frontend::target_intrinsic(*node.resolved_callee))
-            return freestanding::emit_intrinsic(
-                *op, node, node.args.size() == 2 ? emit_expression(*node.args[1]) : "");
+            return freestanding::emit_intrinsic(*op, node, [&](const Expr &arg) {
+              return emit_expression(arg);
+            });
           const auto target = functions_.find(node.resolved_callee->display_name());
           if (target == functions_.end())
             return fail("unknown call target reached emitter");
-          std::ostringstream call;
-          call << emitted_cpp_function_name(*target->second) << "(";
-          for (std::size_t index = 0; index < node.args.size(); ++index) {
-            if (index != 0)
-              call << ", ";
-            call << emit_expression(*node.args[index]);
-          }
-          call << ")";
-          return call.str();
+          return freestanding::direct_call(emitted_cpp_function_name(*target->second), node,
+                                            [&](const Expr &arg) { return emit_expression(arg); });
         } else if constexpr (std::is_same_v<Node, Expr::Binary>) {
-          const std::string lhs = emit_expression(*node.lhs);
-          const std::string rhs = emit_expression(*node.rhs);
+          freestanding::ScalarOperands operands(
+            node.op != BinOp::And && node.op != BinOp::Or &&
+            freestanding::may_have_effects(*node.lhs) && freestanding::may_have_effects(*node.rhs));
+          const std::string lhs = operands.bind(emit_expression(*node.lhs));
+          const std::string rhs = operands.bind(emit_expression(*node.rhs));
           switch (node.op) {
           case BinOp::Add:
-            return "__nebula_checked_add(" + lhs + ", " + rhs + ")";
+            return operands.finish("__nebula_checked_add(" + lhs + ", " + rhs + ")");
           case BinOp::Sub:
-            return "__nebula_checked_sub(" + lhs + ", " + rhs + ")";
+            return operands.finish("__nebula_checked_sub(" + lhs + ", " + rhs + ")");
           case BinOp::Mul:
-            return "__nebula_checked_mul(" + lhs + ", " + rhs + ")";
+            return operands.finish("__nebula_checked_mul(" + lhs + ", " + rhs + ")");
           case BinOp::Div:
-            return "__nebula_checked_div(" + lhs + ", " + rhs + ")";
+            return operands.finish("__nebula_checked_div(" + lhs + ", " + rhs + ")");
           case BinOp::Mod:
-            return "__nebula_checked_mod(" + lhs + ", " + rhs + ")";
+            return operands.finish("__nebula_checked_mod(" + lhs + ", " + rhs + ")");
           case BinOp::Eq:
-            return "(" + lhs + " == " + rhs + ")";
+            return operands.finish("(" + lhs + " == " + rhs + ")");
           case BinOp::Ne:
-            return "(" + lhs + " != " + rhs + ")";
+            return operands.finish("(" + lhs + " != " + rhs + ")");
           case BinOp::Lt:
-            return "(" + lhs + " < " + rhs + ")";
+            return operands.finish("(" + lhs + " < " + rhs + ")");
           case BinOp::Lte:
-            return "(" + lhs + " <= " + rhs + ")";
+            return operands.finish("(" + lhs + " <= " + rhs + ")");
           case BinOp::Gt:
-            return "(" + lhs + " > " + rhs + ")";
+            return operands.finish("(" + lhs + " > " + rhs + ")");
           case BinOp::Gte:
-            return "(" + lhs + " >= " + rhs + ")";
+            return operands.finish("(" + lhs + " >= " + rhs + ")");
           case BinOp::And:
             return "(" + lhs + " && " + rhs + ")";
           case BinOp::Or:
@@ -936,7 +918,7 @@ FreestandingCppEmission emit_freestanding_cpp(const Program &program,
   Validator validator(program, rep_owner, options);
   auto validated = validator.run();
   if (!validated.has_value()) {
-    return {std::nullopt, validator.take_diagnostics()};
+    return {std::nullopt, validator.take_diagnostics(), {}};
   }
 
   const auto functions = index_reachable_functions(*validated);
@@ -947,10 +929,13 @@ FreestandingCppEmission emit_freestanding_cpp(const Program &program,
       "NBL-BE-FS-INTERNAL", "freestanding emitter rejected previously validated NIR",
       validated->entry != nullptr ? validated->entry->span : Span{}, emitter.failure(),
       "the compiler stopped instead of emitting a potentially incorrect object");
-    return {std::nullopt, {std::move(diagnostic)}};
+    return {std::nullopt, {std::move(diagnostic)}, {}};
   }
 
-  return {std::move(translation_unit), {}};
+  FreestandingCppEmission emission{std::move(translation_unit), {}, {}};
+  for (const auto &[symbol, fn] : validated->exports)
+    emission.exports.push_back(symbol);
+  return emission;
 }
 
 } // namespace nebula::codegen

@@ -27,6 +27,9 @@ node_modules/
 
 # Local metadata and tool files
 *.nebmeta
+.*.nebula-run-v1
+.*.nebula-run-auto-v1
+.nebula-run/
 CMakeUserPresets.json
 /tooling/vscode/out/
 /perf_tmp.json

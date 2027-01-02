@@ -62,7 +62,7 @@
     },
     {
       "path": "cli/elf_object.cpp",
-      "maximum_logical_lines": 598
+      "maximum_logical_lines": 588
     },
     {
       "path": "cli/freestanding_object.cpp",
@@ -98,7 +98,7 @@
     },
     {
       "path": "cli/parse.cpp",
-      "maximum_logical_lines": 762
+      "maximum_logical_lines": 759
     },
     {
       "path": "cli/project.cpp",
@@ -110,7 +110,7 @@
     },
     {
       "path": "cli/verified_executable_lease.cpp",
-      "maximum_logical_lines": 1657
+      "maximum_logical_lines": 1651
     },
     {
       "path": "codegen/cpp_backend.cpp",
@@ -118,7 +118,7 @@
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
-      "maximum_logical_lines": 898
+      "maximum_logical_lines": 881
     },
     {
       "path": "examples/cli_service_workspace/apps/ctl/src/args.nb",
@@ -362,7 +362,7 @@
     },
     {
       "path": "tests/cpp/host_process_test.cpp",
-      "maximum_logical_lines": 871
+      "maximum_logical_lines": 867
     },
     {
       "path": "tests/cpp/hosted_artifact_transaction_test.cpp",
@@ -390,7 +390,7 @@
     },
     {
       "path": "tests/lib/process_containment.py",
-      "maximum_logical_lines": 3243
+      "maximum_logical_lines": 3199
     },
     {
       "path": "tests/lib/release_control_plane_workspace.py",

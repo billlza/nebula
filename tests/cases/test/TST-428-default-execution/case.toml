@@ -1,0 +1,10 @@
+id = "TST-428-default-execution"
+suite = "test"
+description = "Default supervised launch uses only verified private snapshots and preserves fresh execution"
+
+[[steps]]
+kind = "shell"
+timeout = 330
+run = 'python3 -IB -W error "$NEBULA_TESTS_ROOT/cases/test/TST-428-default-execution/verify.py"'
+expect_rc = 0
+expect_stdout_contains = ["default-execution-ok"]

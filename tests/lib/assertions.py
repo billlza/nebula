@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .diag_parser import extract_diagnostics
+from .diag_parser import count_budget_notes, extract_diagnostics
 
 
 def _to_bool(v: Any) -> bool:
@@ -99,7 +99,7 @@ def evaluate_step_assertions(step: dict[str, Any], step_result: dict[str, Any], 
             matched += 1
 
     diags = extract_diagnostics(output)
-    budget_warning_count = sum(1 for d in diags if d.get("code") == "NBL-PR001")
+    budget_warning_count = count_budget_notes(output, diags)
 
     required_keys = step.get("require_diag_keys", [])
     for key in required_keys:

@@ -9,6 +9,7 @@ import tarfile
 from pathlib import Path
 
 from .link import check_link
+from .trace import LIMIT, inspect_trace, trace_args
 from .verified import (
     BOOT,
     MIB,
@@ -28,7 +29,7 @@ STAGE1 = "limine-bios-cd.bin"
 STAGE2 = "limine-bios.sys"
 CONFIG = "limine.conf"
 LICENSES = ("LICENSE", "3RDPARTY.md")
-SERIAL = b"nebula-uos-boot-hello\n"
+SERIAL = b"AB 6 1\nnebula-uos-boot-hello\n"
 # isa-debug-exit returns (value << 1) | 1. Zero also occurs on a guest reset.
 GUEST_FAILURES = {
     0: "guest stopped without a completion signal",
@@ -38,6 +39,16 @@ GUEST_FAILURES = {
     69: "invalid physical memory map",
     71: "invalid direct mapping",
     73: "insufficient usable memory for bootstrap stack",
+    75: "invalid kernel image reservation",
+    77: "invalid physical frame range",
+    79: "physical frame pool exhausted",
+    81: "unsupported CPU or paging mode",
+    83: "invalid kernel or task page tables",
+    85: "invalid scheduler selection",
+    87: "invalid supervisor return",
+    89: "unexpected user process outcome",
+    91: "incomplete address space reclamation",
+    93: "missing preemption or APIC failure",
     97: "invalid opcode or Nebula trap",
     99: "general protection fault",
     101: "page fault",
@@ -266,15 +277,20 @@ def media_identity(link: bytes) -> dict:
     }
 
 
-def check_image(bundle: bytes) -> bytes:
+def checked_media(bundle: bytes) -> tuple[bytes, bytes]:
     files, proof = unpack(bundle, "image", {IMAGE, "link.zip", *LICENSES})
     require(proof == media_identity(files["link.zip"]), "image inputs changed")
     for name in LICENSES:
         require(
             sha(files[name]) == PROFILE["limine"]["members"][name], "bad license file"
         )
-    read_iso(files[IMAGE], check_link(files["link.zip"]))
-    return files[IMAGE]
+    kernel = check_link(files["link.zip"])
+    read_iso(files[IMAGE], kernel)
+    return files[IMAGE], kernel
+
+
+def check_image(bundle: bytes) -> bytes:
+    return checked_media(bundle)[0]
 
 
 def assemble(work: Path, root: Path, link: bytes, loader: Path) -> bytes:
@@ -295,8 +311,10 @@ def assemble(work: Path, root: Path, link: bytes, loader: Path) -> bytes:
     return bundle
 
 
-def run_identity(image: bytes, bundle: bytes) -> dict:
+def run_identity(image: bytes, bundle: bytes, kernel: bytes, trace: bytes) -> dict:
     return {
+        "observed": inspect_trace(kernel, trace),
+        "trace_command": [*QEMU, *trace_args(kernel)],
         "command": list(QEMU),
         "status": 33,
         "without_com1": {"command": list(NO_COM1), "status": 35, "serial_bytes": 0},
@@ -306,7 +324,7 @@ def run_identity(image: bytes, bundle: bytes) -> dict:
 
 
 def run_guest(work: Path, root: Path, bundle: bytes) -> bytes:
-    image = check_image(bundle)
+    image, kernel = checked_media(bundle)
     exe, libs = stage_tool(work, root, "qemu-system-x86_64")
     rom = work / "rom"
     rom.mkdir()
@@ -338,4 +356,29 @@ def run_guest(work: Path, root: Path, bundle: bytes) -> bytes:
         failures=GUEST_FAILURES,
     )
     require(snapshot(work / IMAGE, 8 * MIB) == image, "boot medium changed")
-    return archive("run", {"serial.txt": transcript}, run_identity(image, bundle))
+    # Trace a separate invocation so instrumentation cannot replace the normal
+    # boot. Bound QEMU's file output as well as its wall time and captured pipes.
+    import resource
+
+    prior = resource.getrlimit(resource.RLIMIT_FSIZE)
+    cap = LIMIT if prior[0] == resource.RLIM_INFINITY else min(LIMIT, prior[0])
+    resource.setrlimit(resource.RLIMIT_FSIZE, (cap, prior[1]))
+    try:
+        execute(
+            work,
+            [exe, *QEMU, *trace_args(kernel)],
+            15,
+            libraries=libs,
+            status=33,
+            serial=SERIAL,
+            failures=GUEST_FAILURES,
+        )
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, prior)
+    require(snapshot(work / IMAGE, 8 * MIB) == image, "boot medium changed")
+    trace = snapshot(work / "cpu.log", LIMIT)
+    return archive(
+        "run",
+        {"serial.txt": transcript, "cpu.log": trace},
+        run_identity(image, bundle, kernel, trace),
+    )

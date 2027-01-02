@@ -1,0 +1,159 @@
+// Unprivileged regression program. Each process runs this same RX page at
+// 0x400000, with its own stack and up to eight anonymous pages at 0x410000.
+fn invalid_requests() -> Int {
+  let result = 0
+  unsafe {
+    result = uos_syscall(65535, 0)
+  }
+  if result != 0 - 38 { return 10 }
+  unsafe { result = uos_syscall(5, 0 - 2147483648) }
+  if result != 0 - 14 { return 11 }
+  return 0
+}
+
+// A call can touch a mapped page even when its arguments and result are
+// scalars. Exercise the evaluation order across the target ABI boundary.
+fn append_digit(address: Int, digit: Int) -> Int {
+  let before = 0
+  unsafe {
+    before = x86_load64(address)
+    x86_store64(address, before * 10 + digit)
+  }
+  return before
+}
+
+fn pair(a: Int, b: Int) -> Bool {
+  return a == 0 && b == 1
+}
+
+fn ordered(address: Int) -> Bool {
+  if !pair(append_digit(address, 1), append_digit(address, 2)) { return false }
+  if append_digit(address, 3) - append_digit(address, 4) != 0 - 111 { return false }
+  if append_digit(address, 5) >= append_digit(address, 6) { return false }
+  let result = 0
+  unsafe { result = x86_load64(address) }
+  let skip = result == 123456 || append_digit(address, 7) == 0
+  unsafe { result = x86_load64(address) }
+  return skip && result == 123456
+}
+
+fn fill(pid: Int) -> Int {
+  let result = 0
+  let number = 0
+  for i in 0..8 {
+    unsafe { number = uos_syscall(3, 0) }
+    if number != 4259840 + i * 4096 { return 12 }
+    unsafe { result = x86_load64(number) }
+    if result != 0 { return 13 }
+    if i == 0 && !ordered(number) { return 24 }
+    unsafe { x86_store64(number, pid + i * 10) }
+  }
+  unsafe { result = uos_syscall(3, 0) }
+  if result != 0 - 12 { return 14 }
+  return 0
+}
+
+fn check_after_yield(pid: Int, first: Int) -> Int {
+  let result = 0
+  unsafe { result = uos_syscall(1, 0) }
+  if result != 0 { return 15 }
+  for i in 0..8 {
+    unsafe { result = x86_load64(first + i * 4096) }
+    if result != pid + i * 10 { return 16 }
+  }
+  unsafe { result = uos_syscall(4, first) }
+  if result != 0 { return 17 }
+  unsafe { result = uos_syscall(4, first) }
+  if result != 0 - 22 { return 18 }
+  unsafe { result = uos_syscall(5, first) }
+  if result != 0 - 14 { return 19 }
+  return 0
+}
+
+fn reuse_and_send(pid: Int, first: Int) -> Int {
+  let result = 0
+  unsafe { result = uos_syscall(3, 0) }
+  if result != first { return 20 }
+  unsafe { result = x86_load64(first) }
+  if result != 0 { return 21 }
+  unsafe { result = uos_syscall(5, first + 4088) }
+  if result != 0 - 14 { return 22 }
+  unsafe {
+    x86_store64(first, 1)
+    x86_store64(first + 8, pid + 63)
+    result = uos_syscall(5, first)
+  }
+  if result != 1 { return 23 }
+  // Leave all eight pages live to exercise termination cleanup.
+  return 0
+}
+
+fn exercise(pid: Int) -> Int {
+  let first = 4259840
+  let status = invalid_requests()
+  if status != 0 { return status }
+  status = fill(pid)
+  if status != 0 { return status }
+  status = check_after_yield(pid, first)
+  if status != 0 { return status }
+  return reuse_and_send(pid, first)
+}
+
+fn access_unmapped() -> Int {
+  let result = 0
+  let address = 0
+  unsafe {
+    address = uos_syscall(3, 0)
+    x86_store64(address, 99)
+    result = uos_syscall(4, address)
+  }
+  if result != 0 { return 97 }
+  unsafe { result = x86_load64(address) }
+  if result == 99 { return 98 }
+  return 99
+}
+
+fn fault(pid: Int) -> Int {
+  let result = 0
+  if pid == 4 {
+    unsafe { result = x86_in8(128) }
+  }
+  if pid == 5 {
+    unsafe { result = x86_load64(0 - 2147483648) }
+  }
+  if pid == 6 {
+    unsafe { x86_store64(4194304, 0) }
+  }
+  if pid == 7 { return access_unmapped() }
+  if pid == 8 {
+    unsafe { result = x86_load64(6279168) }
+  }
+  if pid == 9 {
+    unsafe { result = x86_load64(pid) }
+  }
+  // A protected instruction must fault. Preserve evidence of an unexpected read.
+  if result != 0 { return 98 }
+  return 99
+}
+
+@entry
+fn user_entry() -> Void {
+  let pid = 0
+  let status = 0
+  unsafe { pid = uos_syscall(0, 0) }
+  if pid == 1 {
+    // With an immutable code page only a timer can displace this task.
+    let original = 0
+    unsafe { original = x86_load64(4194304) }
+    status = original
+    while status == original {
+      unsafe { status = x86_load64(4194304) }
+    }
+  }
+  if pid == 2 || pid == 3 {
+    status = exercise(pid)
+  } else {
+    status = fault(pid)
+  }
+  unsafe { status = uos_syscall(2, status) }
+}

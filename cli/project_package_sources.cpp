@@ -1,6 +1,7 @@
 #include "cli/project_package_sources_internal.hpp"
 
 #include "cli/local_registry_types.hpp"
+#include "cli/private_execution_names.hpp"
 #include "cli/project_path_identity_internal.hpp"
 
 #include <map>
@@ -219,6 +220,11 @@ std::vector<std::filesystem::path> collect_package_source_files(const ::LockedPa
       return;
     }
     if (!inspect_publish_bounds(candidate, status)) {
+      return;
+    }
+    if (strict_error &&
+        lease_detail::private_execution_filename(candidate.filename().generic_string())) {
+      record_error("package contains a private execution file: " + candidate.string());
       return;
     }
     std::filesystem::path normalized =

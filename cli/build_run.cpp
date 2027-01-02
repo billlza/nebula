@@ -637,9 +637,8 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
       emit_options.root_package = loaded.project_name;
     auto emission =
       nebula::codegen::emit_freestanding_cpp(*analysis.nir_prog, *analysis.rep_owner, emit_options);
-    if (!emission.diagnostics.empty()) {
+    if (!emission.diagnostics.empty())
       emit_diagnostics(emission.diagnostics, opt, std::cerr);
-    }
     if (!emission.ok())
       return finish_freestanding_session({1, 0});
 
@@ -648,6 +647,7 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
     request.generated_source_path = out_cpp;
     request.object_path = out_bin;
     request.translation_unit = std::move(*emission.translation_unit);
+    request.exports = std::move(emission.exports);
     request.build_key = *freestanding_build_key;
     request.mode = opt.mode;
     auto object_result = build_freestanding_object(request, *freestanding_toolchain);

@@ -1,47 +1,33 @@
 # Current Execution Plan
 
-This document is the live execution index for near-term Nebula development. `ROADMAP.md` describes
-the public wave structure; `docs/post_1_0_workstreams.md` contains the broader backlog. This file is
-the shorter operational plan that keeps day-to-day work aligned with the original development bias.
+The active work is the Nebula language and the staged UniverseOS kernel. This plan sets
+engineering priorities. The [support matrix](support_matrix.md), [system profile](system_profile.md)
+and [UniverseOS gates](universeos/gates.md) define the current support boundaries.
 
-## Non-Negotiable Direction
+## Current priorities
 
-Nebula should continue moving in this order:
+Follow the [convergence plan](universeos_convergence.md). Keep compiler correctness and
+failure reporting ahead of performance claims. Validate each kernel milestone with Nebula
+programs, an independent caller or trace, and a failure case that exercises cleanup.
 
-1. Reliable compiler/tooling and contract-test signal.
-2. Backend-first internal platform proof.
-3. Thin-host app-core and real application validation.
-4. App-local runtime, package/update/recovery, and host-adapter closure.
-5. GUI renderer work behind preview semantic IR and thin-host boundaries.
-6. Crypto/PQC/QKD integration as real preview packages, not unsupported security claims.
-7. Freestanding/runtime/kernel work only after the application and system-profile substrate is
-   credible.
+### Compiler and test reliability
 
-The default should not drift toward a broad GUI framework, kernel target, or marketing claim before
-the corresponding gates are satisfied.
+Keep focused tests and the full contract suite reliable.
 
-## Current Priority Stack
-
-### P0: Keep The Signal Trustworthy
-
-Goal:
-
-- Preserve green, meaningful focused tests and full-suite credibility.
-
-Required behavior:
+#### Required behavior
 
 - no warning-suppression fixes
 - no timeout-padding as a bug mask
 - no benchmark threshold loosening to manufacture a win
 - contract drift must be documented and tested
 
-Primary gates:
+#### Primary gates
 
 - strict build
 - focused contract tests for touched modules
 - keep hosted `build`/build-enabled `run` publication, dependency identity, signal cancellation,
-  and private execution leases fail-closed; next converge `test`/`bench`, linker-selected inputs,
-  crash recovery, and cross-platform namespace/ACL behavior onto the same lifecycle
+  and private execution leases fail-closed. Apply the same lifecycle to `test`, `bench`,
+  linker-selected inputs, crash recovery and cross-platform namespace and ACL behavior
 - `python3 scripts/app_platform_bench.py verify`
 - full contract suite before release-facing claims
 
@@ -50,12 +36,65 @@ code generation. Keep the engine execution checks and the standard hosted
 path independent. The [parallel text example](../examples/parallel_text/README.md)
 exercises scoped shared reads and installed standard library queries.
 
-### P1: Thin-Host Media Player Real App
+### Nebula bare-metal ABI and UniverseOS kernel
 
-Goal:
+Advance Nebula's freestanding language subset and the UniverseOS boot path in independently
+verifiable steps.
 
-- Turn `examples/thin_host_media_player` into a real validation app without moving business logic
-  into native adapters.
+#### Current evidence
+
+- `UOS-BOOT-002` has an experimental primitive-only ELF object slice for the exact
+  `x86_64-unknown-none`/trap request.
+- `UOS-BOOT-001` now has a strict Limine v12.12.0 protocol/ABI candidate. It remains planned because
+  compiler/linker/boot/image-tool provenance and compatibility are incomplete.
+- [The x86-64 experiment](universeos/qemu_boot_hello.md) links kernel and user objects
+  with a Limine adapter. Its [single-CPU workload](universeos/x86_64_guest.md)
+  checks physical allocation failure and recovery, independent page tables,
+  ring transitions, syscalls, timer preemption and teardown. It compares the serial
+  result with a CPU trace. Full promotion of `UOS-BOOT-003` through `UOS-BOOT-005`
+  remains contingent on ABI, runtime, toolchain and cross-host evidence.
+- Readiness is tracked by the non-additive evidence ledger in
+  `docs/universeos/readiness_assessment.md`; product-completion percentages are intentionally not
+  used.
+
+#### Regression checks
+
+- [BLD-033](../tests/cases/build/BLD-033-freestanding-scalar-abi/verify.py) checks the
+  freestanding ABI. On x86-64 Linux, a C caller exercises the exported Nebula scheduler
+  over every ready mask and starting cursor for the nine-slot guest.
+- [TST-426](../tests/cases/test/TST-426-universeos-memory/memory.c) checks physical frame
+  ownership, zeroing and private page tables. [TST-427](../tests/cases/test/TST-427-universeos-dispatch/dispatch.c)
+  covers partial allocation rollback, scheduling decisions, syscall limits and reaping.
+- The [boot experiment](universeos/qemu_boot_hello.md) checks the actual privilege transitions
+  and timer on one virtual CPU. Host tests alone cannot establish those properties.
+
+Further qualification requires evidence for the following work.
+
+- explicit system-profile rules for allocation, panic, ABI, unsafe code and hosted-std rejection
+- a freestanding runtime beyond the current scalar subset
+- multiple guest program images, independent restart and persistent recovery
+- evaluation of direct object emission, LLVM or Cranelift
+- a reproducible compiler bootstrap plan. The current C++ boundary still depends on host tools.
+
+### Default execution latency
+
+Measure end-to-end CLI P99 and the inner `std::process` call separately. Keep build-enabled
+runs, unbounded launches and bounded `--no-build` launches separate. Report first creation,
+repeated launches, contention, failures and timeouts. Compare the same program and host
+conditions against a fixed revision. Preserve the executable identity and cleanup checks
+in [TST-428](../tests/cases/test/TST-428-default-execution/verify.py) and the
+[launch contract](../spec/tooling_cli.md#experimental-bounded-macos-run-cache).
+
+## Hosted compatibility backlog
+
+The following workstreams provide existing examples and regression coverage. Their product
+features are outside the active language and kernel milestones. Keep their contracts working
+when changing shared compiler and runtime code. Hosted examples do not qualify a kernel gate.
+
+### Thin-host media player example
+
+Use `examples/thin_host_media_player` as an integration fixture for the existing boundary
+between Nebula code and native adapters.
 
 Nebula owns:
 
@@ -86,7 +125,7 @@ Exit criteria:
 - crash/recovery facts are persisted and explainable from receipts
 - Nebula-first boundary tests prove native code does not own app business state
 
-### P2: App-Local Runtime Substrate
+### App-Local Runtime Substrate
 
 Goal:
 
@@ -110,7 +149,7 @@ Exit criteria:
 - update/recovery markers are tied to bundle/update manifests
 - no app-domain assumptions leak into generic substrate APIs
 
-### P3: Bridge, State Sync, And JSON Wire Performance
+### Bridge, State Sync, And JSON Wire Performance
 
 Goal:
 
@@ -133,7 +172,7 @@ Rules:
 - preserve external JSON wire contracts even when internal paths use typed/indexed models
 - direct-state lanes must be explicitly marked preview and only accept already-validated inputs
 
-### P4: Backend Platform Closure
+### Backend Platform Closure
 
 Goal:
 
@@ -163,7 +202,7 @@ Exit criteria:
 - deploy, upgrade, backup, restore, recovery, logs, and metrics are documented for production-like
   internal apps
 
-### P5: GUI Preview Without Overclaiming
+### GUI Preview Without Overclaiming
 
 Goal:
 
@@ -188,7 +227,7 @@ Not claimed yet:
 - SwiftUI/Qt/Flutter-class widget toolkit
 - full pure-Nebula GUI platform
 
-### P6: Crypto, PQC, And QKD Differentiation
+### Crypto, PQC, And QKD Differentiation
 
 Goal:
 
@@ -209,36 +248,6 @@ Not claimed yet:
 - trusted-node network ownership
 - QKD-TLS GA
 - broad PKI lifecycle platform
-
-### P7: UniverseOS / Kernel Work
-
-Goal:
-
-- Advance Nebula's freestanding language subset and the UniverseOS boot path in staged,
-  independently verifiable steps.
-
-Current evidence:
-
-- `UOS-BOOT-002` has an experimental primitive-only ELF object slice for the exact
-  `x86_64-unknown-none`/trap request.
-- `UOS-BOOT-001` now has a strict Limine v12.12.0 protocol/ABI candidate, but remains planned because
-  compiler/linker/boot/image-tool provenance and compatibility are incomplete.
-- [The x86-64 experiment](universeos/qemu_boot_hello.md) links the object with a Limine
-  adapter, boots a BIOS image, switches to reserved physical pages for its stack and checks
-  the Nebula serial output. Full promotion of `UOS-BOOT-003` through `UOS-BOOT-005`
-  remains contingent on ABI, runtime, toolchain and cross-host evidence.
-- Readiness is tracked by the non-additive evidence ledger in
-  `docs/universeos/readiness_assessment.md`; product-completion percentages are intentionally not
-  used.
-
-Blocked until:
-
-- system profile has explicit allocation, panic, ABI, unsafe, and hosted-std rejection answers
-- no-std/freestanding runtime prototype exists
-- guest tests exercise allocation failure, privilege boundaries and fault recovery
-- direct object backend or LLVM/Cranelift direction has been evaluated
-- a reproducible compiler bootstrap plan has been selected; hardening the hosted C++ boundary does
-  not by itself make Nebula self-hosting or toolchain-independent
 
 ## Module Entry Template
 
@@ -264,10 +273,3 @@ A module is not done until:
 - benchmarks are updated when performance was part of the claim
 - full suite is either green or explicitly deferred with a concrete reason
 - unrelated worktree drift is excluded from commit
-
-## Current Execution Preference
-
-When there is a choice between adding broad new surface and validating a real forcing app, choose
-the forcing app. When there is a choice between polishing a demo and fixing a contract failure,
-fix the contract failure. When there is a choice between C/C++ convenience and Nebula-owned app
-logic, keep the app logic in Nebula and put native code at the adapter boundary.

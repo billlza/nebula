@@ -46,7 +46,8 @@ the compiler/tooling release matrix but rejects this exact request with
 
 This path does not use the bundled runtime headers or C++ standard library in the emitted artifact.
 It accepts reachable `Int`, `Bool`, and `Void` code with direct resolved internal calls,
-stack/non-owning storage and [four target intrinsics](../spec/language_reference.md#experimental-freestanding-byte-operations).
+stack/non-owning storage, [scalar exports](../spec/language_reference.md#freestanding-scalar-exports)
+and [seven target intrinsics](../spec/language_reference.md#experimental-freestanding-byte-operations).
 It emits an include-free bootstrap translation unit, invokes a fixed
 `clang++` cross-target command, and audits the resulting ELF64 relocatable object before a
 no-replace transaction publishes it. Its compiler implementation still depends on C++ and clang;
@@ -101,15 +102,16 @@ The current repo does not claim:
 - complete freestanding or no-std builds
 - supported kernel-mode execution on physical systems
 - driver APIs
-- interrupt or MMU integration
+- portable interrupt or MMU integration
 - general raw memory access or user-provided assembly
 - stable syscall ABI
 - direct object/backend independence from the C++ bootstrap path
 - a supported startup runtime, linker or boot API
 
-The separate [serial boot experiment](universeos/qemu_boot_hello.md) links one specific
-Nebula payload and tests its entry, stack and serial output on an emulated CPU. Its scripts
-remain outside ordinary build and run commands.
+The separate [boot experiment](universeos/qemu_boot_hello.md) links one specific
+kernel and user workload. It tests page management, isolation, timer delivery,
+system calls and serial output on a single emulated CPU. Its scripts remain
+outside ordinary build and run commands.
 
 ## Entry Criteria
 

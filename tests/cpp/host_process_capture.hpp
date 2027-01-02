@@ -13,6 +13,11 @@
 #include <string_view>
 #include <thread>
 
+#if !defined(_WIN32)
+#include <csignal>
+#include <unistd.h>
+#endif
+
 namespace nebula::test {
 
 // HostProcess captures raw bytes. The child writes through the native CRT
@@ -26,12 +31,31 @@ inline std::string captured_line(std::string text) {
   return text;
 }
 
-// Both pipes must already exceed their caps before the parent starts reading.
-// Otherwise killing a child on its first overflow may preempt the second write.
 inline int write_capture_fixture(std::string_view mode, int argc, char **argv) {
+#if !defined(_WIN32)
+  if (mode == "term-write") {
+    sigset_t mask;
+    if (argc != 4 || sigemptyset(&mask) || sigaddset(&mask, SIGTERM) ||
+        ::sigprocmask(SIG_BLOCK, &mask, nullptr))
+      return 2;
+    std::ofstream ready(argv[2], std::ios::binary);
+    ready.close();
+    int received = 0;
+    if (!ready || ::sigwait(&mask, &received) || received != SIGTERM)
+      return 3;
+    // A supervisor that closes either reader before TERM can cause SIGPIPE
+    // during cleanup. Only publish completion after both writes succeed.
+    if (::write(STDOUT_FILENO, "x", 1) != 1 || ::write(STDERR_FILENO, "y", 1) != 1)
+      return 4;
+    std::filesystem::rename(argv[2], argv[3]);
+    return 0;
+  }
+#endif
   const std::string out(8192, 'o');
   const std::string err(8192, 'e');
   if (mode == "overflow") {
+    // Both pipes must exceed their caps before the parent starts reading.
+    // Killing on the first overflow could otherwise preempt the second write.
     if (argc != 3)
       return 2;
     constexpr std::streamsize prefix = 32;
@@ -57,7 +81,8 @@ inline int write_capture_fixture(std::string_view mode, int argc, char **argv) {
 
 using CaptureExpectation = void (*)(bool, std::string_view, int &);
 
-inline void check_containment_report(const std::string &self, CaptureExpectation expect, int &failures) {
+inline void check_containment_report(const std::string &self, CaptureExpectation expect,
+                                     int &failures) {
   cli::HostProcessRequest request;
   request.executable_path = self;
   request.arguments = {self, "containment-report"};
@@ -120,15 +145,31 @@ inline void check_capture_and_cancellation(const std::string &self, CaptureExpec
   request.stderr_mode = HostProcessStreamMode::Capture;
   request.max_stdout_bytes = 17U;
   request.max_stderr_bytes = 19U;
-  request.before_capture = [&] {
+  const auto wait_for_marker = [](const std::filesystem::path &path) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (!std::filesystem::exists(marker)) {
+    while (!std::filesystem::exists(path)) {
       if (std::chrono::steady_clock::now() >= deadline)
         throw std::runtime_error("child did not publish its capture-ready marker");
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
   };
 
+#if !defined(_WIN32)
+  const auto ready = temporary.path() / "term-ready";
+  const auto finished = temporary.path() / "term-complete";
+  auto cleanup = request;
+  cleanup.arguments = {self, "term-write", ready.string(), finished.string()};
+  cleanup.before_capture = [&] { wait_for_marker(ready); };
+  cleanup.timeout_milliseconds = 50U;
+  const auto timeout = cli::run_host_process(cleanup);
+  expect(timeout.started && timeout.timed_out && timeout.infrastructure_error.empty() &&
+           timeout.containment == cli::HostProcessContainment::Confirmed,
+         "cleanup output must preserve the timeout and confirmed containment", failures);
+  expect(std::filesystem::exists(finished) && !std::filesystem::exists(ready),
+         "both capture pipes must remain connected through TERM cleanup", failures);
+#endif
+
+  request.before_capture = [&] { wait_for_marker(marker); };
   const HostProcessResult overflow = cli::run_host_process(request);
   expect(overflow.exited, "overflowing child must still be reaped", failures);
   expect(!overflow.completed(), "capture overflow must fail explicitly", failures);

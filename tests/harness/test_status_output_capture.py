@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import unittest
 from contextlib import ExitStack
 
@@ -26,6 +27,42 @@ def expected_output(data: bytes, limit: int) -> str:
 
 
 class OutputCaptureTests(unittest.TestCase):
+    if os.name == "posix":
+
+        def test_pipe_writer_lifetime_is_independent_of_pending_output(self) -> None:
+            entered = threading.Event()
+            release = threading.Event()
+
+            def hold_first_chunk(chunk: bytes) -> None:
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError("collector synchronization failed")
+
+            reader, writer = os.pipe()
+            with (
+                os.fdopen(reader, "rb", buffering=0) as stream,
+                os.fdopen(writer, "wb", buffering=0) as sink,
+            ):
+                collector = BoundedOutputCollector(
+                    stream, chunk_observer=hold_first_chunk
+                ).start()
+                streams = _CapturedStreams(collector, None)
+                try:
+                    sink.write(b"first")
+                    self.assertTrue(entered.wait(5))
+                    self.assertTrue(streams.has_posix_writers())
+                    sink.write(b"queued")
+                    self.assertTrue(streams.has_posix_writers())
+                    sink.close()
+                    self.assertFalse(streams.all_finished())
+                    self.assertFalse(streams.has_posix_writers())
+                    release.set()
+                    self.assertEqual(streams.finish(), ("firstqueued", ""))
+                    self.assertFalse(streams.has_posix_writers())
+                finally:
+                    release.set()
+                    streams.abort()
+
     def test_snapshots_through_partial_writes_and_wraps(self) -> None:
         data = ("半🛰\0abc".encode() + bytes(range(32))) * 6
         for limit in (1, 2, 3, 7, 8, 17, 32, 53, len(data), len(data) + 1):

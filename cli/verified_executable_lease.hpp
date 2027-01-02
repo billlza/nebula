@@ -54,6 +54,7 @@ class VerifiedExecutableLease;
 
 #if defined(__APPLE__)
 struct RunCacheStatus {
+  bool automatic = false;
   std::string event = "refused before launch";
   bool cleanup_complete = true;
 };
@@ -108,7 +109,7 @@ public:
   // verified execution identity.
   [[nodiscard]] HostProcessResult execute_request(HostProcessRequest request) const;
 #if defined(__APPLE__)
-  // Explicit bounded run only. A cached inode can be used only after a
+  // Bounded runs only. A cached inode can be used only after a
   // separate, fresh execution lease has established the full file identity.
   // This consumes the execution opportunity. Always clean up the lease
   // before restoring the caller's termination disposition.

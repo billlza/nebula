@@ -158,8 +158,9 @@ static int execute_verified_executable(nebula::cli::VerifiedExecutableLease &lea
                                        const std::vector<std::string> &arguments,
                                        const fs::path &public_artifact, const CliOptions &opt,
                                        nebula::frontend::DiagnosticStage stage) {
-  std::cerr << (opt.run_cache ? "[cmd] preparing verified host process with "
-                             : "[cmd] launching verified host process with ")
+  const bool required = opt.run_cache == RunCacheMode::Required;
+  std::cerr << (required ? "[cmd] preparing verified host process with "
+                         : "[cmd] launching verified host process with ")
             << arguments.size() << " arguments\n";
   const bool bounded = opt.run_timeout_ms > 0;
   CompilerTerminationSignalScope signals;
@@ -184,15 +185,17 @@ static int execute_verified_executable(nebula::cli::VerifiedExecutableLease &lea
   }
   bool cache_cleanup = true;
   const auto process = [&] {
-    if (!opt.run_cache)
-      return lease.execute_request(std::move(request));
 #if defined(__APPLE__)
-    nebula::cli::RunCacheStatus status;
+    if (!opt.no_build || !bounded || opt.run_cache == RunCacheMode::Disabled)
+      return lease.execute_request(std::move(request));
+    nebula::cli::RunCacheStatus status{.automatic = !required};
     auto result = lease.execute_cached_request(std::move(request), status);
     cache_cleanup = status.cleanup_complete;
-    std::cerr << "[run-cache] " << status.event << "\n";
+    std::cerr << (required ? "[run-cache] " : "[cmd] snapshot ") << status.event << "\n";
     return result;
 #else
+    if (!required)
+      return lease.execute_request(std::move(request));
     nebula::cli::HostProcessResult result;
     result.infrastructure_error = "--run-cache is only supported on macOS";
     return result;

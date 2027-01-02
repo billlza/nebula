@@ -1,6 +1,7 @@
 #include "cli/verified_executable_lease.hpp"
 #include "cli/emergency_diagnostic.hpp"
 #include "cli/path_security.hpp"
+#include "cli/private_execution_names.hpp"
 #if !defined(_WIN32)
 #include "cli/executable_lease_fd.hpp"
 #endif
@@ -226,15 +227,8 @@ std::atomic<std::uint64_t> lease_sequence{0U};
 
 std::string lease_filename(std::uint64_t nonce, std::uint64_t attempt,
                            std::string_view suffix = {}) {
-  constexpr char hex[] = "0123456789abcdef";
-  std::array<char, 16U> encoded{};
-  for (std::size_t index = 0U; index < encoded.size(); ++index) {
-    const std::size_t shift = (encoded.size() - 1U - index) * 4U;
-    encoded[index] = hex[(nonce >> shift) & 0x0fU];
-  }
   const std::uint64_t sequence = lease_sequence.fetch_add(1U, std::memory_order_relaxed);
-  return ".nebula-exec-" + std::string(encoded.data(), encoded.size()) + "-" +
-         std::to_string(sequence) + "-" + std::to_string(attempt) + std::string(suffix);
+  return lease_detail::private_lease_name(nonce, sequence, attempt, suffix);
 }
 
 enum class AcquisitionRollbackFailure : std::uint8_t {
@@ -1021,8 +1015,8 @@ HostProcessResult VerifiedExecutableLease::execute_cached_request(HostProcessReq
   if (!revalidate(process.infrastructure_error))
     return process;
   lease_detail::RunCache cache(impl_->parent_fd.get(), impl_->filename, impl_->snapshot_fd,
-                              impl_->snapshot_identity, impl_->public_path.filename(), impl_->content);
-  return cache.run(*this, std::move(request), status);
+                              impl_->snapshot_identity, impl_->public_path, impl_->content, status);
+  return cache.run(*this, std::move(request));
 }
 #endif
 

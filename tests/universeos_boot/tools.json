@@ -135,5 +135,5 @@
     "rust-lld": "8f5fe507df7232eac0a610c12a5d11f3202205235f710eb98c6c78df6d3f548d"
   },
   "protocol": "bd2fa78d45353725952d7f9bd1fec17e3e19e4721af95f961d4d6b9285a1ffeb",
-  "schema": 1
+  "schema": 2
 }

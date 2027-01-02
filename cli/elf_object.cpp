@@ -1,6 +1,6 @@
 #include "cli/elf_object.hpp"
 
-#include "boot/protocol_abi_contract.hpp"
+#include "cli/freestanding_exports.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -354,7 +354,8 @@ struct SymbolTableInfo {
 
 ElfInspectionResult validate_symbols(std::span<const std::uint8_t> bytes,
                                      const std::vector<Section> &sections,
-                                     SymbolTableInfo &symtab_info) {
+                                     SymbolTableInfo &symtab_info,
+                                     std::span<const std::string> exports) {
   std::optional<std::size_t> symtab_index;
   for (std::size_t index = 0; index < sections.size(); ++index) {
     if (sections[index].type != kShtSymtab)
@@ -385,7 +386,9 @@ ElfInspectionResult validate_symbols(std::span<const std::uint8_t> bytes,
     return failure("symtab-string-table", "ELF symbol string table is not canonical");
   }
 
-  std::size_t payload_entry_count = 0U;
+  FreestandingExports functions;
+  if (!functions.initialize(exports))
+    return failure("export-symbol", "invalid or duplicate scalar export contract");
   std::vector<std::uint16_t> symbol_sections;
   symbol_sections.reserve(count);
   StringTableReader name_reader(bytes, strings);
@@ -449,31 +452,18 @@ ElfInspectionResult validate_symbols(std::span<const std::uint8_t> bytes,
         return failure("symbol-bounds", "ELF symbol range extends beyond its defining section");
       }
     }
-    if (*name == nebula::boot::kUosX86_64PayloadEntrySymbol) {
-      ++payload_entry_count;
-      const bool has_entry_section = *section_index != kShnAbs && *section_index < sections.size();
-      const Section *entry_section = has_entry_section ? &sections[*section_index] : nullptr;
-      if (binding != 1U || type != 2U || visibility != 0U || entry_section == nullptr ||
-          entry_section->type != kShtProgBits ||
-          (entry_section->flags & (kShfAlloc | kShfExecInstr)) != (kShfAlloc | kShfExecInstr) ||
-          (entry_section->flags & kShfWrite) != 0U || *size == 0U) {
-        return failure("payload-entry-symbol",
-                       std::string(nebula::boot::kUosX86_64PayloadEntrySymbol) +
-                         " is not one global default-visible function with code");
-      }
-    } else if (binding == 1U || binding == 2U) {
-      return failure("global-symbol",
-                     "ELF exposes unexpected global or weak symbol " + escaped_elf_name(*name));
-    }
-  }
-  if (payload_entry_count != 1U) {
-    return failure("payload-entry-symbol",
-                   "ELF must define exactly one global function named " +
-                     std::string(nebula::boot::kUosX86_64PayloadEntrySymbol));
+    const auto *section = *section_index == kShnAbs ? nullptr : &sections[*section_index];
+    constexpr auto code = kShfAlloc | kShfExecInstr;
+    const bool executable = section && section->type == kShtProgBits &&
+                            (section->flags & (code | kShfWrite)) == code;
+    const auto check = functions.accept(*name, info, visibility, *section_index, executable,
+                                        *value, *size);
+    if (!check.ok())
+      return check;
   }
 
   symtab_info = {*symtab_index, count, std::move(symbol_sections)};
-  return success();
+  return functions.finish();
 }
 
 std::optional<std::size_t> relocation_width(std::uint32_t type) {
@@ -570,7 +560,7 @@ ElfInspectionResult validate_relocations(std::span<const std::uint8_t> bytes,
 
 } // namespace
 
-ElfInspectionResult inspect_freestanding_elf64_x86_64(std::span<const std::uint8_t> bytes) {
+ElfInspectionResult inspect_freestanding_elf64_x86_64(std::span<const std::uint8_t> bytes, std::span<const std::string> exports) {
   if (bytes.size() > kMaxFreestandingObjectBytes) {
     return failure("file-too-large", "ELF object exceeds the 64 MiB inspection limit");
   }
@@ -631,7 +621,7 @@ ElfInspectionResult inspect_freestanding_elf64_x86_64(std::span<const std::uint8
     return result;
 
   SymbolTableInfo symtab;
-  result = validate_symbols(bytes, sections, symtab);
+  result = validate_symbols(bytes, sections, symtab, exports);
   if (!result.ok())
     return result;
   return validate_relocations(bytes, sections, symtab);

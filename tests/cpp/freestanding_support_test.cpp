@@ -194,6 +194,40 @@ int main() {
   ok &= expect(nebula::cli::inspect_freestanding_elf64_x86_64(valid).ok(),
                "minimal valid ELF object was rejected");
 
+  // Add a second global function and move the string table and symbol table
+  // to disjoint extents. The caller's typed contract must match exactly.
+  const std::vector<std::string> exports{"nebula_uos_v1_i_ib_sum"};
+  using nebula::cli::inspect_freestanding_elf64_x86_64;
+  ok &= expect(!inspect_freestanding_elf64_x86_64(valid, exports).ok(), "missing export accepted");
+  auto with_export = valid;
+  const std::size_t old_size = payload_symbol_names().size();
+  with_export.insert(with_export.end(), exports[0].begin(), exports[0].end());
+  with_export.push_back(0);
+  const auto names_size = with_export.size() - kMinimalSymbolNamesOffset;
+  const auto table = (with_export.size() + 7U) & ~std::size_t(7U);
+  with_export.resize(table + 72U);
+  std::copy_n(valid.data() + 72U, 48U, with_export.data() + table);
+  std::fill_n(with_export.data() + 72U, 48U, 0U);
+  with_export[65] = 0xc3U;
+  write_u64(with_export, kMinimalSectionTable + 64U + 32U, 2U);
+  write_section(with_export, kMinimalSectionTable, 2U, 7U, 2U, 0U, table, 72U, 3U, 1U, 8U, 24U);
+  write_u64(with_export, kMinimalSectionTable + 3U * 64U + 32U, names_size);
+  const auto symbol = table + 48U;
+  write_u32(with_export, symbol, static_cast<std::uint32_t>(old_size));
+  with_export[symbol + 4U] = 0x12U;
+  write_u16(with_export, symbol + 6U, 1U);
+  write_u64(with_export, symbol + 8U, 1U);
+  write_u64(with_export, symbol + 16U, 1U);
+  ok &= expect(inspect_freestanding_elf64_x86_64(with_export, exports).ok(), "export rejected");
+  ok &= expect(!inspect_freestanding_elf64_x86_64(with_export).ok(), "undeclared export accepted");
+  const std::vector<std::string> wrong{"nebula_uos_v1_i_ii_sum"};
+  ok &= expect(!inspect_freestanding_elf64_x86_64(with_export, wrong).ok(), "wrong ABI accepted");
+  with_export[symbol + 4U] = 0x22U;
+  ok &= expect(!inspect_freestanding_elf64_x86_64(with_export, exports).ok(), "weak alias accepted");
+  with_export[symbol + 4U] = 0x12U;
+  write_u64(with_export, symbol + 8U, 0U);
+  ok &= expect(!inspect_freestanding_elf64_x86_64(with_export, exports).ok(), "overlap accepted");
+
   std::vector<std::uint8_t> truncated(63U, 0U);
   auto result = nebula::cli::inspect_freestanding_elf64_x86_64(truncated);
   ok &= expect(!result.ok() && result.reason == "truncated-header",
