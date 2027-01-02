@@ -29,6 +29,10 @@ Nebula is a minimal language + compiler pipeline focused on:
   `--no-std`, and `--panic abort|trap` make early universeOS-facing constraints explicit by
   forbidding bundled `std` imports and forcing strict region diagnostics before any no-std runtime
   claim is made.
+- **[Direct x86-64 emission](spec/native_object.md)** compiles the UniverseOS kernel
+  and user task to separate ELF64 objects with `--emit native-object --target
+  x86_64-unknown-none --panic trap`. This experimental scalar path runs without an
+  external C++ compiler or assembler.
 - **Experimental primitive object gate**: `nebula build <path> --emit freestanding-object --target
   x86_64-unknown-none --panic trap --freestanding-toolchain-root <absolute-clang-root>` emits a
   reachable `Int/Bool/Void` subset with [scalar exports](spec/language_reference.md#freestanding-scalar-exports),
@@ -42,7 +46,7 @@ Nebula is a minimal language + compiler pipeline focused on:
   page exhaustion and rollback, nine address spaces, six system calls, timer
   preemption and per-process faults under QEMU. Release support remains gated.
 
-This repo implements a practical compiler in **C++**:
+Nebula implements its hosted compilation pipeline in **C++**.
 
 Source → AST → Typed AST → NIR/CFG → EscapeAnalysis → Rep×Owner inference → C++23 → clang++
 
@@ -301,7 +305,7 @@ Homebrew toolchain policy:
 
 Host compiler requirement:
 
-- `nebula build`, `nebula run`, `nebula test`, and `nebula bench` lower Nebula code to C++ and
+- Hosted `nebula build`, `nebula run`, `nebula test`, and `nebula bench` lower Nebula code to C++ and
   require a working host C++23 compiler.
 - Nebula uses `$CXX` when it is set; otherwise it defaults to `clang++`.
 - For hosted builds, Nebula compiles up to four independent translation units at a time,
@@ -311,7 +315,8 @@ Host compiler requirement:
   not silently fall back to `g++`.
 - If the compiler is missing, Nebula now reports a dedicated CLI diagnostic instead of only a raw
   process failure.
-- The experimental freestanding-object command is the narrow exception: it requires an explicit
+- The experimental `native-object` and `wasm` outputs compile directly from analyzed NIR.
+- The experimental `freestanding-object` command requires an explicit
   owner-controlled root containing `bin/clang++`, binds one immutable compiler snapshot to both
   provenance and execution, and uses a fixed cross-target invocation independent of `PATH` and
   `CXX`; it still bootstraps through generated C++ and is not an independent native backend.
@@ -325,9 +330,11 @@ Git dependency requirement:
 ## CLI
 
 - `nebula check <path>`: static analysis and diagnostics for a file, project dir, or `nebula.toml`
-- `nebula build <path>`: compile and link
-  - `--emit executable|staticlib|sharedlib|freestanding-object` controls the build artifact kind;
-    the last form requires exact `--target x86_64-unknown-none --panic trap` plus
+- `nebula build <path>` builds the selected artifact.
+  - `--emit executable|staticlib|sharedlib` selects hosted code generation.
+  - [`--emit native-object`](spec/native_object.md) emits ELF64 directly.
+  - [`--emit wasm`](spec/wasm.md) emits a standalone WebAssembly module.
+  - `--emit freestanding-object` requires exact `--target x86_64-unknown-none --panic trap` plus
     `--freestanding-toolchain-root <absolute-clang-root>` and only emits an
     experimental primitive relocatable object on macOS/Linux hosts (Windows fails explicitly as
     host-unsupported)

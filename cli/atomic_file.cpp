@@ -1,6 +1,7 @@
 #include "cli/atomic_file.hpp"
 
 #include "cli/artifact_digest.hpp"
+#include "cli/move_no_replace.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -44,9 +45,12 @@ bool still_matches(const std::filesystem::path &path, std::string_view expected,
   return true;
 }
 
+enum class Install { Create, Replace, Preserve };
+
 bool publish(const std::filesystem::path &path, std::string_view payload,
-             bool preserve_existing, std::string &detail,
+             Install mode, std::string &detail,
              std::optional<std::string_view> expected = std::nullopt) {
+  const bool preserve_existing = mode == Install::Preserve;
 #if defined(_WIN32)
   const auto windows_error_message = [](DWORD error) {
     return std::system_category().message(static_cast<int>(error));
@@ -172,6 +176,8 @@ bool publish(const std::filesystem::path &path, std::string_view payload,
         complete = false;
       }
     }
+  } else if (complete && mode == Install::Create) {
+    complete = move_no_replace(temporary_path, path, detail);
   } else if (complete && !::MoveFileExW(temporary_path.c_str(), path.c_str(),
                                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     detail = "file publication failed: " + windows_error_message(::GetLastError());
@@ -242,7 +248,9 @@ bool publish(const std::filesystem::path &path, std::string_view payload,
   }
   if (complete && expected)
     complete = still_matches(path, *expected, detail);
-  if (complete && ::rename(temporary_path.data(), path.c_str()) != 0) {
+  if (complete && mode == Install::Create) {
+    complete = move_no_replace(temporary_path.data(), path, detail);
+  } else if (complete && ::rename(temporary_path.data(), path.c_str()) != 0) {
     detail = "file publication failed: " + std::string(std::strerror(errno));
     complete = false;
   }
@@ -261,16 +269,22 @@ bool publish(const std::filesystem::path &path, std::string_view payload,
 
 } // namespace
 
+bool create_file_atomically(const std::filesystem::path &path, std::string_view payload,
+                            std::string &detail) {
+  detail.clear();
+  return publish(path, payload, Install::Create, detail);
+}
+
 bool replace_file_atomically(const std::filesystem::path &path, std::string_view payload,
                              std::string &detail) {
   detail.clear();
-  return publish(path, payload, false, detail);
+  return publish(path, payload, Install::Replace, detail);
 }
 
 bool replace_matching_file_atomically(const std::filesystem::path &path, std::string_view expected,
                                       std::string_view payload, std::string &detail) {
   detail.clear();
-  return publish(path, payload, true, detail, expected);
+  return publish(path, payload, Install::Preserve, detail, expected);
 }
 
 FileUpdate update_file_atomically(const std::filesystem::path &path, std::string_view payload,
@@ -284,7 +298,8 @@ FileUpdate update_file_atomically(const std::filesystem::path &path, std::string
   if (prior.ok() && same_contents(*prior.value, payload))
     return FileUpdate::Unchanged;
 
-  return publish(path, payload, prior.ok(), detail) ? FileUpdate::Written : FileUpdate::Failed;
+  const auto mode = prior.ok() ? Install::Preserve : Install::Replace;
+  return publish(path, payload, mode, detail) ? FileUpdate::Written : FileUpdate::Failed;
 }
 
 } // namespace nebula::cli

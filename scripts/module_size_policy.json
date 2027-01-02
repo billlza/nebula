@@ -78,7 +78,7 @@
     },
     {
       "path": "cli/hosted_artifact_transaction.cpp",
-      "maximum_logical_lines": 3041
+      "maximum_logical_lines": 3005
     },
     {
       "path": "cli/hosted_native_dependencies.cpp",
@@ -98,7 +98,7 @@
     },
     {
       "path": "cli/parse.cpp",
-      "maximum_logical_lines": 759
+      "maximum_logical_lines": 712
     },
     {
       "path": "cli/project.cpp",
@@ -118,7 +118,7 @@
     },
     {
       "path": "codegen/freestanding_cpp_emitter.cpp",
-      "maximum_logical_lines": 881
+      "maximum_logical_lines": 866
     },
     {
       "path": "examples/cli_service_workspace/apps/ctl/src/args.nb",

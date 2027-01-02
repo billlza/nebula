@@ -59,6 +59,9 @@ verifiable steps.
 
 #### Regression checks
 
+- [BLD-034](../tests/cases/build/BLD-034-native-object/verify.py) compiles the scheduler
+  and user task with the [direct x86-64 emitter](../spec/native_object.md). The Linux
+  x86-64 checks exercise the scheduler, scalar calls and arithmetic traps.
 - [BLD-033](../tests/cases/build/BLD-033-freestanding-scalar-abi/verify.py) checks the
   freestanding ABI. On x86-64 Linux, a C caller exercises the exported Nebula scheduler
   over every ready mask and starting cursor for the nine-slot guest.
@@ -73,7 +76,7 @@ Further qualification requires evidence for the following work.
 - explicit system-profile rules for allocation, panic, ABI, unsafe code and hosted-std rejection
 - a freestanding runtime beyond the current scalar subset
 - multiple guest program images, independent restart and persistent recovery
-- evaluation of direct object emission, LLVM or Cranelift
+- equivalence checks, debug information and optimized output for the native emitter
 - a reproducible compiler bootstrap plan. The current C++ boundary still depends on host tools.
 
 ### Default execution latency

@@ -119,6 +119,11 @@ Repo-local preview example matrix:
 - `examples/thin_host_bridge_contract`: development/smoke on compiler/tooling hosts from a repo
   checkout; focused v1 envelope and negative-path smoke for `official/nebula-thin-host-bridge`
 
+The [direct x86-64 emitter](../spec/native_object.md) is an experimental scalar
+object path. [BLD-034](../tests/cases/build/BLD-034-native-object/verify.py)
+covers its object contract. `UOS-BE-002` still requires production qualification,
+tool provenance and reproducible bootstrap evidence.
+
 The [WebAssembly emitter](../spec/wasm.md) is experimental. Its scalar output
 does not change the supported native backend or the UniverseOS gates.
 The bundled `std::text` queries work on hosted strings. Using them across a

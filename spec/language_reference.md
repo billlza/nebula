@@ -288,8 +288,9 @@ See `docs/system_profile.md`, `docs/universeos_convergence.md`, and
 
 ## Experimental freestanding byte operations
 
-`check --target x86_64-unknown-none --panic trap` and the corresponding
-`build --emit freestanding-object` request enable seven target-specific intrinsics.
+`check --target x86_64-unknown-none --panic trap` and both exact object requests
+(`build --emit freestanding-object` and [`build --emit native-object`](native_object.md))
+enable seven target-specific intrinsics.
 The system profile implies no-std. Hosted builds, `--no-std` alone, other targets and
 other panic policies do not install these builtins.
 

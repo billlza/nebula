@@ -61,8 +61,8 @@ C++23-class gaps:
 
 - direct language support for concepts/templates/constexpr/modules/ranges/allocator-level control
 - mature RAII and low-level systems-control breadth
-- independent native/object backend; production remains hosted C++23, while the experimental
-  primitive object slice still bootstraps through generated C++ and fixed `clang++`
+- production backend and bootstrap independence. The [direct x86-64 path](../spec/native_object.md)
+  covers a bounded scalar subset. Production continues to use hosted C++23.
 
 UniverseOS substrate gaps beyond the single-CPU experiment
 
@@ -86,8 +86,8 @@ UniverseOS substrate gaps beyond the single-CPU experiment
      their semantics align with the safety model.
 
 3. Industrialize the compiler.
-   - Evaluate LLVM, Cranelift, or a direct object backend to reduce long-term C++ transpiler
-     dependency.
+   - Compare the native emitter against the bootstrap path across hosts, including
+     relocation, arithmetic, stack bounds and failure behavior.
    - Add debug info, stable ABI planning, optimization passes, and incremental build/indexing.
    - Split oversized implementation units before adding more platform surface.
 
@@ -111,7 +111,7 @@ Public universeOS positioning should stay behind these gates:
   and ABI behavior; see `docs/system_profile.md`
 - experimental `--target system` / `--no-std` gates remain green and keep rejecting hosted `std`
   imports instead of silently falling back to the hosted runtime
-- the experimental primitive object gate remains green without being presented as a no-std runtime,
-  direct object backend, linked image, QEMU boot, kernel, or supported OS substrate
+- both experimental object paths pass their own tests. The audited object, linked image,
+  guest trace and independent bootstrap each require separate evidence.
 - direct OS-substrate claims still require a no-std/freestanding runtime prototype and boot evidence
   rather than relying on the host compiler process or the primitive object gate alone

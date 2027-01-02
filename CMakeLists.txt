@@ -73,7 +73,8 @@ set(NEBULA_CLI_SOURCES
   cli/main.cpp
   cli/parse.cpp
   cli/build_run.cpp
-  cli/build_wasm.cpp
+  cli/build_standalone.cpp
+  codegen/x86_64/native.cpp
   codegen/wasm_backend.cpp
   cli/freestanding_object_system.cpp
   cli/local_registry_filesystem.cpp

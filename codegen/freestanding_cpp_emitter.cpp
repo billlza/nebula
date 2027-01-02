@@ -4,6 +4,7 @@
 
 #include "codegen/freestanding_abi.hpp"
 #include "codegen/freestanding_primitives.hpp"
+#include "codegen/freestanding_plan.hpp"
 #include "codegen/symbol_names.hpp"
 
 #include <algorithm>
@@ -29,10 +30,7 @@ using freestanding::is_scalar_value_type;
 using freestanding::is_supported_return_type;
 using freestanding::type_name;
 using nebula::frontend::Diagnostic;
-using nebula::frontend::DiagnosticRisk;
-using nebula::frontend::DiagnosticStage;
 using nebula::frontend::PanicPolicy;
-using nebula::frontend::Severity;
 using nebula::frontend::Span;
 using nebula::frontend::Ty;
 using nebula::nir::BinOp;
@@ -48,28 +46,8 @@ using nebula::passes::RepOwnerResult;
 
 constexpr std::string_view kFreestandingTarget = nebula::boot::kUosX86_64TargetTriple;
 
-Diagnostic make_backend_error(std::string code, std::string message, Span span, std::string cause,
-                              std::string impact, std::vector<std::string> suggestions = {}) {
-  Diagnostic diagnostic;
-  diagnostic.severity = Severity::Error;
-  diagnostic.code = std::move(code);
-  diagnostic.message = std::move(message);
-  diagnostic.span = std::move(span);
-  diagnostic.stage = DiagnosticStage::Build;
-  diagnostic.risk = DiagnosticRisk::High;
-  diagnostic.category = "backend";
-  diagnostic.cause = std::move(cause);
-  diagnostic.impact = std::move(impact);
-  diagnostic.suggestions = std::move(suggestions);
-  return diagnostic;
-}
-
-struct ValidatedProgram {
-  const Function *entry = nullptr;
-  freestanding::Exports exports;
-  std::vector<const Function *> reachable;
-  std::set<BinOp> arithmetic_operations;
-};
+using freestanding::make_backend_error;
+using freestanding::ValidatedProgram;
 
 class Validator {
 public:
@@ -912,14 +890,21 @@ index_reachable_functions(const ValidatedProgram &program) {
 
 } // namespace
 
+freestanding::Validation freestanding::validate(const Program &program, const RepOwnerResult &owners,
+                                                const FreestandingEmitOptions &options) {
+  Validator validator(program, owners, options);
+  if (auto result = validator.run())
+    return std::move(*result);
+  return validator.take_diagnostics();
+}
+
 FreestandingCppEmission emit_freestanding_cpp(const Program &program,
                                               const RepOwnerResult &rep_owner,
                                               const FreestandingEmitOptions &options) {
-  Validator validator(program, rep_owner, options);
-  auto validated = validator.run();
-  if (!validated.has_value()) {
-    return {std::nullopt, validator.take_diagnostics(), {}};
-  }
+  auto plan = freestanding::validate(program, rep_owner, options);
+  const auto *validated = std::get_if<ValidatedProgram>(&plan);
+  if (!validated)
+    return {std::nullopt, std::get<std::vector<Diagnostic>>(std::move(plan)), {}};
 
   const auto functions = index_reachable_functions(*validated);
   TextEmitter emitter(*validated, functions);

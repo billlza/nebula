@@ -1,4 +1,5 @@
 #include "cli/hosted_artifact_transaction.hpp"
+#include "cli/move_no_replace.hpp"
 #include "cli/path_security.hpp"
 #include "cli/staged_file.hpp"
 #if defined(_WIN32)
@@ -36,10 +37,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
-#if defined(__linux__)
-#include <sys/syscall.h>
-#elif defined(__APPLE__)
-#include <stdio.h>
+#if defined(__APPLE__)
 #include <sys/acl.h>
 #include <sys/xattr.h>
 #endif
@@ -1754,41 +1752,6 @@ std::optional<NativeIdentity> write_staged_metadata(const fs::path &path, std::s
     return std::nullopt;
   return identity_from_stat(status);
 #endif
-}
-
-bool move_no_replace(const fs::path &source, const fs::path &destination, std::string &detail) {
-#if defined(_WIN32)
-  if (::MoveFileExW(source.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH) == 0) {
-    detail = "no-replace move failed: " + windows_error(::GetLastError());
-    return false;
-  }
-#elif defined(__linux__)
-  constexpr unsigned kRenameNoReplace = 1U;
-  long result;
-  do {
-    result = ::syscall(SYS_renameat2, AT_FDCWD, source.c_str(), AT_FDCWD, destination.c_str(),
-                       kRenameNoReplace);
-  } while (result != 0 && errno == EINTR);
-  if (result != 0) {
-    detail = "atomic no-replace move failed: " + std::string(std::strerror(errno));
-    return false;
-  }
-#elif defined(__APPLE__)
-  int result;
-  do {
-    result = ::renameatx_np(AT_FDCWD, source.c_str(), AT_FDCWD, destination.c_str(), RENAME_EXCL);
-  } while (result != 0 && errno == EINTR);
-  if (result != 0) {
-    detail = "atomic no-replace move failed: " + std::string(std::strerror(errno));
-    return false;
-  }
-#else
-  (void)source;
-  (void)destination;
-  detail = "this host does not provide an atomic no-replace rename primitive";
-  return false;
-#endif
-  return true;
 }
 
 bool rename_to_backup(const fs::path &source, const fs::path &backup, std::string &detail) {

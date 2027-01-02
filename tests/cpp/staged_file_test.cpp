@@ -50,6 +50,25 @@ void check_exclusive_writes(const fs::path &root) {
   require(!input.bad() && readback == data, "staged bytes changed");
 }
 
+void check_create_only(const fs::path &root) {
+  using nebula::cli::create_file_atomically;
+  const auto directory = root / "create";
+  require(fs::create_directory(directory), "create output directory");
+  const auto path = directory / "object.o";
+  std::string detail;
+  constexpr std::string_view bytes("a\0b", 3);
+  require(create_file_atomically(path, bytes, detail) && detail.empty(), "create new output");
+  require(!create_file_atomically(path, "replacement", detail) && !detail.empty(),
+          "create-only publication replaced another writer's output");
+  {
+    std::ifstream file(path, std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(file),
+                               std::istreambuf_iterator<char>()};
+    require(!file.bad() && contents == bytes, "create-only publication changed original bytes");
+  }
+  require(fs::remove(path) && fs::is_empty(directory), "create-only publication leaked staging files");
+}
+
 void check_matching_update(const fs::path &root) {
   using nebula::cli::replace_matching_file_atomically;
   const fs::path directory = root / "update";
@@ -136,6 +155,7 @@ int main() {
   try {
     nebula::test::PrivateFixtureDirectory root("staged-file");
     check_exclusive_writes(root.path());
+    check_create_only(root.path());
     check_matching_update(root.path());
 #if !defined(_WIN32)
     check_sealing(root.path());

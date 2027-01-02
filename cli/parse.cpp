@@ -1,4 +1,5 @@
 #include "cli/cli_shared.hpp"
+#include "cli/artifact_target.hpp"
 #include "cli/run_options.hpp"
 
 #include "boot/protocol_abi_contract.hpp"
@@ -40,7 +41,7 @@ USAGE:
                      [--root-cause-top-k N] [--root-cause-min-covered N]
                      [--cache-report on|off] [--cache-report-format text|json]
                      [-o|--out PATH] [--out-dir DIR] [--emit-cpp]
-                     [--emit executable|staticlib|sharedlib|freestanding-object|wasm]
+                     [--emit executable|staticlib|sharedlib|freestanding-object|native-object|wasm]
                      [--freestanding-toolchain-root ABSOLUTE_PATH]
   nebula run <path> [--mode debug|release] [--profile auto|fast|deep|hosted|system] [--diag-format text|json]
                    [--target host|freestanding|<triple>] [--no-std] [--panic abort|trap|unwind]
@@ -728,56 +729,7 @@ bool parse_cli_options(const std::vector<std::string>& args,
     }
   }
 
-  if (opt.artifact_kind == BuildArtifactKind::Wasm) {
-    if (opt.emit_cpp || opt.hosted_runtime_profile_requested ||
-        (opt.target_explicit && opt.target != "wasm32-unknown-unknown") ||
-        (opt.panic_policy_explicit && opt.panic_policy != PanicPolicy::Trap)) {
-      err = "--emit wasm requires wasm32-unknown-unknown, trap policy and no hosted C++ output";
-      return false;
-    }
-    opt.target = "wasm32-unknown-unknown";
-    opt.runtime_profile = RuntimeProfile::System;
-    opt.no_std = opt.strict_region = true;
-    opt.panic_policy = PanicPolicy::Trap;
-  } else if (opt.target == "wasm32-unknown-unknown") {
-    err = "use build --emit wasm for wasm32-unknown-unknown";
-    return false;
-  }
-  if (opt.artifact_kind == BuildArtifactKind::FreestandingObject) {
-    if (!opt.target_explicit) {
-      err = "--emit freestanding-object requires explicit --target x86_64-unknown-none";
-      return false;
-    }
-    if (opt.target != nebula::boot::kUosX86_64TargetTriple) {
-      err = "--emit freestanding-object supports only --target x86_64-unknown-none";
-      return false;
-    }
-    if (!opt.panic_policy_explicit) {
-      err = "--emit freestanding-object requires explicit --panic trap";
-      return false;
-    }
-    if (opt.panic_policy != PanicPolicy::Trap) {
-      err = "--emit freestanding-object supports only --panic trap";
-      return false;
-    }
-    if (opt.hosted_runtime_profile_requested) {
-      err = "--emit freestanding-object conflicts with an explicit hosted runtime profile";
-      return false;
-    }
-    if (!opt.freestanding_toolchain_root.has_value()) {
-      err = "--emit freestanding-object requires explicit --freestanding-toolchain-root";
-      return false;
-    }
-    opt.runtime_profile = RuntimeProfile::System;
-    opt.no_std = true;
-    opt.strict_region = true;
-  }
-
-  if (opt.artifact_kind != BuildArtifactKind::FreestandingObject &&
-      opt.freestanding_toolchain_root.has_value()) {
-    err = "--freestanding-toolchain-root requires --emit freestanding-object";
-    return false;
-  }
+  if (!validate_artifact_target(opt, err)) return false;
 
   if (effective_no_std(opt.runtime_profile, opt.no_std) &&
       panic_policy_requires_host_unwind(opt.panic_policy)) {

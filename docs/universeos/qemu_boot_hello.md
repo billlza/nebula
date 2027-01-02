@@ -21,7 +21,9 @@ its free list before permitting the Nebula receipt and completion signal.
 `UOS-BOOT-004` and `UOS-BOOT-005` remain planned in
 [the gate registry](gate_registry.md). General ABI and runtime prerequisites,
 complete tool provenance and release-host qualification remain open. The
-ordinary CLI stops at an audited relocatable object for `--emit freestanding-object`.
+recorded build uses `--emit freestanding-object` with a specific compiler snapshot.
+The [experimental native emitter](../../spec/native_object.md) can compile both
+guest sources independently. Its objects cannot substitute for that build receipt.
 
 ## What executes
 

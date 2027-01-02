@@ -20,6 +20,9 @@ Nebula CLI is defined by three orthogonal axes:
   - default output kind: executable
   - `--emit staticlib|sharedlib` switches build output to a library artifact and emits a matching C header
   - [`--emit wasm`](wasm.md) writes an experimental standalone WebAssembly module for scalar exports
+  - [`--emit native-object`](native_object.md) emits an audited x86-64 ELF object from
+    checked NIR with explicit `--target x86_64-unknown-none --panic trap`.
+    No external compiler, assembler or linker runs.
   - `--emit freestanding-object` selects the isolated experimental primitive ELF object path and
     requires explicit exact `--target x86_64-unknown-none --panic trap` plus an absolute
     `--freestanding-toolchain-root` containing `bin/clang++`
@@ -285,8 +288,9 @@ Current 1.0 GA scope:
     path for a rebuild
   - publication rollback is a process-failure guarantee for a caller-controlled output directory;
     it is not a hostile shared-directory sandbox or a power-loss-durable filesystem transaction
-  - the object path remains clang-backed and does not link, execute, provide a runtime, or claim a
-    direct object backend
+  - `freestanding-object` remains clang-backed. The separate [native emitter](native_object.md)
+    checks the same closed graph and ABI, limits frame usage, rejects recursion and
+    writes only `<stem>.native.o` by default. Neither command links or executes the object.
   - the [UniverseOS serial boot experiment](../docs/universeos/qemu_boot_hello.md)
     handles the separate link, image and guest checks outside the CLI
 - current complex-application positioning is intentionally narrow:

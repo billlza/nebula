@@ -18,7 +18,12 @@ enum class BuildArtifactKind : std::uint8_t {
   SharedLib,
   FreestandingObject,
   Wasm,
+  NativeObject,
 };
+
+inline bool is_standalone_artifact(BuildArtifactKind kind) {
+  return kind == BuildArtifactKind::NativeObject || kind == BuildArtifactKind::Wasm;
+}
 
 inline const char *artifact_kind_name(BuildArtifactKind kind) {
   switch (kind) {
@@ -27,6 +32,7 @@ inline const char *artifact_kind_name(BuildArtifactKind kind) {
   case BuildArtifactKind::SharedLib: return "sharedlib";
   case BuildArtifactKind::FreestandingObject: return "freestanding-object";
   case BuildArtifactKind::Wasm: return "wasm";
+  case BuildArtifactKind::NativeObject: return "native-object";
   }
   throw std::logic_error("invalid build artifact kind");
 }
@@ -35,7 +41,7 @@ inline bool parse_build_artifact_kind(std::string_view name, BuildArtifactKind &
   if (name == "exe") name = "executable";
   for (auto kind : {BuildArtifactKind::Executable, BuildArtifactKind::StaticLib,
                     BuildArtifactKind::SharedLib, BuildArtifactKind::FreestandingObject,
-                    BuildArtifactKind::Wasm}) {
+                    BuildArtifactKind::Wasm, BuildArtifactKind::NativeObject}) {
     if (name == artifact_kind_name(kind)) {
       out = kind;
       return true;

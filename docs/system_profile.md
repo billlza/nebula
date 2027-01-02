@@ -12,7 +12,7 @@ explicitly before it becomes a release promise.
 
 ## Current Status
 
-Current Nebula programs depend on:
+Hosted Nebula programs depend on:
 
 - host OS services
 - C++23 code generation
@@ -53,6 +53,12 @@ It emits an include-free bootstrap translation unit, invokes a fixed
 no-replace transaction publishes it. Its compiler implementation still depends on C++ and clang;
 it is not a direct object backend or no-std runtime.
 
+The [experimental native emitter](../spec/native_object.md) consumes the same
+checked program and encodes x86-64 instructions and ELF sections directly.
+It adds a bounded, acyclic scalar call graph. No C++ compilation or bootstrap
+receipt is involved. [BLD-034](../tests/cases/build/BLD-034-native-object/verify.py)
+checks the guest sources, the emitted objects and the callable ABI.
+
 The broader hosted Nebula profile is useful for CLI tools, backend services, control-plane
 programs, and thin-host app cores. The primitive relocatable-object slice above is not an
 executable service profile, kernel, bootloader, driver, interrupt-handler, or no-std runtime.
@@ -71,6 +77,7 @@ The experimental gate is therefore a contract check, not proof of kernel suitabi
 | `--panic trap` | accepted and recorded in generated artifacts |
 | `--panic unwind` with system/no-std | rejected before compilation |
 | `check --target x86_64-unknown-none --panic trap` | checks literal reads, privileged byte I/O and halt without running a target compiler |
+| `build --emit native-object --target x86_64-unknown-none --panic trap` | emits one audited experimental ELF object directly from NIR |
 | `build --emit freestanding-object --target x86_64-unknown-none --panic trap --freestanding-toolchain-root <absolute-clang-root>` | emits the experimental primitive-only audited ELF object; target, panic policy, and owner-controlled Clang root must be explicit and exact |
 
 The ordinary smoke fixture commands remain hosted C++23 codegen and use bundled runtime headers.
@@ -105,7 +112,7 @@ The current repo does not claim:
 - portable interrupt or MMU integration
 - general raw memory access or user-provided assembly
 - stable syscall ABI
-- direct object/backend independence from the C++ bootstrap path
+- independent production builds of the compiler and the general hosted runtime
 - a supported startup runtime, linker or boot API
 
 The separate [boot experiment](universeos/qemu_boot_hello.md) links one specific

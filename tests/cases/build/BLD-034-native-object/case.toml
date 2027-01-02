@@ -1,0 +1,12 @@
+id = "BLD-034-native-object"
+suite = "build"
+description = "Emit audited x86-64 ELF without a host compiler and execute the scalar and scheduler ABI on Linux"
+
+[[steps]]
+kind = "shell"
+run = '''
+set -eu
+python3 -IB -W error "$NEBULA_TESTS_ROOT/cases/build/BLD-034-native-object/verify.py"
+'''
+expect_rc = 0
+expect_stdout_contains = ["native-object-ok"]

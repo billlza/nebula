@@ -8,6 +8,10 @@ namespace nebula::cli {
 
 enum class FileUpdate { Failed, Unchanged, Written };
 
+// Install a complete new file. Never replace another writer's output.
+[[nodiscard]] bool create_file_atomically(const std::filesystem::path &path,
+                                          std::string_view payload, std::string &detail);
+
 // Publish a complete sibling staging file in a single rename. The caller owns
 // the parent directory. This does not serialize competing writers or guarantee
 // persistence of the directory entry across power loss.

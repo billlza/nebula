@@ -1,21 +1,8 @@
 #pragma once
 
-#include "frontend/diagnostic.hpp"
-#include "frontend/runtime_profile.hpp"
-#include "nir/ir.hpp"
-#include "passes/rep_owner_infer.hpp"
-
-#include <optional>
-#include <string>
-#include <vector>
+#include "codegen/freestanding_plan.hpp"
 
 namespace nebula::codegen {
-
-struct FreestandingEmitOptions {
-  std::string target;
-  nebula::frontend::PanicPolicy panic_policy = nebula::frontend::PanicPolicy::Abort;
-  std::optional<std::string> root_package;
-};
 
 struct FreestandingCppEmission {
   std::optional<std::string> translation_unit;

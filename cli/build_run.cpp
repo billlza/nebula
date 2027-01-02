@@ -11,7 +11,7 @@
 #include "cli/verified_executable_lease.hpp"
 
 #include "cli/build_output.hpp"
-#include "cli/build_wasm.hpp"
+#include "cli/build_standalone.hpp"
 #include <cerrno>
 #include <cstring>
 #include <iostream>
@@ -581,7 +581,7 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
   popt.analysis_tier = tier;
   popt.strict_region = effective_strict_region(opt.runtime_profile, opt.strict_region, opt.no_std);
   popt.warnings_as_errors = opt.warnings_as_errors;
-  popt.select_target(opt, freestanding_object);
+  popt.select_target(opt, freestanding_object || opt.artifact_kind == BuildArtifactKind::NativeObject);
   popt.include_lint = should_include_lint_in_build_stage(opt);
   popt.allow_cross_stage_reuse = false;
   popt.budget_ms = opt.diag_budget_ms;
@@ -595,8 +595,8 @@ CliCommandResult cmd_build(const fs::path &file, const CliOptions &opt) {
     return finish_freestanding_session({1, 0});
 
   const fs::path out_bin = default_build_artifact_path(loaded, effective_file, opt);
-  if (opt.artifact_kind == BuildArtifactKind::Wasm)
-    return build_wasm(loaded, *analysis.nir_prog, *analysis.rep_owner, out_bin, opt);
+  if (is_standalone_artifact(opt.artifact_kind))
+    return build_standalone(loaded, *analysis.nir_prog, *analysis.rep_owner, out_bin, opt);
   const fs::path out_cpp =
     freestanding_object ? out_bin.parent_path() / (out_bin.stem().string() + ".freestanding.cpp")
                         : cpp_output_path(effective_file, opt, "");

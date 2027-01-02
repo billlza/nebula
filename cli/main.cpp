@@ -3764,7 +3764,7 @@ int compile_cpp(const CliOptions &opt, const nebula::cli::ResolvedHostedToolchai
                 BuildArtifactKind artifact_kind, const fs::path &public_artifact_path,
                 const std::optional<fs::path> &import_library_path,
                 nebula::cli::HostedNativeDependencySnapshot *compiled_native_dependencies) {
-  if (artifact_kind == BuildArtifactKind::FreestandingObject || artifact_kind == BuildArtifactKind::Wasm) {
+  if (artifact_kind == BuildArtifactKind::FreestandingObject || is_standalone_artifact(artifact_kind)) {
     std::cerr << "error: internal: non-hosted artifact requested from the hosted toolchain\n";
     return 1;
   }

@@ -47,6 +47,8 @@ inline fs::path default_build_artifact_path(const LoadedCompileInput &loaded,
 #endif
   case BuildArtifactKind::Wasm:
     return opt.out_dir / (stem + ".wasm");
+  case BuildArtifactKind::NativeObject:
+    return opt.out_dir / (effective_file.stem().string() + ".native.o");
   case BuildArtifactKind::FreestandingObject:
     return opt.out_dir / (effective_file.stem().string() + ".o");
   }

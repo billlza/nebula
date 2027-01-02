@@ -1,0 +1,63 @@
+@entry
+fn boot() -> Void {
+  unsafe { x86_halt() }
+}
+
+fn combine(a: Int, b: Bool, c: Int, d: Int, e: Int, f: Int) -> Int {
+  if !b { return a }
+  return a + c * 2 + d * 3 + e * 4 + f * 5
+}
+
+@export
+@abi_c
+fn relay(a: Int, b: Bool, c: Int, d: Int, e: Int, f: Int) -> Int {
+  return combine(a, b, c, d, e, combine(f, false, 7, 8, 9, 10))
+}
+
+@export
+@abi_c
+fn divide(a: Int, b: Int) -> Int { return a / b }
+
+@export
+@abi_c
+fn remain(a: Int, b: Int) -> Int { return a % b }
+
+@export
+@abi_c
+fn guarded(a: Int, b: Int) -> Bool {
+  return b == 0 || (b != 0 && divide(a, b) > 0)
+}
+
+@export
+@abi_c
+fn byte(index: Int) -> Int {
+  return literal_byte_at("A\n", index)
+}
+
+@export
+@abi_c
+fn loop_sum(n: Int) -> Int {
+  let total = 0
+  for i in 0..n {
+    if i == 1 { continue }
+    let j = i
+    while j > 0 {
+      if j == 4 { break }
+      total = total + j
+      j = j - 1
+    }
+    if i == 4 { break }
+  }
+  return total
+}
+
+@export
+@abi_c
+fn exchange(address: Int, value: Int) -> Int {
+  let old = 0
+  unsafe {
+    old = x86_load64(address)
+    x86_store64(address, value)
+  }
+  return old
+}
