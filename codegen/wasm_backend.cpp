@@ -1,4 +1,5 @@
 #include "codegen/wasm_backend.hpp"
+#include "codegen/wasm_match.hpp"
 #include "codegen/wasm_operators.hpp"
 
 #include <algorithm>
@@ -15,23 +16,6 @@ using frontend::Ty;
 using nir::Expr;
 using nir::Function;
 using nir::Stmt;
-
-Type scalar(const Ty &ty, const Span &span) {
-  switch (ty.kind) {
-  case Ty::Kind::Int:
-    return Type::I64;
-  case Ty::Kind::Bool:
-    return Type::I32;
-  case Ty::Kind::Float:
-    return Type::F64;
-  default:
-    throw Rejection{span, "expected an Int, Bool or Float value"};
-  }
-}
-
-Type result_type(const Ty &ty, const Span &span) {
-  return ty.kind == Ty::Kind::Void ? Type::Void : scalar(ty, span);
-}
 
 bool stack_value(const passes::StorageDecision &value) {
   return value.rep == passes::RepKind::Stack && value.owner == passes::OwnerKind::None &&
@@ -82,6 +66,7 @@ class Body {
     Type type;
   };
   Functions &functions_;
+  const ScalarTypes &types_;
   const passes::FuncRepOwner &storage_;
   const Function &fn_;
   std::unordered_map<nir::VarId, Local> vars_;
@@ -90,16 +75,28 @@ class Body {
   Writer code_;
   static constexpr std::size_t max_depth = 256;
 
+  Type scalar(const Ty &ty, const Span &span) const { return types_.scalar(ty, span); }
+
+  Type result_type(const Ty &ty, const Span &span) const {
+    return ty.kind == Ty::Kind::Void ? Type::Void : scalar(ty, span);
+  }
+
+  std::size_t temporary(Type type, const Span &span) {
+    const auto index = fn_.params.size() + locals_.size();
+    if (index >= 48000)
+      throw Rejection{span, "excessive WebAssembly locals"};
+    locals_.push_back(type);
+    return index;
+  }
+
   std::size_t declare(nir::VarId var, const Ty &ty, const Span &span, bool parameter = false) {
     const Type type = scalar(ty, span);
     const auto *place = storage_.local(var);
     if (!place || !stack_value(*place))
       throw Rejection{span, "expected a checked stack local"};
-    const auto id = parameter ? vars_.size() : fn_.params.size() + locals_.size();
-    if (id >= 48000 || !vars_.emplace(var, Local{id, type}).second)
-      throw Rejection{span, "duplicate or excessive WebAssembly locals"};
-    if (!parameter)
-      locals_.push_back(type);
+    const auto id = parameter ? vars_.size() : temporary(type, span);
+    if (!vars_.emplace(var, Local{id, type}).second)
+      throw Rejection{span, "duplicate WebAssembly local"};
     return id;
   }
 
@@ -112,8 +109,9 @@ class Body {
 
   std::size_t scratch() {
     if (!scratch_) {
-      scratch_ = fn_.params.size() + locals_.size();
-      locals_.insert(locals_.end(), 3, Type::I64);
+      scratch_ = temporary(Type::I64, fn_.span);
+      temporary(Type::I64, fn_.span);
+      temporary(Type::I64, fn_.span);
     }
     return *scratch_;
   }
@@ -166,6 +164,21 @@ class Body {
       code_.op(Op::Eqz);
     } else if (auto *n = std::get_if<Expr::Binary>(&e.node)) {
       binary(*n, e.span, depth + 1);
+    } else if (auto *n = std::get_if<Expr::Construct>(&e.node)) {
+      if (!n->args.empty() || !n->variant_index || !n->variant_name ||
+          n->resolved_type != e.ty.qualified_name)
+        throw Rejection{e.span, "expected a resolved payload-free variant"};
+      types_.tag(code_, e.ty, *n->variant_index, *n->variant_name, e.span);
+    } else if (auto *n = std::get_if<Expr::EnumIsVariant>(&e.node)) {
+      if (n->enum_name != n->subject->ty.qualified_name)
+        throw Rejection{e.span, "inconsistent enum test"};
+      expression(*n->subject, depth + 1);
+      types_.tag(code_, n->subject->ty, n->variant_index, n->variant_name, e.span);
+      code_.op(Op::I64Eq);
+    } else if (auto *n = std::get_if<Expr::Match>(&e.node)) {
+      const auto subject = temporary(scalar(n->subject->ty, e.span), e.span);
+      emit_match(code_, types_, *n, type, subject, e.span,
+                 [&](const Expr &inner) { expression(inner, depth + 1); });
     } else if (auto *n = std::get_if<Expr::Call>(&e.node)) {
       const auto &target = functions_.resolve(*n, e.span);
       if (target.params.size() != n->args.size() || !frontend::ty_equal(e.ty, target.ret))
@@ -261,8 +274,9 @@ class Body {
   }
 
 public:
-  Body(Functions &functions, const passes::FuncRepOwner &storage, const Function &fn)
-      : functions_(functions), storage_(storage), fn_(fn) {}
+  Body(Functions &functions, const ScalarTypes &types, const passes::FuncRepOwner &storage,
+       const Function &fn)
+      : functions_(functions), types_(types), storage_(storage), fn_(fn) {}
 
   void write(Writer &signatures, Writer &bodies) {
     if (!fn_.body || fn_.is_async || fn_.is_extern || !fn_.type_params.empty() ||
@@ -321,6 +335,7 @@ Emission emit(const nir::Program &program, const passes::RepOwnerResult &owners,
               std::string_view root_package) {
   try {
     Functions functions(program);
+    const ScalarTypes types(program);
     std::unordered_set<std::string> names;
     Writer exports, signatures, indices, bodies;
     for (const auto &item : program.items) {
@@ -331,6 +346,10 @@ Emission emit(const nir::Program &program, const passes::RepOwnerResult &owners,
         continue;
       if (std::ranges::find(fn->annotations, "abi_c") == fn->annotations.end())
         throw Rejection{fn->span, "expected an explicit scalar export signature"};
+      if (fn->ret.kind == Ty::Kind::Enum || std::ranges::any_of(fn->params, [](const auto &param) {
+            return param.ty.kind == Ty::Kind::Enum;
+          }))
+        throw Rejection{fn->span, "enum tags are private to the WebAssembly module"};
       if (!names.insert(fn->name).second)
         throw Rejection{fn->span, "duplicate export: " + fn->name};
       exports.sized(fn->name);
@@ -345,7 +364,7 @@ Emission emit(const nir::Program &program, const passes::RepOwnerResult &owners,
       if (!storage)
         throw Rejection{fn.span, "missing ownership analysis for " + fn.name};
       indices.count(i);
-      Body(functions, *storage, fn).write(signatures, bodies);
+      Body(functions, types, *storage, fn).write(signatures, bodies);
     }
     Writer module;
     module.append(header);

@@ -216,6 +216,7 @@ Example: a warning can still be high-risk.
   or a nonliteral, oversized or incorrectly indexed [freestanding byte literal](language_reference.md#experimental-freestanding-byte-operations).
   A direct port operation or halt outside an unsafe context reports `NBL-U001`.
 - `NBL-T273` rejects an element without a verified copyable layout in a [vector](vectors.md).
+- `NBL-T274` rejects a [paired worker result](scoped_borrows.md#borrow-across-a-native-thread) with a missing or unsupported storage layout.
 - `NBL-CLI-SYSTEM-STD`: system/no-std project loading rejects bundled `std::...` imports
 - `NBL-CLI-SYSTEM-NATIVE`: system/no-std project loading rejects reachable `host_cxx` or
   `[native]` sources because they target the hosted bridge/toolchain profile

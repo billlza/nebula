@@ -1,0 +1,30 @@
+module shipping
+
+enum Zone { Local(Void) Regional(Void) Remote(Void) }
+
+fn zone(km: Int) -> Zone {
+  if km <= 10 { return Local() }
+  if km <= 40 { return Regional() }
+  return Remote()
+}
+
+fn surcharge(destination: Zone, express: Bool) -> Int {
+  match destination {
+    Remote => { return match express { true => 400, false => 0 } }
+    _ => { return match express { true => 200, false => 0 } }
+  }
+}
+
+// Prices are cents. A negative result means the parcel is outside this tariff.
+@export @abi_c
+fn quote(km: Int, grams: Int, express: Bool) -> Int {
+  if km < 0 || grams < 1 || grams > 20000 { return -1 }
+  let destination = zone(km)
+  let base = match destination {
+    Local if grams <= 500 => 150,
+    Local => 250,
+    Regional => 400,
+    Remote => 650,
+  }
+  return base + surcharge(destination, express)
+}

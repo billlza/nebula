@@ -22,6 +22,26 @@ class CollectionOperations {
 public:
   void declare(const QualifiedName &owner, const Struct &definition, CopyRequirements &copies,
                const auto &install, const auto &report) {
+    if (is_joined_name(owner)) {
+      if (definition.type_params.size() != 2 || definition.fields.size() != 2 ||
+          !definition.lifetimes.empty()) {
+        report("NBL-T274", "expected std::task::Joined<A, B> with two fields", definition.span);
+        return;
+      }
+      for (std::size_t i = 0; i < 2; ++i) {
+        const auto &field = definition.fields[i];
+        if (field.name != (i == 0 ? "first" : "second") ||
+            field.type.name != definition.type_params[i] || !field.type.args.empty() ||
+            field.shared || !field.lifetime.empty() || !field.self_path.empty()) {
+          report("NBL-T274", "invalid ordered join result field", field.span);
+          return;
+        }
+        copies.require(owner, definition.type_params[i], CopyUse::JoinedField);
+        copies.require(std_name("task", "join_pair"), i == 0 ? "A" : "B", CopyUse::JoinedField);
+      }
+      enabled_ = true;
+      return;
+    }
     const bool vector = is_vector_name(owner);
     const auto &span = definition.span;
     if (definition.type_params.size() != 1 || !definition.fields.empty() ||
@@ -73,6 +93,7 @@ public:
       add("is_empty", true, {vec}, Ty::Bool());
       add("get_or", true, {vec, Ty::Int(), t}, t);
       add("at", true, {vec, Ty::Int()}, result_ty(t, Ty::String()));
+      add("slice", true, {vec, Ty::Int(), Ty::Int()}, result_ty(vec, Ty::String()));
       add("push", false, {vec, t}, Ty::Void());
       add("set_at", false, {vec, Ty::Int(), t}, result_ty(Ty::Void(), Ty::String()));
       add("pop", false, {vec}, result_ty(t, Ty::String()));
@@ -107,7 +128,7 @@ public:
       if (type.type_args.empty() || !type.qualified_name)
         continue;
       const auto &name = *type.qualified_name;
-      if (name.package_name == "std" && !is_pinned_name(name) && !is_vector_name(name))
+      if (name.package_name == "std" && !has_storage_requirements(name))
         continue;
       // Vec<Vec<...>> has one storage obligation at the innermost
       // element. Rechecking each suffix would make this walk quadratic.

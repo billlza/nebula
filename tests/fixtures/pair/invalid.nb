@@ -1,0 +1,9 @@
+import std::task
+struct Box<T> { value: Joined<Int, T> }
+enum Choice<T> { Empty(T) More(Box<T>) }
+fn hide<T>(value: T) -> Choice<T> { return Empty(value) }
+async fn number() -> Int { return 42 }
+fn invalid(x: Joined<Void, Int>) {}
+fn main() {
+  let handle = hide(number())
+}

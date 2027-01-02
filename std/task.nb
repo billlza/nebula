@@ -4,6 +4,12 @@ struct Future<T> {}
 
 struct Task<T> {}
 
+// An ordered pair of owned results from await join_pair(left, right).
+struct Joined<A, B> {
+  first: A
+  second: B
+}
+
 extern fn __nebula_rt_task_yield_now() -> Future<Void>
 
 fn yield_now() -> Future<Void> {

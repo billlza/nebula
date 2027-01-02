@@ -47,7 +47,7 @@ public:
   }
 };
 
-enum class CopyUse { Capture, SelfReference, OwnedResult, CaptureStorage, PinnedStorage, VectorElement };
+enum class CopyUse { Capture, SelfReference, OwnedResult, CaptureStorage, PinnedStorage, VectorElement, JoinedField };
 
 inline std::pair<const char*, const char*> copy_diagnostic(CopyUse use) {
   switch (use) {
@@ -55,6 +55,7 @@ inline std::pair<const char*, const char*> copy_diagnostic(CopyUse use) {
     case CopyUse::OwnedResult: return {"NBL-T252", "cannot prove ownership of generic result in "};
     case CopyUse::PinnedStorage: return {"NBL-T270", "unsupported pinned element in "};
     case CopyUse::VectorElement: return {"NBL-T273", "vector element needs an owned, copyable value in "};
+    case CopyUse::JoinedField: return {"NBL-T274", "expected an owned non-Void result in "};
     case CopyUse::SelfReference: return {"NBL-T242", "unsupported self-referencing storage in "};
     case CopyUse::Capture: return {"NBL-T142", "cannot copy a task or future into a closure in "};
   }
@@ -132,7 +133,7 @@ inline void check_native_callbacks(const auto& programs, const auto& structs, co
   }
 }
 
-inline bool invalid_pinned_component(const Ty& ty, const auto& structs, const auto& enums) {
+inline bool invalid_storage_component(const Ty& ty, const auto& structs, const auto& enums) {
   return ty.kind == Ty::Kind::Void || !owned_component(ty, structs, enums);
 }
 
@@ -190,7 +191,8 @@ public:
             if (ty.qualified_name && is_pinned_name(*ty.qualified_name)) return false;
             return ty.kind == Ty::Kind::Void || !owned_component(ty, structs, enums);
           }
-          if (use == CopyUse::PinnedStorage) return invalid_pinned_component(ty, structs, enums);
+          if (use == CopyUse::PinnedStorage || use == CopyUse::JoinedField)
+            return invalid_storage_component(ty, structs, enums);
           if (use == CopyUse::OwnedResult) return !owned_component(ty, structs, enums);
           return invalid_copy(ty, use);
         })) return false;

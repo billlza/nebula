@@ -7,7 +7,7 @@
 
 namespace nebula::nir {
 
-enum class RuntimeAsyncCallKind : std::uint8_t { None, Spawn, Join, JoinScoped, JoinThreaded, BlockOn, Timeout };
+enum class RuntimeAsyncCallKind : std::uint8_t { None, Spawn, Join, JoinScoped, JoinThreaded, JoinPair, BlockOn, Timeout };
 
 inline bool is_direct_std_call(const Expr::Call& call, std::string_view module_name,
                                std::string_view local_name) {
@@ -19,6 +19,7 @@ inline bool is_direct_std_call(const Expr::Call& call, std::string_view module_n
 
 inline RuntimeAsyncCallKind classify_runtime_async_call(const Expr::Call& call) {
   if (is_direct_std_call(call, "task", "spawn")) return RuntimeAsyncCallKind::Spawn;
+  if (is_direct_std_call(call, "task", "join_pair")) return RuntimeAsyncCallKind::JoinPair;
   if (is_direct_std_call(call, "task", "join_threaded")) return RuntimeAsyncCallKind::JoinThreaded;
   if (is_direct_std_call(call, "task", "join_scoped")) return RuntimeAsyncCallKind::JoinScoped;
   if (is_direct_std_call(call, "task", "join")) return RuntimeAsyncCallKind::Join;
@@ -27,8 +28,13 @@ inline RuntimeAsyncCallKind classify_runtime_async_call(const Expr::Call& call) 
   return RuntimeAsyncCallKind::None;
 }
 
+inline bool is_threaded_join(const Expr::Call& call) {
+  return is_direct_std_call(call, "task", "join_threaded") ||
+         is_direct_std_call(call, "task", "join_pair");
+}
+
 inline bool is_scoped_join(const Expr::Call& call) {
-  return is_direct_std_call(call, "task", "join_scoped") || is_direct_std_call(call, "task", "join_threaded");
+  return is_direct_std_call(call, "task", "join_scoped") || is_threaded_join(call);
 }
 
 // Only mark a target when every String parameter accepts a view. Other
@@ -72,6 +78,7 @@ inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
       if (qualified->local_name == "pin_select") return "nebula::rt::pin_select";
     }
     if (qualified->module_name == "vec") {
+      if (qualified->local_name == "slice") return "nebula::rt::vec_slice";
       if (qualified->local_name == "at")
         return call.immediate_try ? "nebula::rt::vec_try_at" : "nebula::rt::vec_at";
       if (qualified->local_name == "set_at") return "nebula::rt::vec_set_at";
@@ -169,6 +176,7 @@ inline std::optional<RuntimeStdCall> runtime_std_call(const Expr::Call& call) {
 
   switch (classify_runtime_async_call(call)) {
   case RuntimeAsyncCallKind::Spawn: return "nebula::rt::spawn";
+  case RuntimeAsyncCallKind::JoinPair: return "nebula::rt::join_pair";
   case RuntimeAsyncCallKind::JoinThreaded: return "nebula::rt::join_threaded";
   case RuntimeAsyncCallKind::JoinScoped: return "nebula::rt::join_scoped";
   case RuntimeAsyncCallKind::Join: return "nebula::rt::join";

@@ -131,16 +131,28 @@ Future<int> result_worker(Rendezvous& rendezvous, int& output, bool fail) {
   co_return output;
 }
 
-Future<bool> threaded(bool left, bool right) {
+// Return a move-only value to catch accidental copies in the join frame.
+Future<std::unique_ptr<int>> owned_worker(Rendezvous& rendezvous, int& output, bool fail) {
+  co_await worker(rendezvous, output, fail);
+  co_return std::make_unique<int>(output + 1);
+}
+
+Future<bool> threaded(bool left, bool right, bool both_values = false) {
   Rendezvous rendezvous;
   const auto* parent = &current_scheduler();
   const auto thread = std::this_thread::get_id();
   int a = 0, b = 0;
   bool correct = false;
   try {
-    auto n = co_await nebula::rt::join_threaded(worker(rendezvous, a, left),
-                                                result_worker(rendezvous, b, right));
-    correct = !left && !right && a + n == 42;
+    if (both_values) {
+      auto pair = co_await nebula::rt::join_pair(owned_worker(rendezvous, a, left),
+                                                  result_worker(rendezvous, b, right));
+      correct = !left && !right && pair.first && *pair.first == 22 && pair.second == 21;
+    } else {
+      auto n = co_await nebula::rt::join_threaded(worker(rendezvous, a, left),
+                                                  result_worker(rendezvous, b, right));
+      correct = !left && !right && a + n == 42;
+    }
   } catch (const ChildFailure&) {
     correct = left != right;
   } catch (const nebula::rt::ScopedJoinFailure& both) {
@@ -244,6 +256,10 @@ int main() {
   check("worker failure", block_on(threaded(true, false)));
   check("result failure", block_on(threaded(false, true)));
   check("paired thread exceptions", block_on(threaded(true, true)));
+  check("ordered worker values", block_on(threaded(false, false, true)));
+  check("failed first value", block_on(threaded(true, false, true)));
+  check("failed second value", block_on(threaded(false, true, true)));
+  check("both values failed", block_on(threaded(true, true, true)));
   check("shared capture reentry and release", capture_lifetime());
   check("suspended shared invocation", block_on(shared_invocation()));
   check("interrupted scheduler and pending child", restored(false));

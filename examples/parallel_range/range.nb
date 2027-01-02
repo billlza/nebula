@@ -11,23 +11,36 @@ fn read_integer(token: String) -> Result<Int, String> {
   return as_int(value)
 }
 
-fn read_values() -> Result<Vec<Int>, String> {
-  let values = integers()
-  let i = 1
-  while i < argc() {
-    match read_integer(argv(i)) {
-      Ok(number) => { push(values, number) }
-      Err(why) => {
-        return Err(stringify(object2("argument", int_value(i), "error", string_value(why))))
-      }
+fn argument(index: Int) -> Result<Int, String> {
+  match read_integer(argv(index)) {
+    Ok(number) => { return Ok(number) }
+    Err(why) => {
+      return Err(stringify(object2("argument", int_value(index), "error", string_value(why))))
     }
+  }
+}
+
+fn read_values(first: Int) -> Result<Vec<Int>, String> {
+  let values = integers()
+  let i = first
+  while i < argc() {
+    let value = argument(i)?
+    push(values, value)
     i += 1
   }
   return Ok(values)
 }
 
-fn extreme(ref shared values: Vec<Int>, initial: Result<Int, String>, lower: Bool) -> Result<Int, String> {
-  let best = initial?
+fn samples() -> Result<Vec<Int>, String> {
+  if argv(1) != "--slice" { return read_values(1) }
+  let start = argument(2)?
+  let end = argument(3)?
+  let values = read_values(4)?
+  return slice(values, start, end)
+}
+
+async fn extreme<'a>(ref shared 'a values: Vec<Int>, lower: Bool) -> Result<Int, String> {
+  let best = at(values, 0)?
   let i = 1
   while i < len(values) {
     let value = at(values, i)?
@@ -39,32 +52,20 @@ fn extreme(ref shared values: Vec<Int>, initial: Result<Int, String>, lower: Boo
   return Ok(best)
 }
 
-async fn minimum<'a>(ref shared 'a values: Vec<Int>, ref 'a result: Result<Int, String>) {
-  result = extreme(values, result, true)
-}
-
-async fn maximum<'a>(ref shared 'a values: Vec<Int>) -> Result<Int, String> {
-  return extreme(values, at(values, 0), false)
-}
-
-fn report(low: Result<Int, String>, high: Result<Int, String>, count: Int) -> Result<String, String> {
-  let smallest = low?
-  let largest = high?
-  return Ok(stringify(object3("count", int_value(count), "min", int_value(smallest), "max", int_value(largest))))
-}
-
 async fn summarize() -> Result<String, String> {
-  let values = read_values()?
-  let low = at(values, 0)
-  let a = minimum(values, low)
-  let b = maximum(values)
-  let high = await join_threaded(a, b)
-  return report(low, high, len(values))
+  let values = samples()?
+  if is_empty(values) { return Err("cannot summarize an empty range") }
+  let lower = extreme(values, true)
+  let upper = extreme(values, false)
+  let bounds = await join_pair(lower, upper)
+  let smallest = bounds.first?
+  let largest = bounds.second?
+  return Ok(stringify(object3("count", int_value(len(values)), "min", int_value(smallest), "max", int_value(largest))))
 }
 
 async fn main() -> Int {
-  if argc() < 2 {
-    print("usage: range <integer> [<integer> ...]")
+  if argc() < 2 || (argv(1) == "--slice" && argc() < 5) {
+    print("usage: range [--slice start end] <integer> [<integer> ...]")
     return 2
   }
   match await summarize() {

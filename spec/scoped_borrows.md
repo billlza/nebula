@@ -214,6 +214,16 @@ async fn main() {
 }
 ```
 
+When both children return values, use `let pair = await join_pair(a, b)`.
+It returns `Joined<A, B>` with the first child's value in `pair.first` and
+the second child's value in `pair.second`, independent of completion order.
+Each result must be owned, non-`Void` and transferable. Both futures must
+be named, distinct, directly awaited by the join and scoped to live inputs.
+The worker and alias checks are shared with `join_threaded`. A returned
+`Err` remains an ordinary value, so the caller can inspect the other result.
+If a child throws, the parent receives the exception after both finish and
+no partial pair is returned. See the [mixed results test](../tests/fixtures/pair/values.nb).
+
 The first child runs on a new native thread and the second runs on the
 calling thread. Each has its own scheduler. The parent scheduler pauses
 until both children finish. Joining synchronizes the worker's writes and
@@ -286,6 +296,7 @@ side effects.
 | NBL-T253 | Scoped join requires two named handles and a direct await |
 | NBL-T262 | Threaded join lacks a known scoped future |
 | NBL-T263 | A worker argument, capture, result or reachable call is not proven transferable |
+| NBL-T274 | A field of the joined result lacks an owned non-Void value |
 
 The existing overlap, read-only, suspension and retention diagnostics also
 apply. [Owned captures](closures.md#owned-captures) can be stored when no

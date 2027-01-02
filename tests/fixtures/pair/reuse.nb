@@ -1,0 +1,7 @@
+import std::task
+async fn read<'a>(ref shared 'a n: Int) -> Int { return n }
+async fn main() {
+  let x = 1
+  let first = read(x)
+  let result = await join_pair(first, first)
+}

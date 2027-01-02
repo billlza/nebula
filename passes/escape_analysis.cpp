@@ -168,7 +168,7 @@ static DepSet eval_expr(const Expr& e,
           // Argument evaluation above includes any nested retention.
           if (detail::host_value_call(n, e.ty)) return dep_none(nparams);
           if (nir::is_scoped_join(n) && arg_deps.size() == 2)
-            return arg_deps.back(); // Only the result child contributes a value.
+            return detail::join_dependencies(n, arg_deps);
           const auto target = detail::resolve_call_target(n, call_resolution);
           const auto sit = target.has_value() ? summaries.find(*target) : summaries.end();
           const bool summary_known = sit != summaries.end();

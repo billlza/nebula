@@ -236,7 +236,7 @@ Implemented:
 - `spawn(fut)`
 - async `main`, `@test`, and `@bench` harness paths
 - single-thread cooperative runtime backed by the bundled runtime and [reactor I/O](fault_containment.md)
-- experimental [`join_threaded`](scoped_borrows.md#borrow-across-a-native-thread) for two scoped workers
+- experimental [`join_threaded` and `join_pair`](scoped_borrows.md#borrow-across-a-native-thread) for two scoped workers
 - `await` diagnostics such as `NBL-T132`, `NBL-T133`, and `NBL-T134`
 
 Current restrictions:

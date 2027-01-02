@@ -1,0 +1,60 @@
+import std::vec
+import std::result
+
+fn rows() -> Vec<Vec<Int>> { return Vec() }
+fn numbers() -> Vec<Int> { return Vec() }
+
+fn copy_range<T>(ref shared v: Vec<T>, start: Int, end: Int) -> Result<Vec<T>, String> {
+  return slice(v, start, end)
+}
+
+fn invalid(ref shared v: Vec<Int>, start: Int, end: Int) {
+  match copy_range(v, start, end) {
+    Ok(_) => { panic("accepted an invalid interval") }
+    Err(why) => { if why != "invalid vector range" { panic(why) } }
+  }
+}
+
+fn check_bounds(ref v: Vec<Int>) -> Result<Int, String> {
+  let first = slice(v, 0, 0)?
+  expect_eq(len(first), 0)
+  push(v, 40)
+  push(v, 2)
+  invalid(v, -1, 0)
+  invalid(v, 1, 0)
+  invalid(v, 0, 9223372036854775807)
+  invalid(v, 3, 3)
+  let end = slice(v, 2, 2)?
+  expect_eq(len(end), 0)
+  return Ok(len(v))
+}
+
+fn drain(ref row: Vec<Int>) -> Result<Int, String> {
+  let last = pop(row)?
+  let first = pop(row)?
+  return Ok(first + last)
+}
+
+fn copies(ref shared v: Vec<Int>) -> Result<Int, String> {
+  let matrix = rows()
+  push(matrix, v)
+  let other = copy_range(matrix, 0, 1)?
+  let row = pop(other)?
+  let sum = drain(row)?
+  let original = at(matrix, 0)?
+  expect_eq(len(original), 2)
+  return Ok(sum)
+}
+
+fn main() {
+  let data = numbers()
+  match check_bounds(data) {
+    Err(reason) => { panic(reason) }
+    Ok(count) => { expect_eq(count, 2) }
+  }
+  match copies(data) {
+    Err(reason) => { panic(reason) }
+    Ok(sum) => { expect_eq(sum, 42) }
+  }
+  print("slice-ok")
+}

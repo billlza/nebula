@@ -41,4 +41,24 @@ for invalid in ("bad", "null", "true", "1.5", "[]", '"12"', 2**63, -(2**63) - 1)
     assert set(error) == {"argument", "error"}, bad
     assert error["argument"] == 2 and isinstance(error["error"], str) and error["error"], bad
 
+for start, end in ((0, 1), (1, 4), (0, 5), (4, 5)):
+    values = [1000, 21, 30, 9, -1000]
+    window = values[start:end]
+    result = run("--slice", start, end, *values)
+    assert result.returncode == 0 and not result.stderr, result
+    assert json.loads(result.stdout) == {
+        "count": len(window), "min": min(window), "max": max(window)
+    }, result
+
+assert run("--slice", 0, 2).returncode == 2
+for start, end, position in (("bad", 2, 2), (0, "bad", 3)):
+    bad = run("--slice", start, end, 1, 2)
+    assert bad.returncode == 1 and json.loads(bad.stdout)["argument"] == position, bad
+for start, end in ((-1, 1), (0, 3), (2, 1), (0, 2**63 - 1)):
+    bad = run("--slice", start, end, 1, 2)
+    assert bad.returncode == 1 and bad.stdout.strip() == b"invalid vector range", bad
+empty = run("--slice", 2, 2, 1, 2)
+assert empty.returncode == 1 and empty.stdout.strip() == b"cannot summarize an empty range", empty
+bad = run("--slice", 0, 1, 1, "bad")
+assert bad.returncode == 1 and json.loads(bad.stdout)["argument"] == 5, bad
 print("parallel-range-ok")

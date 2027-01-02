@@ -1,0 +1,11 @@
+import std::task
+async fn read<'a>(ref shared 'a n: Int) -> Int { return n }
+async fn external<'a>(ref shared 'a n: Int) -> Int { return probe(n) }
+@param0_noescape
+extern fn probe(n: Int) -> Int
+async fn main() {
+  let x = 1
+  let first = external(x)
+  let second = read(x)
+  let result = await join_pair(first, second)
+}

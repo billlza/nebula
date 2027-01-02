@@ -1,0 +1,25 @@
+id = "CHK-664-join-pair-escape"
+suite = "check"
+source = "fixtures/pair/escape.nb"
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "fast"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T253"
+severity = "error"
+line = 7
+
+[[steps]]
+kind = "nebula"
+command = "check"
+args = ["--diag-format", "json", "--profile", "deep"]
+expect_rc = 1
+
+[[steps.expect_diag]]
+code = "NBL-T253"
+severity = "error"
+line = 7

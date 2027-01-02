@@ -49,6 +49,20 @@ the hosted standard library are outside this subset. Limit recursion and
 work in the caller. A module can loop indefinitely or exhaust the engine's
 stack even without imports.
 
+## Private enums and pattern matching
+
+A helper may construct, return and match a non-generic enum when every
+variant carries no data. Its tag is an internal integer. Direct enum
+parameters and results remain outside the export ABI. A variant with a
+payload excludes the entire enum, even when only its empty tag is used.
+
+A match expression evaluates its subject once. Arms are tested in source
+order. A guard runs only after its pattern succeeds, and the first accepted
+arm supplies the result. Boolean patterns, payload-free variants, wildcards,
+nested matches and scalar return values are supported. See the
+[shipping quote](../examples/wasm_shipping/README.md) for an example with a
+private zone enum and a guarded price band.
+
 ## Build and failure behavior
 
 `--emit wasm` selects `wasm32-unknown-unknown`, strict regions, no bundled

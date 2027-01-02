@@ -99,7 +99,7 @@ public:
   void validate(const auto& structs, const auto& enums, const auto& error) {
     for (const auto& [arg, span, pinned] : uses_) {
       if (!layout_contains(arg, structs, enums, [&](const Ty& ty, bool) {
-            return pinned ? invalid_pinned_component(ty, structs, enums)
+            return pinned ? invalid_storage_component(ty, structs, enums)
                           : invalid_copy(ty, CopyUse::SelfReference);
           })) continue;
       if (pinned)

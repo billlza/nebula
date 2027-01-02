@@ -47,7 +47,26 @@ for options in (["--emit-cpp"], ["--panic", "abort"], ["--target", "host"], ["--
     build(src, output, *options, code=2, error="--emit wasm requires")
     assert output.read_bytes() == first
 
+# Test the public compiler on hosts without a Wasm engine as well.
+for module in ("tests/wasm/match.nb", "examples/wasm_shipping/shipping.nb"):
+    path = Path(os.environ["NEBULA_REPO_ROOT"]) / module
+    build(path, output, "--warnings-as-errors")
+    generated = output.read_bytes()
+    assert generated.startswith(b"\x00asm\x01\x00\x00\x00")
+    build(path, output, "--mode", "release")
+    assert output.read_bytes() == generated
+    check_only_output()
+    first = generated
+
+src.write_text("enum Tag { Done(Void) }\n@export @abi_c fn bad() -> Tag { return Done() }\n",
+               encoding="utf-8")
+build(src, output, code=1, error="NBL-T131")
+assert output.read_bytes() == first
+
 for bad in (
+    "enum State { Off(Void) Active(Int) }\n"
+    "fn code(s: State) -> Int { return match s { Off => 0, Active(n) => n } }\n"
+    "@export @abi_c fn bad() -> Int { return code(Off()) }",
     "fn hidden() -> Int { return 1 }",
     "extern fn host(n: Int) -> Int\n@export @abi_c fn bad() -> Int { return host(1) }",
     "fn change(ref n: Int) { n = 2 }\n@export @abi_c fn bad() -> Int { let x = 1 change(x) return x }",

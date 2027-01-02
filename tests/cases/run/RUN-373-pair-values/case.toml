@@ -1,0 +1,7 @@
+id = "RUN-373-pair-values"
+suite = "run"
+command = "run"
+source = "fixtures/pair/values.nb"
+args = ["--profile", "deep", "--warnings-as-errors"]
+expect_rc = 0
+expect_stdout_contains = ["joined-values-ok"]
